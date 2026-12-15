@@ -27,6 +27,7 @@ module standalone.p320_sumlift_generic_pos
 
 type Wrap[K, V] value { ro key K, ro val V }
 
+#coerce
 type Node[K, V] enum Empty | Leaf(Wrap[K, V])
 
 fn make[K, V](w Wrap[K, V]) -> ro Node[K, V] => w

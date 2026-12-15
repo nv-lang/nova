@@ -1002,6 +1002,8 @@ pub struct ModuleEnv {
     /// rationale. Lifted from that buffer after the check pass (mirrors
     /// `resolved_types`).
     pub pattern_variant_types: HashMap<Span, String>,
+    /// D496 also uses a Try expression's own ID for the constructor on its
+    /// implicit Err return. Its operand has a separate ID.
     /// №658 (реестр 221.1): per-call resolved bare-VARIANT-CTOR channel — the
     /// expression-side twin of `pattern_variant_types` (№279). Key: the bare
     /// `Variant(args)` Call expression's own `ExprId` (the SAME call-site key
@@ -1028,6 +1030,9 @@ pub struct ModuleEnv {
     /// silent miscompile. A fact about the expression, not about the position, so a
     /// speculative `assignable` probe (overload filtering) cannot poison it.
     pub sum_wrap_kinds: HashMap<crate::ast::ExprId, WrapKind>,
+    /// D496: definite slots whose expected type is only available to the checker
+    /// (the declared Fail payload and the unwrapped left operand of ??).
+    pub sum_slots: HashMap<crate::ast::ExprId, TypeRef>,
     /// Registry 221.1 #1451/#1452: the `#coerce` (D429) channel -- every expression
     /// the checker accepted at a typed position THROUGH a declared pair, keyed by the
     /// expression's `ExprId`, with the pair's method. `annotate_map_literals` splices
@@ -2279,6 +2284,7 @@ fn check_module_impl(
     // №658: lift the bare-variant-ctor channel (mirrors pattern_variant_types).
     env.resolved_variant_ctors = type_check_ctx.resolved_variant_ctors_buf.take();
     // #1260: lift the sum-coercion kind channel (read by `annotate_map_literals`).
+    env.sum_slots = type_check_ctx.sum_slots_buf.take();
     env.sum_wrap_kinds = type_check_ctx.sum_wrap_kinds_buf.take();
     // #1451/#1452: lift the `#coerce` channel (read by `annotate_map_literals`).
     // #1480: a view no read-only-by-mode position judged sits in an owned one.
@@ -4049,7 +4055,7 @@ impl<'c, 'a> Drop for FileScope<'c, 'a> {
 /// и отказ приехал бы в чужой адрес.
 struct FailPayloadScope<'c, 'a> {
     ctx: &'c TypeCheckCtx<'a>,
-    prev: Option<String>,
+    prev: Option<TypeRef>,
 }
 
 impl<'c, 'a> Drop for FailPayloadScope<'c, 'a> {
@@ -4409,7 +4415,7 @@ struct TypeCheckCtx<'a> {
     /// [#441] Объявленная нагрузка `Fail[E]` той функции, чьё тело
     /// проверяется сейчас. `None` означает «не судим» — см.
     /// `declared_fail_payload`, там перечислены все случаи воздержания.
-    current_fail_payload: std::cell::RefCell<Option<String>>,
+    current_fail_payload: std::cell::RefCell<Option<TypeRef>>,
     /// Plan 81 Ф.2: префиксы импортированных модулей (alias + последний
     /// сегмент пути import'а) — для резолва module-qualified вызовов
     /// `alias.func(...)`.
@@ -4698,6 +4704,7 @@ struct TypeCheckCtx<'a> {
     /// codegen, never exclusively — the legacy heuristics stay the fallback.
     resolved_variant_ctors_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, (String, usize)>>,
     /// Registry 221.1 #1260: lifted into `ModuleEnv.sum_wrap_kinds` (see there).
+    sum_slots_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     sum_wrap_kinds_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, WrapKind>>,
     /// Registry 221.1 #1451/#1452: lifted into `ModuleEnv.coerce_sites` (see there).
     coerce_sites_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, coerce_door::CoerceSite>>,
@@ -5674,6 +5681,7 @@ impl<'a> TypeCheckCtx<'a> {
             pattern_variant_types_buf: std::cell::RefCell::new(HashMap::new()),
             // №658: empty bare-variant-ctor channel; filled during the check walk.
             resolved_variant_ctors_buf: std::cell::RefCell::new(HashMap::new()),
+            sum_slots_buf: Default::default(),
             sum_wrap_kinds_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
@@ -5749,7 +5757,7 @@ impl<'a> TypeCheckCtx<'a> {
         FileScope { ctx: self, prev }
     }
 
-    /// [#441] Объявленная нагрузка отказа: `Fail[E]` → `Some("E")`.
+    /// [#441] Объявленная нагрузка отказа: `Fail[E]` → `Some(E)`.
     ///
     /// Возвращает `None` — то есть «не судим» — во ВСЕХ спорных случаях,
     /// и список тут важнее самой функции:
@@ -5758,7 +5766,7 @@ impl<'a> TypeCheckCtx<'a> {
     ///     generic-параметр функции, сравнивать по имени нечего;
     ///   * нагрузка не запись и не сумма (алиас, протокол) — форма, про
     ///     которую эта проверка ничего не знает, и молчание честнее.
-    fn declared_fail_payload(&self, effects: &[TypeRef]) -> Option<String> {
+    fn declared_fail_payload(&self, effects: &[TypeRef]) -> Option<TypeRef> {
         for e in effects {
             let TypeRef::Named { path, generics, .. } = e else { continue };
             if path.len() != 1 || path[0] != "Fail" {
@@ -5770,13 +5778,10 @@ impl<'a> TypeCheckCtx<'a> {
             let TypeRef::Named { path: p, generics: g, .. } = &generics[0] else {
                 return None;
             };
-            if !g.is_empty() {
-                return None;
-            }
-            let name = p.last()?.clone();
-            let decl = self.types_get_here(&name)?;
+            let decl = self.types_get_here(p.last()?)?;
             return match decl.kind {
-                TypeDeclKind::Record(_) | TypeDeclKind::Sum(_) => Some(name),
+                TypeDeclKind::Sum(_) => Some(generics[0].clone()),
+                TypeDeclKind::Record(_) if g.is_empty() => Some(generics[0].clone()),
                 _ => None,
             };
         }
@@ -5798,31 +5803,40 @@ impl<'a> TypeCheckCtx<'a> {
     /// (`spec/decisions/03-syntax.md`: активный handler выбирается ПО ТИПУ
     /// ВАРИАНТА, и там же `Fail[E']` с совместимым `E ⊆ E'`).
     ///
-    /// ЧТО ЭТА ПРОВЕРКА НЕ СУДИТ, и почему это сказано здесь, а не в
-    /// реестре: тип броска берётся СИНТАКСИЧЕСКИ — только запись
-    /// `X { .. }`. `throw e` над переменной не судится вовсе: без вывода
-    /// типа тут остаётся гадать, а ложный отказ дороже пропуска. Имя, не
-    /// известное этому CU, тоже не судится — оно может быть вариантом
-    /// суммы из соседнего модуля.
-    fn check_throw_payload(&self, value: &Expr, errors: &mut Vec<Diagnostic>) {
-        let Some(declared) = self.current_fail_payload.borrow().clone() else {
+    /// D496 checks sum payloads through assignable. For record targets
+    /// retain the syntactic check on named record literals.
+    fn check_throw_payload(&self, value: &Expr, gs: &GenericScope,
+                           scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        let Some(expected) = self.current_fail_payload.borrow().clone() else { return };
+        let Some(declared) = Self::typeref_named_base(&expected) else { return };
+        if let Some(td) = self.sum_decl(&expected) {
+            if let (TypeDeclKind::Sum(variants), ExprKind::RecordLit { type_name: Some(p), .. }) =
+                (&td.kind, &value.kind)
+            {
+                if variants.iter().any(|v| p.last() == Some(&v.name)) { return; }
+            }
+            if value.id.is_set() {
+                self.sum_slots_buf.borrow_mut().insert(value.id, expected.clone());
+            }
+            match self.assignable(value, &expected, gs, gs, scope) {
+                Compat::Bad { found } => errors.push(Diagnostic::new(format!(
+                    "[E7301] cannot throw a value of type `{found}` as `{}`", typeref_display(&expected)), value.span)),
+                Compat::OutOfRange { msg } | Compat::CoerceConflict { msg } =>
+                    errors.push(Diagnostic::new(msg, value.span)),
+                Compat::RecordLit { faults } =>
+                    errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s))),
+                _ => {}
+            }
             return;
-        };
+        }
         let ExprKind::RecordLit { type_name: Some(path), .. } = &value.kind else {
             return;
         };
         let Some(thrown) = path.last() else { return };
-        if *thrown == declared {
+        if thrown == declared {
             return;
         }
         let _fs = self.enter_file(value.span.file_id);
-        if let Some(decl) = self.types_get_here(&declared) {
-            if let TypeDeclKind::Sum(variants) = &decl.kind {
-                if variants.iter().any(|v| v.name == *thrown) {
-                    return;
-                }
-            }
-        }
         // Имя, которое здесь не объявлено, НЕ судим: это может быть
         // вариант суммы из соседнего модуля. Проверять «вариант хоть
         // какой-нибудь суммы» пришлось бы сплошным чтением карты типов —
@@ -11033,7 +11047,7 @@ impl<'a> TypeCheckCtx<'a> {
             Stmt::Throw { value, .. } => {
                 self.f1_expr(value, gs, scope, errors);
                 self.f4_check_value(value, scope, errors);
-                self.check_throw_payload(value, errors);
+                self.check_throw_payload(value, gs, scope, errors);
             }
             // Registry #1384: the innermost loop can be left.
             Stmt::Break(_) => {
@@ -11162,6 +11176,37 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    // A Result error is already typed. Only a direct unary constructor can
+    // change its representation at the implicit return on the error branch.
+    fn check_propagated_error(&self, site: &Expr, src: &TypeRef, dst: &TypeRef,
+                              errors: &mut Vec<Diagnostic>) {
+        let src = self.spell_through_aliases(src);
+        let dst = self.spell_through_aliases(dst);
+        let Some(td) = self.sum_decl(&dst) else { return };
+        if payload_equal(&src, &dst) || is_unknown_type(&src) { return; }
+        let TypeRef::Named { generics, .. } = &dst else { return };
+        let TypeDeclKind::Sum(variants) = &td.kind else { return };
+        if td.attrs.contains(&TypeAttr::Coerce) && td.generics.len() == generics.len() {
+            let bindings = td.generics.iter().map(|g| g.name.clone()).zip(generics.iter().cloned()).collect();
+            let mut hits = variants.iter().enumerate().filter(|(_, v)| {
+                matches!(&v.kind, SumVariantKind::Tuple(ts) if ts.len() == 1
+                    && payload_equal(&self.spell_through_aliases(&subst_typeref(&ts[0], &bindings)), &src))
+            });
+            if let (Some((idx, _)), None) = (hits.next(), hits.next()) {
+                self.resolved_variant_ctors_buf.borrow_mut().insert(site.id, (td.name.clone(), idx));
+                return;
+            }
+        }
+        errors.push(Diagnostic::new(format!(
+            "[E7301] cannot propagate error of type `{}` as `{}`",
+            typeref_display(&src), typeref_display(&dst)), site.span));
+    }
+
+    fn sum_decl(&self, ty: &TypeRef) -> Option<&'a TypeDecl> {
+        let TypeRef::Named { path, .. } = ty.strip_modifiers() else { return None };
+        self.types_get_here(path.last()?).filter(|d| matches!(d.kind, TypeDeclKind::Sum(_)))
+    }
+
     /// Plan 174.2 Ф.B — cross-carrier `?` diagnostics.
     ///
     /// `?` (return-only, D85) пробрасывает **тем же** носителем, что и
@@ -11179,6 +11224,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// return несут generic-параметры (`gs`), или если носители совпадают.
     fn check_try_carrier_match(
         &self,
+        site: &Expr,
         inner: &Expr,
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
@@ -11204,6 +11250,13 @@ impl<'a> TypeCheckCtx<'a> {
             Some(b @ ("Result" | "Option")) => b,
             _ => return, // не Result/Option — иная ошибка (type-mismatch).
         };
+        if op_carrier == "Result" && ret_carrier == "Result" {
+            if let (Some((_, from)), Some((_, to))) = (generic_args(&op_ty), generic_args(&ret_ty)) {
+                if let (Some(src), Some(dst)) = (from.get(1), to.get(1)) {
+                    self.check_propagated_error(site, src, dst, errors);
+                }
+            }
+        }
         if op_carrier == ret_carrier { return; } // носители совпали — OK.
         match (ret_carrier, op_carrier) {
             ("Result", "Option") => errors.push(Diagnostic::new(
@@ -13964,7 +14017,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // (Try), not `!!` (Bang) — `!!` throws through Fail и не связан
                 // с return-carrier.
                 if matches!(e.kind, ExprKind::Try(_)) {
-                    self.check_try_carrier_match(inner, gs, scope, errors);
+                    self.check_try_carrier_match(e, inner, gs, scope, errors);
                 }
                 // Plan 172.1 §0a (Try/Bang): materialize the unwrapped type into the channel.
                 // `infer_expr_type` now has Try/Bang arms: Result[T,E]→T, Option[T]→T.
@@ -14012,6 +14065,9 @@ impl<'a> TypeCheckCtx<'a> {
                             _ => None,
                         };
                         if let Some(inner) = inner {
+                            if b.id.is_set() && self.sum_decl(inner).is_some() {
+                                self.sum_slots_buf.borrow_mut().insert(b.id, inner.clone());
+                            }
                             match self.assignable(b, inner, gs, gs, scope) {
                                 Compat::Bad { found } => {
                                     errors.push(
@@ -15226,7 +15282,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::Throw(inner) => {
                 self.f1_expr(inner, gs, scope, errors);
-                self.check_throw_payload(inner, errors);
+                self.check_throw_payload(inner, gs, scope, errors);
             }
             ExprKind::Interrupt(opt) => {
                 if let Some(e) = opt {
@@ -25343,6 +25399,61 @@ impl<'a> TypeCheckCtx<'a> {
         None
     }
 
+    // D489/D108: select a container payload before inferring its children.
+    // The existing direct checks still own array elements and record schemas.
+    fn container_compat(
+        &self,
+        expr: &Expr,
+        expected: &TypeRef,
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Compat> {
+        let slot = self.spell_through_aliases(expected);
+        let TypeRef::Named { path, generics, .. } = &slot else { return None };
+        let td = self.types_get_here(path.last()?)?;
+        if matches!(td.kind, TypeDeclKind::Sum(_)) {
+            let lookup = |n: &str| self.types_get_here(n).map(|d| d.kind.clone());
+            let mut candidates = single_wrap_candidates(&lookup, &slot);
+            let params: Vec<_> = td.generics.iter().map(|g| g.name.clone()).collect();
+            coerce_sum_candidates(&mut candidates, &params, generics);
+            let Some((_, inner)) = container_wrap(expr, candidates,
+                |t| self.spell_through_aliases(t),
+                |n, attr| self.types_get_here(n).is_some_and(|d| d.attrs.contains(&attr)
+                    || (attr == TypeAttr::FromFields && matches!(d.kind, TypeDeclKind::Record(_)))))
+            else {
+                return Some(Compat::Bad { found: "container literal".into() });
+            };
+            if expr.id.is_set() {
+                self.sum_wrap_kinds_buf.borrow_mut().insert(expr.id, wrap_kind_of(&inner, &lookup, 0));
+            }
+            return Some(self.assignable(expr, &inner, expr_gs, exp_gs, scope));
+        }
+
+        let [key, val] = generics.as_slice() else { return None };
+        let check = |x: &Expr, ty: &TypeRef| {
+            match self.assignable(x, ty, expr_gs, exp_gs, scope) {
+                Compat::Ok | Compat::Unknown => None,
+                bad => Some(bad),
+            }
+        };
+        match &expr.kind {
+            ExprKind::RecordLit { fields, .. } if td.attrs.contains(&TypeAttr::FromFields) => {
+                fields.iter().filter(|f| !f.is_spread).find_map(|f| match &f.value {
+                    Some(x) => check(x, val),
+                    None => check(&Expr::new(ExprKind::Ident(f.name.clone()), f.span), val),
+                })
+            }
+            ExprKind::MapLit { elems, .. } if td.attrs.contains(&TypeAttr::FromPairs) => {
+                elems.iter().find_map(|pair| match pair {
+                    crate::ast::MapElem::Pair(k, v) => check(k, key).or_else(|| check(v, val)),
+                    crate::ast::MapElem::Spread(_) => None,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The door's former body: wrap candidates, `#coerce` fallback and the
     /// direct verdict -- every call site of `assignable` reaches it through
     /// the №1015 wrapper above.
@@ -25354,6 +25465,11 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Compat {
+        if container_literal(expr) {
+            if let Some(verdict) = self.container_compat(expr, expected, expr_gs, exp_gs, scope) {
+                return verdict;
+            }
+        }
         let direct = self.assignable_direct(expr, expected, expr_gs, exp_gs, scope);
         if let Compat::Bad { found } = &direct {
             // №1647 (D478 rule 2, oracle regression 0.1.3): a bare
@@ -25394,13 +25510,26 @@ impl<'a> TypeCheckCtx<'a> {
             }
             let lookup = |n: &str| self.types_get_here(n).map(|td| td.kind.clone());
             let mut candidates = single_wrap_candidates(&lookup, expected);
-            if let TypeRef::Named { path, generics, .. } = expected {
-                if let Some(td) = path.last().and_then(|n| self.types_get_here(n))
-                    .filter(|td| td.attrs.contains(&TypeAttr::Coerce)) {
-                    let params: Vec<_> = td.generics.iter().map(|g| g.name.clone()).collect();
-                    let actual = if is_untyped_const_expr(expr) { None }
-                        else { self.infer_expr_type(expr, scope) };
-                    coerce_sum_candidates(&mut candidates, &params, generics, actual.as_ref());
+            if !candidates.is_empty() {
+                if let TypeRef::Named { path, generics, .. } = expected.strip_modifiers() {
+                    if let Some(td) = path.last().and_then(|n| self.types_get_here(n))
+                        .filter(|td| matches!(td.kind, TypeDeclKind::Sum(_)))
+                    {
+                        let params: Vec<_> = td.generics.iter().map(|g| g.name.clone()).collect();
+                        let actual = if is_untyped_const_expr(expr) {
+                            None
+                        } else {
+                            let ty = self.infer_expr_type(expr, scope);
+                            if !td.attrs.contains(&TypeAttr::Coerce) || ty.is_none() {
+                                candidates.clear();
+                            }
+                            ty.map(|t| self.spell_through_aliases(&t))
+                        };
+                        coerce_sum_candidates(&mut candidates, &params, generics);
+                        if let Some(ty) = actual {
+                            candidates.retain(|(_, inner)| payload_equal(&self.spell_through_aliases(inner), &ty));
+                        }
+                    }
                 }
             }
             if !candidates.is_empty() {
@@ -32823,13 +32952,56 @@ pub enum WrapKind {
     Other,
 }
 
+// A literal container has no inferred element type yet. Select the unary
+// payload by its construction protocol, then check each child in that slot.
+fn container_literal(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::ArrayLit(_) | ExprKind::MapLit { .. }
+        | ExprKind::RecordLit { type_name: None, .. })
+}
+
+fn container_wrap(
+    e: &Expr,
+    mut candidates: Vec<(WrapTarget, TypeRef)>,
+    expand: impl Fn(&TypeRef) -> TypeRef,
+    supports: impl Fn(&str, TypeAttr) -> bool,
+) -> Option<(WrapTarget, TypeRef)> {
+    candidates.retain_mut(|(target, ty)| {
+        if !matches!(target, WrapTarget::SumVariant(..)) { return false; }
+        *ty = expand(ty);
+        // Builtins such as str and Vec have private record implementations.
+        // Neither is a target for an anonymous record literal.
+        let named = match &*ty {
+            TypeRef::Named { path, .. } if array_elem_type(ty).is_none() =>
+                path.last().filter(|n| !is_primitive_recv_name(n)),
+            _ => None,
+        };
+        match &e.kind {
+            ExprKind::ArrayLit(_) => array_elem_type(ty).is_some(),
+            ExprKind::MapLit { .. } => named.is_some_and(|n| supports(n, TypeAttr::FromPairs)),
+            ExprKind::RecordLit { type_name: None, .. } =>
+                named.is_some_and(|n| supports(n, TypeAttr::FromFields)),
+            _ => false,
+        }
+    });
+    (candidates.len() == 1).then(|| candidates.remove(0))
+}
+
+fn payload_equal(a: &TypeRef, b: &TypeRef) -> bool {
+    match (a, b) {
+        (TypeRef::Array(elem, _), TypeRef::Named { path, generics, .. })
+        | (TypeRef::Named { path, generics, .. }, TypeRef::Array(elem, _))
+            if path.last().is_some_and(|s| s == "Vec") =>
+            generics.len() == 1 && typeref_equal(elem, &generics[0]),
+        _ => typeref_equal(a, b),
+    }
+}
+
 // D496: a typed operand must match exactly. Filter before the shared
 // selector so numeric-family fallback cannot widen a typed payload.
 fn coerce_sum_candidates(
     candidates: &mut Vec<(WrapTarget, TypeRef)>,
     params: &[String],
     args: &[TypeRef],
-    actual: Option<&TypeRef>,
 ) {
     if params.len() != args.len() {
         candidates.clear();
@@ -32837,10 +33009,7 @@ fn coerce_sum_candidates(
     }
     let bindings = params.iter().cloned().zip(args.iter().cloned()).collect();
     for (_, inner) in candidates.iter_mut() {
-        *inner = substitute_coerce_shape(inner, &bindings);
-    }
-    if let Some(ty) = actual {
-        candidates.retain(|(_, inner)| typeref_equal(inner, ty));
+        *inner = subst_typeref(inner, &bindings);
     }
 }
 
@@ -32896,10 +33065,10 @@ fn pick_wrap_candidate<'c>(
     if family.len() == 1 {
         return Some(&candidates[family[0]]);
     }
-    family
-        .into_iter()
-        .find(|&i| kinds[i] == WrapKind::Num(default.to_string()))
-        .map(|i| &candidates[i])
+    let mut defaults = family.into_iter()
+        .filter(|&i| matches!(&kinds[i], WrapKind::Num(n) if n == default));
+    let first = defaults.next()?;
+    defaults.next().is_none().then_some(&candidates[first])
 }
 
 fn wrap_kind_of(ty: &TypeRef, lookup: &impl Fn(&str) -> Option<TypeDeclKind>, depth: u32) -> WrapKind {
@@ -57017,7 +57186,8 @@ struct MapLitCtx {
     /// (let/const/call-arg/array-element/tuple/record-field/…) instead of a
     /// parallel pass — one walker, one place.
     wrap_types: HashMap<String, TypeDeclKind>,
-    coerce_sums: HashMap<String, Vec<String>>,
+    sum_params: HashMap<String, Vec<String>>,
+    coerce_sums: HashSet<String>,
     /// Plan 214 (D429): `#coerce` pair registry — I type name → applicable
     /// pairs. Built by `collect_coerce_pairs` (shared with `TypeCheckCtx`'s
     /// accept-path copy). Since #1451 the rewrite no longer decides from it --
@@ -57322,7 +57492,12 @@ impl MapLitCtx {
             record_field_types,
             coerce_sums: module.items.iter().chain(module.peer_files.iter().flat_map(|p| &p.items_here))
                 .filter_map(|it| match it {
-                    Item::Type(d) if d.attrs.contains(&TypeAttr::Coerce) =>
+                    Item::Type(d) if d.attrs.contains(&TypeAttr::Coerce) => Some(d.name.clone()),
+                    _ => None,
+                }).collect(),
+            sum_params: module.items.iter().chain(module.peer_files.iter().flat_map(|p| &p.items_here))
+                .filter_map(|it| match it {
+                    Item::Type(d) if matches!(d.kind, TypeDeclKind::Sum(_)) =>
                         Some((d.name.clone(), d.generics.iter().map(|g| g.name.clone()).collect())),
                     _ => None,
                 }).collect(),
@@ -57487,20 +57662,36 @@ impl MapLitCtx {
         }
     }
 
+    fn literal_wrap(&self, e: &Expr, expected: &TypeRef) -> Option<(WrapTarget, TypeRef)> {
+        if !container_literal(e) { return None; }
+        let TypeRef::Named { path, generics, .. } = expected.strip_modifiers() else { return None };
+        let params = self.sum_params.get(path.last()?)?;
+        let mut candidates = single_wrap_candidates(&|n| self.wrap_types.get(n).cloned(), expected);
+        coerce_sum_candidates(&mut candidates, params, generics);
+        container_wrap(e, candidates, |t| self.expand_alias(t),
+            |n, attr| match attr {
+                TypeAttr::FromFields => self.from_fields_types.contains(n)
+                    || matches!(self.wrap_types.get(n), Some(TypeDeclKind::Record(_))),
+                TypeAttr::FromPairs => self.from_pairs_types.contains(n),
+                _ => false,
+            })
+    }
+
     /// Обход выражения с опциональным ожидаемым типом. На `MapLit` —
     /// запускает проверку; рекурсивно спускается во все под-выражения,
     /// протаскивая expected туда, где он известен (let / arg-позиции).
     fn walk_expr(&self, e: &Expr, expected: Option<&TypeRef>, errors: &mut Vec<Diagnostic>) {
+        let payload = expected.and_then(|t| self.literal_wrap(e, t));
+        let expected = payload.as_ref().map(|(_, t)| t).or(expected);
         match &e.kind {
             ExprKind::MapLit { elems, .. } => {
                 let pairs = crate::ast::MapElem::cloned_pairs(&elems);
                 self.check_map_lit(e, &pairs, expected, errors);
-                // Рекурсия в ключи/значения — без expected (key/value
-                // expected-types выводятся внутри check_map_lit; для
-                // вложенных литералов глубокий проход — будущее расширение).
+                let target = expected.and_then(|t| self.resolve_map_alias(t));
+                let (key, value) = extract_hashmap_kv(target.as_ref().or(expected), true);
                 for (k, v) in pairs.iter() {
-                    self.walk_expr(k, None, errors);
-                    self.walk_expr(v, None, errors);
+                    self.walk_expr(k, key, errors);
+                    self.walk_expr(v, value, errors);
                 }
                 // Plan 55 followup: рекурсия в spread expressions.
                 for me in elems.iter() {
@@ -57512,9 +57703,8 @@ impl MapLitCtx {
             ExprKind::ArrayLit(elems) => {
                 for el in elems {
                     match el {
-                        ArrayElem::Item(x) | ArrayElem::Spread(x) => {
-                            self.walk_expr(x, None, errors);
-                        }
+                        ArrayElem::Item(x) => self.walk_expr(x, expected.and_then(array_elem_type), errors),
+                        ArrayElem::Spread(x) => self.walk_expr(x, expected, errors),
                     }
                 }
             }
@@ -57589,10 +57779,10 @@ impl MapLitCtx {
                     if let Some(exp) = target.as_ref().or(expected) {
                         if self.expected_is_from_fields(exp) {
                             self.check_record_map_coercion(e, fields, exp, errors);
-                            // Значения уже проверены внутри; рекурсия в них.
+                            let (_, value) = extract_hashmap_kv(Some(exp), true);
                             for f in fields {
                                 if let Some(v) = &f.value {
-                                    self.walk_expr(v, None, errors);
+                                    self.walk_expr(v, value, errors);
                                 }
                             }
                             return;
@@ -57863,30 +58053,24 @@ impl MapLitCtx {
         }
     }
 
-    /// Plan 52 Ф.3 / Ф.19: `true` если ожидаемый тип несёт маркер
-    /// Resolve transparent aliases only when the final type supports a map literal.
-    fn resolve_map_alias(&self, expected: &TypeRef) -> Option<TypeRef> {
-        let mut current = std::borrow::Cow::Borrowed(expected);
+    fn expand_alias(&self, ty: &TypeRef) -> TypeRef {
+        let mut current = ty.strip_modifiers().clone();
         let mut seen = HashSet::new();
-        loop {
-            let TypeRef::Named { path, generics, .. } = current.as_ref() else { return None };
-            let name = path.last()?;
-            let Some((params, target)) = self.aliases.get(name) else {
-                return if self.from_fields_types.contains(name) || self.from_pairs_types.contains(name) {
-                    match current {
-                        std::borrow::Cow::Owned(ty) => Some(ty),
-                        std::borrow::Cow::Borrowed(_) => None,
-                    }
-                } else {
-                    None
-                };
-            };
-            if params.len() != generics.len() || !seen.insert(name.clone()) {
-                return None;
-            }
-            let subst = params.iter().cloned().zip(generics.iter().cloned()).collect();
-            current = std::borrow::Cow::Owned(subst_typeref(target, &subst));
+        while let TypeRef::Named { path, generics, .. } = &current {
+            let Some(name) = path.last() else { break };
+            let Some((params, target)) = self.aliases.get(name) else { break };
+            if params.len() != generics.len() || !seen.insert(name.clone()) { break; }
+            let bindings = params.iter().cloned().zip(generics.iter().cloned()).collect();
+            current = subst_typeref(target, &bindings);
         }
+        current
+    }
+
+    fn resolve_map_alias(&self, expected: &TypeRef) -> Option<TypeRef> {
+        let TypeRef::Named { path, .. } = expected.strip_modifiers() else { return None };
+        if !self.aliases.contains_key(path.last()?) { return None; }
+        let target = self.expand_alias(expected);
+        (self.expected_is_from_fields(&target) || self.expected_is_from_pairs(&target)).then_some(target)
     }
 
     /// `#from_fields` (str-keyed map-тип для D55 map-coercion).
@@ -58030,6 +58214,7 @@ impl MapLitCtx {
     ) -> Option<TypeRef> {
         let mut inferred: Option<TypeRef> = expected.cloned();
         for ex in exprs {
+            if expected.and_then(|t| self.literal_wrap(ex, t)).is_some() { continue; }
             let this_ty = simple_expr_type(ex);
             let Some(this) = this_ty else { continue };
             match &inferred {
@@ -58091,21 +58276,26 @@ impl MapLitCtx {
     /// тот же `[k: v]` принимался бы в map-литерале и отвергался в аргументе.
     fn is_single_wrap_eligible(&self, this: &TypeRef, target: &TypeRef, value_is_const: bool) -> bool {
         let lookup = |n: &str| self.wrap_types.get(n).cloned();
-        let candidates = single_wrap_candidates(&lookup, target);
-        if candidates.is_empty() {
-            return false;
+        let mut candidates = single_wrap_candidates(&lookup, target);
+        if candidates.is_empty() { return false; }
+        if let TypeRef::Named { path, generics, .. } = target.strip_modifiers() {
+            if let Some(name) = path.last().filter(|n| self.sum_params.contains_key(*n)) {
+                coerce_sum_candidates(&mut candidates, &self.sum_params[name], generics);
+                if !value_is_const {
+                    if !self.coerce_sums.contains(name) { return false; }
+                    let actual = self.expand_alias(this);
+                    candidates.retain(|(_, inner)| payload_equal(&self.expand_alias(inner), &actual));
+                }
+            } else if !value_is_const && !d55_newtype_strict_disabled() {
+                return false;
+            }
         }
-        let this_kind = wrap_kind_of(this, &lookup, 0);
-        candidates
-            .iter()
-            .filter(|(t, _)| {
-                value_is_const
-                    || d55_newtype_strict_disabled()
-                    || !matches!(t, WrapTarget::Newtype(_))
-            })
-            .filter(|(_, inner)| wrap_kind_of(inner, &lookup, 0) == this_kind)
-            .count()
-            == 1
+        let kind = match wrap_kind_of(this, &lookup, 0) {
+            WrapKind::Num(n) if value_is_const && n == "int" => WrapKind::IntFamily,
+            WrapKind::Num(n) if value_is_const && n == "f64" => WrapKind::Float,
+            kind => kind,
+        };
+        pick_wrap_candidate(&candidates, &kind, &lookup).is_some()
     }
 
     /// Enforce `K: Hashable` для ключевого типа map-литерала.
@@ -58384,6 +58574,7 @@ pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
         ctx,
         fn_generics: HashSet::new(),
         var_types: HashMap::new(),
+        sum_slots: &env.sum_slots,
         sum_wrap_kinds: &env.sum_wrap_kinds,
         coerce_sites: &env.coerce_sites,
         resolved_types: &env.resolved_types,
@@ -58414,6 +58605,7 @@ struct MapLitAnnotator<'e> {
     /// accepted by the single-wrapper sum rule (`ModuleEnv.sum_wrap_kinds`).
     /// Authoritative over `var_types` in `try_wrap_leaf`: accept and
     /// materialization must judge the same expression the same way.
+    sum_slots: &'e HashMap<crate::ast::ExprId, TypeRef>,
     sum_wrap_kinds: &'e HashMap<crate::ast::ExprId, WrapKind>,
     /// Registry 221.1 #1451: the checker's `#coerce` verdicts (`ModuleEnv.coerce_sites`)
     /// -- the ONLY source of a `#coerce` rewrite (`splice_checker_coerce`).
@@ -58733,7 +58925,7 @@ impl MapLitAnnotator<'_> {
                     }
                 }
             }
-            Stmt::Throw { value, .. } => self.walk_expr(value, None),
+            Stmt::Throw { value, .. } => self.walk_sum_slot(value),
             Stmt::Break(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, None);
@@ -58847,12 +59039,13 @@ impl MapLitAnnotator<'_> {
     /// everything else the checker had accepted reached codegen as the bare
     /// payload (`Tok*` where `Nd*` was expected: an empty string, or a crash).
     fn try_wrap_leaf(&mut self, e: &mut Expr, expected: &TypeRef) {
-        let marked = match expected {
-            TypeRef::Named { path, generics, .. } => path.last()
-                .and_then(|n| self.ctx.coerce_sums.get(n)).map(|params| (params, generics)),
-            _ => None,
-        };
-        let actual = if marked.is_some() && !is_untyped_const_expr(e) {
+        if container_literal(e) { return; }
+        let TypeRef::Named { path, generics, .. } = expected.strip_modifiers() else { return };
+        let Some(name) = path.last() else { return };
+        let Some(params) = self.ctx.sum_params.get(name) else { return };
+        let literal = is_untyped_const_expr(e);
+        if !literal && !self.ctx.coerce_sums.contains(name) { return; }
+        let actual = if !literal {
             self.resolved_types.get(&e.id).and_then(|rt| ResolvedType::resolved_to_typeref(rt, e.span))
                 .or_else(|| match &e.kind {
                     ExprKind::Ident(n) => self.var_types.get(n).cloned(),
@@ -58887,8 +59080,12 @@ impl MapLitAnnotator<'_> {
         } };
         let lookup = |n: &str| self.ctx.wrap_types.get(n).cloned();
         let mut candidates = single_wrap_candidates(&lookup, expected);
-        if let Some((params, args)) = marked {
-            coerce_sum_candidates(&mut candidates, params, args, actual.as_ref());
+        coerce_sum_candidates(&mut candidates, params, generics);
+        if let Some(ty) = actual.as_ref() {
+            let ty = self.ctx.expand_alias(ty);
+            candidates.retain(|(_, inner)| payload_equal(&self.ctx.expand_alias(inner), &ty));
+        } else if !literal && !self.sum_wrap_kinds.contains_key(&e.id) {
+            return;
         }
         if candidates.is_empty() {
             return;
@@ -58900,6 +59097,11 @@ impl MapLitAnnotator<'_> {
         let WrapTarget::SumVariant(tname, vname) = target else {
             return; // Newtype — accept-only, see doc comment above.
         };
+        Self::splice_sum(e, expected, tname, vname, inner_ty, &lookup);
+    }
+
+    fn splice_sum(e: &mut Expr, expected: &TypeRef, tname: &str, vname: &str,
+                  inner_ty: &TypeRef, lookup: &impl Fn(&str) -> Option<TypeDeclKind>) {
         // [M-generic-sumlift-mono-missing-variant-wrap] fix (реестр 221.1 №320):
         // a GENERIC sum's variant ctor must be materialized BARE (`Leaf(w)`,
         // the same shape hand-written `Some(x)`/`Ok(x)` already use for
@@ -58940,9 +59142,9 @@ impl MapLitAnnotator<'_> {
             old
         };
         let func = if target_is_generic_sum {
-            Expr::new(ExprKind::Ident(vname.clone()), span)
+            Expr::new(ExprKind::Ident(vname.to_owned()), span)
         } else {
-            Expr::new(ExprKind::Path(vec![tname.clone(), vname.clone()]), span)
+            Expr::new(ExprKind::Path(vec![tname.to_owned(), vname.to_owned()]), span)
         };
         *e = Expr::new(
             ExprKind::Call {
@@ -58976,6 +59178,13 @@ impl MapLitAnnotator<'_> {
         );
     }
 
+    // The slot belongs to the edge, not the expression: the constructor
+    // payload keeps the original ExprId and must not consume this slot again.
+    fn walk_sum_slot(&mut self, e: &mut Expr) {
+        let expected = self.sum_slots.get(&e.id);
+        self.walk_expr(e, expected);
+    }
+
     /// #1451: walk `e`, then materialize the checker's `#coerce` verdict on it
     /// (post-order, so the spliced `e.method()` is never walked again).
     fn walk_expr(&mut self, e: &mut Expr, expected: Option<&TypeRef>) {
@@ -59000,6 +59209,11 @@ impl MapLitAnnotator<'_> {
         // `Y`, D52 — nothing to materialize; `assignable`'s accept alone
         // is sufficient, confirmed empirically).
         if let Some(exp) = expected {
+            if let Some((WrapTarget::SumVariant(t, v), inner)) = self.ctx.literal_wrap(e, exp) {
+                self.walk_expr_shape(e, Some(&inner));
+                Self::splice_sum(e, exp, &t, &v, &inner, &|n| self.ctx.wrap_types.get(n).cloned());
+                return;
+            }
             self.try_wrap_leaf(e, exp);
             // Plan 214 (D429): the `#coerce` rewrite is NOT decided here any more
             // (#1451: this leaf walk saw a literal or a bare name only) -- see
@@ -59174,16 +59388,11 @@ impl MapLitAnnotator<'_> {
                 // анонимный record-литерал внутри массива не получал
                 // expected-тип элемента (`HashMap[str,V]`) → не срабатывала
                 // D55 map-coercion.
-                let elem_expected: Option<TypeRef> = match expected {
-                    Some(TypeRef::Array(inner, _)) => Some((**inner).clone()),
-                    Some(TypeRef::FixedArray(_, inner, _)) => Some((**inner).clone()),
-                    _ => None,
-                };
+                let elem_expected = expected.and_then(array_elem_type);
                 for el in elems.iter_mut() {
                     match el {
-                        ArrayElem::Item(x) | ArrayElem::Spread(x) => {
-                            self.walk_expr(x, elem_expected.as_ref());
-                        }
+                        ArrayElem::Item(x) => self.walk_expr(x, elem_expected),
+                        ArrayElem::Spread(x) => self.walk_expr(x, expected),
                     }
                 }
             }
@@ -59293,7 +59502,7 @@ impl MapLitAnnotator<'_> {
             ExprKind::Try(x) | ExprKind::Bang(x) | ExprKind::RefArg(x) => self.walk_expr(x, None),
             ExprKind::Coalesce(a, b) => {
                 self.walk_expr(a, None);
-                self.walk_expr(b, None);
+                self.walk_sum_slot(b);
             }
             ExprKind::As(x, _) | ExprKind::Is(x, _) => self.walk_expr(x, None),
             ExprKind::Binary { left, right, .. } => {
@@ -59411,7 +59620,7 @@ impl MapLitAnnotator<'_> {
             ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
                 self.walk_block(body);
             }
-            ExprKind::Throw(x) => self.walk_expr(x, None),
+            ExprKind::Throw(x) => self.walk_sum_slot(x),
             ExprKind::Interrupt(opt) => {
                 if let Some(x) = opt { self.walk_expr(x, None); }
             }

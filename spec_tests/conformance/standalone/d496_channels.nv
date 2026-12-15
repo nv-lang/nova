@@ -1,0 +1,30 @@
+// EXPECT_STDOUT channels ok
+module standalone.d496_channels
+
+#coerce
+type WrappedError enum
+    | Message(str)
+    | Empty
+
+fn propagate(r Result[int, str]) -> Result[int, WrappedError] {
+    ro n = r?
+    return Ok(n)
+}
+
+fn fallback(x Option[WrappedError], s str) -> WrappedError => x ?? s
+
+fn raise_error(s str) Fail[WrappedError] -> () { throw s }
+
+fn main() Io -> () {
+    mut caught = false
+    with Fail[WrappedError] = |err| {
+        caught = err == WrappedError.Message("thrown")
+    } {
+        raise_error("thrown")
+    }
+    assert(caught)
+    assert(propagate(Err("error")) == Err(WrappedError.Message("error")))
+    assert(propagate(Ok(5)) == Ok(5))
+    assert(fallback(None, "fallback") == WrappedError.Message("fallback"))
+    println("channels ok")
+}

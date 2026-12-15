@@ -1,0 +1,19 @@
+// EXPECT_STDOUT generic ok
+module standalone.d496_generic
+
+#coerce
+type Choice[T] enum
+    | Value(T)
+    | Pair(T, T)
+    | Empty
+
+fn lift(text str) -> Choice[str] => text
+fn identity(c Choice[str]) -> ro Choice[str] => c
+
+fn main() Io -> () {
+    match identity(lift("hello")) {
+        Value(s) => assert(s == "hello")
+        _ => assert(false)
+    }
+    println("generic ok")
+}

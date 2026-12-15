@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR cannot return value
+module neg.d496_strict
+
+import std.collections.hash_map.{HashMap}
+
+type Strict enum
+    | Number(int)
+    | List([]Strict)
+
+// nova:expect E7301 -- no implicit wrap of a bound int
+fn scalar(n int) -> Strict => n
+// nova:expect E7301 -- the literal exception applies only to the list itself
+fn nested(n int) -> Strict => [n]
+
+// nova:expect E7301 -- a field shorthand is still a typed expression
+fn fields(n int) -> HashMap[str, Strict] => { n }
+// nova:expect E7301 -- a map value is checked independently
+fn pairs(n int) -> HashMap[str, Strict] => ["number": n]

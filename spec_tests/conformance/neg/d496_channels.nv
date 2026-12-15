@@ -1,0 +1,30 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.d496_channels
+
+type StrictError enum
+    | Message(str)
+    | Empty
+
+fn raise_error(s str) Fail[StrictError] -> () {
+    // nova:expect E7301 -- throw does not opt in to a typed wrap
+    throw s
+}
+
+fn propagate(r Result[int, str]) -> Result[int, StrictError] {
+    // nova:expect E7301 -- the error payload of ? is typed
+    ro n = r?
+    return Ok(n)
+}
+
+// nova:expect E7301 -- the fallback is checked against the unwrapped type
+fn fallback(x Option[StrictError], s str) -> StrictError => x ?? s
+
+#coerce
+type GenericError[T] enum
+    | Cause(T)
+    | Unknown
+
+fn wrong_payload(s str) Fail[GenericError[int]] -> () {
+    // nova:expect E7301 -- the declared Fail payload includes the type argument
+    throw s
+}

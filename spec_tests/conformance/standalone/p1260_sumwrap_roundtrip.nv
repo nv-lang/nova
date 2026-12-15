@@ -53,22 +53,27 @@ type VTok value { ro text str }
 
 type Multi { name str, n int, ok bool, xs []int }
 
+#coerce
 type Nd enum
     | Leaf(Tok)
     | Branch { children []Nd }
 
+#coerce
 type VNd enum
     | VLeaf(VTok)
     | VNone
 
+#coerce
 type SNd enum
     | SLeaf(str)
     | SNone
 
+#coerce
 type MNd enum
     | MLeaf(Multi)
     | MNone
 
+#coerce
 type Outer enum
     | Wrap(Nd)
     | Empty
