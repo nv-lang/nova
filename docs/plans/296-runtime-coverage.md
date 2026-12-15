@@ -103,3 +103,83 @@ fn probe() -> () {
 Открыты проверка фактической передачи на границе трёх слов,
 полнота правил локальных алиасов, взаимодействие с внешними функциями
 и охват правил памяти за пределами проверенных примеров.
+
+## Локальные алиасы и граница передачи
+
+D326 Р1–2, Р5–9 и D488 сверены по тому же релизу. На Linux x86-64
+сохраните пробу как `main.nv`. Из копии исходников релиза выполните
+следующие команды. Переменная `probe` содержит абсолютный путь к
+каталогу пробы.
+
+```sh
+mkdir -p "$probe/temp"
+TMPDIR="$probe/temp" nova build --keep-artifacts --toolchain clang "$probe/main.nv" -o "$probe/demo"
+"$probe/demo"
+grep -E 'read_three|read_four|read_small|read_large|copy_three|copy_four' "$probe"/temp/*/*/module-.c
+objdump -d "$probe"/temp/*/*/module-.o
+```
+
+```nova
+type Three value { a i64, b i64, c i64 }
+type Four value { a i64, b i64, c i64, d i64 }
+fn read_three(x Three) -> i64 => x.a
+fn read_four(x Four) -> i64 => x.a
+fn Three @read_small() -> i64 => @a
+fn Four @read_large() -> i64 => @a
+fn copy_three(x Three) -> ro Three => x
+fn copy_four(x Four) -> ro Four => x
+fn main() Io {
+    mut x = Three { a: 1, b: 2, c: 3 }
+    ro y = Four { a: 4, b: 5, c: 6, d: 7 }
+    mut slot ref i64 = x.a
+    slot = 9
+    println(read_three(copy_three(x)))
+    println(read_four(copy_four(y)))
+    println(x.read_small())
+    println(y.read_large())
+}
+```
+
+Вывод по строкам — `9`, `4`, `9`, `4`. Запись через `slot` изменила
+`x.a`. В C у `read_three` и `read_small` параметр и получатель имеют
+тип `NovaValue_Three`, у `read_four` и `read_large` — `NovaValue_Four*`.
+Это подтверждает порог для этих параметров и получателей.
+
+Для результатов `copy_three` и `copy_four` обе C-сигнатуры возвращают
+структуру по значению. В обоих случаях Clang пишет результат по адресу
+в `%rdi` в объектном файле. Для четырёх слов это совместимо с буфером
+вызывающего. Сигнатура C и машинное соглашение о возврате не показывают
+переключения именно на четвёртом слове. Этот аспект D488 остаётся
+открытым для проверки на уровне выбора представления в компиляторе.
+Вывод не переносится на другие платформы.
+
+Команда `nova check` для отдельных файлов каталога `spec_tests/conformance/neg`
+отклонила `d326_ref_type_position_field_neg.nv` и
+`d326_ref_type_position_typearg_neg.nv` с `E_REF_TYPE_POSITION`.
+Для `d326_ref_escape_addr_self_neg.nv` получен `E_REF_ESCAPE`.
+Захват в замыкание и передача в параллельную работу отдельно не проверены.
+
+## Внешние вызовы
+
+D282 и D353 проверены по сигнатурам. Следующий файл собран той же
+командой с Clang в отдельном каталоге. Вызов функции C вывел `7`.
+
+```nova
+extern "C" fn abs(x i32) -> i32
+fn main() Io {
+    println(abs(-7))
+}
+```
+
+`nova check` принимает объявление `extern "C" fn probe(x *mut i64) -> ()`
+и отклоняет замену `*mut i64` на `ref i64` с `E_REF_TYPE_POSITION`.
+В том же каталоге отрицательных проверок `d282_heap_record_neg.nv`
+и `d282_option_nonptr_neg.nv` дали `E_FFI_NON_C_ABI_TYPE`.
+Совместимость расположения полей структур и вызовы через указатель
+на функцию требуют отдельных проверок.
+
+Для D353 команда `nova check` на отдельных файлах в том же каталоге
+отклонила `d353_nova_fnptr_neg.nv` и `d353_c_fnptr_nonabi_in_nova_fn_neg.nv`
+с `E_FFI_NON_C_ABI_TYPE`. Для `d353_callback_effect_neg.nv` получен
+`E_CALLBACK_THROWS_OVER_C_ABI`, для `d353_closure_env_neg.nv` —
+`E_CLOSURE_HAS_ENV` при приведении замыкания к указателю Nova.

@@ -142,7 +142,9 @@ This index covers decisions tagged for the consolidated specification.
 | [D175](02-types.md#current-d175) | — | [D36](02-types.md#current-d36) |
 | [D180](05-memory.md#current-d180) | [D432](02-types.md#current-d432) | — |
 | [D198](03-syntax.md#current-d198) | — | — |
+| [D282](08-runtime.md#current-d282) | — | — |
 | [D314](03-syntax.md#current-d314) | [D432](02-types.md#current-d432) | [D188](03-syntax.md#current-d188) |
+| [D353](08-runtime.md#current-d353) | — | — |
 | [D432](02-types.md#current-d432) | — | [D131](05-memory.md#current-d131), [D133](02-types.md#current-d133), [D180](05-memory.md#current-d180), [D314](03-syntax.md#current-d314) |
 | [D468](08-runtime.md#current-d468) | — | — |
 | [D473](08-runtime.md#current-d473) | [D488](02-types.md#current-d488) | — |

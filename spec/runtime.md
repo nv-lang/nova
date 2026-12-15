@@ -211,6 +211,53 @@ fn main() Io -> () {
 }
 ```
 
+### Local aliases
+
+For a value type `T`, the binding `ro y ref T = x.field` names an
+existing location. Reading the alias yields the target value. With
+mutable access, `mut y ref T = x.field` lets you write to the field
+through `y`. Assignment updates the target in place. The alias cannot
+be redirected.
+
+Write the parameter mode without `ref`. For a value type, the receiver
+`@` and the result `-> @` denote a reference to the receiver. A method
+with a `consume` receiver cannot return `@`. For a heap type `H`,
+`ref H` is equivalent to `H`. This normalization precedes position checks.
+
+A reference to value storage cannot appear in a field, sum variant
+or type argument, including in a collection or `Option`. Closures,
+`spawn` and parallel work cannot capture it. You can pass the address
+of borrowed storage down a synchronous call chain within its lifetime.
+The address cannot escape through a return, capture or field assignment.
+[D326](decisions/02-types.md#current-d326)
+
+## External calls
+
+External functions have no body. `extern "nova"` binds a function to
+the Nova runtime. `extern "C"` uses the C symbol name without a prefix.
+Use a raw pointer `*T` or `*mut T` to pass an address. A local alias
+`ref T` is not an external parameter type.
+
+The following types are valid for `extern "C"` parameters and results.
+
+- Integer types, `f32`, `f64`, `bool`, `char`, raw pointers and `CStr`.
+- An `Option` of a raw pointer. A null pointer represents `None`.
+- A `*extern "C" fn` pointer with a C-compatible signature.
+- Nonempty tuples and `value` records with C-compatible fields.
+  They pass by value as C structs. Field order and alignment must
+  match. A `str` passes as a pointer and a length.
+
+A result of `-> ()` means `void`. A parameter or aggregate element
+cannot have type `()`. Managed heap records, closures with environments
+and tagged sums are incompatible with this interface.
+
+A C callback cannot use `*fn` or `*unsafe fn` without the C tag.
+Neither calling convention converts implicitly to the other.
+Casting a free Nova function to a `*extern "C" fn` pointer requires
+a C-compatible signature, no captures and an empty effect row.
+All effects, including `Fail`, are forbidden.
+[D282](decisions/08-runtime.md#current-d282) · [D353](decisions/08-runtime.md#current-d353)
+
 ## Value placement and passing
 
 Placement depends on lifetime. A value that stays within its frame

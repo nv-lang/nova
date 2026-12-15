@@ -298,7 +298,18 @@ For an already typed value, declare `#coerce` on the target sum. An exact match 
 
 The literal exception in D55 allows scalar, collection, record and map literals in a position with a known expected type to wrap in a unique matching unary variant without the attribute. An already typed value inside a literal follows the normal wrapping rule. The same conditions apply in error channels (`throw`, `?`, `??`).
 
-Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
+If two variants match, the choice is ambiguous. For a variant with
+zero or multiple parameters, use an explicit constructor. Only one
+implicit step is allowed per position. An implicit function conversion
+cannot be followed by implicit wrapping in a variant. Wrapping calls
+the constructor directly and has the same cost as an explicit call.
+
+The attribute alone does not guarantee allocation-free wrapping.
+
+On Oracle 0.1.15, `nova check` rejects `#coerce` on a sum declaration and can accept
+a typed value without the attribute.
+[Implementation limits](../docs/plans/296-conversions-coverage.md#d496)
+
 See [Runtime semantics](runtime.md) for placement and passing.
 [D280](decisions/08-runtime.md#current-d280) gives the size and alignment of a reference. For a sum represented by value, these queries describe the inline representation defined by D477.
 

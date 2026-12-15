@@ -8674,6 +8674,8 @@ Dedicated `E_INFINITE_TYPE`-диагностика для genuinely-infinite val
 ---
 
 ## D282 (NEW) — `extern "nova" fn` / `extern "C" fn` — двух-ABI синтаксис для FFI (Plan 91.12 Ф.-1)
+<a name="current-d282"></a>
+<!-- feature: runtime; revised-by: -; revises: - -->
 
 **Source:** Plan 91.12 Ф.-1, 2026-06-15. **Status:** ✅ ACTIVE.
 **Связь:** [D82](#d82-external-fn--функции-с-runtime-implementation), [D126](03-syntax.md#d126), [Plan 91.12](../../docs/plans/91.12-net-effect-and-hardening.md).
@@ -8768,6 +8770,8 @@ AbiStr       ::= '"nova"' | '"C"'
 ---
 
 ## D353 (NEW) — ABI-тег fn-указательного типа: `*extern "C" fn` (Plan 174.6 M0)
+<a name="current-d353"></a>
+<!-- feature: runtime; revised-by: -; revises: - -->
 
 **Source:** Plan 174.6 M0, 2026-07-04. **Status:** ✅ ACTIVE (spec); парсер/чекер — Plan 174.6 M1.
 **Связь:** [D282](#d282) (C-ABI тип-лист + `extern "C" fn`), [D216 §10](02-types.md#d216) (fn-ptr типы
