@@ -15,6 +15,8 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Object literals now wrap shorthand fields and named constants in the
+  expected sum variant. This also fixes JSON fields after reassignment.
 - Typed errors propagated by `!!` now report the payload type in text and JSON.
 - String literals containing internal C section markers keep their original bytes.
 - Multi-file C builds now recognize preprocessor directives after comments,
