@@ -15700,7 +15700,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`T cap;`, not `T* cap;`) — safe, GC-scanned via the ctx allocation.
         let mut captures: Vec<(String, String, bool)> = Vec::new();
         for name in refs {
-            if bound.contains(&name) {
+            if bound.contains(&name) && !moved_captures.contains(&name) {
                 continue;
             }
             // [M-parfor-capture-callee-name-collides-std-local]: a resolved
@@ -37224,7 +37224,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // defer-kernel also aligns impl to spec: `@cleanup` now runs on `interrupt`
             // (D314 §2) and on early `return`/`break`/`continue` — the ex-monolith
             // skipped both (raw `return`/no interrupt-frame).
-            Stmt::ConsumeScope { span, binding, type_annot: _, init, body, re_consume, result, .. } => {
+            Stmt::ConsumeScope { span, binding, type_annot: _, init, body, re_consume, result, transfer } => {
                 let init_c_type = self.infer_expr_c_type(init);
                 let init_c_code = self.emit_expr(init)?;
                 // Plan 217 BUGFIX (folder-CU regression, `d188_reconsume_
@@ -37367,102 +37367,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // parent's own entry when there was one.
                 let saved_binding_ty = self.var_types.insert(binding.clone(), init_c_type.clone());
 
-                // Plan 110.2.3 (D192): resolve exit_timeout via 3-level fallback —
-                //   L1 per-type WithExitTimeout (exit_timeout_ms method),
-                //   L2 Application handler (default_exit_timeout_ms),
-                //   L3 hardcoded (nv_resolve_exit_timeout_ms). #realtime → 0 (D198).
-                let timeout_var = format!("_consume_timeout_{}", scope_id);
-                let level1_key = (type_name.clone(), "exit_timeout_ms".to_string());
-                let has_level1 = self.method_overloads.contains_key(&level1_key);
-                if self.in_realtime {
-                    self.line(&format!(
-                        "int {} = 0;  /* Plan 110.2.4 (D198): #realtime bypass — no timeout */",
-                        timeout_var));
-                } else if has_level1 {
-                    self.line(&format!(
-                        "int {} = (int)Nova_{}_method_exit_timeout_ms({});  /* Plan 110.9.2 V1.1 Level 1 */",
-                        timeout_var, type_name, c_binding));
-                } else if self.effect_schemas.contains_key("Application") {
-                    self.line(&format!("int {};", timeout_var));
-                    self.line("if (_nova_handler_Application) {");
-                    self.indent += 1;
-                    self.line(&format!("{} = (int)Nova_Application_default_exit_timeout_ms();", timeout_var));
-                    self.indent -= 1;
-                    self.line("} else {");
-                    self.indent += 1;
-                    self.line(&format!("{} = nv_resolve_exit_timeout_ms();", timeout_var));
-                    self.indent -= 1;
-                    self.line("}");
-                } else {
-                    self.line(&format!("int {} = nv_resolve_exit_timeout_ms();", timeout_var));
-                }
-
-                // [M-cancel-loop-accept-swallowed-residual] (221.1 №15, D188
-                // R3 amendment, ОКНО-3 2026-07-23, владелец-решение (б)):
-                // cancel-shield NARROWED to the cleanup phase only (D159's
-                // letter — "cleanup completes-then-cancel-propagates" — the
-                // BODY between capture and cleanup is NOT part of cleanup and
-                // must stay cancellable at its own suspend/yield points).
-                // `nv_consume_enter_shield` is no longer called here (that
-                // held the mask up for the WHOLE body); it now fires
-                // immediately before the cleanup dispatch itself, inside
-                // `emit_consume_entry_cleanup` (the ONE place per policy
-                // where `Nova_<T>_consume_cleanup` actually runs, for
-                // whichever of the four run-sites triggers it) — which
-                // already does the matching `nv_consume_leave_shield` right
-                // after. Just pre-declare the C local here (bare, `=0`) so
-                // all four run-sites can still reference the SAME name for
-                // `nv_consume_leave_shield` after cleanup returns.
-                let prev_deadline_var = self.fresh_tmp();
-                self.line(&format!("int64_t {} = 0;", prev_deadline_var));
-
-                // Plan 110.4.4.a (D185, R1) + Plan 173 Ф.5 п.2 (D185 amend):
-                // ResourceTrace.on_resource_enter — observability only
-                // (NULL-guarded). Label = type name; timeout ДРОПНУТ из enter
-                // (§3a/п.8) — порог наблюдаем структурно через exit-событие
-                // (duration_ms/overrun).
-                let has_resource_trace = self.effect_schemas.contains_key("ResourceTrace");
-                if has_resource_trace {
-                    self.line(&format!(
-                        "if (_nova_handler_ResourceTrace) {{ Nova_ResourceTrace_on_resource_enter(nova_str_from_cstr(\"{}\")); }}",
-                        type_name));
-                }
-
-                // Register the consume-scope as a defer-scope with ONE consume-entry.
-                // Plan 173 Ф.5 (#8, D188 R2): runtime exactly-once counter, declared
-                // alongside the `_active` flag by `enter_consume_defer_scope`.
-                let count_var = format!("_consume_ccount_{}", scope_id);
-                // Plan 201: value-record binding (`NovaValue_<T>` по значению) —
-                // cleanup-метод принимает `NovaValue_<T>* nova_self` → передаём
-                // адрес локала. Heap-record — уже указатель, как есть.
-                let c_binding_arg = if init_c_type.starts_with("NovaValue_")
-                    && !init_c_type.ends_with('*')
+                // A plain move/snapshot owns no cleanup or ResourceTrace events.
+                let (consume_block_id, consume_active_var) = if transfer.is_some()
+                    && !self.consume_cleanup_declared_types.contains(&type_name)
+                    && self.auto_cleanup_generic_instance(&type_name).is_none()
                 {
-                    format!("(&{})", c_binding)
+                    (0, String::new())
                 } else {
-                    c_binding.clone()
+                    self.arm_consume_binding(scope_id, binding, type_name, &init_c_type, &c_binding, *re_consume)
                 };
-                let policy = ConsumePolicy {
-                    type_name,
-                    c_binding: c_binding_arg,
-                    prev_deadline_var,
-                    has_resource_trace,
-                    count_var,
-                    threshold_var: timeout_var.clone(),
-                    // План 253.4 Ф.1: ОБЕ прежние «регистрации» (ветка
-                    // `re_consume=true` в `reconsume_scopes` и ветка
-                    // `re_consume=false` в `auto_cleanup_active`, добавленная
-                    // фиксом №456) сведены в ДВА ПОЛЯ КОНСТРУКТОРА. Забыть
-                    // зарегистрировать форму больше нельзя: без этих полей
-                    // `ConsumePolicy` не собирается.
-                    nova_binding: Some(binding.clone()),
-                    re_consume: *re_consume,
-                };
-                let (consume_block_id, consume_active_var) =
-                    self.enter_consume_defer_scope(policy, false);
-                // Partial-init + exactly-once: arm the cleanup only now that the
-                // resource is captured (init above cannot have thrown past here).
-                self.line(&format!("{} = 1;", consume_active_var));
                 // 221.1 №456/№480 (`[M-consume-scope-cleanup-not-disarmable]`,
                 // D415 §4 амендмент 2026-08-08) — ИСТОРИЯ МЕСТА: у форм с
                 // `re_consume=false` (`spawn`/`detach consume c { … }`, их
@@ -37495,6 +37408,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // spawn-capture for the INIT read above (`_c->x`), but body
                 // references must hit the local `_consume_x_N` via the `#define` —
                 // suspend the capture-rewrite for the body, restore after.
+                // A moved outer identifier may be shadowed inside the child.
+                // Its context field is needed only for the initializer.
+                let source = if let (Some(_), ExprKind::Ident(n)) = (transfer, &init.kind) {
+                    let mut free = HashSet::new();
+                    crate::free_idents::collect_truly_free_idents_block(body, &mut HashSet::new(), &mut free);
+                    (n != binding && !free.contains(n)).then_some(n)
+                } else { None };
+                let hidden = source.filter(|n| self.current_spawn_captures.as_mut()
+                    .is_some_and(|s| s.remove(*n)));
                 let suspended_capture = self.current_spawn_captures.as_mut()
                     .map(|s| s.remove(binding)).unwrap_or(false);
                 let suspended_by_value = self.current_spawn_capture_by_value.as_mut()
@@ -37555,6 +37477,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // нужно — она уходит вместе со своим скоупом в
                 // `leave_defer_scope(consume_block_id)` ниже.
                 self.leave_defer_scope(body_defer_id);
+                if let (Some(n), Some(caps)) = (hidden, self.current_spawn_captures.as_mut()) {
+                    caps.insert(n.clone());
+                }
                 if suspended_capture {
                     if let Some(s) = self.current_spawn_captures.as_mut() { s.insert(binding.clone()); }
                 }

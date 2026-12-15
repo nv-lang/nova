@@ -35,6 +35,12 @@ fn Handle @share() -> Handle {
     Handle { @rc }
 }
 
+// D503: each share acquires one reference and transfers its release.
+// The original untracked wrapper is covered by p299_shared_pointer_neg.
+fn Handle consume @cleanup(_outcome ScopeOutcome) -> () {
+    ro _old = @rc.fetch_sub(1)
+}
+
 type Linear consume { mut n int }
 
 fn Linear.new() -> Self => { n: 0 }

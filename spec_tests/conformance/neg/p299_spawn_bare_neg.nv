@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_spawn_bare_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    supervised { spawn consume v { ro _n = v.len() } }
+    // nova:expect D131 -- the named source has moved
+    v.push(2)
+}

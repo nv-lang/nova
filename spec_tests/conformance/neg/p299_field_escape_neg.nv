@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_field_escape_neg
+
+type Holder { mut items Vec[int] }
+
+fn probe(mut out Holder) Detach -> () {
+    mut v = Vec[int].of(1)
+    mut box = Holder { items: v }
+    out.items = box.items
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- the caller can read the stored field
+    detach consume box { ro _n = box.items.len() }
+}

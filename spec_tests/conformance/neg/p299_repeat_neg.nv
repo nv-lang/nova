@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_repeat_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    detach consume v { ro _n = v.len() }
+    // nova:expect D131 -- the first launch already moved v
+    detach consume v { ro _n = v.len() }
+}

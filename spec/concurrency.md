@@ -147,8 +147,12 @@ Use `spawn consume` or `detach consume` to transfer tracked ownership to the
 child at launch. After the transfer, using the original binding is an
 error. The form with `=` also accepts an independent value snapshot. In
 that case, the child receives the snapshot at launch and the source remains
-available. If a copy gives access to shared mutable state, including
-through a field, the compiler rejects that source.
+available. Without `=`, only the named independent binding moves.
+For other objects the compiler must prove isolation of all reachable mutable
+data within the function. The parent permanently loses all related bindings.
+An unknown escape prevents transfer. A list moves as a unit and cannot repeat
+a mutable group. Right-hand names and operands are checked in the outer scope.
+The object is never copied. A reference cannot outlive the parent frame.
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
 
 Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_unknown_elements_neg
+
+fn probe(v Vec[int]) Detach -> () {
+    ro items = [v]
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- fresh container, external element
+    detach consume items { ro _n = items.len() }
+}

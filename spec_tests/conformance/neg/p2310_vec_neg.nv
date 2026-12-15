@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D188-not-consumable
+module neg.p2310_vec_neg
+
+fn main() -> () {
+    // nova:expect D188-not-consumable -- ordinary scopes need applicable cleanup
+    consume w = Vec[int].of(1) { ro _n = w }
+}

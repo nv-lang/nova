@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_spawn_rename_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    supervised { spawn consume w = v { ro _n = w.len() } }
+    // nova:expect D131 -- the parent loses v even when the child names it w
+    v.push(2)
+}

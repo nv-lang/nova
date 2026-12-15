@@ -6,7 +6,7 @@
 //! sees `CEmitter`'s private fields/methods per Rust's ancestor-module
 //! privacy rule (a child module sees its ancestors' private items).
 
-use super::CEmitter;
+use super::{CEmitter, ConsumePolicy};
 use crate::ast::{Block, ExprKind, Stmt};
 use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
@@ -43,14 +43,9 @@ impl CEmitter {
     pub(super) fn disarm_outer_auto_cleanup_for_fiber_body(&mut self, block: &Block) {
         let mut cur = block;
         loop {
-            let (binding, init, re_consume, inner) = match cur.stmts.first() {
-                Some(Stmt::ConsumeScope { binding, init, re_consume, body, .. }) => {
-                    (binding, init, *re_consume, body)
-                }
-                _ => break,
-            };
-            if re_consume { break; }
-            if !matches!(&init.kind, ExprKind::Ident(n) if n == binding) { break; }
+            let [Stmt::ConsumeScope { init, transfer: Some(_), body: inner, .. }] =
+                cur.stmts.as_slice() else { break };
+            let ExprKind::Ident(binding) = &init.kind else { break };
             if let Some(var) = self.disarm_var_for(binding) {
                 self.line(&format!(
                     "{} = 0;  /* №379: spawn/detach-consume — outer auto-cleanup дизармлен перед файбером */",
@@ -91,8 +86,7 @@ impl CEmitter {
         let mut cur: &Block = body;
         loop {
             match cur.stmts.first() {
-                Some(Stmt::ConsumeScope { binding, init, re_consume, body: inner, .. })
-                    if !*re_consume =>
+                Some(Stmt::ConsumeScope { binding, init, transfer: Some(_), body: inner, .. }) =>
                 {
                     let mut init_refs: Vec<String> = Vec::new();
                     Self::collect_idents_expr(init, &mut init_refs);
@@ -111,7 +105,11 @@ impl CEmitter {
                     for s in &cur.stmts[1..] { Self::collect_idents_stmt(s, &mut tail_refs); }
                     if let Some(t) = &cur.trailing { Self::collect_idents_expr(t, &mut tail_refs); }
                 }
-                _ => Self::collect_idents_block(cur, &mut tail_refs),
+                _ => {
+                    let mut free = HashSet::new();
+                    crate::free_idents::collect_truly_free_idents_block(cur, &mut HashSet::new(), &mut free);
+                    tail_refs.extend(free);
+                }
             }
             break;
         }
@@ -204,7 +202,7 @@ impl CEmitter {
 
         let mut captures: Vec<(String, String, bool)> = Vec::new();
         for name in refs {
-            if bound.contains(&name) { continue; }
+            if bound.contains(&name) && !moved_captures.contains(&name) { continue; }
             if std::env::var("NOVA_KILL_DETACH_CALLEE_SKIP").as_deref() != Ok("1")
                 && resolved_fn_call_names.contains(&name)
             {
@@ -782,5 +780,111 @@ impl CEmitter {
         }
         self.line(&format!("{}* {} = NULL;", ty, bv));
         false
+    }
+}
+
+
+impl CEmitter {
+    /// Enter D188 cleanup after the initializer has succeeded.
+    pub(super) fn arm_consume_binding(&mut self, scope_id: usize, binding: &str,
+        type_name: String, init_c_type: &str, c_binding: &str, re_consume: bool,
+    ) -> (usize, String) {
+        // Plan 110.2.3 (D192): resolve exit_timeout via 3-level fallback —
+        //   L1 per-type WithExitTimeout (exit_timeout_ms method),
+        //   L2 Application handler (default_exit_timeout_ms),
+        //   L3 hardcoded (nv_resolve_exit_timeout_ms). #realtime → 0 (D198).
+        let timeout_var = format!("_consume_timeout_{}", scope_id);
+        let level1_key = (type_name.clone(), "exit_timeout_ms".to_string());
+        let has_level1 = self.method_overloads.contains_key(&level1_key);
+        if self.in_realtime {
+            self.line(&format!(
+                "int {} = 0;  /* Plan 110.2.4 (D198): #realtime bypass — no timeout */",
+                timeout_var));
+        } else if has_level1 {
+            self.line(&format!(
+                "int {} = (int)Nova_{}_method_exit_timeout_ms({});  /* Plan 110.9.2 V1.1 Level 1 */",
+                timeout_var, type_name, c_binding));
+        } else if self.effect_schemas.contains_key("Application") {
+            self.line(&format!("int {};", timeout_var));
+            self.line("if (_nova_handler_Application) {");
+            self.indent += 1;
+            self.line(&format!("{} = (int)Nova_Application_default_exit_timeout_ms();", timeout_var));
+            self.indent -= 1;
+            self.line("} else {");
+            self.indent += 1;
+            self.line(&format!("{} = nv_resolve_exit_timeout_ms();", timeout_var));
+            self.indent -= 1;
+            self.line("}");
+        } else {
+            self.line(&format!("int {} = nv_resolve_exit_timeout_ms();", timeout_var));
+        }
+
+        // [M-cancel-loop-accept-swallowed-residual] (221.1 №15, D188
+        // R3 amendment, ОКНО-3 2026-07-23, владелец-решение (б)):
+        // cancel-shield NARROWED to the cleanup phase only (D159's
+        // letter — "cleanup completes-then-cancel-propagates" — the
+        // BODY between capture and cleanup is NOT part of cleanup and
+        // must stay cancellable at its own suspend/yield points).
+        // `nv_consume_enter_shield` is no longer called here (that
+        // held the mask up for the WHOLE body); it now fires
+        // immediately before the cleanup dispatch itself, inside
+        // `emit_consume_entry_cleanup` (the ONE place per policy
+        // where `Nova_<T>_consume_cleanup` actually runs, for
+        // whichever of the four run-sites triggers it) — which
+        // already does the matching `nv_consume_leave_shield` right
+        // after. Just pre-declare the C local here (bare, `=0`) so
+        // all four run-sites can still reference the SAME name for
+        // `nv_consume_leave_shield` after cleanup returns.
+        let prev_deadline_var = self.fresh_tmp();
+        self.line(&format!("int64_t {} = 0;", prev_deadline_var));
+
+        // Plan 110.4.4.a (D185, R1) + Plan 173 Ф.5 п.2 (D185 amend):
+        // ResourceTrace.on_resource_enter — observability only
+        // (NULL-guarded). Label = type name; timeout ДРОПНУТ из enter
+        // (§3a/п.8) — порог наблюдаем структурно через exit-событие
+        // (duration_ms/overrun).
+        let has_resource_trace = self.effect_schemas.contains_key("ResourceTrace");
+        if has_resource_trace {
+            self.line(&format!(
+                "if (_nova_handler_ResourceTrace) {{ Nova_ResourceTrace_on_resource_enter(nova_str_from_cstr(\"{}\")); }}",
+                type_name));
+        }
+
+        // Register the consume-scope as a defer-scope with ONE consume-entry.
+        // Plan 173 Ф.5 (#8, D188 R2): runtime exactly-once counter, declared
+        // alongside the `_active` flag by `enter_consume_defer_scope`.
+        let count_var = format!("_consume_ccount_{}", scope_id);
+        // Plan 201: value-record binding (`NovaValue_<T>` по значению) —
+        // cleanup-метод принимает `NovaValue_<T>* nova_self` → передаём
+        // адрес локала. Heap-record — уже указатель, как есть.
+        let c_binding_arg = if init_c_type.starts_with("NovaValue_")
+            && !init_c_type.ends_with('*')
+        {
+            format!("(&{})", c_binding)
+        } else {
+            c_binding.to_string()
+        };
+        let policy = ConsumePolicy {
+            type_name,
+            c_binding: c_binding_arg,
+            prev_deadline_var,
+            has_resource_trace,
+            count_var,
+            threshold_var: timeout_var.clone(),
+            // План 253.4 Ф.1: ОБЕ прежние «регистрации» (ветка
+            // `re_consume=true` в `reconsume_scopes` и ветка
+            // `re_consume=false` в `auto_cleanup_active`, добавленная
+            // фиксом №456) сведены в ДВА ПОЛЯ КОНСТРУКТОРА. Забыть
+            // зарегистрировать форму больше нельзя: без этих полей
+            // `ConsumePolicy` не собирается.
+            nova_binding: Some(binding.to_string()),
+            re_consume,
+        };
+        let (consume_block_id, consume_active_var) =
+            self.enter_consume_defer_scope(policy, false);
+        // Partial-init + exactly-once: arm the cleanup only now that the
+        // resource is captured (init above cannot have thrown past here).
+        self.line(&format!("{} = 1;", consume_active_var));
+        (consume_block_id, consume_active_var)
     }
 }

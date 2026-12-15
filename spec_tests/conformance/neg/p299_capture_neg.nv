@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_capture_neg
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    ro a = v
+    // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- the child also captures a parent alias
+    detach consume w = v { ro _n = a.len() + w.len() }
+}

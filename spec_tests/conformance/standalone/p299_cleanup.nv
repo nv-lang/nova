@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p299_cleanup
+
+import std.concurrency.nvchan.{Chan}
+
+type Ticket consume { id int }
+fn Ticket.new(id int) -> Ticket => { id }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () => ()
+fn Ticket consume @close() -> () => ()
+
+type Fault { msg str }
+fn fail_child() Fail[Fault] -> () { throw Fault { msg: "failed" } }
+
+test "renaming transfers cleanup and a mixed list supports explicit close" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        consume first = Ticket.new(1)
+        consume second = Ticket.new(2)
+        mut items = Vec[int].of(2)
+        supervised {
+            spawn consume t = first { assert(t.id == 1) }
+            spawn consume second, items {
+                assert(items.len() == 1)
+                second.close()
+            }
+        }
+    }
+    assert(exits.load() == 1)
+}
+
+test "failure cleans up the child owner once" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+            consume ticket = Ticket.new(3)
+            supervised {
+                spawn consume t = ticket { fail_child() }
+            }
+        }
+    }
+    assert(exits.load() == 1)
+}
+
+test "cancellation cleans up the child owner once" {
+    mut exits = AtomicInt.new(0)
+    ro tok = CancelToken.new()
+    ro wait = Chan[int].new(1)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        consume ticket = Ticket.new(4)
+        supervised(cancel: tok) {
+            spawn consume t = ticket {
+                tok.cancel()
+                ro _n = wait.rx.recv()
+            }
+        }
+    }
+    assert(exits.load() == 1)
+}

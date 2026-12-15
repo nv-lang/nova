@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.p299_field_neg
+
+type Holder { items Vec[int] }
+
+fn probe() Detach -> () {
+    mut v = Vec[int].of(1)
+    mut box = Holder { items: v }
+    detach consume box { ro _n = box.items.len() }
+    // nova:expect D131 -- the child can reach v through the record
+    v.push(2)
+}

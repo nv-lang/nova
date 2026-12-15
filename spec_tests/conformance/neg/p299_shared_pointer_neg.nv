@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_TRANSFER_NOT_ISOLATED
+module neg.p299_shared_pointer_neg
+
+import std.runtime.sync.{AtomicInt}
+
+type Handle value { priv rc *mut AtomicInt }
+
+fn Handle @share() -> Handle {
+    @rc.fetch_add(1)
+    Handle { @rc }
+}
+
+fn share_via_ptr_field(mut h Handle) {
+    supervised {
+        // nova:expect E_FIBER_TRANSFER_NOT_ISOLATED -- sharing the pointee does not prove exclusivity
+        spawn consume w = h.share() {
+            ro _ = w
+        }
+    }
+}

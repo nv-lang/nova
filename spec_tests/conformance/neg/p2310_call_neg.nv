@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D188-not-consumable
+module neg.p2310_call_neg
+
+fn answer() -> int => 42
+
+fn main() -> () {
+    // nova:expect D188-not-consumable -- ordinary scopes need applicable cleanup
+    consume w = answer() { ro _n = w }
+}

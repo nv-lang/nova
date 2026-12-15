@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2310_applicable_cleanup
+
+type Ticket consume { id int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () => ()
+
+fn main() Io -> () {
+    consume items = Vec[Ticket].new() { assert(items.len() == 0) }
+    println("ok")
+}
