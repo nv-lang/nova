@@ -4,15 +4,47 @@
 
 ## Numeric conversions
 
-A typed numeric value retains its type. To use it in a position of
-a different numeric type, write `as` or call a checked conversion
-method. The rule also applies to operands. Unary minus accepts a
-signed operand. [D405](decisions/02-types.md#current-d405) ·
-[D491](decisions/02-types.md#current-d491)
+A typed numeric value retains its type in arguments, returns, fields
+and collection elements. To change it, use `as` or a checked conversion
+method. When wrapping a value in a newtype or sum variant, its numeric
+type must match the payload type after type argument substitution.
 
-An integer literal can take the expected type if it is exactly
-representable. A fractional literal takes a floating-point type
-with rounding. [Literal rules](syntax.md) ·
+Both operands of a numeric operator must have the same concrete type.
+This applies to arithmetic, shifts, other bitwise operations, comparisons
+and compound assignments. For example, to add a `u8` and a `u16`, first
+convert one operand to the type of the other. The compiler does not
+choose the wider type for `f32` and `f64` either. Unary minus rejects
+unsigned values. Operators do not apply `#coerce`.
+[D405](decisions/02-types.md#current-d405) · [D491](decisions/02-types.md#current-d491)
+
+### How literals acquire a type
+
+The position supplies the expected type, which can come from the other
+operand. Without an expected type, integer literals default to `int`
+and fractional literals to `f64`. For a constant expression of untyped
+literals such as `40 + 60`, the result must be representable.
+
+| Form | Rule without an explicit cast |
+| --- | --- |
+| Integer without a point or exponent | The value must fit the integer target's range. For `f32` or `f64` it must be exactly representable. In `f32`, `16777216` fits but `16777217` gives `E_LIT_INEXACT`. |
+| Number with a point or exponent | Only `f32` and `f64` are allowed. Rounding to nearest is permitted. Overflow to infinity gives `E_LIT_OUT_OF_RANGE`. Even `2.0` cannot be assigned to `int`. |
+
+Apply the rule recursively to fields, elements, keys and values.
+In `[1, 300]` for `[]u8`, the element `300` causes `E_LIT_OUT_OF_RANGE`.
+In a `match` pattern the matched value supplies the type.
+
+An expected result type for `if` or `match` applies to every branch.
+Otherwise all branches must produce one type. A literal branch takes
+the type of a neighboring typed branch. For example, next to a `u32`
+result, `-1` is out of range.
+
+In overload resolution, an integer literal outside the range of `int`
+but within `u64` excludes signed candidates and selects the `u64`
+overload. A positive integer beyond `u64` fails for both choices.
+For a sum with multiple numeric variants, first determine the literal's
+default type, then check that exactly one variant matches.
+
+[Literal rules](syntax.md) ·
 [D44](decisions/03-syntax.md#current-d44) · [D489](decisions/02-types.md#current-d489)
 
 ### Explicit numeric conversions
@@ -22,6 +54,7 @@ with rounding. [Literal rules](syntax.md) ·
 | Widen a signed integer to a wider signed type | Sign extension |
 | Widen an unsigned integer to a type that can represent its range | Zero extension |
 | Narrow an integer or reinterpret signedness | Read the low bits using the target type's width and signedness |
+| Cast an integer to floating point | Exact value or IEEE rounding to nearest |
 | Convert `f32` to `f64` | Exact result |
 | Convert `f64` to `f32` | IEEE rounding |
 | Convert floating point to an integer | Truncate toward zero, then clamp to the target range. NaN gives zero. Infinities give the bounds. |
@@ -38,6 +71,10 @@ or `RangeError.BelowMin`. When the source is floating point, the
 operation truncates toward zero before checking the range. Positive
 infinity gives `AboveMax`. Negative infinity and NaN give `BelowMin`.
 [D430](decisions/04-effects.md#current-d430).
+
+In Oracle 0.1.15, `nova check` rejects `to_i16()` and `to_u8()` on
+`f32` and `f64` with `E_TYPE_NOT_IN_SET`.
+[Tested combinations](../docs/plans/296-conversions-coverage.md#d430)
 
 The example contrasts the result of `as u8` with the error from
 `to_u8()`. It then shows saturation and the result of casting NaN.
@@ -166,6 +203,10 @@ When decoding `[]u8`, the compiler selects the concrete overload under
 | `unsafe { bs.to_str_unchecked() }` | `str`. Copies bytes. The caller guarantees valid UTF-8. |
 | `unsafe { bs.into_str_unchecked() }` | `str`. Consumes the array and reuses its buffer. The caller guarantees valid UTF-8. |
 
+Both `unsafe` calls require a valid byte sequence. The source array
+remains available after `to_str_unchecked()`. The original binding
+cannot be used after `into_str_unchecked()`.
+
 The method `s.bytes()` returns a read-only `ro []u8` view without copying.
 If a function returns this view, declare its result as `ro []u8`.
 Returning the view as mutable `[]u8` raises `E_READONLY_COERCE`.
@@ -280,14 +321,34 @@ have type `bool`. To test a number, use a comparison such as `n != 0`.
 
 ### Function pairs ([D429](decisions/02-types.md#current-d429))
 
-To allow an implicit conversion, declare `#coerce` on a function
-with one parameter and no effects. In a position with a known
-expected type, write the input expression. If its type already
-matches the expected type, the compiler leaves the expression
-unchanged. Otherwise, the compiler inserts at most one conversion
-per position. Each pair of types allows one declaration. The same
-rules apply to generic functions. The `as` operator uses the
-explicit conversion rules.
+Declare `#coerce` on a source type method with no parameters beyond
+the receiver. The effect row must be empty. A protocol requirement
+cannot carry this attribute. Each concrete source and target pair
+allows one declaration.
+
+In a position with a known expected type, apply these rules in order.
+
+1. An exact match, including successful type inference for a generic
+   function, preserves the original expression.
+2. Built-in wrapping in a newtype or sum variant takes precedence
+   over a method when the wrapping is applicable.
+3. For a method, look for a concrete pair first. If none exists,
+   exactly one generic pattern must match. Multiple patterns for the same pair
+   give `E_COERCE_DUPLICATE_PAIR`.
+
+Only methods visible at the use site participate. Declaring a pair
+that duplicates built-in wrapping in a newtype or a unique unary
+sum variant gives `E_COERCE_DUPLICATE_PAIR`. For sums this prohibition
+also applies without the type attribute. If different pairs make
+multiple overloads applicable with no unique choice, the required
+diagnostic is `E_COERCE_AMBIGUOUS`. D429 lists this check as unimplemented.
+
+A receiver pattern can use only its own bare type parameters, as in
+`Box[T]` or `Pair[K, V]`. Each argument binds as a whole. For example,
+`Box[T] → T` applied to `Box[User]` produces `User`. A pattern such as
+`Box[[]T]` and separate method type parameters are forbidden.
+At most one implicit step applies per position. An explicit `as` cast
+does not call a `#coerce` method.
 
 - A **view** method returns a read-only borrow without allocating. The position must accept a read-only value. For example, a `str` can supply a `ro []u8` through `str @bytes()`. To obtain owned bytes, call `s.bytes().clone()`. A position that requires ownership or mutable access rejects a view with `E_READONLY_COERCE`.
 - A **finalize** method moves the result out of a `consume` receiver. For example, passing a `StringBuilder` where `str` is expected calls `@into_str()` and consumes the builder. This applies to arguments, typed bindings, fields, collection elements and returns. The ordinary rules for use after consumption and cleanup apply (D131).
