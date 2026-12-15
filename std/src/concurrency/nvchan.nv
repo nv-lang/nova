@@ -1321,6 +1321,9 @@ export fn ChanTx[T] @try_send(v T) -> bool {
 #stable(since = "0.1")
 export fn ChanTx[T] @close() -> () {
     mut ch = @ch
+    // Serialize closure with slow sends and select offers. A receiver
+    // observing closed can take this lock to wait for publication too.
+    consume guard = ch.mutex.lock()
     ch.closed.store(true)
     // Epoch drain: a fast sender that read closed=false before this store
     // is still between its counter and its push — wait it out (a fast send
@@ -1328,17 +1331,15 @@ export fn ChanTx[T] @close() -> () {
     // A fast sender that starts after the store sees the flag and bails.
     while ch.in_flight.load() > 0 {
     }
-    // Wake the token-lane parkers: their predicates read the closed flag,
-    // the wake only has to reach them.
-    ch.wake_recv()
-    ch.wake_send()
-    consume guard = ch.mutex.lock()
     ch.select_fire_recv()
     // Every arm still linked can never fire: count it.
     ch.select_settle_dead()
     ch.not_empty.notify_all()
     ch.not_full.notify_all()
     guard.unlock()
+    // Wake token-lane parkers outside the channel lock.
+    ch.wake_recv()
+    ch.wake_send()
 }
 
 #stable(since = "0.1")
@@ -1378,6 +1379,14 @@ export fn ChanRx[T] @recv() -> Option[T] {
                 }
                 None => {
                     if ch.closed.load() {
+                        // The empty probe can precede both a push and close.
+                        // Wait for close to drain admitted sends, then check
+                        // again. Other receivers may still win the next pop.
+                        consume close_guard = ch.mutex.lock()
+                        close_guard.unlock()
+                        if ch.ring_len() > 0 {
+                            continue
+                        }
                         return None
                     }
                     ch.park_recv()
