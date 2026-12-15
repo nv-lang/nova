@@ -21,6 +21,8 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Returning a tuple of owned resources transfers cleanup obligations to the
+  caller after all elements have been evaluated.
 - A `match` inside `interrupt` can bind local names while another arm reads
   a variable with the same name from the enclosing scope.
 - Object literals now wrap shorthand fields and named constants in the
