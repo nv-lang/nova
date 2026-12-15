@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT qualified receiver ok
+module standalone.p2236_qualified_generic_local
+
+import std.concurrency.nvchan.{Chan, ChanPair}
+
+fn take_item[T](channel ChanPair[T]) -> T {
+    ro receiver std.concurrency.nvchan.ChanRx[T] = channel.rx
+    select {
+        Some(value) = receiver => { return value }
+    }
+    panic("missing item")
+}
+
+fn main() Io -> () {
+    ro numbers = Chan[int].new(1)
+    assert(numbers.tx.send(21))
+    ro receiver std.concurrency.nvchan.ChanRx[int] = numbers.rx
+    mut received = 0
+    select {
+        Some(value) = receiver => { received = value }
+    }
+    assert(received == 21)
+    ro words = Chan[str].new(1)
+    assert(words.tx.send("qualified"))
+    assert(take_item(words) == "qualified")
+    println("qualified receiver ok")
+}

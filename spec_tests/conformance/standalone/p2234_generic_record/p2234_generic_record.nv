@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT generic record ok
+module p2234_generic_record.p2234_generic_record
+
+import ./parcel.{Parcel as Package, pack}
+
+fn unpack[T](p Package[T]) -> T => p.item
+
+fn main() Io -> () {
+    ro number p2234_generic_record.parcel.Parcel[int] = pack(37)
+    assert(unpack(number) == 37)
+    assert(unpack(pack("text")) == "text")
+    println("generic record ok")
+}
