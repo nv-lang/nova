@@ -1751,7 +1751,8 @@ no_caveat=0
 # Oracle 0.1.17: measured 122 -> 125. Count 2334, 2335 and 2336 as explicit release blockers until acceptance.
 # Oracle 0.1.17: 125 -> 126 pending the borrowed Net.read check in 2337.
 # Oracle 0.1.17: close 2334/2335 and record 2338-2340 pending checks.
-blockers=127
+# 2341 blocks Oracle 0.1.17 pending shutdown verification.
+blockers=128
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed

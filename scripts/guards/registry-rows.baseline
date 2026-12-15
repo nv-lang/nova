@@ -2684,8 +2684,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2335 and 2336 track nested sleep cancellation and supervised Fail delivery.
 # Row 2337 records premature cleanup disarm before borrowed effect calls.
 # Rows 2338-2340: mutex ordering, outer cancellation, deadline delivery.
-rows=2248
-max=2340
+# Row 2341 records a Windows Release hang after supervisor tests.
+rows=2249
+max=2341
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
