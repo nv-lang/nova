@@ -580,7 +580,14 @@ A sum or `value` record requires an applicable equality method.
 `a[i]` uses `Index`, and `a[i] = v` uses `MutIndex` (D240).
 Compound assignment uses the corresponding operator method.
 The logical operators `!`, `&&`, and `||` accept `bool` and
-have fixed behavior. [D46](decisions/03-syntax.md#current-d46)
+have fixed behavior. `&&` evaluates its right operand only if the left
+one is true, and `||` only if it is false. Built-in `~` takes integers.
+A user type can provide `@bitnot()`.
+
+Operators do not implicitly coerce operands to match a method.
+For `str`, using `+` is an error (`E_STR_CONCAT_PLUS`). Use interpolation
+`"${a}${b}"` or `a.concat(b)`.
+[D46](decisions/03-syntax.md#current-d46)
 
 ### Slice indexing
 
@@ -602,17 +609,21 @@ open end to fill in.
 Call numeric functions with receivers as methods. For example,
 `x.hypot(y)` calculates the hypotenuse and `y.atan2(x)` calculates
 the angle from the positive x-axis. See the signatures in the
-[math module](../std/src/runtime/math.nv). Use `s.to_f64()` to parse a
-floating-point number from a string.
+[math module](../std/src/runtime/math.nv). Both methods take operands
+of the same type, `f32` or `f64`, and return that type. Parsing a string
+with `s.to_f64()` returns `Result[f64, ParseFloatError]`.
 [Conversion rules](conversions.md).
 
 ## Naming conventions
+
+A declared type name must have at least two characters
+(`E_TYPE_NAME_TOO_SHORT`). Reserve single letters for type parameters.
 
 | What | Style | Example |
 |---|---|---|
 | Types, effects, protocols, sum variants | **PascalCase** | `User`, `HashMap`, `Db`, `Hash`, `Some` |
 | Generic parameters | **PascalCase, single-character** | `T`, `K`, `V`, `E` |
-| Functions, methods (`@name`), parameters, fields | **snake_case** | `parse_url`, `@deposit`, `user_id`, `created_at` |
+| Functions, methods (`@name`), parameters, fields, locals | **snake_case** | `parse_url`, `@deposit`, `user_id`, `created_at` |
 | Constants (`const`) | **SCREAMING_SNAKE_CASE** | `MAX_PAYLOAD`, `DEFAULT_TIMEOUT` |
 | Modules | **snake_case** via dots | `module admin.audit`, `module std.duration` |
 
@@ -631,12 +642,13 @@ the path from the root. For example, in the `http` package,
 The `!` operator cannot be overloaded.
 Do not use them for other purposes.
 
-**Contract conventions:**
-- `T.new(...)` — the standard constructor; `T.from(v X)` — the name
-  convention of the constructor-conversion ([D73](decisions/08-runtime.md#current-d73); this is exactly a
-  naming convention, no protocol mechanics behind it);
-  `T.from_X(...)` — a domain constructor when `from(v)` does not convey
-  the meaning (`from_secs`, `from_polar`, `from_imag`).
+**Method names**
+
+- `T.new(...)` constructs a value. Use `T.of(a, b, c)` for a nonempty
+  list of collection elements and `T.new()` for an empty collection.
+  `T.from(v)` names a conversion constructor. The name imposes no
+  protocol requirement. When the construction method matters, name it
+  explicitly, as in `T.from_polar(...)`.
 - `@to_X()` — transformation into a new owning value, when a view
   (zero-copy) does not exist in principle (`to_str()`, `to_upper()`,
   D410). `consume @into_X()` — a consuming ownership transfer
@@ -721,15 +733,12 @@ Do not use them for other purposes.
   Do not use generic `ParseError`, `ValueError`, `Exception` —
   import collisions, ambiguity for AI.
 
-The `@as_X()`, `@is_X()` convention is **not introduced** — it duplicates
-existing mechanisms:
-- `@as_X()` duplicates the `as` keyword (D54) for cheap casts or
-  `X.from` for nontrivial ones.
-- `@is_X()` duplicates `v is X` (D54): for sum types and `any`
-  the `is` operator works directly (`shape is Circle`, or qualified
-  `shape is Shape.Circle` — the qualifier must name the value's sum type under D54,
-  `arg is int` for `arg any`). To extract the variant value
-  with a binding — `if X(n) = v` (D34).
+- Use `@is_X()` for a boolean predicate. Use `is` for a type test
+  (D54). Both `shape is Circle` and `shape is Shape.Circle` test a variant.
+  The qualifier must name the value's sum type. For `arg any`, use
+  `arg is int`. Extract the variant value with `if X(n) = v` (D34).
+- Use `as` for an explicit cast (D54) and `X.from` for a conversion
+  through a constructor.
 - Field privacy — the `priv` modifier; the `_`-prefix for "privacy by
   contract" is not used in Nova (details —
   ["Visibility: export"](#видимость-export-для-публичных-деклараций) below).
@@ -789,10 +798,18 @@ Argument validity follows the rules for the parameter mode, including D326.
 [D215](decisions/02-types.md#current-d215) ·
 [D310](decisions/02-types.md#current-d310) · [D406](decisions/02-types.md#current-d406).
 
-An `enum` variant can have no fields, positional fields in
-parentheses, or named fields in braces. Separate variants on one
-line with `|`. In a multiline declaration, start each variant
+The alias `Count` preserves the identity of `int`. The declaration of
+`Price` creates a distinct type. The set `Numeric` constrains a type parameter.
+
+Declare a sum with a name and the `enum` marker. Use its name in parameters,
+fields, bindings and function results.
+Supply at least one variant. A variant can have no fields, positional fields in
+parentheses, or named fields in braces. On one
+line, put `|` only between variants. In a multiline declaration, start each variant
 with `|`. See [Type conversions](conversions.md) for discriminants.
+
+Oracle 0.1.17 also accepts `type Color | Red | Green` without the required
+`enum` marker (plan 296, finding 56).
 
 ### Temporary `consume` values in borrowing positions
 
