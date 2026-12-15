@@ -5484,6 +5484,8 @@ typedef enum {
 typedef struct NovaSleepState {
     NovaFiberQueue*  scope;
     int              slot;
+    uint64_t         start_ns;
+    uint64_t         duration_ms;
     uv_timer_t       timer;
     /* Plan 83.4.1 (2026-05-23): atomic stage — read с ACQUIRE из
      * park-predicate, write с RELEASE из timer_cb/close_cb. Защищает
@@ -5526,6 +5528,29 @@ typedef struct NovaSleepState {
     void*                     cancel_job;
 } NovaSleepState;
 
+/* D316: libuv uses whole loop milliseconds (possibly a coarse clock).
+ * Even with a fresh loop time, a callback can arrive before Monotonic
+ * has advanced by the requested duration. Round only the elapsed interval
+ * down, so a fractional remainder still waits one tick. */
+static inline uint64_t _nova_sleep_remaining_ms(uint64_t start_ns, uint64_t ms) {
+    uint64_t elapsed = (uv_hrtime() - start_ns) / 1000000ULL;
+    return elapsed < ms ? ms - elapsed : 0;
+}
+
+/* On the owning loop, keep the same handle and cancellation registration
+ * until natural expiry wins. A queued cancel can still close the timer. */
+static inline uint64_t _nova_sleep_rearm_early(NovaSleepState* st, uv_timer_cb cb) {
+    uint64_t left = _nova_sleep_remaining_ms(st->start_ns, st->duration_ms);
+    if (left) {
+        int rc = nova_timer_start_rel(&st->timer, cb, left);
+        if (rc != 0) {
+            fprintf(stderr, "nova: FATAL sleep timer rearm failed: %s\n", uv_strerror(rc));
+            abort();
+        }
+    }
+    return left;
+}
+
 /* Forward-decl close_cb для использования в timer_cb / stop_cb. */
 static void _nova_sleep_close_cb(uv_handle_t* h);
 
@@ -5533,6 +5558,8 @@ static void _nova_sleep_close_cb(uv_handle_t* h);
  * close_cb когда handle полностью released. */
 static void _nova_sleep_timer_cb(uv_timer_t* h) {
     NovaSleepState* st = (NovaSleepState*)h->data;
+    if (nova_aint_load(&st->stage) != NOVA_SLEEP_PENDING) return;
+    if (_nova_sleep_rearm_early(st, _nova_sleep_timer_cb)) return;
     /* Plan 83.4.1: CAS PENDING → CLOSING; защита от race со stop_cb. */
     int32_t expected = NOVA_SLEEP_PENDING;
     if (!nova_aint_cas(&st->stage, &expected, NOVA_SLEEP_CLOSING)) {
@@ -5689,7 +5716,9 @@ static inline void _nova_sleep_via_libuv(NovaFiberQueue* scope, int slot,
     }
     st.timer.data = &st;
     st.expected_co = mco_running();
-    rc = nova_timer_start_rel(&st.timer, _nova_sleep_timer_cb, (uint64_t)ms);
+    st.start_ns = uv_hrtime();
+    st.duration_ms = (uint64_t)ms;
+    rc = nova_timer_start_rel(&st.timer, _nova_sleep_timer_cb, st.duration_ms);
     if (rc != 0) {
         fprintf(stderr, "nova: FATAL uv_timer_start failed: %s\n", uv_strerror(rc));
         uv_close((uv_handle_t*)&st.timer, NULL);
@@ -6283,13 +6312,13 @@ static inline nova_unit time_sleep_ms(nova_int ms) {
          * не R7 violation (NOWAIT не блокирует), это known acceptable
          * cleanup pattern. F1 откладывается до архитектурного refactor'а
          * main-flow через D93 idle hook (Plan 23+). */
-        int64_t deadline = _nova_monotonic_ms() + (int64_t)ms;
-        while (_nova_monotonic_ms() < deadline) {
+        uint64_t start_ns = uv_hrtime();
+        while (_nova_sleep_remaining_ms(start_ns, (uint64_t)ms)) {
             int alive = nova_supervised_step(_nova_active_scope);
             if (alive == 0) {
                 /* Никого нет — просто ждём оставшееся время через
                  * uv_run UV_RUN_ONCE с pending timer на остаток. */
-                int64_t remaining = deadline - _nova_monotonic_ms();
+                uint64_t remaining = _nova_sleep_remaining_ms(start_ns, (uint64_t)ms);
                 if (remaining > 0) {
                     uv_timer_t main_wait;
                     uv_timer_init(nova_current_loop(), &main_wait);
@@ -6306,7 +6335,7 @@ static inline nova_unit time_sleep_ms(nova_int ms) {
                 int parked = nova_sched_count_parked(_nova_active_scope);
                 if (parked > 0 && parked == alive) {
                     /* Все parked — ждать libuv event. */
-                    int64_t remaining = deadline - _nova_monotonic_ms();
+                    uint64_t remaining = _nova_sleep_remaining_ms(start_ns, (uint64_t)ms);
                     if (remaining > 0) {
                         uv_run(nova_current_loop(), UV_RUN_ONCE);
                     }

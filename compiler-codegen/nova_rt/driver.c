@@ -556,6 +556,8 @@ static void _nova_driver_handle_arm_sleep(NovaSleepState* st, uint64_t ms) {
      * weird, но libuv guarantees timer_cb runs only inside uv_run. We're called
      * from uv_run already (job_async_cb path). Timer registered to fire next
      * iteration. */
+    st->start_ns = uv_hrtime();
+    st->duration_ms = ms;
     rc = nova_timer_start_rel(&st->timer, _nova_driver_sleep_timer_cb, ms);
     if (rc != 0) {
         fprintf(stderr, "nova: driver uv_timer_start failed: %s\n", uv_strerror(rc));
@@ -580,8 +582,12 @@ static void _nova_driver_handle_arm_sleep(NovaSleepState* st, uint64_t ms) {
 /* Timer fired naturally (sleep duration elapsed). Driver thread. */
 static void _nova_driver_sleep_timer_cb(uv_timer_t* h) {
     NovaSleepState* st = (NovaSleepState*)h->data;
-    if (!st) return;
-
+    if (!st || nova_aint_load(&st->stage) != NOVA_SLEEP_DRV_ARMED) return;
+    uint64_t left = _nova_sleep_rearm_early(st, _nova_driver_sleep_timer_cb);
+    if (left) {
+        st->wd_due_ms = uv_now(h->loop) + left;
+        return;
+    }
 
     /* CAS ARMED → FIRING. Loser = cancel-job won race; cancel path will
      * uv_close. We just exit. */
