@@ -145,7 +145,9 @@ by number or search for `wake_guard` for the channel stall.
 
 The [late mutex contender test (2343)](https://github.com/nv-lang/nova/blob/48c3993f2e9bc377f1b596d794b1566d0278e6df/docs/plans/221.1-bug-sweep.md#L2865)
 intermittently missed its 1.5-second deadline in Linux CI. The timer also
-covers setup. The original failure does not establish a lost wakeup.
+covers setup. The test now waits for the contender to signal readiness
+before opening the observation window. The deadline is unchanged.
+The original failure does not establish a lost wakeup.
 
 The following historical failures have no verified general workaround.
 
