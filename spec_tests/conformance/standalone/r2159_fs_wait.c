@@ -12,11 +12,13 @@
 
 static NovaFiberQueue scope_for_test;
 static jmp_buf landing;
+static int scans_cleaned;
 static int released, cleaned, discarded, wrong, fd;
 static enum { READY_FIRST, CANCEL_FIRST, LATE, NO_MEMORY, REJECT_CLOSE, NORMAL, ISSUE_FAILED } mode;
 static void park(void* ctx);
 
 static void cleanup(uv_fs_t* req) {
+    if (req->fs_type == UV_FS_SCANDIR) ++scans_cleaned;
     if (req->fs_type == UV_FS_OPEN) {
         ++cleaned;
         if (req->result >= 0) fd = (int)req->result;
@@ -118,8 +120,35 @@ static void probe(void) {
     }
 }
 
+// #2321: EOF and explicit close both retire the handle. Closing the
+// previous cursor must leave the next one live, even on address reuse.
+static void scan_probe(void) {
+    mode = NORMAL;
+    nova_abool_store(&scope_for_test.cancel_requested, false);
+    released = 0;
+    nova_int old = fs_scandir_open((const uint8_t*)".");
+    assert(old > 0 && fs_scandir_next(old));
+    nova_str name = fs_scandir_name(old);
+    assert(name.len > 0);
+    while (fs_scandir_next(old)) {}
+    assert(scans_cleaned == 1 && released == 1);
+    nova_int current = fs_scandir_open((const uint8_t*)".");
+    assert(current > 0 && current != old);
+    fs_scandir_close(old);
+    assert(!fs_scandir_next(old) && !fs_scandir_name(old).len && !fs_scandir_kind(old));
+    assert(fs_scandir_next(current));
+    assert(scans_cleaned == 1 && released == 1);
+    fs_scandir_close(current);
+    fs_scandir_close(current);
+    assert(!fs_scandir_next(current));
+    assert(scans_cleaned == 2 && released == 2);
+    free((void*)name.ptr);  // the probe substitutes calloc for nova_alloc
+    puts("scandir: EOF and early close each released once");
+}
+
 int main(void) {
     for (mode = READY_FIRST; mode <= ISSUE_FAILED; ++mode) probe();
+    scan_probe();
     assert(uv_loop_close(uv_default_loop()) == 0);
     return wrong != 0;
 }
