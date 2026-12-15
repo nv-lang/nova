@@ -1,0 +1,43 @@
+module time.duration
+
+fn assert_unix_nanos(result Option[Timestamp], expected i64) -> () {
+    match result {
+        Some(t) => assert(t.unix_nanos() == expected)
+        None => assert(false)
+    }
+}
+
+test "checked_to_unix_millis includes both whole-millisecond endpoints" {
+    ro low i64 = -9_223_372_036_854
+    ro high i64 = 9_223_372_036_854
+    assert_unix_nanos(low.checked_to_unix_millis(), -9_223_372_036_854_000_000)
+    assert_unix_nanos(high.checked_to_unix_millis(), 9_223_372_036_854_000_000)
+    assert((low - 1).checked_to_unix_millis().is_none())
+    assert((high + 1).checked_to_unix_millis().is_none())
+    assert(i64.MIN.checked_to_unix_millis().is_none())
+    assert(i64.MAX.checked_to_unix_millis().is_none())
+}
+
+test "checked_to_unix_millis widens before scaling" {
+    assert_unix_nanos(0.checked_to_unix_millis(), 0)
+    assert_unix_nanos((-1).checked_to_unix_millis(), -1_000_000)
+    assert_unix_nanos(i8.MIN.checked_to_unix_millis(), -128_000_000)
+    assert_unix_nanos(i16.MIN.checked_to_unix_millis(), -32_768_000_000)
+    assert_unix_nanos(i32.MIN.checked_to_unix_millis(), -2_147_483_648_000_000)
+    assert_unix_nanos(u8.MAX.checked_to_unix_millis(), 255_000_000)
+    assert_unix_nanos(u16.MAX.checked_to_unix_millis(), 65_535_000_000)
+    assert_unix_nanos(u32.MAX.checked_to_unix_millis(), 4_294_967_295_000_000)
+    assert_unix_nanos((42 as uint).checked_to_unix_millis(), 42_000_000)
+}
+
+test "checked_to_unix_millis rejects unsigned overflow before narrowing" {
+    ro high u64 = 9_223_372_036_854
+    assert_unix_nanos(high.checked_to_unix_millis(), 9_223_372_036_854_000_000)
+    assert((high + 1).checked_to_unix_millis().is_none())
+    assert(u64.MAX.checked_to_unix_millis().is_none())
+    if (uint.MAX as u64) > high {
+        assert(uint.MAX.checked_to_unix_millis().is_none())
+        assert(int.MAX.checked_to_unix_millis().is_none())
+        assert(int.MIN.checked_to_unix_millis().is_none())
+    }
+}
