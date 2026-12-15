@@ -2374,3 +2374,53 @@ fn main() {}
 обе программы печатают `7`. Доказан пропуск проверки объявления.
 Применение типа по умолчанию (№899) и источник вывода (№2104)
 не установлены. №702 относится к ограничениям.
+
+## 76. Упаковка результата метода в сумму
+
+**№2368, P1.** Oracle 0.1.17 Linux x86_64,
+`4010542fe1c2bfb200e45002a720f641009c6d34`. По
+[D496](../../spec/decisions/02-types.md#current-d496) единственный
+подходящий вариант — `Number`. Вызов метода записан явно, остаётся
+один неявный шаг по [D429](../../spec/decisions/02-types.md#current-d429).
+
+```nova
+module functions.s32simple
+type Holder { data int }
+export fn Holder @read() -> ro int => @data
+#coerce
+type Boxed enum
+    | Number(int)
+    | Other(str)
+fn wrap(b Holder) -> ro Boxed => b.read()
+fn main() Io -> () {
+    ro b Holder = { data: 7 }
+    match wrap(b) { Number(v) => println(v)
+        _ => println("other") }
+}
+```
+
+В пакете `functions` выполнены `nova check s32simple.nv`,
+`nova build --toolchain clang s32simple.nv -o app`, затем `./app`.
+Проверка и сборка дали 0. Вместо вывода `7` получен код 139 без вывода.
+При замене тела `wrap` на `=> Boxed.Number(b.read())` получены 0/0 и
+вывод `7` при коде 0. Этого контроля достаточно для сравнения без
+повторного запуска аварийной программы.
+
+В исходном опыте заменить `Holder` в объявлении и у получателя на
+`Holder[T]`, тип поля на `T`, метод на
+`#coerce export fn Holder[T] @data() -> ro T => @data`
+(атрибут на отдельной строке), тип `b` в обоих местах на `Holder[int]`.
+Результаты для разных тел `wrap` приведены ниже.
+
+| Выражение | check | build | Запуск |
+| --- | --- | --- | --- |
+| `b.data()` | 0 | 0 | 139 без вывода |
+| `b.data()` без атрибута у метода | 0 | 0 | 139 без вывода |
+| `Boxed.Number(b.data())` | 0 | 0 | 0, вывод `7` |
+| `b.data` | 0 | 0 | 0, вывод `7` |
+| `b` | 1, E7301 | 1 | — |
+| `b.data()` при результате `-> Boxed` без `ro` | 1, E_READONLY_COERCE | 1 | — |
+
+В отдельной программе `fn num() -> ro int => 7`,
+`fn wrap(n int) -> ro Boxed => num()` и `match wrap(7)` дали 0/0 и
+вывод `7`. Связь с №1260 и №2365 не установлена.

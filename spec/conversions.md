@@ -404,6 +404,12 @@ The attribute alone does not guarantee allocation-free wrapping.
 The standard library declares `JsonValue` and `SqlValue` with `#coerce`.
 For a target sum without this attribute, wrap a typed value with an
 explicit constructor call.
+
+When implicitly wrapping a method result of type `ro int` in a returned
+`ro Boxed` sum, Oracle can build a program that crashes. In the probe,
+calling `Boxed.Number(b.read())` explicitly produced the expected result
+(see [finding 76](../docs/plans/296-spec-findings.md#76-упаковка-результата-метода-в-сумму)).
+
 [Wrapping checks](../docs/plans/296-conversions-coverage.md#d496)
 
 See [Runtime semantics](runtime.md) for placement and passing.

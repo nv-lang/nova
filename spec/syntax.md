@@ -1906,12 +1906,59 @@ fn main() Io -> () {
 
 ## Type conversions
 
-The `as` operator requests an explicit cast under [D54](decisions/03-syntax.md#current-d54).
-Use a method on the source type, such as `x.to_str()`, to convert a value.
-Names such as `T.from_…()` describe constructors under
-[D73](decisions/08-runtime.md#current-d73). Implicit conversions depend on the
-expected type under [D55](decisions/02-types.md#current-d55) and the wrapping
-rules in [D496](decisions/02-types.md#current-d496).
+Write `n as f64` for an explicit cast. Call `n.to_str()` to format a
+number as a string. A name such as `Point.from_polar` denotes a
+constructor from another representation. The name alone does not
+enable implicit conversion.
+[D54](decisions/03-syntax.md#current-d54) · [D73](decisions/08-runtime.md#current-d73)
+
+In a position with a known expected type, check for an exact match
+first. A numeric literal takes the expected type if its form and value
+allow it. There is no built-in implicit widening of typed numbers.
+A declared `#coerce` pair follows the method rules. Operators do not
+apply it.
+[D489](decisions/02-types.md#current-d489) · [D491](decisions/02-types.md#current-d491)
+
+To wrap a typed value implicitly in a sum, put `#coerce` before the sum
+declaration. After type substitution, exactly one variant must have a
+single parameter of the same type. If the choice is ambiguous, call a
+variant constructor explicitly. For example, when returning a sum with
+variants `Number(int)` and `Text(str)`, the literal `7` needs no attribute.
+A parameter `n int` requires the attribute or explicit wrapping.
+
+For a numeric literal, consider variants in its numeric family first.
+With one candidate the value must be exactly representable. For example,
+between `Number(i64)` and `Other(f64)`, the literal `7` selects `Number`.
+With several candidates there must be a unique variant taking the
+default type (`int` or `f64`). Otherwise specify the variant explicitly.
+
+The scalar literal exception also covers collections, records and maps.
+Already typed values inside a literal follow the usual rules. The same
+wrapping conditions apply in `throw`, `?` and `??`.
+[D55](decisions/02-types.md#current-d55) · [D496](decisions/02-types.md#current-d496)
+
+For a method conversion, put `#coerce` before an effect-free method
+of the source type with no parameters beyond the receiver. A view method grants
+read-only access. Do not annotate a protocol requirement. Only one
+declaration is allowed per concrete type pair. Built-in wrapping in
+a newtype or sum variant takes precedence over a method. Among methods, a concrete
+type pair takes precedence over a generic pattern. Only one implicit
+step is allowed per position. If a method result needs wrapping in a
+sum, make one step explicit.
+[D429](decisions/02-types.md#current-d429)
+
+When implicitly wrapping a method result of type `ro int` in a returned
+`ro Boxed` sum, Oracle can build a program that crashes. In the probe,
+calling `Boxed.Number(b.read())` explicitly produced the expected result
+(see [finding 76](../docs/plans/296-spec-findings.md#76-упаковка-результата-метода-в-сумму)).
+
+A fixed array `[N]T` passed directly to a read-only `[]T` parameter
+can supply a length-`N` view without copying or heap allocation (D500).
+The argument is evaluated once. The compiler must prove that storage
+stays valid throughout the call and that neither the view nor anything
+derived from it outlives the call. Otherwise create an owned `[]T`
+explicitly. This also applies to local bindings, fields, returns,
+`mut` and `consume`. Oracle can reject even a direct argument (#1983).
 
 [Conversion rules and executable examples](conversions.md).
 
