@@ -1,19 +1,19 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Nova Oracle 0.1.16 (alpha)
 
-Oracle now checks who owns mutable data passed to a fiber. Programs that
-reuse a transferred array or rely on implicit sum conversions may need
-source changes. This alpha also changes how Vela handles channel closure,
-short sleeps and failed TCP connections.
+Oracle 0.1.16 checks ownership when you pass mutable data to a fiber, so
+programs that reuse transferred arrays may need source changes. This alpha
+also fixes nested JSON literals, channel closure, short sleeps and failed TCP
+connections.
 
 ## Upgrading
 
 - Update the compiler and standard library together. Rebuild native programs
   to pick up the runtime changes.
-- **[Canopus](https://github.com/nv-lang/canopus) migration.** If the parent still needs its array, build a separate
-  local array for the child before launch. Populate it with independent
+- **[Canopus](https://github.com/nv-lang/canopus) migration.** If Oracle cannot verify that a helper returns an isolated array,
+  build a separate local array for the child before launch. Populate it with independent
   elements, then pass that local to `spawn consume` or `detach consume`.
-  Keep the original in the parent. Assigning the original to another name
+  The parent can keep the original. Assigning the original to another name
   leaves both names pointing to the same array. A shallow copy also leaves
   any mutable elements shared. See the [local array transfer examples](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/spec_tests/conformance/standalone/p299_transfer.nv).
 - For an ordinary `consume` block, use a resource with an applicable
@@ -65,18 +65,17 @@ short sleeps and failed TCP connections.
   interval. Cancellation can still interrupt it ([D316](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/spec/decisions/04-effects.md#L7040), [2315](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2837)).
 - After an asynchronous TCP connection failure, Vela preserves the original
   error and [requests closure on the owning event loop](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/compiler-codegen/nova_rt/net.c#L1035-L1053).
-  Cancellation and failure share a single close claim. See the pending
-  checks for [2316](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2838) below.
-- Earlier Vela fixes cover concurrent channel transfers, cancellation of
-  the first semaphore waiter, condition-variable timer failures and false
-  `try_acquire` failures. These [0.1.15 fixes](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2803-L2809) were rechecked
-  during integration.
+  If cancellation and failure overlap, only one of them closes the socket.
+  In a [Linux reconnect test](https://github.com/nv-lang/nova/blob/d84ecffc3e5f6346197b5ffa200be21bfe2d445c/docs/plans/221.1-bug-sweep.md#L2838),
+  the daemon recovered twice and held steady at
+  119 file descriptors, including two sockets. The test used the array
+  migration described above.
 
 ## Added
 
-- A sum declaration can now use `#coerce` to accept a typed value when
-  exactly one variant takes a single argument of that exact type.
-  This adds no numeric widening. Both `JsonValue` and `SqlValue` opt in.
+- `JsonValue` and `SqlValue` now use `#coerce` on their sum declarations.
+  Oracle can wrap a typed value when exactly one variant takes a single
+  argument of that exact type. This conversion does not widen numbers.
 
 ## Known issues
 
@@ -84,11 +83,6 @@ If GitHub cannot preview the large file, search the [raw issue registry](https:/
 
 ### Shutdown and concurrency
 
-- **TCP connection failures ([2316](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2838)):** repeated failed connections leaked
-  sockets in [Canopus 445](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2838) on Linux. The registry still blocks release pending
-  Linux, Windows and consumer checks of failure, cancellation and successful
-  handoff. No general workaround is verified. A link to [Canopus 375](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2838) remains
-  unconfirmed.
 - **Scheduler crashes ([2200](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2712)):** historical crashes during sleep remain
   unexplained. The earlier stress runs did not establish the cause.
   No general workaround is known.
@@ -152,14 +146,16 @@ If GitHub cannot preview the large file, search the [raw issue registry](https:/
 
 ## Artifacts
 
-This draft covers [56d5ff8c7](https://github.com/nv-lang/nova/commit/56d5ff8c7b6286e5cd7e16ac834cac90615b2482).
-[Plan 295](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/295-oracle-release-v0-1.md#L113-L139)
-records intermediate checks on earlier revisions. Final Linux and Windows
-archives, source archive, checksums and [Canopus](https://github.com/nv-lang/canopus) package results are pending.
+Download `nova-oracle-0.1.16-linux-x86_64.tar.gz` for Linux or
+`nova-oracle-0.1.16-windows-x86_64.zip` for Windows.
+Both executable archives use [the same compiler, standard library and runtime sources](https://github.com/nv-lang/nova/commit/56d5ff8c7b6286e5cd7e16ac834cac90615b2482).
+The Linux build uses Rust 1.85.0 in Docker and the Selectel mirror for Ubuntu
+build dependencies. The Windows build uses the Windows packaging workflow
+with the pinned Boehm GC and includes the language server.
 
-[Changes since Oracle 0.1.15](https://github.com/nv-lang/nova/compare/oracle-v0.1.15...56d5ff8c7b6286e5cd7e16ac834cac90615b2482)
-
-
-The tag comparison will become available when the release is tagged.
+The source archive `nova-oracle-0.1.16-src.tar.gz` includes the pinned
+submodules. Compare the SHA-256 digest of each download with its entry
+in `SHA256SUMS`. With all three archives in one directory, run
+`sha256sum -c SHA256SUMS` there.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.15...oracle-v0.1.16)

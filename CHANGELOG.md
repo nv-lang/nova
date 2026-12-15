@@ -13,19 +13,38 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- A sum type can declare `#coerce` to accept a typed value through a unique
-  unary variant with the matching payload type. `JsonValue` uses this for
-  fields such as `kind: item.kind` in a `JsonObject` literal. Use the matching
-  0.1.16 compiler and standard library together.
+- **Breaking:** When `spawn consume` or `detach consume` transfers mutable
+  data, Oracle must prove that the entire mutable graph is isolated.
+  The parent loses access through every alias. If a helper's result cannot
+  be verified, construct an independent value locally before transferring it.
+- **Breaking:** Ordinary `consume` blocks require an initializer with applicable
+  cleanup. Replace a block for plain data with a regular local binding.
+- **Breaking:** To wrap a typed value in an unmarked sum, call the variant
+  constructor explicitly. A sum can opt into implicit conversion with `#coerce`.
 
 ### Fixed
 
+- A transferred resource belongs to the child. The parent no longer runs
+  its automatic cleanup after handing it off at fiber launch.
+- Nested JSON objects and arrays retain their structure during serialization.
+- Generic methods, imported aliases and qualified channel types resolve
+  against their declaring module even when a local type has the same name.
+- Receivers drain accepted messages before reporting a closed `nvchan` channel.
+- An uncancelled `Duration.sleep()` waits for at least the requested interval.
+- Failed asynchronous TCP connections release their sockets and preserve
+  the original error.
 - On Windows, MSVC now checks integer overflow using the result's width and
   signedness. Valid arithmetic on small integers no longer triggers a panic.
 - Large top-level string constants use byte arrays in generated C. This lets
   MSVC compile the standard Unicode tables without error C2026.
+
+### Added
+
+- `JsonValue` and `SqlValue` accept typed values through `#coerce` when exactly
+  one single-argument variant matches the payload type. Update the compiler
+  and standard library together.
 
 ## [0.1.15] - 2026-12-14
 
