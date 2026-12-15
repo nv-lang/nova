@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E_LOCK_VIEW_ESCAPE
+
+module neg.d446_vec_contains_escape
+
+import std.runtime.sync.{Mutex}
+
+type Entry {
+    data Vec[int]
+}
+
+fn Entry @equal(other Entry) -> bool {
+    assert(!other.data.is_empty())
+    @data.len() == other.data.len()
+}
+
+#share
+type Store value priv {
+    ro lock Mutex
+    mut entries Vec[Entry]
+    mut users Vec[str]
+}
+
+fn Store @search(needle Entry) -> bool {
+    consume g = @lock.lock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- User-defined equality has no trusted borrowing contract.
+    @entries.contains(needle)
+}
+
+fn Store @leak() -> Vec[str] {
+    consume g = @lock.lock()
+    // nova:expect E_LOCK_VIEW_ESCAPE -- The vector itself still aliases protected state.
+    return @users
+}
+
+fn main() {}
