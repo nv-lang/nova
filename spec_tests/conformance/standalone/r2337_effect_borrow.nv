@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT statement=1 tail=1 move=10
+module standalone.r2337_effect_borrow
+
+import std.runtime.sync.{AtomicIntCell}
+
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(1) }
+fn Ticket consume @release() -> () { @hits.fetch_add(10) }
+
+type Probe effect { fn inspect(x Ticket) -> int }
+
+// The namesake method consumes. The effect operation borrows.
+fn take_ticket(consume x Ticket) -> int {
+    x.release()
+    17
+}
+type Other { id int }
+fn Other @inspect(consume x Ticket) -> int {
+    x.release()
+    17
+}
+
+fn verify(n int) { assert(n == 17) }
+
+fn statement(consume ticket Ticket) Probe {
+    consume ticket {
+        verify(Probe.inspect(ticket))
+        // Keep the nested call in statement position.
+        assert(ticket.hits.load() == 0)
+    }
+}
+
+fn tail(consume ticket Ticket) Probe {
+    consume ticket { verify(Probe.inspect(ticket)) }
+}
+
+fn transfer(consume ticket Ticket) -> int {
+    consume ticket { return take_ticket(ticket) }
+}
+
+fn main() Io -> () {
+    ro a = AtomicIntCell.new(0)
+    ro b = AtomicIntCell.new(0)
+    ro c = AtomicIntCell.new(0)
+    with Probe = effect Probe { inspect(x) -> int => 17 } {
+        statement(Ticket { hits: a })
+        tail(Ticket { hits: b })
+    }
+    verify(transfer(Ticket { hits: c }))
+    println("statement=${a.load()} tail=${b.load()} move=${c.load()}")
+}
