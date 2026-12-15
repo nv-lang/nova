@@ -49,6 +49,26 @@ export fn[T Ints] T @to_unix_seconds() -> Timestamp =>
 export fn[T Ints] T @to_unix_millis() -> Timestamp =>
     { nanos: (@ as i64) * 1_000_000 }
 
+/// Convert Unix epoch milliseconds to a Timestamp, returning None outside
+/// the inclusive range -9_223_372_036_854 .. 9_223_372_036_854.
+/// Negative values represent instants before 1970. Unsigned values are
+/// checked before conversion to signed nanoseconds.
+///
+/// # Examples
+/// ```nova
+/// assert(0.checked_to_unix_millis() == Some(EPOCH))
+/// assert(u64.MAX.checked_to_unix_millis().is_none())
+/// ```
+#stable(since = "0.1")
+export fn[T Ints] T @checked_to_unix_millis() -> Option[Timestamp] =>
+    match @to_i64() {
+        Ok(ms) => match ms.checked_mul(1_000_000) {
+            Some(ns) => Some(ns.to_unix_nanos())
+            None => None
+        }
+        Err(_) => None
+    }
+
 /// `T.to_unix_nanos()` — construct Timestamp from Unix epoch nanoseconds (raw value).
 #stable(since = "0.1")
 export fn[T Ints] T @to_unix_nanos() -> Timestamp =>
