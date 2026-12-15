@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // E.13 wave (D31, narrowed A): `with Fail[E] = |args| body` -- the
 // EXPRESSION body form (D22 point 6: the tail of the literal IS its body).
-// The operation is `fail(value E) -> never`, so no value is asked of the
-// expression; it runs for its effect.
-// Carina still uses implicit handler exits. See D31 and #2332.
-// NOVAC_TWIN twin_2.nv
+// The unit-valued operand must not run when the body succeeds.
 module with_lambda.pos_2
 
 type MyErr value { code int }
 
-fn note() -> int {
+fn note() -> () {
     println("noted")
-    0
 }
 
 fn guarded() -> int {
-    with Fail[MyErr] = |_e| note() {
+    with Fail[MyErr] = |_e| interrupt note() {
         println("body")
     }
     3

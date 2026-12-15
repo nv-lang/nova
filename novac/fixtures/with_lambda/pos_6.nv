@@ -3,8 +3,6 @@
 // other. Each has its own fail frame, each handler runs once, and every
 // continuation after each `with` runs -- the frames nest and come off in
 // order.
-// Carina still uses implicit handler exits. See D31 and #2332.
-// NOVAC_TWIN twin_6.nv
 module with_lambda.pos_6
 
 import std.time.duration
@@ -12,6 +10,7 @@ import std.time.duration
 fn main() Io -> () {
     with Fail[TimeoutError] = |_e| {
         println("first")
+        interrupt ()
     } {
         supervised(timeout: 30.to_millis()) {
             3000.to_millis().sleep()
@@ -20,9 +19,11 @@ fn main() Io -> () {
     println("after first")
     with Fail[TimeoutError] = |_e| {
         println("second")
+        interrupt ()
     } {
         with Fail[TimeoutError] = |_e| {
             println("inner")
+            interrupt ()
         } {
             supervised(timeout: 30.to_millis()) {
                 3000.to_millis().sleep()

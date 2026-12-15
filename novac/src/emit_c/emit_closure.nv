@@ -107,6 +107,8 @@ fn closure_param_names(lit Node) -> []str {
     if leaf_kind(kids[0]) == TokenKind.PipePipe { return out }
     for i in 1..kids.len() - 1 {
         ro c = kids[i]
+        // A contextual interrupt after the closing pipe belongs to the body.
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Pipe { break }
         if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident {
             out.push(leaf_text(c))
         } else {

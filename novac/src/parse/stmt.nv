@@ -15,10 +15,10 @@
 module novac.parse
 
 import ../lex.{TokenKind}
-import ../builtins.{WITH_WORD, SUPERVISED_WORD, SPAWN_WORD}
+import ../builtins.{WITH_WORD, SUPERVISED_WORD, SPAWN_WORD, FAIL_EFFECT, INTERRUPT_WORD}
 import ../tree.{Node, NodeKind, branch, leaf, is_assign_op}
 /// Parse `{ stmt* }`.
-fn Cursor mut @block() -> Node {
+fn Cursor mut @block(fail_arm bool = false) -> Node {
     mut kids = []Node.of(@take()) // LBrace
     while !@at_eof() && @peek() != TokenKind.RBrace {
         // Guard against non-advancement (274.3/F15-F16): recovery can
@@ -44,7 +44,19 @@ fn Cursor mut @block() -> Node {
         } else {
             // A real statement: parsed below.
         }
-        kids.push(@stmt())
+        // D31: the statement-form Fail dispatcher already exits the with
+        // after its arm returns. Only an explicit unit exit at the very
+        // end of this arm has that lowering. Keep all three source leaves.
+        if fail_arm && @peek_ident(INTERRUPT_WORD) &&
+                @peek(skip: 1) == TokenKind.LParen && @peek(skip: 2) == TokenKind.RParen &&
+                (@peek(skip: 3) == TokenKind.RBrace ||
+                    (@peek(skip: 3) == TokenKind.Semicolon && @peek(skip: 4) == TokenKind.RBrace)) {
+            kids.push(@take())
+            kids.push(@take())
+            kids.push(@take())
+        } else {
+            kids.push(@stmt())
+        }
         // `;` IS A STATEMENT END (D85's grammar: `statement-end = ';' |
         // NEWLINE | look-ahead '}'`). The newline form never surfaces here
         // (trivia), so without this line the byte was a Semicolon leaf with
@@ -425,6 +437,7 @@ fn Cursor mut @stmt() -> Node {
     if with_stmt {
         mut kids = []Node.of(@take()) // `with`
         while true {
+            ro fail_arm = @peek_ident(FAIL_EFFECT)
             // THE EFFECT'S NAME IS A TYPE REFERENCE, kept whole: `Fs` and
             // `Fail[MyErr]` are the same piece, read by the ONE type door and
             // wrapped in an `EffectItem` exactly as a signature's effect_list
@@ -480,8 +493,13 @@ fn Cursor mut @stmt() -> Node {
                     @push_expected(ck, TokenKind.Pipe)
                 }
                 if @peek() == TokenKind.LBrace {
-                    ck.push(@block())
+                    ck.push(@block(fail_arm: fail_arm))
                 } else {
+                    if fail_arm && @peek_ident(INTERRUPT_WORD) {
+                        ck.push(@take())
+                    } else {
+                        // An ordinary handler expression.
+                    }
                     ro saved = @no_ctor
                     @no_ctor = true
                     ck.push(@expr())

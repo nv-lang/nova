@@ -36,7 +36,7 @@ module novac.check
 import ../tree.{Node, NodeKind, no_node}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
-import ../builtins.{TypeKind, HANDLER_CTOR}
+import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
@@ -399,8 +399,8 @@ fn effect_op_list(fx EffectTable, schema EffectDef) -> str {
 /// bound by position to the operation's parameter types, and the body is
 /// judged through the fn body's own doors (D61) with the operation's return
 /// as the expectation -- one return discipline, not a handler-flavoured copy.
-/// `interrupt` is NOT read (E2 horizon debt, lex.nv:380): a body that names
-/// it refuses as unknown, by name.
+/// Statement-form Fail handlers accept a trailing unit interrupt (D31).
+/// Early interrupts and value-producing with expressions remain separate.
 ///
 /// THE CAPTURE MARK is the closure-light one: every binding that exists now
 /// is outside the literal, so a read of one from the body is a capture.
@@ -446,6 +446,8 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     mut bad_arity = false
     for i in 1..kids.len() - 1 {
         ro c = kids[i]
+        // A contextual interrupt after the closing pipe belongs to the body.
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Pipe { break }
         if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident {
             if pi >= sig.param_cnt {
                 bad_arity = true
@@ -476,10 +478,13 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         // The operation's return IN THIS APPLICATION: a generic effect's
         // `-> E` means the argument written on the left.
         ro ret = subst_type(@ctx, sig.ret_id, args)
-        @ret_expect = ret
+        ro prefix = kids[kids.len() - 2]
+        ro explicit_exit = eff_name == FAIL_EFFECT && prefix.kind_of() == NodeKind.LeafNode &&
+            leaf_kind(prefix) == TokenKind.Ident && leaf_text(prefix) == INTERRUPT_WORD
+        @ret_expect = if explicit_exit { @ctx.prims.unit_id } else { ret }
         // A `-> never` operation (D31's own `fail(value E) -> never`) has no
         // normal completion: like a unit result, a block body is not asked
-        // for a tail value. The oracle accepts such bodies (probe p3).
+        // for a tail value. The dispatch exits the with after cleanup.
         ro unitish = @returns_unit(ret) || is_never_ty(@ctx.tys, ret)
         @ret_unit = unitish
         match body.kind_of() {
@@ -499,11 +504,11 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
                 @type_tail_value(body)
                 if @out.len() > emark {
                     // SILENT-OK: the tail refused itself; the walk spoke.
+                } else if explicit_exit {
+                    @judge_return(body, @tail_type_of(body))
                 } else if unitish {
-                    // A `-> never` operation (or unit): the expression form
-                    // has no value to judge -- the oracle accepts
-                    // `|_| 0` for such an effect (probe p3), and the field's
-                    // body runs for its effect, not for a result.
+                    // Legacy implicit handler exits still run for effect only.
+                    // Oracle 0.1.17 rejects normal completion of Fail (#2332).
                 } else {
                     @judge_return(body, @tail_type_of(body))
                 }

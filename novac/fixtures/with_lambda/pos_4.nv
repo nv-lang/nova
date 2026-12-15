@@ -2,8 +2,6 @@
 // Registry 221.1 No.2052, the carrier: the timed scope is bound to a cancel
 // token. Same rule as pos_3 -- the handler once, the continuation after --
 // on the scope shape the cancel wave's probe found the defect with.
-// Carina still uses implicit handler exits. See D31 and #2332.
-// NOVAC_TWIN twin_4.nv
 module with_lambda.pos_4
 
 import std.time.duration
@@ -12,6 +10,7 @@ fn main() Io -> () {
     ro token = CancelToken.new()
     with Fail[TimeoutError] = |_e| {
         println("handler")
+        interrupt ()
     } {
         supervised(timeout: 30.to_millis(), cancel: token) {
             3000.to_millis().sleep()

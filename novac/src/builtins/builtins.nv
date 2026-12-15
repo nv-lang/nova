@@ -594,6 +594,7 @@ export const SUPERVISOR_EFFECT = "Supervisor"
 /// The built-in `Fail` effect (D25/D62/D65): the one a `with Fail[E]` binds, whose
 /// handler the runtime's own dispatch calls (registry 221.1 No.2052)
 export const FAIL_EFFECT = "Fail"
+export const INTERRUPT_WORD = "interrupt"
 /// The runtime entry that builds a bare `Fmt` context over a builder -- what
 /// the codegen constructs at every user-type slot (measured on the oracle's
 /// emission 2026-09-05: `Nova_FmtCtx_static_bare(sb, 0, false)`). Interop.

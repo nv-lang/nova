@@ -4,8 +4,6 @@
 // fail frame -- a signature of the schema's own handed the arm the message
 // string where the payload was asked for, and `e` was a stranger's bytes.
 // The deadline is a monotonic reading, so only its shape is asserted.
-// Carina still uses implicit handler exits. See D31 and #2332.
-// NOVAC_TWIN twin_7.nv
 module with_lambda.pos_7
 
 import std.time.duration
@@ -16,6 +14,7 @@ fn main() Io -> () {
         if e.deadline_ns > 0 {
             seen = "deadline"
         }
+        interrupt ()
     } {
         supervised(timeout: 30.to_millis()) {
             3000.to_millis().sleep()

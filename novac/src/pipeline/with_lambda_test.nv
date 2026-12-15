@@ -185,3 +185,9 @@ test "with: a handler LITERAL is not a handler-lambda -- its own ops emit (E.13 
     assert(c.contains("${effect_vtable_c("Fs")}*"), c)
     assert(c.contains("->size = novac_hop_"), c)
 }
+
+test "D31: a tail interrupt in a statement handler requires a unit operand" {
+    ro d = compile_with("type MyErr value { msg str }\nfn note() -> int { 1 }\nfn main() {\n with Fail[MyErr] = |_e| interrupt note() {\n  println(\"body\")\n }\n}", parse_decls(fail_decl()), interop_surface())
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("E7301"), d[0].message)
+}
