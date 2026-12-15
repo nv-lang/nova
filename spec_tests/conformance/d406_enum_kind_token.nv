@@ -20,7 +20,10 @@ type D406ExitCode enum Ok = 0 | Failure = 1 | Critical = 2
 // ── Тесты ────────────────────────────────────────────────────────────────────
 
 test "D406 unit-варианты конструируются и match (inline)" {
-    ro c = Green
+    // №2347 (D478 rule 2): the binding declares its type -- in this merged
+    // test CU `Green` is also a variant of `P1353Color` and `P1415Light`, and a
+    // bare name two sums declare needs the position's type (rule 3).
+    ro c D406Color = Green
     match c {
         Red   => assert(false)
         Green => assert(true)
