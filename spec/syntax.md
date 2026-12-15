@@ -1808,12 +1808,31 @@ not reject the substitution.
 
 ## Type parameters and bounds
 
-Write type parameters in square brackets, as in `fn identity[T](x T)`
-(D16). The bound `[T Measured]` requires the concrete type to
-satisfy the protocol. The compiler substitutes the concrete
-type at each use of the generic function (D72). Declare any
-names used by a bound before the bound. D27 defines the array
-forms `[]T` and `[N]T`.
+Write type parameters in square brackets after the function or type
+name, as in `fn identity[T](x T)`. The call `identity[int](7)` supplies
+the type argument explicitly. In `fn[T] []T @map[U]` the first list
+declares the receiver's type parameter and the second declares the
+method's. D27 covers the array forms `[]T` and `[N]T`.
+
+The bound `[T Measured]` requires the concrete type to satisfy the
+protocol. Combine bounds with `+` to require all of them. An effect
+cannot serve as a bound. Every parameter in a list is visible in all
+bounds in that list. Both `[G Source[T], T]` and `[T, G Source[T]]`
+allow the same dependency.
+
+After required parameters, supply default types with forms such as
+`[T = int]` or `[T Numeric = int]`. A default cannot refer to a later
+parameter. Oracle can accept such a declaration (plan 296, finding 75).
+
+Explicit type arguments, the binding annotation, the receiver, call
+arguments and uses of the value in the same function must agree.
+Branches, loops and nested blocks contribute to inference.
+Another function's body cannot determine type arguments in the caller.
+Function signatures remain explicit. A default
+applies only if no other source determines the type. Conflicting or
+unresolved arguments are errors. Supply the type in square brackets or
+in the annotation. The compiler specializes the generic for each inferred
+type. Full inference from use depends on compiler support (D88, D499).
 [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
 [D27](decisions/03-syntax.md#current-d27).
 
@@ -1823,11 +1842,22 @@ The bare name `Src` and a literal with type arguments,
 `E_GENERIC_PROTOCOL_VALUE`. A bound is not a value position.
 [D72](decisions/02-types.md#current-d72).
 
-Bounds filter overload candidates. A candidate is rejected when
-its substitution fails the bound. If several candidates remain,
-D84 and D464 govern selection. The special choice between otherwise
-identical `[T]` and `[T consume]` forms is defined by
-[D464](decisions/10-overloading.md#current-d464).
+After argument type checking, bounds filter out inapplicable overloads. If bounds eliminate every
+candidate, the diagnostic names the failed bound
+(`E_BOUND_NOT_SATISFIED` for a protocol). A sole survivor wins without
+a warning. For several survivors apply the result filter and D84
+specificity rules. A narrower bound gives no priority. Without a unique
+winner the call is ambiguous. Oracle can fail to build a call even with
+one applicable overload and report the same build error for zero
+candidates and for ambiguity (plan 296, finding 74).
+
+After mode selection, for otherwise identical forms an ordinary type
+prefers `[T]` and a must-consume type admits only `[T consume]`. A lone
+`[T consume]` accepts both kinds. A lone `[T]` rejects a must-consume
+type (`E_CONSUME_TYPE_ARG_UNBOUNDED`). Across several parameters the winner
+must be no broader in any position and narrower in at least one.
+Otherwise the choice is ambiguous.
+[D84](decisions/10-overloading.md#current-d84) · [D464](decisions/10-overloading.md#current-d464).
 
 ### Type sets
 
@@ -1837,8 +1867,15 @@ explicitly listed. A set can include another set. Expansion
 removes duplicates and rejects cycles with `E_TYPE_SET_CYCLE`.
 Signed and unsigned types can appear in the same set.
 
+If the first member starts on a new line, prefix every member with
+`|`. Protocols and effects cannot be members
+(`E_TYPE_SET_MEMBER_NOT_CONCRETE`). A method declared for
+the entire set counts for each member in both method lookup and
+protocol conformance.
+
 To combine a set with a protocol, write `[T Numeric + Measured]`.
 A bound can combine one set with several protocols.
+A second set gives `E_MULTIPLE_TYPE_SETS`.
 [D310](decisions/02-types.md#current-d310).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_protocol_bound_example.nv -->
