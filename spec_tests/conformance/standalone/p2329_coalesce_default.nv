@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT spawn=0
+// EXPECT_STDOUT detach=0
+// #2329 (D86, D102): the empty buffer forces the lazy default call.
+// The parent has no cap to put in either child context.
+module standalone.p2329_coalesce_default
+
+fn main() Io Detach -> () {
+    supervised {
+        spawn {
+            ro bytes []u8 = []
+            mut rejected = ReadBuffer.from(bytes)
+            ro rejected_bytes = rejected.read_bytes(4096) ?? []u8.new()
+            println("spawn=${rejected_bytes.cap()}")
+        }
+    }
+    detach {
+        ro bytes []u8 = []
+        mut rejected = ReadBuffer.from(bytes)
+        ro rejected_bytes = rejected.read_bytes(4096) ?? []u8.new()
+        println("detach=${rejected_bytes.cap()}")
+    }
+    runtime.drain_orphans()
+}
