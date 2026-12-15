@@ -88,6 +88,18 @@ fn main() Io -> () {
 }
 ```
 
+A handler literal contains only operation methods. To keep state, capture
+a local variable or a factory parameter. To inspect the state after
+`with`, store it in a record whose `@as_handler` method returns a handler
+that accesses the record fields.
+
+In `Effect[E, IRT]`, `IRT` is the type of the value supplied to
+`interrupt`. It must be compatible with the result of `with`.
+`Effect[E]` means `Effect[E, never]` and forbids `interrupt`.
+For a literal, the compiler infers the least common supertype of the
+interrupt values. It rejects incompatible values.
+[D68](decisions/04-effects.md#current-d68) · [D87](decisions/04-effects.md#current-d87)
+
 ## Effects in the standard library
 
 | Effect | Operations |
@@ -131,6 +143,13 @@ The file attribute `#forbid Net Fs` forbids the listed effects in the
 file. Separate effect names with spaces in both the block and the attribute.
 [D63](decisions/04-effects.md#current-d63) ·
 [Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
+
+Function values retain their effects by default. Explicit erasure with
+`erase[E]` captures the current handlers and produces a task of type
+`fn() -> ()`. The caller must keep the handlers valid until the task
+finishes. D12 specifies `EffectSet` and `DynFn` for effects known only at
+runtime. Handlers cannot cross process boundaries.
+[D12](decisions/04-effects.md#current-d12)
 
 ## Declaring direct and transitive effects
 
@@ -227,6 +246,18 @@ function body to avoid suspension, declare it with `#realtime fn`.
 Use `#blocking fn` for blocking work that runs in the blocking pool.
 [D62](decisions/04-effects.md#current-d62) · [D172](decisions/06-concurrency.md#current-d172)
 
+## Handler contracts
+
+An effect or protocol can declare a pure state projection with `#pure`
+and a property of that projection with `axiom`. An axiom parameter can
+omit its type, name a concrete type or use an effect type parameter.
+When binding an effect with axioms, write `with #verify` to request
+verification or `with #trusted` to assume the axioms without proof.
+Omitting the choice is a compile error. D120 limits V1 to static
+properties. Acceptance of `#verify` alone proves neither handler
+correctness nor properties of state transitions.
+[D115](decisions/04-effects.md#current-d115) · [D120](decisions/04-effects.md#current-d120)
+
 ## Default handlers
 
 Declare the handler factory as a function with no parameters and a
@@ -244,6 +275,11 @@ apply with default handlers.
 [D431](decisions/04-effects.md#current-d431) ·
 [D474](decisions/04-effects.md#current-d474)
 
+An effect can have at most one default factory. Factory dependencies
+must be acyclic. Duplicate factories and cycles are compile errors.
+Oracle 0.1.15 accepted a [two-factory cycle](../docs/plans/296-spec-findings.md#33-цикл-фабрик).
+[D431](decisions/04-effects.md#current-d431)
+
 While creating the handler, the factory must run without suspension.
 This applies to direct and transitive calls before the factory returns
 the handler. The compiler reports such calls with
@@ -259,9 +295,12 @@ in the factory body but accepted `1.to_millis().sleep()`.
 
 A nested `with Application = …` scope installs its own handler. Its
 finalizer list and warning threshold for slow cleanup are independent of
-the outer handler's. If the resource supplies no threshold, scope entry
-uses the active `Application` setting under D188 R4. Exceeding the threshold
-emits a warning and cleanup continues.
+the outer handler's. At scope entry, the runtime
+saves the resource threshold, falling back to the active `Application`
+setting and then to 5000 ms. The threshold applies only during cleanup.
+At the first suspension point after the threshold is exceeded, the
+runtime warns once on stderr. Cleanup continues.
+
 `Application.register_finalizer` registers an action with
 the active handler. On scope exit, its actions run in reverse registration
 order. A child fiber inherits the handler active at launch. While the
@@ -277,6 +316,19 @@ In Oracle 0.1.15, a child fiber can read a setting from the active
 In Oracle 0.1.15, calling `exit(code, msg)` inside an active
 `with Application` block can terminate the process without running the
 registered finalizer. [Exit probe](../docs/plans/296-spec-findings.md#31-финализатор-application-при-выходе-из-процесса).
+
+The inherited `Application` handler remains available to the child
+after the parent leaves the binding scope.
+
+## Observing cleanup
+
+`ResourceTrace` observes a resource scope. By default it does nothing.
+On entry, `on_resource_enter` receives the resource type label. After
+cleanup, `on_resource_exit` receives the label, the scope outcome,
+the cleanup duration in milliseconds and `overrun`. This flag is true
+when cleanup took longer than the warning threshold. Both operations
+must return `()` and may neither throw nor suspend.
+[D185](decisions/04-effects.md#current-d185) · [D195](decisions/04-effects.md#current-d195)
 
 ## Panic and supervision
 

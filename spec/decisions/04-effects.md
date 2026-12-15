@@ -589,6 +589,8 @@ N, переполнение теперь — hard-fail с диагностико
 ---
 
 ## D12. Effect erasure и dynamic effects
+<a name="current-d12"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 ### Что
 Статическая типизация эффектов — **дефолт**: очереди, каналы, планировщики
@@ -4555,6 +4557,8 @@ D4 продолжает определять `?` для Result. D67 — расш
 ---
 
 ## D68. Stateful handlers: через closure capture или `@as_handler` метод record
+<a name="current-d68"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 ### Что
 Handler-литерал ([D61](#d61)) содержит **только методы операций** —
@@ -5490,6 +5494,8 @@ match expr {
 ---
 
 ## D87. `Effect[E, IRT]` — параметризация `Handler` типом interrupt'а
+<a name="current-d87"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 ### Что
 Тип `Effect[E]` параметризован **двумя** generic-параметрами:
@@ -5744,6 +5750,8 @@ prelude / std / nova_tests / examples / spec.
 ---
 
 ## D120. `#pure` views + axioms + `#verify`/`#trusted` handlers
+<a name="current-d120"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 **Статус:** Принято (Plan 33.3 Ф.9, реализовано 2026-05-14)
 
@@ -5803,6 +5811,8 @@ Nova — единственный mainstream-язык с effect-aware contracts 
 ---
 
 ## D115. Axiom binder — `BinderType` enum вместо `Option<TypeRef>`
+<a name="current-d115"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 **Статус:** Принято (Plan 33.4 P1-5, реализовано)
 
@@ -6005,6 +6015,8 @@ extern __thread NovaVtable_Fail_any* _nova_handler_Fail_any;
 ---
 
 ## D185. `ResourceTrace` effect — observability-only handler dispatch
+<a name="current-d185"></a>
+<!-- feature: effects; revised-by: -; revises: - -->
 
 > **Plan 110 Ф.7.** Принято 2026-05-31. **Статус: ACTIVE** (Plan 110.4.4.a/b
 > codegen emits enter/exit dispatch, 2026-06-01). **Амендмент Plan 173 Ф.2.R1 (2026-07-04, RENAME-only):**

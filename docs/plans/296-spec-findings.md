@@ -936,3 +936,31 @@ supervised {
 контроля, но не напечатал метку ребёнка. Это проверяет регистрацию
 через унаследованный обработчик, пока родительский блок активен.
 [Запись дефекта](221.1-bug-sweep.md#tbd--финализатор-дочернего-файбера-теряется-при-наследовании-application).
+
+## 33. Цикл фабрик
+
+[D431 §3](../../spec/decisions/04-effects.md#current-d431) требует
+«COMPILE-TIME ошибка `E_DEFAULT_HANDLER_CYCLE`». На Oracle 0.1.15
+(`af3a06ce5962`) команда `nova check main.nv` для отдельного файла
+сообщила `PASS: 1  FAIL: 0`. Обе зависимости возникают при создании.
+
+```nova
+type Alpha effect { fn get() -> int }
+type Beta effect { fn get() -> int }
+#default_handler
+fn first() -> Effect[Alpha] {
+    ro a = Beta.get()
+    effect Alpha { get() -> int => a }
+}
+#default_handler
+fn second() -> Effect[Beta] {
+    ro b = Alpha.get()
+    effect Beta { get() -> int => b }
+}
+fn main() {}
+```
+
+Контроль с заменой `Alpha.get()` на `42` прошёл. Если в этом контроле
+заменить `Beta` на `Alpha` только в сигнатуре и теле `second`, проверка
+отклоняет обе фабрики с `E_DEFAULT_HANDLER_DUPLICATE` по §4.
+Сборку и исполнение циклического варианта не проверяли.

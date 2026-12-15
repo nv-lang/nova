@@ -74,17 +74,23 @@ This index covers decisions tagged for the consolidated specification.
 
 | Decision | Revised by | Revises |
 | --- | --- | --- |
+| [D12](04-effects.md#current-d12) | — | — |
 | [D28](04-effects.md#current-d28) | — | — |
 | [D31](04-effects.md#current-d31) | — | — |
 | [D61](04-effects.md#current-d61) | [D434](04-effects.md#current-d434) | — |
 | [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493) | — |
 | [D63](04-effects.md#current-d63) | [D493](04-effects.md#current-d493) | — |
 | [D65](04-effects.md#current-d65) | — | — |
+| [D68](04-effects.md#current-d68) | — | — |
 | [D85](04-effects.md#current-d85) | — | — |
 | [D86](04-effects.md#current-d86) | — | — |
+| [D87](04-effects.md#current-d87) | — | — |
+| [D115](04-effects.md#current-d115) | — | — |
+| [D120](04-effects.md#current-d120) | — | — |
 | [D142](02-types.md#current-d142) | — | — |
 | [D158](03-syntax.md#current-d158) | — | — |
 | [D172](06-concurrency.md#current-d172) | — | — |
+| [D185](04-effects.md#current-d185) | — | — |
 | [D195](04-effects.md#current-d195) | — | — |
 | [D196](03-syntax.md#current-d196) | — | — |
 | [D416](06-concurrency.md#current-d416) | — | — |
