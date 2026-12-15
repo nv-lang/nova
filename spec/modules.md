@@ -65,7 +65,7 @@ and omits all subsequent segments.
 
 Oracle can accept both spellings of an unresolved name during type checking
 and report different errors during C compilation.
-[Probe 38](../docs/plans/296-spec-findings.md#38-неизвестный-сегмент-пути).
+Oracle 0.1.16, plan 296, finding 38.
 
 When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
@@ -91,7 +91,7 @@ code that uses the declaration. [D5](decisions/07-modules.md#current-d5) → [D4
 
 The Oracle parser rejects `priv(package)` and bare `priv` on top-level
 functions with `E_PRIV_QUALIFIER`. Omit the modifier for module visibility.
-[Probe 37](../docs/plans/296-spec-findings.md#37-видимость-функции-в-пакете).
+Oracle 0.1.16, plan 296, finding 37.
 
 If neither the type nor the field sets field visibility, a field of
 a public record is public. To restrict access, set visibility on the
@@ -143,7 +143,7 @@ Conflicting imported extension methods are ambiguous.
 
 A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`. Oracle
 can accept a `str` extension imported only indirectly.
-[Probe 39](../docs/plans/296-spec-findings.md#39-косвенный-импорт-расширения).
+Oracle 0.1.16, plan 296, finding 39.
 
 ## Package dependencies
 
@@ -173,7 +173,7 @@ are ignored with `W_REPLACE_IN_DEPENDENCY`.
 
 Oracle can issue `W_REPLACE_UNKNOWN_DEP` even when it applies a
 replacement to a transitive dependency.
-[Probe 40](../docs/plans/296-spec-findings.md#40-предупреждение-при-транзитивной-подмене).
+Oracle 0.1.16, plan 296, finding 40.
 
 If a locked version no longer satisfies constraints from the root or
 an already selected package, `sync` selects the highest compatible
