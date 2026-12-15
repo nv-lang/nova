@@ -381,14 +381,19 @@ The handler completes the `with` block with a value through
 `interrupt v` or propagates the failure through `throw`.
 [D61](decisions/04-effects.md#current-d61)
 
-For a failure of type `E`, the runtime first looks for the nearest
+In an inline handler, use `interrupt ()` for a unit result. A path that
+never returns, such as `throw`, is also valid. Oracle reports
+`E_FAIL_HANDLER_RETURN` for fallthrough or an explicit `return`.
+
+Within the current fiber boundary, the runtime first looks for the nearest
 `Fail[E]` handler with an exact type match. If there is none, it uses
 the nearest catch-all handler, written `Fail` or `Fail[any]`. If no
-handler matches, the runtime panics. A `throw` inside a handler continues
-lookup in the enclosing handlers.
+handler matches in a child, the failure enters [supervision](concurrency.md).
+An unhandled failure at the outermost boundary panics. A `throw` inside
+a handler continues lookup in the enclosing handlers.
 [D65](decisions/04-effects.md#current-d65)
 
-In Oracle 0.1.15, an inner catch-all `Fail` handler can take precedence
+In Oracle 0.1.17, an inner catch-all `Fail` handler can take precedence
 over an outer handler with an exact type match.
 [Lookup discrepancy](../docs/plans/296-spec-findings.md#30-приоритет-обработчиков-fail).
 

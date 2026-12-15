@@ -52,9 +52,9 @@ Normal completion returns `Completed(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
-In Oracle 0.1.16, `Finished(value)` represents normal completion and
+In Oracle 0.1.17, `Finished(value)` represents normal completion and
 `Aborted` represents token cancellation.
-[Oracle 0.1.16 prelude](https://github.com/nv-lang/nova/blob/574827559f5b369ebf9dba281e078dd50263f639/std/src/prelude/concurrency.nv#L144) ·
+[Oracle 0.1.17 prelude](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/std/src/prelude/concurrency.nv#L144) ·
 [D455 implementation gap](../docs/plans/296-spec-findings.md#5-имена-вариантов).
 
 ## Deadlines and scope outcomes
@@ -101,17 +101,12 @@ waiting fiber early if the remaining work owns all resources independently
 and the operation discards the late result.
 [D442](decisions/06-concurrency.md#current-d442) → [D501](decisions/06-concurrency.md#current-d501)
 
-When cancellation interrupts a wait in the fiber that owns the scope,
-the called layer finishes its cleanup protocol and returns according to
-its contract. The owning block stops after that call and delivers the
-pending `CANCEL` at its suspension boundary. If the waiting fiber is a
-child of the cancelled scope and cancellation is unmasked, the wait
-throws `CANCEL` with the scope's reason. With cancellation masked, cleanup
-continues and delivery remains pending. `Cleanup[E]` remains protected.
-
-In Oracle 0.1.16, cancellation of a channel wait can cut short the
-cleanup protocol of an enclosing resource layer. The release tracks this
-case as [issue 2159](https://github.com/nv-lang/nova/blob/574827559f5b369ebf9dba281e078dd50263f639/docs/dev/oracle-release-notes-v0.1.16.md#shutdown-and-concurrency).
+When cancellation interrupts an unmasked wait, the backend first finishes
+its safety protocol. The operation releases any resources it has not
+transferred. The wait then raises `CANCEL` with the scope's reason
+in the owner or child fiber, even inside a nested helper. Ordinary code
+after the wait does not run. Each layer runs its protected cleanup once.
+A mask defers delivery until the next unmasked suspension point.
 
 A deadline sets the time of the request. Cleanup and uninterruptible work
 may take longer. If the compiler proves that a path under an explicit or
@@ -160,6 +155,8 @@ A child started by `spawn` or `parallel for` inherits the handler bindings
 active at launch. When the child installs a new binding, it changes only
 that child's handler stack. The capture restrictions also apply to an
 already constructed handler installed around the launch.
+For `Fail`, only handlers local to the child run there. An outer `Fail`
+remains subject to capture restrictions even when the owner invokes it.
 [D80](decisions/06-concurrency.md#current-d80) · [D441](decisions/06-concurrency.md#current-d441).
 
 ### Transfer at launch
@@ -288,15 +285,16 @@ value still owns a resource, the scope releases it exactly once through
 succeeds and the scope completes normally, ownership passes to the caller.
 [D188](decisions/03-syntax.md#current-d188) ·
 [D414](decisions/06-concurrency.md#current-d414) ·
-[Timeout and success fixture (stdout)](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release.nv) ·
-[Child failure fixture (stdout)](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
+[Timeout and success fixture (stdout)](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/spec_tests/conformance/standalone/supervised_tail_consume_release.nv) ·
+[Child failure fixture (stdout)](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/spec_tests/conformance/standalone/supervised_tail_consume_release_child_fail.nv).
 
-In Oracle 0.1.15, the caller's failure handler can begin before
-cleanup of the tail resource when the join reports a child's failure.
-The separate order probes observed cleanup before the handler on timeout
-and after handler entry on child failure. Cleanup order when a token cancels
-the scope after tail evaluation still needs a separate probe.
-[Order probes and Oracle limitation](../docs/plans/296-spec-findings.md#26-очистка-результата-при-отказе-дочернего-файбера).
+A failure that escapes the child's local handlers reaches the supervisor.
+After joining the children, selecting the primary failure and completing
+mandatory cleanup, the owner delivers a primary `USER` or `USER_TYPED`
+failure once to the matching outer `Fail` handler in its own fiber.
+The type, payload and `suppressed()` entries survive delivery. If no handler
+matches, propagation continues across each enclosing scope by the same
+rule. Neither `PANIC` nor `CANCEL` invokes `Fail`.
 
 When failures compete for escalation, the ranks in descending order are
 `PANIC`, `USER` and `USER_TYPED` at the same rank, then `CANCEL`. The first
@@ -334,6 +332,8 @@ If the value has already been copied into the waiter record or buffer,
 If no transfer took place, cancellation applies. If the receiver took
 the value, `send` returns `true`. In `select`, a fired arm preserves its
 result. An arm that is only ready yields to cancellation.
+Without a transfer or a fired arm, cancellation leaves the channel open
+if it was open. It neither returns `None` or `false` nor selects an arm.
 [D508](decisions/06-concurrency.md#current-d508) [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
 A `select` uses one endpoint family. A receive arm accepts the built-in

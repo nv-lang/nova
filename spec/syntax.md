@@ -434,9 +434,8 @@ slot whose row explicitly says `forbid Exclusive` (D493).
 A full closure does not inherit the enclosing function’s effects.
 A handler inside the body can handle an operation. A handler active
 only when the closure is created does not cover a later call.
-Oracle 0.1.16 can miss an undeclared transitive effect in a full closure
-even with `--strict-effects` when the enclosing function declares it
-(issue 2149).
+With `--strict-effects`, declare transitive effects on the full closure
+itself or handle them inside its body.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_closure_example.nv -->
 
