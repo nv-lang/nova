@@ -44,7 +44,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 
 /// Конфигурация прохода.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash)]
 pub struct FieldCacheConfig {
     pub enabled: bool,
     pub threshold: usize,

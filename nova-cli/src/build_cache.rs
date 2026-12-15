@@ -17,7 +17,7 @@
 //!
 //! **Ключ** = хэш(содержимое всех исходных файлов сборки + отпечаток
 //! исполняемого файла компилятора Nova + активные `#cfg`-features +
-//! target OS + mono-depth + содержимое `compiler-codegen/nova_rt/**/*.{c,h}`).
+//! target OS + mono-depth + field-cache settings + содержимое `compiler-codegen/nova_rt/**/*.{c,h}`).
 //! `.c` НЕ зависит от C-тулчейна — поэтому ключ его не включает; clang
 //! запускается всегда, и его обновления применяются немедленно (нет риска
 //! устаревшего бинарника после апгрейда clang). Любое изменение входа →
@@ -35,7 +35,7 @@
 //! ранее успешно собранным (и, следовательно, успешно прошедшим
 //! type-check).
 //!
-//! Хранилище: `<repo>/target/.nova-cache/<key>.c` (v3 ключа). v1 без eviction —
+//! Хранилище: `<repo>/target/.nova-cache/<key>.c` (v4 ключа). v1 без eviction —
 //! каталог можно удалить вручную (`target/` — disposable). Отключается
 //! через `NOVA_CACHE=0`; пропускается при `--keep-artifacts` (там
 //! нужен полный набор промежуточных артефактов реальной сборки).
@@ -95,7 +95,12 @@ pub fn compute_c_key(
     // v2 (Plan 194 A2.1): `contracts_off: bool` → `contracts_mode: ContractsMode`
     // (3 варианта вместо 2) — старые v1-ключи больше не сопоставимы.
     // v3 (CX5): в ключ вошло содержимое `nova_rt/**/*.{c,h}`.
-    "nova-c-cache-v3".hash(&mut h);
+    // v4 (#2156): a hit bypasses the field-cache pass for both emission shapes.
+    "nova-c-cache-v4".hash(&mut h);
+    nova_codegen::field_cache::FieldCacheConfig::from_env_or_default().hash(&mut h);
+    // These two pass controls live outside FieldCacheConfig.
+    std::env::var("NOVA_FC_LOOP_ITERS").ok().hash(&mut h);
+    std::env::var("NOVA_FC_LEGACY_ITERATIVE_CLOSURE").ok().hash(&mut h);
 
     // Отпечаток компилятора Nova: пересборка компилятора меняет
     // кодогенерацию и ОБЯЗАНА инвалидировать кэш. mtime+size надёжно
