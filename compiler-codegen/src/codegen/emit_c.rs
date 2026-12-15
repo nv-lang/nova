@@ -10614,6 +10614,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
     NovaSupervisorFailureView _previous = nova_supervisor_failure_swap(_selected);\n\
     NovaFailFrame _sf;\n\
     nova_fail_push(&_sf);\n\
+    _sf.supervisor_boundary = 1;\n\
     if (setjmp(_sf.jmp) == 0) {{\n\
         /* 173.4 Ph.2(v): child's pocket around the arm — see fibers.h. */
 \
