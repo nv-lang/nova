@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested payload once
+module standalone.p2336_fail_payload
+
+import std.runtime.sync.{AtomicIntCell}
+
+type Reason enum
+    | Bad(int)
+    | Unknown
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    ro finished = AtomicIntCell.new(0)
+    ro result = with Fail[Reason] = |err| {
+        assert(finished.load() == 1)
+        hits.fetch_add(1)
+        interrupt (match err {
+            Bad(code) => code
+            Unknown => 0
+        })
+    } {
+        supervised {
+            spawn {
+                defer { finished.store(1) }
+                supervised {
+                    spawn { throw Reason.Bad(91) }
+                }
+            }
+        }
+        0
+    }
+    assert(result == 91)
+    assert(hits.load() == 1)
+    println("nested payload once")
+}
