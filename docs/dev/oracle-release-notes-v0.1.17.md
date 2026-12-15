@@ -61,13 +61,16 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 
 ## Fixed
 
+- A vector field now keeps its [record element type](https://github.com/nv-lang/nova/blob/31d75554b29ea6301dbb17162d6d3536f73095e4/spec_tests/conformance/standalone/r2344_forward_record_vec.nv)
+  in generated C even when the element is declared after the containing record.
 - A record can store [channel endpoints](https://github.com/nv-lang/nova/blob/bd1421e8a60fe531b017500f816983c488e948ea/spec_tests/conformance/standalone/p2333_channel_fields.nv)
   without generating conflicting C declarations for `ChanReader` and `ChanWriter`.
 
 - When an enclosing token cancels a wait inside a timed scope, Oracle
   joins the children and propagates the cancellation before the caller
   can read a missing result ([2339](https://github.com/nv-lang/nova/blob/ca6f9004086716958dc4df0fdd07991ac3a0de85/spec_tests/conformance/standalone/r2339_outer_cancel.nv)).
-  A scope's own deadline still raises `TimeoutError`. A nested timeout
+  A scope's own deadline invokes its [local `on_timeout` handler](https://github.com/nv-lang/nova/blob/7ac490206f16372db64eca7a0b2a3789400f0bfd/spec_tests/conformance/standalone/r2342_on_timeout_precedence.nv)
+  when present. Otherwise it raises `TimeoutError`. A nested timeout
   no longer cancels the caller's next sleep ([2340](https://github.com/nv-lang/nova/blob/ca6f9004086716958dc4df0fdd07991ac3a0de85/spec_tests/conformance/standalone/r2340_nested_timeout_release.nv)).
 - A failure raised by `Supervisor.on_child_fail` goes through the scope's
   error selection before an outer handler can interrupt the join
