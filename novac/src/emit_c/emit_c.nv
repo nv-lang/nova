@@ -699,6 +699,8 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
     // trailing returns and the closing brace sit OUTSIDE the body, and the contract
     // prologue prints from the tree before any of this.
     @print_body(lowered)
+    // Synthetic bodies have no receiver to return (D409).
+    @ret_self = false
     if @ctx.fns.is_entry_row(row) {
         // ONLY THE BRACE (2026-09-09): the unit return is printed by the walk now, from
         // the type of the return place. Printing it here as well would emit it twice.
