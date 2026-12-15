@@ -10,18 +10,27 @@
  * Run:
  *   ./test_runq.exe
  *
+ * Build and run (Linux, from nova_rt):
+ *   clang -O2 -g -UNDEBUG -pthread -o "$TMPDIR/test_runq" test_runq.c
+ *   timeout 30s "$TMPDIR/test_runq"
+ *
  * Tests:
  *   T1  single-thread FIFO put/get
  *   T2  fill-to-CAP then one more → put_slow spills HALF to global; counts
- *   T3  global_get drains spilled fibers in FIFO order
+ *   T3  drain both queues and account for every id exactly once
  *   T4  concurrent: 1 producer (put + occasional get) + K thieves (grab) +
  *       global drain → conservation (every fiber consumed exactly once)
+ *   T5  steal half from a victim, return one and account for every id
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 /* Provide a concrete mco_coro BEFORE including runq.h (which forward-declares
  * it). We carry an id + the intrusive schedlink the global queue needs. */
@@ -96,7 +105,11 @@ static void consume_one(mco_coro* c) {
     __atomic_fetch_add(&t4_total_consumed, 1, __ATOMIC_RELAXED);
 }
 
+#ifdef _WIN32
 static DWORD WINAPI t4_thief(LPVOID arg) {
+#else
+static void* t4_thief(void* arg) {
+#endif
     (void)arg;
     mco_coro* batch[NOVA_RUNQ_CAP / 2];
     for (;;) {
@@ -123,8 +136,19 @@ static void t4_concurrent(void) {
     memset((void*)t4_consumed, 0, sizeof(t4_consumed));
     t4_done_producing = 0; t4_total_consumed = 0;
 
+#ifdef _WIN32
     HANDLE th[T4_THIEVES];
     for (int i = 0; i < T4_THIEVES; i++) th[i] = CreateThread(NULL, 0, t4_thief, NULL, 0, NULL);
+#else
+    pthread_t th[T4_THIEVES];
+    for (int i = 0; i < T4_THIEVES; i++) {
+        int err = pthread_create(&th[i], NULL, t4_thief, NULL);
+        if (err) {
+            fprintf(stderr, "pthread_create: %s\n", strerror(err));
+            exit(EXIT_FAILURE);
+        }
+    }
+#endif
 
     /* Producer (this thread = ring owner): put all, occasionally get one. */
     for (int i = 0; i < T4_N; i++) {
@@ -137,7 +161,17 @@ static void t4_concurrent(void) {
     while ((c = nova_globrunq_get_one(&t4_g)) != NULL) consume_one(c);
     __atomic_store_n(&t4_done_producing, 1, __ATOMIC_RELEASE);
 
+#ifdef _WIN32
     for (int i = 0; i < T4_THIEVES; i++) { WaitForSingleObject(th[i], INFINITE); CloseHandle(th[i]); }
+#else
+    for (int i = 0; i < T4_THIEVES; i++) {
+        int err = pthread_join(th[i], NULL);
+        if (err) {
+            fprintf(stderr, "pthread_join: %s\n", strerror(err));
+            exit(EXIT_FAILURE);
+        }
+    }
+#endif
 
     /* Final drain in case anything landed after the last owner pass. */
     while ((c = nova_runq_get(&t4_q)) != NULL) consume_one(c);
