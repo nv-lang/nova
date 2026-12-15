@@ -1048,6 +1048,8 @@ pub struct CEmitter {
     /// GENERIC template. Their template tables are keyed by identity
     /// (`type_identity.rs`), not by the simple name.
     generic_colliding_names: HashSet<String>,
+    /// Loaded std files, including installations without a package manifest.
+    generic_std_files: HashSet<crate::diag::FileId>,
     /// Registry 221.1 (plan 279 P27): the names a NEWTYPE or ALIAS over a fn
     /// type is declared under in two or more modules of the unit. The C type
     /// of such a name is the other axis (an alias is not qualified by D381);
@@ -3045,6 +3047,7 @@ impl CEmitter {
             sum_schemas: HashMap::new(),
             colliding_type_names: HashSet::new(),
             generic_colliding_names: HashSet::new(),
+            generic_std_files: HashSet::new(),
             fn_shaped_colliding_names: HashSet::new(),
             type_ref_span_modules: HashMap::new(),
             current_ref_module: std::cell::RefCell::new(None),
@@ -5060,9 +5063,10 @@ impl CEmitter {
             R::Raw(s) => s.clone(),
             R::Named { name, module, args } => {
                 if !module.is_empty() && self.generic_colliding_names.contains(name) {
-                    if let Some(key) = self.qualified_generic_key(module, name) {
-                        return self.resolved_named_to_c(&key, &[], args);
-                    }
+                    let key = self.qualified_generic_key(module, name).ok_or_else(|| {
+                        format!("unresolved generic type `{}.{name}`", module.join("."))
+                    })?;
+                    return self.resolved_named_to_c(&key, &[], args);
                 }
                 self.resolved_named_to_c(name, module, args)?
             }
@@ -6921,6 +6925,9 @@ impl CEmitter {
                 .collect();
             for (name, _) in generic_only {
                 self.generic_colliding_names.insert(name.clone());
+            }
+            if !self.generic_colliding_names.is_empty() {
+                self.generic_std_files.extend(module.stdlib_files.keys().copied());
             }
             for (name, modules) in &type_def_modules {
                 if modules.len() >= 2 {

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR unresolved generic type `foreign.concurrency.nvchan.ChanRx`
+// A matching module suffix cannot make foreign a name for std.
+module neg.p2094_foreign_generic_qualifier
+
+import std.concurrency.nvchan.{Chan}
+
+type ChanRx[T] { value T }
+type ForeignRx alias foreign.concurrency.nvchan.ChanRx[int]
+
+fn accept(rx ForeignRx) -> int => 21
+
+fn main() {
+    ro channel = Chan[int].new(1)
+    assert(accept(channel.rx) == 21)
+}
