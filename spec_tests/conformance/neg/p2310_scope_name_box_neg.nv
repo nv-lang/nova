@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D188-not-consumable
+module neg.p2310_scope_name_box_neg
+
+// Original name-initializer parser probe (#1942). D196 also requires Cleanup.
+type Box { n int }
+
+fn main() {
+    ro b = Box { n: 7 }
+    // nova:expect D188-not-consumable -- the named Box has no Cleanup implementation
+    consume f = b {
+        println(f.n)
+    }
+    println("after")
+}
