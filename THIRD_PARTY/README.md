@@ -5,7 +5,7 @@ This directory documents third-party software and components integrated into Nov
 ## Vendored Sources
 
 ### 1. Go Runtime (go-LICENSE)
-- **Component**: Run queue implementation (`compiler-codegen/nova_rt/runq.h`)
+- **Component**: Run queue implementation (`compiler-codegen/nova_rt/vela_runq.h`)
 - **License**: BSD-3-Clause
 - **Source**: Go 1.4 runtime (https://github.com/golang/go)
 - **Copyright**: 2009 The Go Authors
@@ -103,7 +103,7 @@ structure, not a preference.
 
 | Component | License | Location | Type |
 |-----------|---------|----------|------|
-| Go Runtime | BSD-3-Clause | compiler-codegen/nova_rt/runq.h | Vendored |
+| Go Runtime | BSD-3-Clause | compiler-codegen/nova_rt/vela_runq.h | Vendored |
 | minicoro | Unlicense/MIT | compiler-codegen/nova_rt/minicoro.h | Vendored |
 | LuaCoco | MIT | compiler-codegen/nova_rt/minicoro.h (component) | Vendored |
 | bdwgc (Boehm GC) | MIT-style | compiler-codegen/nova_rt/gc | Vendored (submodule) |

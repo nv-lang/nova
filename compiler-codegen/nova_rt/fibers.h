@@ -291,7 +291,7 @@ typedef struct {
  * fixes documented all over this file) — virtual-clock coordination is
  * single-threaded BY CONTRACT (docs/guide/time.md "M:N-контракт": mut_clock
  * already needs `NOVA_MAXPROCS=1`, which is `nova test`'s default —
- * runq.h:67 "ALL of them land on a single [worker thread]"). A separate,
+ * vela_runq.h:67 "ALL of them land on a single [worker thread]"). A separate,
  * deliberately-simple, non-atomic registry avoids any risk to the real
  * scheduler's carefully-tuned park/wake invariants. Plain `nova_fiber_
  * yield()` (not `nova_sched_park`) is used to cooperatively hand control
@@ -707,7 +707,7 @@ typedef struct NovaFiberQueue {
      * sleep in this scope); deliberately NOT atomic/thread-safe — virtual-
      * clock coordination is single-threaded BY CONTRACT (docs/guide/time.md
      * "M:N-контракт": mut_clock already requires NOVA_MAXPROCS=1, which is
-     * `nova test`'s default, runq.h:67). A scope that never uses a mock
+     * `nova test`'s default, vela_runq.h:67). A scope that never uses a mock
      * `Time` handler never touches these fields (zero overhead). */
     NovaVClockEntry* vclock_entries;
     int              vclock_count;

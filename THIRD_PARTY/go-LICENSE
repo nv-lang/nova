@@ -3,7 +3,7 @@ near-verbatim adaptations of) algorithms from the Go programming language
 runtime (https://github.com/golang/go, tag go1.4, src/runtime/), used under
 the BSD-3-Clause license reproduced below:
 
-  - compiler-codegen/nova_rt/runq.h        (proc.c: runqput/runqputslow/
+  - compiler-codegen/nova_rt/vela_runq.h   (proc.c: runqput/runqputslow/
                                             runqget/runqgrab/runqsteal,
                                             globrunqputbatch/globrunqget)
   - (further files added as Plan 83-study-go-c-mn phases land — see that plan)
