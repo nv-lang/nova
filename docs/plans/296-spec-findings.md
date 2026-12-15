@@ -966,3 +966,33 @@ fn main() {}
 заменить `Beta` на `Alpha` только в сигнатуре и теле `second`, проверка
 отклоняет обе фабрики с `E_DEFAULT_HANDLER_DUPLICATE` по §4.
 Сборку и исполнение циклического варианта не проверяли.
+
+## 34. Вторая позиция в диагностике
+
+[D468](../../spec/decisions/08-runtime.md#current-d468), раздел
+«Сообщение несёт оба места», требует «печатает место вызывающего первым,
+а физическую точку проверки — хвостом». В Oracle 0.1.15
+(`af3a06ce5962df1976bde3b2dd95cd50e35e2edc`) обе пробы показали
+первую позицию без второй.
+
+Соберите каждый файл в отдельном каталоге командой
+`nova build --toolchain clang <файл> -o <каталог>/demo`.
+Запустите `<каталог>/demo` и проверьте сообщение целиком.
+
+1. Копия [m280_e3_body_rule.nv](../../spec_tests/conformance/standalone/m280_e3_body_rule.nv)
+   без изменения имени. Получено
+   `panic: m280_e3_body_rule.nv:18: requires failed: half wants a positive (n > 0)`.
+   Отсутствует указание на строку 11 в `half`. Маркер проверяет
+   только фрагмент с местом вызова и текстом предусловия.
+2. Следующий файл `main.nv` дал
+   `panic: main.nv:5: assert failed: positive (n > 0)`.
+   Ожидалось также `[in positive at main.nv:2]`.
+
+```nova
+fn positive(n int, loc CallerLoc = caller_loc()) {
+    assert(n > 0, "positive")
+}
+fn main() {
+    positive(-1)
+}
+```

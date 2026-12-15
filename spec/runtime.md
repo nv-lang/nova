@@ -117,7 +117,7 @@ Perform required cleanup before calling it. The treatment of
 [open](../docs/plans/296-spec-findings.md#31-финализатор-application-при-выходе-из-процесса).
 [D13](decisions/08-runtime.md#current-d13) · [D195](decisions/04-effects.md#current-d195)
 
-[Panic and cleanup test](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
+[Panic message preservation with `defer`](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
 
 ### Returning from `main`
 
@@ -145,11 +145,48 @@ unresolved.
 
 ## Parameter modes and fields
 
-An unmarked parameter has mode `ro`. Mode `mut` permits changes
-to the caller’s value, and `consume` transfers ownership.
-Assigning to a field requires mutable access. A `ro` field remains
-read-only through a mutable binding. [D32](decisions/02-types.md#current-d32) ·
-[D36](decisions/02-types.md#current-d36) → [D175](decisions/02-types.md#current-d175)
+An unmarked parameter has mode `ro`. Use `consume` to transfer ownership
+and `mut` to change the value received.
+
+- For a value type, the caller sees both field updates and assignment
+  of a whole new value to the parameter.
+- For a heap object, the caller sees changes to the object. Assigning
+  another object to the parameter only rebinds the local name and
+  triggers `W_MUT_HEAP_PARAM_REBIND`. To replace the caller's object,
+  return the new object and assign it at the call site.
+
+Representation determines the category. Primitives, `value` records,
+sums and tuples are value types. Ordinary records and functions use
+reference representations. A newtype inherits its underlying type's
+category. A temporary heap object can be passed to `mut`. A value type
+requires a mutable addressable location or the compiler reports
+`E_MUT_ARG_NOT_MUTABLE`.
+
+In a single call, the path of a value argument passed as `mut` must
+not overlap another argument's path. The comparison erases indices.
+Equal paths or a path that is a prefix of the other cause
+`E_REF_ALIAS_OVERLAP`. Two `ro` arguments may refer to the same location.
+When overloads differ only in `ro` versus `mut` mode, a mutable binding
+favors the `mut` overload.
+[D32](decisions/02-types.md#current-d32) · [D326](decisions/02-types.md#current-d326)
+
+A read-only binding or a parameter or receiver without `mut` prevents
+writes even to a field marked `mut`. With mutable access, the field
+declaration determines which changes are allowed.
+
+| Declaration | Replace the field | Change contents through the field |
+| --- | --- | --- |
+| `field T` or `mut field T` | Yes | Yes |
+| `ro field T` | No | No |
+| `field ro T` or `mut field ro T` | Yes | No |
+
+Read-only access also prevents writes to nested fields and indexed
+elements and calls to mutating methods. For pointers, distinguish
+replacing the pointer from writing through it. A `*mut T` permits
+writes to the target even when the pointer binding is read-only.
+A `*T` permits only reads.
+[D36](decisions/02-types.md#current-d36) → [D175](decisions/02-types.md#current-d175) ·
+[D246](decisions/02-types.md#current-d246)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_parameter_modes_example.nv -->
 
@@ -176,9 +213,12 @@ fn main() Io -> () {
 
 ## Value placement and passing
 
-Under D488, escape analysis determines whether the value outlives
-its frame. A non-escaping value is placed on the stack. A returned
-aggregate can be constructed in the caller’s buffer under D473.
+Placement depends on lifetime. A value that stays within its frame
+lives on the stack regardless of size. A value that must outlive
+its frame goes on the heap, for example when stored in a heap
+object or captured by a longer-lived closure. A function can build
+an aggregate result directly in the caller's buffer. Even a large
+result can stay on the caller's stack if it stays within that frame.
 [D473](decisions/08-runtime.md#current-d473) → [D488](decisions/02-types.md#current-d488)
 
 A `ro` parameter, receiver or result is passed by copy up to and
@@ -186,19 +226,39 @@ including three machine words. Larger values use a pointer to the
 caller’s storage. A `mut` parameter or receiver uses a pointer at
 any size. [D32](decisions/02-types.md#current-d32) → [D488](decisions/02-types.md#current-d488)
 
-A function with `#realtime nogc` follows the suspension and
-allocation restrictions in [D172](decisions/06-concurrency.md#current-d172).
+For example, `str.bytes()` returns a `ro []u8` view. The data stays
+in the string buffer. A non-escaping view descriptor fits on the
+caller's stack without heap allocation, including when passed as
+an argument or used in an intermediate expression.
+[D488](decisions/02-types.md#current-d488)
 
-See [D6](decisions/05-memory.md#current-d6) for the rules on explicit
-allocation regions.
+A `#realtime` function cannot suspend and can call only `#realtime`
+functions and primitives. Ordinary functions can call it. Adding
+`nogc` also forbids managed heap allocation. Oracle 0.1.15 does
+not support a `region` block as an exception to this restriction.
+[D172](decisions/06-concurrency.md#current-d172) · [D6](decisions/05-memory.md#current-d6)
 
 ## Caller location
 
-`caller_loc()` gives a `CallerLoc` record with the file path and
-line number of the expression. As a parameter default it refers
-to the call site. To preserve that location through wrappers,
-pass the record explicitly to the next function. An `ensures`
-failure points to the function whose result it checks.
+`caller_loc()` returns a read-only record of type `ro CallerLoc`.
+Its `file` field holds the path supplied to the compiler and `line`
+holds the line number of the expression. In a parameter default the
+expression refers to the call site. To preserve that location through
+wrappers, pass the record explicitly to the next function.
+
+If a function has one `CallerLoc` parameter, diagnostics for `requires`,
+`assert`, `debug_assert`, `panic` and `throw` default to that location.
+Two such parameters cause `E_AMBIGUOUS_CALLER_LOC`. An `ensures` failure
+points to the function whose result the postcondition checks.
+Without a `CallerLoc` parameter, a contract reports its declaration
+line. Diagnostic constructs take no location override argument.
+The compiler creates one static record per file and line pair.
+There is no runtime call to `caller_loc()`.
+
+A message with a supplied location reports the call site first and
+the actual check site last. Oracle 0.1.15
+[omitted the second location](../docs/plans/296-spec-findings.md#34-вторая-позиция-в-диагностике)
+in probes with `requires` and `assert`.
 [D468](decisions/08-runtime.md#current-d468)
 
 [Caller location test](../spec_tests/conformance/standalone/m280_e1_caller_loc_here.nv).
