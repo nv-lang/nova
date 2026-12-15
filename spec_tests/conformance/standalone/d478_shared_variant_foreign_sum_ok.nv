@@ -1,0 +1,55 @@
+// Registry 221.1 №2347 (D478 rule 3): a sum the file does NOT see is no
+// candidate. `variant_owners` is unit-wide, so beside this file's own sums
+// sit other sums declaring the same variant names:
+//   `Empty` -- std's `ParseIntError.Empty` and its four kin (real files of
+//              modules this file does not import);
+//   `Other` -- std's `ErrorKind.Other(int)` (a real file, not imported);
+//   `Done`  -- the embedded `OnceState.Done` (no file of its own);
+//   `Ok`    -- the language's `Result.Ok` (embedded, no file of its own).
+// Each name below is declared by ONE sum in scope, so an untyped binding
+// reads it without a qualification: the refusal in
+// neg/d478_shared_variant_untyped_binding_neg is for a name two sums IN
+// SCOPE declare, not for any name the unit declares twice.
+//
+// EXPECT_STDOUT empty
+// EXPECT_STDOUT other 5
+// EXPECT_STDOUT done
+// EXPECT_STDOUT ok 1
+module standalone.d478_shared_variant_foreign_sum_ok
+
+type Slot enum Empty | Full
+
+type SpA enum
+    | Other(int) | Ka
+
+type Lamp enum Done | Off
+
+type Res enum
+    | Ok(int)
+    | Fail
+
+fn main() Io -> () {
+    ro x = Empty
+    match x {
+        Empty => println("empty")
+        Full => println("full")
+    }
+
+    ro p = Other(5)
+    match p {
+        Other(v) => println("other ${v}")
+        Ka => println("ka")
+    }
+
+    ro l = Done
+    match l {
+        Done => println("done")
+        Off => println("off")
+    }
+
+    ro r = Ok(1)
+    match r {
+        Ok(v) => println("ok ${v}")
+        Fail => println("fail")
+    }
+}

@@ -466,6 +466,142 @@ impl<'a> TypeCheckCtx<'a> {
         errors.push(Self::unknown_annotation_type_diag(name, span));
     }
 
+    /// Registry 221.1 №2347 (D478 rule 3): is `td` a sum the file `file` reads
+    /// in scope? Declared in that file, in a file it imports or in a file of
+    /// the same module. A sum of a module the file does not import does not
+    /// count: `variant_owners` is unit-wide, and a private `Empty` of some std
+    /// module must not make a file's own `Empty` look shared (№1030). A sum of
+    /// an embedded source with no file of its own (`OnceState` of the builtin
+    /// signatures, the language's `Option` / `Result`) does not count either:
+    /// the checker has no visibility model for those and reads their names
+    /// file-locally, as before this door.
+    fn sum_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
+        if td.span.file_id == file {
+            return true;
+        }
+        let Some(path) = self.file_paths.get(&td.span.file_id) else {
+            return false;
+        };
+        if self
+            .file_imports
+            .get(&file)
+            .is_some_and(|imports| imports.iter().any(|import| Self::path_matches_import(path, import)))
+        {
+            return true;
+        }
+        self.module_value_files.get(&td.span.file_id).is_some_and(|module| {
+            self.module_value_files.get(&file) == Some(module)
+        })
+    }
+
+    /// Registry 221.1 №2347 (D478 rule 3): the sums the file reads in scope
+    /// that declare `name` as a variant of the written form -- a unit variant
+    /// for a bare name, a tuple variant of `args.len()` fields for a call --
+    /// sorted by name, so the diagnostic does not depend on the order the sums
+    /// are declared in.
+    fn shared_variant_sums(
+        &self,
+        name: &str,
+        args: Option<&[CallArg]>,
+        file: crate::diag::FileId,
+    ) -> Option<Vec<&'a TypeDecl>> {
+        let mut sums: Vec<&'a TypeDecl> = self
+            .variant_owners_here(name)?
+            .into_iter()
+            .filter(|td| self.sum_in_scope_of(td, file))
+            .filter(|td| match &td.kind {
+                TypeDeclKind::Sum(variants) => variants.iter().any(|v| match (&v.kind, args) {
+                    (SumVariantKind::Unit, None) => v.name == name,
+                    (SumVariantKind::Tuple(fields), Some(args)) => {
+                        v.name == name
+                            && fields.len() == args.len()
+                            && args.iter().all(|a| matches!(a, CallArg::Item(_)))
+                    }
+                    _ => false,
+                }),
+                _ => false,
+            })
+            .collect();
+        sums.sort_by(|a, b| a.name.cmp(&b.name));
+        (sums.len() > 1).then_some(sums)
+    }
+
+    /// Registry 221.1 №2347 (D478 rule 3, plan 296 observations 36 and 57): a
+    /// binding with NO declared type whose value is a bare variant name that
+    /// more than one sum in scope declares (`type Color enum Red | Green`
+    /// beside `type Signal enum Red | Amber`, `ro c = Red`). The expected type
+    /// is what reads a shared name (D478 rule 2, №1966), and a binding without
+    /// an annotation has none -- the name used to fall to `infer_expr_type`'s
+    /// last resort, which picks the alphabetically first sum: one of two, in
+    /// silence. The name must be qualified (`Color.Red`). The elements of a
+    /// bare array or tuple literal are judged the same way: they declare no
+    /// element type either. An argument of a call is not walked: its parameter
+    /// declares its type.
+    pub(super) fn check_shared_variant_unqualified(
+        &self,
+        value: &Expr,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        self.check_shared_variant_unqualified_in(value, scope, errors, 0);
+    }
+
+    fn check_shared_variant_unqualified_in(
+        &self,
+        value: &Expr,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+        depth: u8,
+    ) {
+        if depth > 32 {
+            return;
+        }
+        let (name, args) = match &value.kind {
+            ExprKind::Ident(name) => (name, None),
+            ExprKind::Call { func, args, .. } => match &func.kind {
+                ExprKind::Ident(name) => (name, Some(args.as_slice())),
+                _ => return,
+            },
+            ExprKind::ArrayLit(items) => {
+                for item in items {
+                    match item {
+                        ArrayElem::Item(item) | ArrayElem::Spread(item) => {
+                            self.check_shared_variant_unqualified_in(item, scope, errors, depth + 1);
+                        }
+                    }
+                }
+                return;
+            }
+            ExprKind::TupleLit(items) => {
+                for item in items {
+                    self.check_shared_variant_unqualified_in(item, scope, errors, depth + 1);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let shadowed = scope.contains_key(name)
+            || scope.contains_key(&super::local_shadow_key(name))
+            || self.has_visible_module_value(name, value.span)
+            || self.sig.fn_decls.contains_key(name)
+            || self.types_get_here(name).is_some();
+        if shadowed {
+            return;
+        }
+        let Some(sums) = self.shared_variant_sums(name, args, value.span.file_id) else { return };
+        let names: Vec<&str> = sums.iter().map(|td| td.name.as_str()).collect();
+        let qualified: Vec<String> = sums.iter().map(|td| format!("`{}.{}`", td.name, name)).collect();
+        errors.push(Diagnostic::new(
+            format!(
+                "[E_AMBIGUOUS_VARIANT] variant name `{name}` is declared by more than one sum in scope ({}) \
+                 and this binding has no declared type to choose by: qualify it as `Type.Variant` -- {} (D478)",
+                names.join(", "),
+                qualified.join(" or "),
+            ),
+            value.span,
+        ));
+    }
+
     /// #1517 door 3: `ro x = None` -- a binding with no declared type whose
     /// value is a generic sum's constructor leaving a parameter unfixed (its
     /// payload does not mention it and it has no default).

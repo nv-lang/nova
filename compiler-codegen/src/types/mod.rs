@@ -10729,6 +10729,8 @@ impl<'a> TypeCheckCtx<'a> {
                 } else if let Some(name) = pattern_simple_name(&d.pattern) {
                     // #1517: `ro x = None` -- nothing fixes the sum's parameter.
                     self.check_untyped_variant_ctor(&d.value, &name, scope, errors);
+                    // №2347: `ro c = Red` with two sums declaring `Red` (D478 rule 3).
+                    self.check_shared_variant_unqualified(&d.value, scope, errors);
                     // #2055: `mut m = HashMap.new()` -- nothing fixes the type's parameters.
                     self.check_untyped_generic_static_ctor(&d.value, &name, scope, errors);
                     // D246-амендмент ([M-ro-launder-via-mut-binding], Ф.1,
