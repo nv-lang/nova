@@ -8,7 +8,7 @@ import std.concurrency.nvchan.{Chan}
 type Holder { items Vec[int] }
 
 fn handoff(go ChanRx[int], done ChanTx[int]) Detach -> () {
-    mut v = Vec[int].of(1)
+    mut v = [1]
     mut a = v
     a.push(2)
     detach consume w = v {
@@ -30,10 +30,10 @@ fn main() Io Detach -> () {
     handoff(gate.rx, done.tx)
     gate.tx.send(1)
     assert(done.rx.recv()!! == 2)
-    mut original = Vec[int].of(1)
+    mut original = [1]
     supervised {
         spawn consume received = original {
-            mut original = Vec[int].of(2, 3)
+            mut original = [2, 3]
             assert(received.len() == 1)
             assert(original.len() == 2)
         }
@@ -51,13 +51,13 @@ fn main() Io Detach -> () {
     mut v = Vec[int].new()
     v.push(42)
     mut a = v
-    a = Vec[int].of(2)
-    mut b = Vec[int].of(3)
+    a = [2]
+    mut b = [3]
     mut h = Holder { items: v }
     supervised {
         spawn consume h { assert(h.items.len() == 1) }
         spawn consume a, b { assert(a.len() + b.len() == 2) }
-        spawn consume fresh = Vec[int].of(1) { assert(fresh.len() == 1) }
+        spawn consume fresh = [1] { assert(fresh.len() == 1) }
         for i in 0..3 {
             mut local = Vec[int].of(i)
             spawn consume local { assert(local.len() == 1) }
