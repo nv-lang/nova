@@ -1140,6 +1140,22 @@ static void _nn2_do_read_start_deferred(void* argp) {
     }
 }
 
+/* #1862: libuv on Windows reports an aborted TCP write as UV_ECANCELED
+ * even when no Nova scope cancelled (win/tcp.c, uv__process_tcp_write_req).
+ * Only a real cancellation may signal Interrupted to generic I/O. Otherwise
+ * the transport is closed and retrying the same operation can loop forever.
+ * #2060: deliver cancellation only after releasing the operation's unit. */
+static nova_int _nn2_stream_result(nova_int result, NovaFiberQueue* cancel_sc,
+                                   NovaFiberQueue* scope, int slot, int mark) {
+    if (result != UV_ECANCELED) return result;
+    if ((cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) ||
+        nova_sched_wait_interrupted(scope, slot, mark)) {
+        nova_sched_note_set();
+        return UV_ECANCELED;
+    }
+    return UV_ENOTCONN;
+}
+
 nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
     NovaNet2Stream* s = (NovaNet2Stream*)sv;
     nova_int result;
@@ -1159,14 +1175,7 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
 
     int32_t st = nova_aint_load(&s->stage);
-    if (st >= NN2_CLOSING) {
-        /* #1862: preserve an active cancellation, but a later operation
-         * in a live scope cannot retry a terminal stream as EINTR. */
-        result = (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested))
-              || nova_sched_wait_interrupted(scope, slot, _nv_wm)
-              ? UV_ECANCELED : UV_ENOTCONN;
-        goto out;
-    }
+    if (st >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
     if (cap <= 0) { result = 0; goto out; }
 
     if (!scope) { fprintf(stderr, "nova/net: read outside scope\n"); abort(); }
@@ -1229,15 +1238,7 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
 
 out:
     _nn2_stream_release(s);
-    /* [221.1 №2060] interrupted by the cancel or the deadline of a
-     * `supervised` block this op is written directly in the body of. The
-     * op is through with its own state (the release above): the CANCEL
-     * ends the body here, as the post-wake check of a sleep ends it. */
-    if (result == UV_ECANCELED) {
-        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
-        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
-    }
-    return result;
+    return _nn2_stream_result(result, cancel_sc, scope, slot, _nv_wm);
 }
 
 static void _nn2_write_cb(uv_write_t* req, int status) {
@@ -1291,14 +1292,7 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
     NovaFiberQueue* cancel_sc = _nn2_cancel_scope(scope);
 
     int32_t st = nova_aint_load(&s->stage);
-    if (st >= NN2_CLOSING) {
-        /* #1862: preserve an active cancellation, but a later operation
-         * in a live scope cannot retry a terminal stream as EINTR. */
-        result = (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested))
-              || nova_sched_wait_interrupted(scope, slot, _nv_wm)
-              ? UV_ECANCELED : UV_ENOTCONN;
-        goto out;
-    }
+    if (st >= NN2_CLOSING) { result = UV_ECANCELED; goto out; }
     if (len == 0) { result = 0; goto out; }
 
     if (!scope) { fprintf(stderr, "nova/net: write outside scope\n"); abort(); }
@@ -1380,15 +1374,7 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
 
 out:
     _nn2_stream_release(s);
-    /* [221.1 №2060] interrupted by the cancel or the deadline of a
-     * `supervised` block this op is written directly in the body of. The
-     * op is through with its own state (the release above): the CANCEL
-     * ends the body here, as the post-wake check of a sleep ends it. */
-    if (result == UV_ECANCELED) {
-        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
-        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
-    }
-    return result;
+    return _nn2_stream_result(result, cancel_sc, scope, slot, _nv_wm);
 }
 
 /* [M-183-net2-loop-affinity-cross-thread-op] fix: uv_shutdown is fire-and-

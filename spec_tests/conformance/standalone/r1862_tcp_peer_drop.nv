@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT peer closed
+// #1862: Windows libuv can report an aborted TCP write as UV_ECANCELED.
+// A peer disconnect is not a request to retry std.io.write_all forever.
+module standalone.r1862_tcp_peer_drop
+
+import std.net.{TcpStream, TcpListener, SocketAddr, real_net}
+import std.concurrency.nvchan.{Chan}
+import std.io.{ErrorKind, read_exact, write_all}
+
+fn pump(mut stream TcpStream) Net {
+    mut block []u8 = []u8.new()
+    block.resize(16384, 7 as u8)
+    for i in 0..512 {
+        match stream.write_all(block) {
+            Ok(_) => {}
+            Err(e) => {
+                ro kind ErrorKind = e.to_error_kind()
+                assert(match kind { ErrorKind.Interrupted => false, _ => true })
+                assert(write_all(stream, block).is_err())
+                return
+            }
+        }
+    }
+    panic("peer close was never observed")
+}
+
+fn main() Io -> () {
+    with Net = real_net() {
+        ro ports = Chan[int].new(1)
+        ro dropped = Chan[int].new(1)
+        supervised {
+            spawn {
+                consume listener = TcpListener.bind(SocketAddr.loopback(0))!!
+                ro _sent = ports.tx.send(listener.local_port())
+                consume tcp = listener.accept()!!
+                listener.close()
+                mut first []u8 = []u8.new()
+                first.resize(16384, 7 as u8)
+                assert(tcp.write_all(first).is_ok())
+                assert((dropped.rx.recv() ?? 0) == 1)
+                pump(tcp)
+                tcp.close()
+            }
+            spawn {
+                ro port = ports.rx.recv() ?? 0
+                consume peer = TcpStream.connect(SocketAddr.loopback(port))!!
+                mut buf []u8 = []u8.new()
+                buf.resize(4096, 0 as u8)
+                assert(read_exact(peer, buf).is_ok())
+                peer.close()
+                ro _done = dropped.tx.send(1)
+                assert(buf[4095] == 7)
+            }
+        }
+    }
+    println("peer closed")
+}
