@@ -2,7 +2,7 @@
 
 **Статус:** сверка [RU](../../spec/syntax.ru.md) и [EN](../../spec/syntax.md)
 начата по Oracle 0.1.16, коммит `574827559f5b369ebf9dba281e078dd50263f639`.
-Проверка примеров охватывает главу целиком. Сверка норм дошла до ограничений эффектов.
+Проверка примеров охватывает главу целиком. Сверка норм дошла до размещения и передачи значений.
 Границы проверки на Oracle 0.1.17 описаны в конце карты.
 
 | Участок | Проверено | Осталось |
@@ -23,7 +23,8 @@
 | D24, D256, D421, D61, D87, D434, D459 | Контракты и обработчики | Находки 65 и 66, границы проверок ниже |
 | D50, D71, D75, D92, D94, D408, D414, D415, D442, D449, D503 | Запуск, сроки, передача, выбор и ожидания | Находка 69, границы проверок ниже |
 | D63, D448, D493 | Запрет в блоке, файле и строке слота | Не обобщать проверку Exclusive на будущие маркеры |
-| Разделы 29–35 | Выполнены привязанные примеры | Сверить от размещения значений до литералов коллекций |
+| D32, D131, D172, D175, D326, D447, D473, D488 | Размещение, копирование и передача | Порог для результата и фактическое размещение захватов |
+| Разделы 30–35 | Выполнены привязанные примеры | Сверить от протоколов до литералов коллекций |
 
 ## Примеры главы
 
@@ -587,7 +588,8 @@ D62 и D448 сверены с обеими редакциями раздела �
 | 20–24, от методов до эффектов в сигнатуре | Открыты межмодульные случаи, границы параметров и перечисленные выше сочетания |
 | 25–26, контракты и обработчики | Сверены с инструментальным журналом и `effects`. Ограничения ниже |
 | 27–28, конкурентность, запреты | Сверены с `concurrency`, `effects` и `modules`. №2361 передан интегратору |
-| 29–32, размещение и передача значений, протоколы, параметры типов и границы, преобразования | Проверить также подраздел о множествах типов и согласованность с `conversions` |
+| 29, размещение и передача значений | Повтор на границе трёх слов и проверка прав на значение приведены ниже |
+| 30–32, протоколы, параметры типов и границы, преобразования | Проверить также подраздел о множествах типов и согласованность с `conversions` |
 | 33–35, тестовые блоки, паника, литералы коллекций | Сверить нормы и отрицательные случаи |
 
 Для приёмки нужна обратная сверка от каждого действующего правила к
@@ -762,3 +764,140 @@ nova test --jobs 3 --full --toolchain clang \
 `E_FIBER_UNSAFE_CALL`. Вариант с привязкой из образца внутри `spawn`
 и вариант с отдельной функцией ожидания не прошли `D133-not-consumed`.
 Они не дают результата для вложенного вызова `wait()`.
+
+## Размещение и передача значений
+
+Oracle 0.1.17 Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+Сверены D488, D473, D32, D175, D326, D131, D432, D447 и D172 с обеими
+редакциями `runtime` и `syntax`. Два набора из дерева релиза дали 12 и
+8 успешных результатов. Первый включает позиции передачи агрегата
+и вида байтов, запреты для `#realtime` и ограничения на `mut` и ссылки.
+Второй охватывает разрешённый заём `#no_copy`, недопустимое второе
+имя, уход значения из вызова, виды типа и сочетание с `consume`.
+
+```bash
+nova test spec_tests/conformance/{standalone/{d488_str_bytes_stack_descriptor,d488_sret_no_argument},d172_realtime_blocking_attrs,d326_fluent_value_stmt,d326_fluent_value_argpos,neg/{d172_realtime_via_fn_neg,d172_realtime_nogc_alloc_neg,d172_realtime_park_neg,d326_mut_arg_not_mutable_neg,d326_ref_escape_addr_self_neg,d326_ref_alias_overlap_mut_any_neg,d326_call_marker_removed_neg}}.nv --jobs 3 --full --toolchain clang
+nova test spec_tests/conformance/d447_no_copy_second_name.nv spec_tests/conformance/neg/n_d447*.nv --jobs 1 --full --toolchain clang
+```
+
+### Порог передачи
+
+Файлы проб расположены в пакете `functions`, имя файла соответствует
+последнему компоненту имени модуля. В командах ниже `TMPDIR` указывает
+на отдельный каталог сохранённых результатов сборки.
+
+```sh
+nova check sizes.nv
+nova build --keep-artifacts --toolchain clang sizes.nv -o app
+./app
+grep -E 'read_three|read_four|read_small|read_large|bump_three|bump_four|copy_three|copy_four' "$TMPDIR"/*/*/module-functions.sizes.c
+objdump -d "$TMPDIR"/*/*/module-functions.sizes.o
+```
+
+```nova
+module functions.sizes
+type Three value { mut a i64, b i64, c i64 }
+type Four value { mut a i64, b i64, c i64, d i64 }
+fn read_three(x Three) -> i64 => x.a
+fn read_four(x Four) -> i64 => x.a
+fn Three @read_small() -> i64 => @a
+fn Four @read_large() -> i64 => @a
+fn copy_three(x Three) -> ro Three => x
+fn copy_four(x Four) -> ro Four => x
+fn bump_three(mut x Three) { x.a += 1 }
+fn bump_four(mut x Four) { x.a += 1 }
+fn main() Io -> () {
+    mut x = Three { a: 1, b: 2, c: 3 }
+    mut y = Four { a: 4, b: 5, c: 6, d: 7 }
+    ro a = copy_three(x)
+    ro b = copy_four(y)
+    bump_three(x)
+    bump_four(y)
+    println(read_three(a))
+    println(read_four(b))
+    println(x.read_small())
+    println(y.read_large())
+}
+```
+
+Вывод `1 4 2 5` по строкам. Для трёх слов C передаёт `NovaValue_Three`
+в `read_three` и получателю `read_small`. Для четырёх — `NovaValue_Four*`
+в `read_four` и получателю `read_large`. Обе функции `bump_*` получают
+указатели. При замене `mut x Four` на `x Four` проверка отклоняет
+запись с `E_READONLY_FIELD`, сборка тоже отказывает.
+
+В возвращаемой позиции обе C-сигнатуры `copy_*` содержат структуру.
+В объектном коде обе функции записывают результат по адресу из `%rdi`.
+Старые значения в `a` и `b` сохраняются. Как и в
+[проверке рантайма](296-runtime-coverage.md#локальные-алиасы-и-граница-передачи),
+этого недостаточно для подтверждения выбора представления результата
+именно на четвёртом слове. Расположение захвата долгоживущего замыкания
+и другие платформы не измерялись.
+
+### Права на переданное значение
+
+Повторить проверку, сборку и запуск по командам выше с соответствующим
+именем файла. При ожидаемом отказе проверить обе команды без запуска.
+
+```nova
+module functions.shared
+type Cell { mut n int }
+type Wrap value { cell Cell }
+fn bump(mut c Cell) { c.n += 1 }
+fn main() Io -> () {
+    mut c = Cell { n: 6 }
+    ro a = Wrap { cell: c }
+    ro b = a
+    bump(c)
+    println(a.cell.n)
+    println(b.cell.n)
+}
+```
+
+Вывод `7` и `7`. Изменение общего объекта видно через обе копии записи.
+
+```nova
+module functions.distinct
+type Pair value { mut a int, mut b int }
+fn add(mut x int, y int) { x = x + y }
+fn main() Io -> () {
+    mut v = Pair { a: 2, b: 3 }
+    add(v.a, v.b)
+    println(v.a)
+}
+```
+
+Разные поля дают `5`. Замена второго аргумента на `v.a` отвергнута
+проверкой с `E_REF_ALIAS_OVERLAP` и сборкой.
+
+```nova
+module functions.affine
+#no_copy type Counter value { mut n int }
+fn bump(mut x Counter) { x.n += 1 }
+fn main() Io -> () {
+    mut x = Counter { n: 1 }
+    bump(x)
+    println(x.n)
+}
+```
+
+После временной передачи `mut` исходная привязка доступна, вывод `2`.
+Отдельный штатный тест `d447_no_copy_second_name` читает значение
+после заимствования через параметр для чтения.
+
+```nova
+module functions.move
+type Ticket consume { n int }
+fn Ticket consume @take() -> int => @n
+fn view(t Ticket) -> int => t.n
+fn finish(consume t Ticket) -> int => t.take()
+fn main() Io -> () {
+    consume t = Ticket { n: 7 }
+    println(view(t))
+    println(finish(t))
+}
+```
+
+Вывод `7` и `7`. Дополнительная строка `println(t.take())` после
+`finish(t)` отклонена при проверке и сборке как использование
+потреблённой переменной. Проверка не измеряет автоматическую очистку.

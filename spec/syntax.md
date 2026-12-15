@@ -1678,8 +1678,46 @@ own row can contain a restriction.
 
 ## Value placement and passing
 
-See [Runtime semantics](runtime.md) for value placement,
-calling conventions, and `#realtime nogc` restrictions.
+A value that stays within the frame that creates it lives on the stack
+regardless of size. If it must outlive the frame, for example because a
+longer-lived closure captures it, it lives on the heap. A function can
+build an aggregate result directly in the caller's buffer. Even a large
+buffer can stay on the caller's stack if the result stays in that frame.
+
+Size determines how a read-only value is passed. A parameter `x T`,
+a `ro @` receiver and a `-> ro T` result are copied up to and including
+three machine words (24 bytes on a 64-bit platform). Larger values use
+a pointer to the caller's storage. A `mut x T` parameter and a `mut @`
+receiver use a pointer at any size. Indirect read-only passing does not
+grant write access.
+[D175](decisions/02-types.md#current-d175) ·
+[D32](decisions/02-types.md#current-d32) → [D488](decisions/02-types.md#current-d488) ·
+[D473](decisions/08-runtime.md#current-d473) → [D488](decisions/02-types.md#current-d488)
+
+When a `value` record permits copying, copying it copies its fields.
+If a field refers to a heap object, both copies still refer to that
+object. Copying the `ro []u8` descriptor returned by `str.bytes()`
+leaves the bytes in the string buffer.
+
+The type attribute `#no_copy` forbids giving an existing value a second
+name. There is no obligation to consume it. A read-only or `mut`
+parameter can borrow it if the function does not store, return, capture
+or forward the value. A type cannot combine `#no_copy` and `consume`.
+[D447](decisions/02-types.md#current-d447)
+
+Reading a resource through `x T` leaves the owner free to use it after
+the call. For value arguments, the path passed to `mut x T` must not
+overlap another argument path in that call. Passing a resource through
+`consume x T` makes the new owner responsible for it. The previous
+binding can no longer be used. Write the call as `f(x)` in all three cases.
+[D326](decisions/02-types.md#current-d326) → [D480](decisions/02-types.md#current-d480) ·
+[D131](decisions/05-memory.md#current-d131) → [D432](decisions/02-types.md#current-d432)
+
+A `#realtime` function cannot suspend and can call only primitives and
+other `#realtime` functions. The `#realtime nogc` form also forbids
+allocation on the managed heap. For cleanup and placement, see
+[Runtime semantics](runtime.md).
+[D172](decisions/06-concurrency.md#current-d172)
 
 ## Protocols
 
