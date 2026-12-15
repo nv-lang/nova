@@ -39336,26 +39336,34 @@ impl<'a> CapabilityCtx<'a> {
         ));
     }
 
-    /// The declared effects a typed closure's body is checked against: the
-    /// enclosing function's set PLUS the closure's own row (the last segment
-    /// of every `Named` entry, as `walk_fn_body` reads a named fn's). The row
-    /// is a signature (D22-rev: a typed closure is a named fn without a name),
-    /// so what the closure declares it may do. Returns the enclosing set for
-    /// the caller to restore. The enclosing set stays: a closure written with
-    /// an empty row inside a function that declares the effect is still
-    /// accepted, as it was before -- whether an empty row must REFUSE the
-    /// enclosing function's effects is not decided here (the handler types of
-    /// the satellites are written as `fn(..) -> R` without a row).
-    fn enter_closure_row(&self, effects: &[TypeRef], state: &mut CapState) -> HashSet<String> {
-        let saved = state.declared_effects.clone();
-        for ef in effects {
-            if let TypeRef::Named { path, .. } = ef {
-                if let Some(last) = path.last() {
-                    state.declared_effects.insert(last.clone());
-                }
-            }
+    // D22-rev / D62 (2149): even an omitted row declares nothing. Handlers
+    // and test-root privileges at creation do not follow a deferred call.
+    fn with_closure_row(&self, effects: &[TypeRef], state: &mut CapState, walk: impl FnOnce(&mut CapState)) {
+        let declared = std::mem::take(&mut state.declared_effects);
+        let handlers = std::mem::take(&mut state.with_handler_stack);
+        let root = std::mem::take(&mut state.effect_root);
+        state.declared_effects.extend(effects.iter().filter_map(|ef| match ef {
+            TypeRef::Named { path, .. } => path.last().cloned(),
+            _ => None,
+        }));
+        walk(state);
+        state.effect_root = root;
+        state.with_handler_stack = handlers;
+        state.declared_effects = declared;
+    }
+
+    fn walk_closure_full(&self, sb: &crate::ast::FnSigBody, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
+        let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
+        for p in &sb.params {
+            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
         }
-        saved
+        state.scopes.push(frame);
+        self.with_closure_row(&sb.effects, state, |state| match &sb.body {
+            FnBody::Expr(e) => self.walk_expr(e, state, errors),
+            FnBody::Block(b) => self.walk_block(b, state, errors),
+            FnBody::External => {}
+        });
+        state.scopes.pop();
     }
 
     fn walk_fn_body(&self, f: &FnDecl, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
@@ -39722,11 +39730,7 @@ impl<'a> CapabilityCtx<'a> {
                         crate::ast::Trailing::LegacyBlockWithParams(tb) => {
                             self.walk_block(&tb.body, state, errors)
                         }
-                        crate::ast::Trailing::Fn(sb) => match &sb.body {
-                            FnBody::Expr(e) => self.walk_expr(e, state, errors),
-                            FnBody::Block(b) => self.walk_block(b, state, errors),
-                            FnBody::External => {}
-                        },
+                        crate::ast::Trailing::Fn(sb) => self.walk_closure_full(sb, state, errors),
                     }
                 }
             }
@@ -39850,12 +39854,6 @@ impl<'a> CapabilityCtx<'a> {
                     }
                 }
             }
-            // D22-rev: a typed closure is a named fn without a name, and its
-            // effect row is its signature. The body was walked against the
-            // ENCLOSING function's declared effects, so a closure that
-            // declares `Io` was refused for calling an `Io` function inside
-            // an exported method that declares nothing (the row it wrote
-            // counted for nothing), and a `()` closure was never asked.
             ExprKind::Lambda { params, effects, body, .. } => {
                 // Registry 221.1 (129b): lambda params shadow same-named globals.
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
@@ -39863,9 +39861,7 @@ impl<'a> CapabilityCtx<'a> {
                     frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: p.ty.clone(), linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
                 }
                 state.scopes.push(frame);
-                let saved = self.enter_closure_row(effects, state);
-                self.walk_expr(body, state, errors);
-                state.declared_effects = saved;
+                self.with_closure_row(effects, state, |state| self.walk_expr(body, state, errors));
                 state.scopes.pop();
             }
             // Plan 19, C5: CapabilityCtx обходит тело closure для
@@ -39885,21 +39881,7 @@ impl<'a> CapabilityCtx<'a> {
                 }
                 state.scopes.pop();
             }
-            ExprKind::ClosureFull(sb) => {
-                let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
-                for p in &sb.params {
-                    frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
-                }
-                state.scopes.push(frame);
-                let saved = self.enter_closure_row(&sb.effects, state);
-                match &sb.body {
-                    FnBody::Expr(e) => self.walk_expr(e, state, errors),
-                    FnBody::Block(b) => self.walk_block(b, state, errors),
-                    FnBody::External => {}
-                }
-                state.declared_effects = saved;
-                state.scopes.pop();
-            }
+            ExprKind::ClosureFull(sb) => self.walk_closure_full(sb, state, errors),
             ExprKind::Spawn(body) => {
                 // Plan 173.3 addendum ([M-const-init-concurrency-gate]).
                 if state.const_init {

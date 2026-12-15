@@ -122,9 +122,9 @@ fn main() Time Detach Io {
 fn routes() Time -> Router {
     mut r = Router.new()
     r.get("/", fn(_req ServerRequest) -> ServerResponse => ServerResponse.bytes(200, "text/html; charset=utf-8", frontend_html()))!!
-    r.get("/api/snapshot", fn(_req ServerRequest) -> ServerResponse => snapshot_body("weather", "demo", 42))!!
-    r.get("/api/run", fn(req ServerRequest) -> ServerResponse => snapshot_body(legend_of(req), mode_of(req), seed_of(req)))!!
-    r.get("/api/events", fn(req ServerRequest) -> ServerResponse => events_body(legend_of(req), mode_of(req), seed_of(req)))!!
+    r.get("/api/snapshot", fn(_req ServerRequest) Time -> ServerResponse => snapshot_body("weather", "demo", 42))!!
+    r.get("/api/run", fn(req ServerRequest) Time -> ServerResponse => snapshot_body(legend_of(req), mode_of(req), seed_of(req)))!!
+    r.get("/api/events", fn(req ServerRequest) Time -> ServerResponse => events_body(legend_of(req), mode_of(req), seed_of(req)))!!
     r
 }
 

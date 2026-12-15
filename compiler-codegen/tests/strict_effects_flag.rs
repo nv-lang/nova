@@ -140,6 +140,52 @@ fn transitive_lexically_handled_never_flagged() {
     assert!(check_with_flag(TRANSITIVE_HANDLED_SRC, true).is_ok());
 }
 
+// D22-rev / D62, registry 2149. Only a handler inside the body or the
+// closure's own row can discharge a transitive call.
+#[test]
+fn typed_closure_checks_its_own_row() {
+    for body in [
+        "ro f = fn() -> int => tick()",
+        "ro f = fn() { tick() }",
+        "ro f = fn() Io -> int => tick()",
+        "ro f = apply(1) fn(x int) -> int { tick() }",
+        "ro f = fn(cb fn() Counter -> int) -> int => cb()",
+    ] {
+        let src = format!(r#"
+module t
+type Counter effect {{ next() -> int }}
+fn tick() Counter -> int => Counter.next()
+fn apply(x int, f fn(int) -> int) -> int => f(x)
+fn caller() Counter -> int {{
+    {body}
+    tick()
+}}
+"#);
+        check_with_flag(&src, false).unwrap();
+        let errs = check_with_flag(&src, true).expect_err(body);
+        assert_eq!(errs.len(), 1, "{body}: {errs:?}");
+        assert!(has_code(&errs, "E_UNDECLARED_TRANSITIVE_EFFECT"), "{body}: {errs:?}");
+    }
+}
+
+#[test]
+fn typed_closure_handler_scope() {
+    let outer = TRANSITIVE_HANDLED_SRC.replace(
+        "        tick()",
+        "        ro f = fn() -> int => tick()\n        tick()",
+    );
+    check_with_flag(&outer, false).unwrap();
+    let errs = check_with_flag(&outer, true).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(has_code(&errs, "E_UNDECLARED_TRANSITIVE_EFFECT"));
+
+    let inner = TRANSITIVE_HANDLED_SRC.replace(
+        "fn caller_handled() -> int {",
+        "fn caller_handled() -> fn() -> int => fn() -> int {",
+    );
+    check_with_flag(&inner, true).unwrap();
+}
+
 // ─── Fn-value substitution under D448 (mirrors spec_tests/strict_effects/*erasure*) ───
 //
 // D448 amendment of 2026-11-29 (registry 221.1 No.1917, No.488): the effect
