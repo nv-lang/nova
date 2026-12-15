@@ -382,33 +382,64 @@ impl CEmitter {
         name.to_string()
     }
 
-    /// No.1030: the methods of a template registered by identity are not in
-    /// this stage: `generic_type_methods`, the method tables and the mono
-    /// method name are keyed by the SIMPLE receiver name, so two same-named
-    /// templates would share them and a call would reach whichever registered
-    /// last. A loud stop, never a merged table.
-    pub(super) fn stop_on_methods_of_keyed_template(&self, module: &crate::ast::Module) {
-        use crate::ast::Item;
-        if self.generic_colliding_names.is_empty() {
-            return;
+    /// A qualified receiver can include the package prefix omitted by
+    /// the declaring module. Prefer the exact path, then its longest
+    /// registered suffix, as in the D381 import scan.
+    pub(super) fn qualified_generic_key(&self, module: &[String], name: &str) -> Option<String> {
+        (0..module.len())
+            .map(|start| Self::lp_type_base(&module[start..], name))
+            .find(|key| self.generic_type_templates.contains_key(key))
+    }
+
+    /// A generic field used as a receiver belongs to the record's
+    /// declaration context. Only requalify a name written on the field
+    /// itself. A substituted type parameter belongs to its argument.
+    pub(super) fn generic_field_key(
+        &self,
+        obj: &crate::ast::Expr,
+        field: &str,
+        name: &str,
+    ) -> Option<String> {
+        let owner = self.infer_expr_c_type(obj);
+        let instance = Self::debt_strip_value_prefix_or_nova_trim_start(&owner);
+        let instances = self.generic_type_instance_info.borrow();
+        let (base, _) = instances.get(&format!("Nova_{instance}"))?;
+        let template = self.generic_type_templates.get(base)?;
+        let TypeDeclKind::Record(fields) = &template.kind else { return None };
+        let ty = &fields.iter().find(|f| f.name == field)?.ty;
+        let TypeRef::Named { path, .. } = ty else { return None };
+        if path.len() != 1 || path[0] != name {
+            return None;
         }
-        let mut methods = module.items.iter().chain(
-            module.peer_files.iter().flat_map(|pf| pf.items_here.iter()),
-        );
-        let Some(Item::Fn(f)) = methods.find(|item| {
-            matches!(item, Item::Fn(f) if f.receiver.as_ref()
-                .is_some_and(|r| self.generic_colliding_names.contains(&r.type_name)))
-        }) else {
-            return;
-        };
-        panic!(
-            "internal compiler error (registry 221.1 No.1030): the generic type `{}` is \
-             declared in two or more modules of this compile unit and has methods \
-             (`{}`); a generic type that shares its name with another module's is \
-             supported without methods only",
-            f.receiver.as_ref().map(|r| r.type_name.as_str()).unwrap_or(""),
-            f.name
-        );
+        let key = self.generic_decl_key(name, ty.span().file_id);
+        self.generic_type_templates.contains_key(&key).then_some(key)
+    }
+
+    /// Keep a method's receiver in the same namespace as its generic
+    /// template throughout registration and emission (#2094). The caller
+    /// may be in a different module, or have no emission file yet.
+    pub(super) fn method_decl<'a>(
+        &self,
+        f: &'a crate::ast::FnDecl,
+    ) -> std::borrow::Cow<'a, crate::ast::FnDecl> {
+        let mut decl = std::borrow::Cow::Borrowed(f);
+        if let Some(recv) = &f.receiver {
+            if self.generic_colliding_names.contains(&recv.type_name) {
+                let key = self.generic_decl_key(&recv.type_name, f.span.file_id);
+                decl.to_mut().receiver.as_mut().unwrap().type_name = key;
+            }
+        }
+        decl
+    }
+
+    /// Instance dispatch normally drops Nova_. Keep it for a D381
+    /// length-prefixed base so the C identifier starts with a letter.
+    pub(super) fn method_symbol_base(instance: &str) -> std::borrow::Cow<'_, str> {
+        if instance.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            format!("Nova_{instance}").into()
+        } else {
+            instance.into()
+        }
     }
 }
 

@@ -5058,7 +5058,14 @@ impl CEmitter {
             // `resolved_type_to_c` = `c` guarantees byte-identity while the subst carrier
             // is `ResolvedType`-typed. Removed when A1″ populates real `ResolvedType`.
             R::Raw(s) => s.clone(),
-            R::Named { name, module, args } => self.resolved_named_to_c(name, module, args)?,
+            R::Named { name, module, args } => {
+                if !module.is_empty() && self.generic_colliding_names.contains(name) {
+                    if let Some(key) = self.qualified_generic_key(module, name) {
+                        return self.resolved_named_to_c(&key, &[], args);
+                    }
+                }
+                self.resolved_named_to_c(name, module, args)?
+            }
             // Array `[]T` (D239 ≡ Vec[T]) — mirrors type_ref_to_c's Array arm.
             R::Array(inner) => self.resolved_array_to_c(inner)?,
             // [M-fixed-array-value-semantics] (2026-07-10, D27-амендмент): `[N]T` —
@@ -6923,7 +6930,6 @@ impl CEmitter {
             for (name, _) in generic_only {
                 self.generic_colliding_names.insert(name.clone());
             }
-            self.stop_on_methods_of_keyed_template(module);
             for (name, modules) in &type_def_modules {
                 if modules.len() >= 2 {
                     self.colliding_type_names.insert(name.clone());
@@ -8760,6 +8766,7 @@ impl CEmitter {
         // out here — collecting them would shadow C dispatch for no gain.
         for item in &module.items {
             if let Item::Fn(f) = item {
+                let f = &*self.method_decl(f);
                 if let Some(recv) = &f.receiver {
                     // [M-172.1-d174] (U.1.3b sync-inline, 2026-07-02): `!f.is_external`
                     // и для generic-ветки — extern-методы «stay C-routed» (инвариант
@@ -9162,6 +9169,7 @@ impl CEmitter {
         let any_type_collision_1c = self.any_type_file_collision();
         for item in &module.items {
             if let Item::Fn(f) = item {
+                let f = &*self.method_decl(f);
                 if any_type_collision_1c {
                     self.current_emit_file_id = Some(f.span.file_id);
                 }
@@ -9938,6 +9946,7 @@ impl CEmitter {
         // 2. Forward declarations for all functions (types are now known)
         for item in &module.items {
             if let Item::Fn(f) = item {
+                let f = &*self.method_decl(f);
                 if should_skip_fn(f) { continue; } // Plan 62.D bis-1: D29 shadow
                 if is_dead_free_fn(f) { continue; } // Plan 81 Ф.7.2: DCE
                 if is_dead_method(f) { continue; }  // Plan 159 Ф.1: method DCE
@@ -9986,6 +9995,7 @@ impl CEmitter {
         // Simpler approach: emit all fns; before flush, emit lambda_forward_decls + lambda_impls.
         for item in &module.items {
             if let Item::Fn(f) = item {
+                let f = &*self.method_decl(f);
                 if should_skip_fn(f) { continue; } // Plan 62.D bis-1: D29 shadow
                 if is_dead_free_fn(f) { continue; } // Plan 81 Ф.7.2: DCE
                 if is_dead_method(f) { continue; }  // Plan 159 Ф.1: method DCE
@@ -25432,7 +25442,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             None => return Ok(None),
         };
         // The static method decl to monomorphize.
-        let fn_decl = match self.generic_type_methods.get(base_name)
+        let fn_decl = match self.generic_type_methods.get(&self.generic_key_str(base_name))
             .and_then(|ms| ms.iter().find(|m| m.name == *method
                 && !matches!(m.receiver.as_ref().map(|r| &r.kind),
                     Some(crate::ast::ReceiverKind::Instance))))
@@ -25552,7 +25562,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return None;
         }
         let tmpl = self.generic_template(base_name)?;
-        let fn_decl = self.generic_type_methods.get(base_name)?
+        let fn_decl = self.generic_type_methods.get(&self.generic_key_str(base_name))?
             .iter()
             .find(|m| m.name == *method
                 && !matches!(m.receiver.as_ref().map(|r| &r.kind),
@@ -48702,9 +48712,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // Plan 70.2b: use stripped name (without `@`) для C-name
                                 // construction — `@` invalid в C identifiers.
                                 let base_method_name = if is_instance {
-                                    format!("{}_method_{}", rt_trimmed, method_stripped)
+                                    format!("{}_method_{}", Self::method_symbol_base(&rt_trimmed), method_stripped)
                                 } else {
-                                    format!("{}_static_{}", rt_trimmed, method_stripped)
+                                    format!("{}_static_{}", Self::method_symbol_base(&rt_trimmed), method_stripped)
                                 };
                                 // [M-138.2-generic-method-overload-mono] For a 2nd+ same-name
                                 // overload, append the SAME `__<paramtype>` suffix the erased
@@ -52045,7 +52055,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .zip(type_args_rt.iter())
             .map(|(g, rt)| (g.name.clone(), self.arg_c(rt)))
             .collect();
-        let mono_name = format!("{}_method_{}", arg_type, method_name);
+        let mono_name = format!("{}_method_{}", Self::method_symbol_base(arg_type), method_name);
         self.register_mono_method_instance(&fn_decl, type_subst, &mono_name, arg_type);
         Some(mono_name)
     }
@@ -62887,6 +62897,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut map: HashMap<(String, String), Vec<(String, bool)>> = HashMap::new();
         for item in &module.items {
             let Item::Fn(f) = item else { continue };
+            let f = &*self.method_decl(f);
             let Some(recv) = &f.receiver else { continue };
             if f.is_external {
                 continue;
@@ -64326,7 +64337,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // [№137, путь A — тупик, см. FINDINGS.md] канал не
                                         // покрывает: T для "[]T" на fn[T] префиксе, не в
                                         // receiver.generics — legacy name-only fallback ниже.
-                                        let method_ret_opt = self.generic_type_methods.get(type_name)
+                                        let method_ret_opt = self.generic_type_methods.get(&self.generic_key_str(type_name))
                                             .and_then(|ms| ms.iter().find(|m| m.name == *method_name))
                                             .and_then(|fd| fd.return_type.as_ref()
                                                 .and_then(|rt| self.apply_type_subst_to_ref(rt, &type_subst)))
@@ -66889,6 +66900,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
             if !closure_channel_miss { if let Some(rt) = self.resolved_types.get(&expr.id) {
+                // #2094: keep the checked arguments, resolve the receiver
+                // template from the field declaration before lowering it.
+                if let (ExprKind::Member { obj, name: field },
+                        crate::types::ResolvedType::Named { name, module, args }) = (&expr.kind, rt)
+                {
+                    if module.is_empty() && self.generic_colliding_names.contains(name) {
+                        if let Some(key) = self.generic_field_key(obj, field, name) {
+                            if let Ok(c) = self.resolved_named_to_c(&key, &[], args) {
+                                return c;
+                            }
+                        }
+                    }
+                }
                 if let Ok(ir_c) = self.resolved_type_to_c(rt) {
                     // SelfAccess: prefer var_types["nova_self"] when available (reliable per-scope
                     // codegen state; channel depends on current_type_subst timing — gap #2).

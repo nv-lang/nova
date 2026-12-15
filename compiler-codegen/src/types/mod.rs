@@ -1455,6 +1455,21 @@ fn check_module_impl(
     // loop below only classifies collisions with imported (merged) items.
     let refused_dups = duplicate_decls::check_duplicate_decls(module, &mut errors);
 
+    // #2094: compare inherent generic methods only within their receiver
+    // declaration. An extension has no local declaration, so the existing
+    // redefinition check still applies to it.
+    let inherent_receiver = |f: &FnDecl| {
+        let recv = f.receiver.as_ref()?;
+        let owner = module.peer_files.iter().find(|pf| pf.file_id == f.span.file_id)?;
+        module.peer_files.iter()
+            .filter(|pf| pf.module_name == owner.module_name && pf.path.parent() == owner.path.parent())
+            .flat_map(|pf| &pf.items_here)
+            .find_map(|it| match it {
+                Item::Type(t) if t.name == recv.type_name && !t.generics.is_empty() => Some(t.span),
+                _ => None,
+            })
+    };
+
     for item in &module.items {
         match item {
             Item::Type(td) => {
@@ -1534,14 +1549,18 @@ fn check_module_impl(
                 // `is_mut` AND same `consume`.
                 // D464 amendment 2026-09-25 (linearity axis): a plain `[T]` and a
                 // `[T consume]` of the same name are a pair, not a duplicate.
-                let dup_existing = entry.iter().find(|existing| duplicate_decls::same_overload_sig(existing, fd));
+                let dup_pos = entry.iter().position(|existing| {
+                    duplicate_decls::same_overload_sig(existing, fd)
+                        && !matches!((inherent_receiver(existing), inherent_receiver(fd)),
+                            (Some(a), Some(b)) if a != b)
+                });
+                let dup_existing = dup_pos.map(|pos| &entry[pos]);
                 if dup_existing.is_some() {
                     // Plan 62.D bis-1: D29 — duplicate fn signature shadowing
                     // a prelude-imported definition → warning (not error).
                     // E.g. `fn Range @step_by(int) -> StepRangeIter` declared
                     // in both user file and the merged-via-prelude
                     // std/collections/range.nv. User wins.
-                    let dup_pos = entry.iter().position(|existing| duplicate_decls::same_overload_sig(existing, fd));
                     // Plan 154 [M-method-override-silent-noop]: переопределение
                     // **метода** (receiver present) с той же сигнатурой, что у
                     // метода из std/prelude/импортированного модуля — это SILENT

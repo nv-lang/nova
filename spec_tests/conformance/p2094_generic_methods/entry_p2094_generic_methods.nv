@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module p2094_generic_methods.entry_p2094_generic_methods
+
+import left.{run_left}
+import right.{run_right}
+
+// Both the static and instance bodies contribute to each result.
+test "same-name generic receivers keep their own methods" {
+    assert(run_left() == 11)
+    assert(run_right() == 22)
+}

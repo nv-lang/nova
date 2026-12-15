@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module p2094_generic_methods.left
+
+type Wrap[T] enum
+    | Held(int)
+    | Other(T)
+
+fn Wrap[T].make() -> Wrap[T] => Held(10)
+
+fn Wrap[T] @score() -> int => match @ {
+    Held(n) => n + 1
+    Other(_) => 0
+}
+
+export fn run_left() -> int {
+    ro w = Wrap[int].make()
+    w.score()
+}
