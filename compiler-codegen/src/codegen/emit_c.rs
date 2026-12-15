@@ -55874,21 +55874,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ) -> Result<String, String> {
         let tmp = self.fresh_tmp();
 
-        // Find the first spread field to determine the struct type if type_name is absent
-        let spread_src: Option<String> = if type_name.is_none() {
-            let mut s = None;
-            for f in fields {
-                if f.is_spread {
-                    if let Some(v) = &f.value {
-                        s = Some(self.emit_expr(v)?);
-                        break;
-                    }
-                }
-            }
-            s
-        } else {
-            None
-        };
+        let spread_src = fields.iter().filter(|f| f.is_spread)
+            .find_map(|f| f.value.as_ref());
 
         if let Some(name) = type_name {
             let raw_name = name.join("_");
@@ -56351,15 +56338,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else {
                 self.var_types.insert(tmp.clone(), format!("Nova_{}*", struct_name));
             }
-        } else if let Some(src) = spread_src {
-            // Anonymous record with spread: `{ ...p, y: 10.0 }`
-            // Determine the struct type from var_types table.
-            // src is the C expression for the spread source (e.g. "p").
+        } else if let Some(source) = spread_src {
+            // D60 (#2154): a call has no entry in var_types. Keep the expression
+            // for type inference and emit it once, before the overrides.
+            let src = self.emit_expr(source)?;
             let struct_ty = self.var_types.get(&src).cloned()
-                .unwrap_or_else(|| "void".into());
+                .unwrap_or_else(|| self.infer_expr_c_type(source));
             // struct_ty is like "Nova_Point*" — strip the "*" to get struct name
             let struct_name = struct_ty.trim_end_matches('*').trim().to_string();
-            if struct_name == "void" || struct_name.is_empty() {
+            if !struct_ty.ends_with('*') || struct_name == "void" || struct_name.is_empty() {
                 return Err(format!(
                     "cannot determine type for spread `{{...{}}}` — add explicit type annotation",
                     src

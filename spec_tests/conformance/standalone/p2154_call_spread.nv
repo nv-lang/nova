@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT local:SY=7,9/8 typed:SY=7,9 inferred:SY=7,9 copy:S=7,8
+
+module standalone.p2154_call_spread
+
+type Point { x int, y int }
+
+fn mk() Io -> Point {
+    print("S")
+    { x: 7, y: 8 }
+}
+
+fn next_y() Io -> int {
+    print("Y")
+    9
+}
+
+fn main() Io -> () {
+    // D60. The trace pins both evaluation count and left-to-right order.
+    print("local:")
+    ro p = mk()
+    ro a Point = { ...p, y: next_y() }
+    print("=${a.x},${a.y}/${p.y}")
+
+    print(" typed:")
+    ro b Point = { ...mk(), y: next_y() }
+    print("=${b.x},${b.y}")
+
+    print(" inferred:")
+    ro c = { ...mk(), y: next_y() }
+    print("=${c.x},${c.y}")
+
+    print(" copy:")
+    ro d = { ...mk() }
+    print("=${d.x},${d.y}")
+}
