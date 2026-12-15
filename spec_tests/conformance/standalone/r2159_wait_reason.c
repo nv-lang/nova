@@ -8,11 +8,17 @@
 
 // A single worker and a real fail frame. Compare the opaque reason itself:
 // CancelToken[T] need not carry a string.
-__thread NovaFiberQueue* _nova_active_scope_tls;
-__thread int _nova_active_slot_tls;
-__thread NovaFailFrame* _nova_fail_top_tls;
-__thread NovaFiberErrorState _nova_error_state_native;
-__thread NovaFiberErrorState* _nova_error_state_p_tls;
+#ifdef _MSC_VER
+#define PROBE_TLS __declspec(thread)
+#else
+#define PROBE_TLS __thread
+#endif
+PROBE_TLS NovaFiberQueue* _nova_active_scope_tls;
+PROBE_TLS int _nova_active_slot_tls;
+PROBE_TLS NovaFailFrame* _nova_fail_top_tls;
+PROBE_TLS NovaFiberErrorState _nova_error_state_native;
+PROBE_TLS NovaFiberErrorState* _nova_error_state_p_tls;
+#undef PROBE_TLS
 void* nova_alloc(size_t n) { return calloc(1, n); }
 void _nova_cancel_no_handler(void) { abort(); }
 static mco_coro fiber;
