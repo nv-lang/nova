@@ -47,10 +47,10 @@ and line breaks are ignored. An odd number of hexadecimal digits raises
 `E_HEX_BLOB_ODD`. An invalid character raises `E_HEX_BLOB_CHAR`.
 
 The call `embed("path")` includes the file bytes at compile time.
-File changes count as build
-inputs. For both sources, a `ro` binding views static data without
-copying. A mutable binding or a `consume` transfer for mutation creates
-a copy on the garbage-collected heap.
+The build system tracks changes to the file. For both sources, a `ro` binding views static
+data without copying. Its length and capacity both equal the byte count.
+A mutable binding or a `consume` transfer for mutation creates a copy
+on the garbage-collected heap. Growing the copy leaves the static data intact.
 [D412](decisions/03-syntax.md#current-d412)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_tagged_template_example.nv -->
@@ -92,7 +92,8 @@ to files visited during traversal.
 
 File contents retain their original bytes, including line endings.
 `embed_str` requires UTF-8. On failure, `E_EMBED_NOT_UTF8` reports the
-byte offset of the first invalid sequence.
+byte offset of the first invalid sequence. A valid result has
+type `str`, just like a string literal.
 
 ### Selecting directory entries
 
@@ -111,9 +112,13 @@ match literally. Thus `glob: "**/x"` selects `nested/x` but excludes
 a root-level `x` because the slash is required.
 
 Use a string literal for `glob` and a Boolean literal for `hidden`.
-A nonliteral pattern raises `E_EMBED_ARG_NOT_STR_LITERAL`. Unknown or
-duplicate options, extra positional arguments and a spread after the path
+A nonliteral pattern raises `E_EMBED_ARG_NOT_STR_LITERAL`. A nonliteral `hidden` value,
+unknown or duplicate options, extra positional arguments and a spread after the path
 raise `E_EMBED_DIR_BAD_ARG`.
+
+A pattern cannot restore files skipped during traversal. For example,
+matching `.note.example` with `"*.example"` requires `hidden: true`.
+The build system tracks additions, removals and changes to embedded files.
 
 An empty result is valid and produces `W_EMBED_DIR_EMPTY`. Non-ASCII names
 produce `W_EMBED_DIR_NON_ASCII_PATH`. More than 4096 files or more than
@@ -606,13 +611,33 @@ open end to fill in.
 
 ## Numeric methods in the standard library
 
-Call numeric functions with receivers as methods. For example,
-`x.hypot(y)` calculates the hypotenuse and `y.atan2(x)` calculates
-the angle from the positive x-axis. See the signatures in the
-[math module](../std/src/runtime/math.nv). Both methods take operands
-of the same type, `f32` or `f64`, and return that type. Parsing a string
-with `s.to_f64()` returns `Result[f64, ParseFloatError]`.
-[Conversion rules](conversions.md).
+Call a mathematical operation as a method on its first operand.
+For example, `x.hypot(y)` calculates the hypotenuse and `y.atan2(x)`
+calculates the angle from the positive x-axis to the vector `(x, y)`.
+Both operands have the same type, `f32` or `f64`. The result has that type.
+An expression can be the receiver, as in `(x * x + y * y).sqrt()`.
+Trigonometric functions and logarithms apply to floating-point numbers.
+Access constants through the type, as in `f64.PI`.
+See the [method signatures](../std/src/runtime/math.nv).
+
+For integer types in `Ints`, both bounds in `x.clamp(lo, hi)` have
+the type of `x`. The method returns `lo` if `x < lo`, otherwise `hi`
+if `x > hi`, otherwise `x`. The library provides
+[separate methods](../std/src/runtime/defaults.nv) for `f32` and `f64`
+(D74).
+
+The string methods `s.to_f32()` and `s.to_f64()` return
+`Result[f32, ParseFloatError]` and `Result[f64, ParseFloatError]`,
+respectively. Both accept decimal notation with an optional sign
+and an optional exponent, as in `"+.5"`, `"5."` or `"-1E+2"`.
+An exponent starts with `e` or `E` and contains at least one digit.
+The decimal separator is a period regardless of locale. Spaces,
+digit separators, hexadecimal notation, `nan` and `inf` are invalid.
+
+Each method rounds directly to its target type. An empty string,
+malformed input and overflow produce `Err` (D178).
+[Parsing numbers and booleans](conversions.md#parsing-numbers-and-booleans)
+describes the error variants, byte offsets and rounding of tiny values.
 
 ## Naming conventions
 
