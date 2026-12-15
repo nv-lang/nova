@@ -18882,7 +18882,7 @@ static NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* Nova_Lexer_method_next
         if ((b == Nova_const_encoding_json_B_QUOTE)) {
             Nova_TokenWithPos* _nv_tmp_2044 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
             NovaRes_nova_str_Nova_ParseJsonError_p* _nv_tmp_2045 = Nova_Lexer_method_read_string(nova_self);
-            if (_nv_tmp_2045->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 578); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2045->payload.Err._0); }
+            if (_nv_tmp_2045->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 579); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2045->payload.Err._0); }
             _nv_tmp_2044->tok = nova_make_Token_StrTok((_nv_tmp_2045->payload.Ok._0));
             _nv_tmp_2044->line = line;
             _nv_tmp_2044->col = col;
@@ -18916,7 +18916,7 @@ static NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* Nova_Lexer_method_next
         if (nova_fn_8encoding4json12is_num_start(b)) {
             Nova_TokenWithPos* _nv_tmp_2046 = (Nova_TokenWithPos*)nova_alloc(sizeof(Nova_TokenWithPos));
             NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2047 = Nova_Lexer_method_read_number(nova_self);
-            if (_nv_tmp_2047->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 582); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2047->payload.Err._0); }
+            if (_nv_tmp_2047->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 583); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2047->payload.Err._0); }
             _nv_tmp_2046->tok = nova_make_Token_NumTok((_nv_tmp_2047->payload.Ok._0));
             _nv_tmp_2046->line = line;
             _nv_tmp_2046->col = col;
@@ -19248,7 +19248,7 @@ static NovaRes_nova_str_Nova_ParseJsonError_p* Nova_Lexer_method_read_unicode_es
     nova_str _at_input = (nova_self->input);
     nova_int hi_start = (nova_self->pos);
     NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2106 = Nova_Lexer_method_read_hex_quad(nova_self);
-    if (_nv_tmp_2106->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 730); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2106->payload.Err._0); }
+    if (_nv_tmp_2106->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 731); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2106->payload.Err._0); }
     nova_int code = (_nv_tmp_2106->payload.Ok._0);
     NovaRes_nova_str_Nova_ParseJsonError_p* _nv_if_2107;
     if (nova_fn_8encoding5utf1617is_high_surrogate(code)) {
@@ -19266,7 +19266,7 @@ static NovaRes_nova_str_Nova_ParseJsonError_p* Nova_Lexer_method_read_unicode_es
         (void)(_nv_if_2108);
         nova_int lo_start = (nova_self->pos);
         NovaRes_nova_int_Nova_ParseJsonError_p* _nv_tmp_2112 = Nova_Lexer_method_read_hex_quad(nova_self);
-        if (_nv_tmp_2112->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 740); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2112->payload.Err._0); }
+        if (_nv_tmp_2112->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 741); return nova_make_NovaRes_nova_str_Nova_ParseJsonError_p_Err(_nv_tmp_2112->payload.Err._0); }
         nova_int low = (_nv_tmp_2112->payload.Ok._0);
         nova_unit _nv_if_2113;
         if ((!nova_fn_8encoding5utf1616is_low_surrogate(low))) {
@@ -19564,7 +19564,7 @@ static NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* Nova_Parser_static_new(nova_
     typedef Nova_Lexer* _nv_lvt_219;
     Nova_Lexer* lex = Nova_Lexer_static_new(input);
     NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2186 = Nova_Lexer_method_next_token(lex);
-    if (_nv_tmp_2186->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 865); return nova_make_NovaRes_Nova_Parser_p_Nova_ParseJsonError_p_Err(_nv_tmp_2186->payload.Err._0); }
+    if (_nv_tmp_2186->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 866); return nova_make_NovaRes_Nova_Parser_p_Nova_ParseJsonError_p_Err(_nv_tmp_2186->payload.Err._0); }
     Nova_TokenWithPos* cur = (_nv_tmp_2186->payload.Ok._0);
     Nova_Parser* _nv_tmp_2187 = (Nova_Parser*)nova_alloc(sizeof(Nova_Parser));
     _nv_tmp_2187->lex = lex;
@@ -19577,7 +19577,7 @@ static NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* Nova_Parser_method_adv
     nova_preempt_check();
     Nova_TokenWithPos* prev = (nova_self->cur);
     NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2189 = Nova_Lexer_method_next_token((nova_self->lex));
-    if (_nv_tmp_2189->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 871); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2189->payload.Err._0); }
+    if (_nv_tmp_2189->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 872); return nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Err(_nv_tmp_2189->payload.Err._0); }
     (nova_self->cur) = (_nv_tmp_2189->payload.Ok._0);
     NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2190 = nova_make_NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p_Ok(prev);
     return _nv_tmp_2190;
@@ -19591,21 +19591,21 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
     int _nv_matched_2193 = 0;
     if (!_nv_matched_2193 && ((_nv_scr_2191.tag == NOVA_TAG_Token_NullTok))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2194 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2194->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 878); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2194->payload.Err._0); }
+        if (_nv_tmp_2194->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 879); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2194->payload.Err._0); }
         (void)((_nv_tmp_2194->payload.Ok._0));
         _nv_match_2192 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Null());
         _nv_matched_2193 = 1;
     }
     if (!_nv_matched_2193 && ((_nv_scr_2191.tag == NOVA_TAG_Token_TrueTok))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2195 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2195->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 879); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2195->payload.Err._0); }
+        if (_nv_tmp_2195->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 880); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2195->payload.Err._0); }
         (void)((_nv_tmp_2195->payload.Ok._0));
         _nv_match_2192 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Bool(true));
         _nv_matched_2193 = 1;
     }
     if (!_nv_matched_2193 && ((_nv_scr_2191.tag == NOVA_TAG_Token_FalseTok))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2196 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2196->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 880); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2196->payload.Err._0); }
+        if (_nv_tmp_2196->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 881); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2196->payload.Err._0); }
         (void)((_nv_tmp_2196->payload.Ok._0));
         _nv_match_2192 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Bool(false));
         _nv_matched_2193 = 1;
@@ -19613,7 +19613,7 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
     if (!_nv_matched_2193 && ((_nv_scr_2191.tag == NOVA_TAG_Token_NumTok))) {
         Nova_JsonValue* n = _nv_scr_2191.payload.NumTok._0;
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2197 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2197->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 881); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2197->payload.Err._0); }
+        if (_nv_tmp_2197->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 882); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2197->payload.Err._0); }
         (void)((_nv_tmp_2197->payload.Ok._0));
         _nv_match_2192 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(n);
         _nv_matched_2193 = 1;
@@ -19621,7 +19621,7 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
     if (!_nv_matched_2193 && ((_nv_scr_2191.tag == NOVA_TAG_Token_StrTok))) {
         nova_str s = _nv_scr_2191.payload.StrTok._0;
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2198 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2198->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 882); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2198->payload.Err._0); }
+        if (_nv_tmp_2198->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 883); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2198->payload.Err._0); }
         (void)((_nv_tmp_2198->payload.Ok._0));
         _nv_match_2192 = nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Str(s));
         _nv_matched_2193 = 1;
@@ -19692,7 +19692,7 @@ static nova_char nova_fn_8encoding4json14tok_first_char(NovaValue_Token t) {
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_array(Nova_Parser* nova_self) {
     nova_preempt_check();
     NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2205 = Nova_Parser_method_advance(nova_self);
-    if (_nv_tmp_2205->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 907); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2205->payload.Err._0); }
+    if (_nv_tmp_2205->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 908); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2205->payload.Err._0); }
     (void)((_nv_tmp_2205->payload.Ok._0));
     Nova_Vec____Nova_JsonValue_p* _nv_tmp_2206 = Nova_Vec____Nova_JsonValue_p_static_new(0);
     typedef Nova_Vec____Nova_JsonValue_p* _nv_lvt_220;
@@ -19702,13 +19702,13 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
     nova_unit _nv_if_2209;
     if ((_nv_eq_2207 = (((nova_self->cur)->tok)), _nv_eq_2208 = (nova_make_Token_RBracket()), nova_vr_ueq_Token(_nv_eq_2207, _nv_eq_2208))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2210 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2210->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 912); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2210->payload.Err._0); }
+        if (_nv_tmp_2210->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 913); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2210->payload.Err._0); }
         (void)((_nv_tmp_2210->payload.Ok._0));
         return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Array(items));
     }
     (void)(_nv_if_2209);
     NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2211 = Nova_Parser_method_parse_value(nova_self);
-    if (_nv_tmp_2211->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 916); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2211->payload.Err._0); }
+    if (_nv_tmp_2211->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 917); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2211->payload.Err._0); }
     (void)(Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(items, (_nv_tmp_2211->payload.Ok._0)));
     typedef nova_bool _nv_lvt_221;
     nova_bool done = false;
@@ -19721,16 +19721,16 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
         int _nv_matched_2215 = 0;
         if (!_nv_matched_2215 && ((_nv_scr_2213.tag == NOVA_TAG_Token_Comma))) {
             NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2216 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2216->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 921); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2216->payload.Err._0); }
+            if (_nv_tmp_2216->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 922); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2216->payload.Err._0); }
             (void)((_nv_tmp_2216->payload.Ok._0));
             NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2217 = Nova_Parser_method_parse_value(nova_self);
-            if (_nv_tmp_2217->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 922); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2217->payload.Err._0); }
+            if (_nv_tmp_2217->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 923); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2217->payload.Err._0); }
             _nv_match_2214 = ((void)(Vec____Nova_JsonValue_p_method_push__Nova_JsonValue_p(items, (_nv_tmp_2217->payload.Ok._0))), NOVA_UNIT);
             _nv_matched_2215 = 1;
         }
         if (!_nv_matched_2215 && ((_nv_scr_2213.tag == NOVA_TAG_Token_RBracket))) {
             NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2218 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2218->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 925); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2218->payload.Err._0); }
+            if (_nv_tmp_2218->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 926); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2218->payload.Err._0); }
             (void)((_nv_tmp_2218->payload.Ok._0));
             done = true;
             _nv_matched_2215 = 1;
@@ -19751,7 +19751,7 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_object(Nova_Parser* nova_self) {
     nova_preempt_check();
     NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2221 = Nova_Parser_method_advance(nova_self);
-    if (_nv_tmp_2221->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 938); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2221->payload.Err._0); }
+    if (_nv_tmp_2221->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 939); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2221->payload.Err._0); }
     (void)((_nv_tmp_2221->payload.Ok._0));
     typedef Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_lvt_222;
     Nova_IndexMap____nova_str__Nova_JsonValue_p* fields = Nova_JsonObject_static_new();
@@ -19760,13 +19760,13 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
     nova_unit _nv_if_2224;
     if ((_nv_eq_2222 = (((nova_self->cur)->tok)), _nv_eq_2223 = (nova_make_Token_RBrace()), nova_vr_ueq_Token(_nv_eq_2222, _nv_eq_2223))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2225 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2225->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 943); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2225->payload.Err._0); }
+        if (_nv_tmp_2225->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 944); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2225->payload.Err._0); }
         (void)((_nv_tmp_2225->payload.Ok._0));
         return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Ok(nova_make_JsonValue_Object(fields));
     }
     (void)(_nv_if_2224);
     NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2226 = Nova_Parser_method_parse_member(nova_self, fields);
-    if (_nv_tmp_2226->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 947); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2226->payload.Err._0); }
+    if (_nv_tmp_2226->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 948); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2226->payload.Err._0); }
     (void)((_nv_tmp_2226->payload.Ok._0));
     typedef nova_bool _nv_lvt_223;
     nova_bool done = false;
@@ -19779,16 +19779,16 @@ static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Parser_method_parse_
         int _nv_matched_2230 = 0;
         if (!_nv_matched_2230 && ((_nv_scr_2228.tag == NOVA_TAG_Token_Comma))) {
             NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2231 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2231->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 952); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2231->payload.Err._0); }
+            if (_nv_tmp_2231->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 953); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2231->payload.Err._0); }
             (void)((_nv_tmp_2231->payload.Ok._0));
             NovaRes_nova_unit_Nova_ParseJsonError_p* _nv_tmp_2232 = Nova_Parser_method_parse_member(nova_self, fields);
-            if (_nv_tmp_2232->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 953); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2232->payload.Err._0); }
+            if (_nv_tmp_2232->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 954); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2232->payload.Err._0); }
             _nv_match_2229 = (_nv_tmp_2232->payload.Ok._0);
             _nv_matched_2230 = 1;
         }
         if (!_nv_matched_2230 && ((_nv_scr_2228.tag == NOVA_TAG_Token_RBrace))) {
             NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2233 = Nova_Parser_method_advance(nova_self);
-            if (_nv_tmp_2233->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 956); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2233->payload.Err._0); }
+            if (_nv_tmp_2233->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 957); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2233->payload.Err._0); }
             (void)((_nv_tmp_2233->payload.Ok._0));
             done = true;
             _nv_matched_2230 = 1;
@@ -19824,14 +19824,14 @@ static NovaRes_nova_unit_Nova_ParseJsonError_p* Nova_Parser_method_parse_member(
     }
     nova_str key = _nv_match_2237;
     NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2240 = Nova_Parser_method_advance(nova_self);
-    if (_nv_tmp_2240->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 978); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2240->payload.Err._0); }
+    if (_nv_tmp_2240->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 979); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2240->payload.Err._0); }
     (void)((_nv_tmp_2240->payload.Ok._0));
     NovaValue_Token _nv_scr_2241 = ((nova_self->cur)->tok);
     nova_unit _nv_match_2242;
     int _nv_matched_2243 = 0;
     if (!_nv_matched_2243 && ((_nv_scr_2241.tag == NOVA_TAG_Token_Colon))) {
         NovaRes_Nova_TokenWithPos_p_Nova_ParseJsonError_p* _nv_tmp_2244 = Nova_Parser_method_advance(nova_self);
-        if (_nv_tmp_2244->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 982); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2244->payload.Err._0); }
+        if (_nv_tmp_2244->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 983); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2244->payload.Err._0); }
         _nv_match_2242 = ((void)((_nv_tmp_2244->payload.Ok._0)), NOVA_UNIT);
         _nv_matched_2243 = 1;
     }
@@ -19842,7 +19842,7 @@ static NovaRes_nova_unit_Nova_ParseJsonError_p* Nova_Parser_method_parse_member(
     }
     (void)(_nv_match_2242);
     NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2246 = Nova_Parser_method_parse_value(nova_self);
-    if (_nv_tmp_2246->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 990); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2246->payload.Err._0); }
+    if (_nv_tmp_2246->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 991); return nova_make_NovaRes_nova_unit_Nova_ParseJsonError_p_Err(_nv_tmp_2246->payload.Err._0); }
     Nova_JsonValue* value = (_nv_tmp_2246->payload.Ok._0);
     nova_unit _nv_if_2247;
     if (IndexMap____nova_str__Nova_JsonValue_p_method_contains(fields, key)) {
@@ -19858,11 +19858,11 @@ static NovaRes_nova_unit_Nova_ParseJsonError_p* Nova_Parser_method_parse_member(
 static NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* Nova_Json_static_parse(nova_str s) {
     nova_preempt_check();
     NovaRes_Nova_Parser_p_Nova_ParseJsonError_p* _nv_tmp_2250 = Nova_Parser_static_new(s);
-    if (_nv_tmp_2250->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1019); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2250->payload.Err._0); }
+    if (_nv_tmp_2250->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1020); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2250->payload.Err._0); }
     typedef Nova_Parser* _nv_lvt_224;
     Nova_Parser* p = (_nv_tmp_2250->payload.Ok._0);
     NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_tmp_2251 = Nova_Parser_method_parse_value(p);
-    if (_nv_tmp_2251->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1020); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2251->payload.Err._0); }
+    if (_nv_tmp_2251->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("json.nv", 1021); return nova_make_NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p_Err(_nv_tmp_2251->payload.Err._0); }
     Nova_JsonValue* v = (_nv_tmp_2251->payload.Ok._0);
     NovaValue_Token _nv_scr_2252 = ((p->cur)->tok);
     NovaRes_Nova_JsonValue_p_Nova_ParseJsonError_p* _nv_match_2253;
