@@ -8828,7 +8828,7 @@ compiler принимает обе формы; canonical форма докуме
 
 ## D183. Canonical comparison protocols + default method bodies (Plan 91.8a)
 <a name="current-d183"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: D258; revises: - -->
 
 **Статус:** active (Plan 91.8a, 2026-05-29).
 
@@ -15154,6 +15154,8 @@ Result/IoError), не относящимся к #465. Проба «подсун�
 - **Plan 127** — value-record escape & auto-promote (см. выше).
 
 ### D229 — Debug protocol + format spec `${expr:?}`
+<a name="current-d229"></a>
+<!-- feature: syntax; revised-by: D258 D422; revises: - -->
 
 > **AMEND (Plan 208 Ф.0, 2026-07-15) — диспетч `${expr:?}` через `@debug(mut f Fmt)`, радикс
 > через `f.kind()`.** [D422](#d422-unified-formatter--единый-displaymut-f-fmt--debug-байтовый-write-zero-alloc-pad-plan-208-2026-07-15)
@@ -16147,6 +16149,8 @@ C-макросы `fmin`/`fmax` (нет специальной NaN-семанти
 ---
 
 ## D374. Write-sink протокол — декаплинг Display/Debug от StringBuilder (Plan 152.7.1)
+<a name="current-d374"></a>
+<!-- feature: syntax; revised-by: D422; revises: - -->
 
 > **AMEND ×2 (Plan 208 Ф.0, 2026-07-15) — [D422](#d422-unified-formatter--единый-displaymut-f-fmt--debug-байтовый-write-zero-alloc-pad-plan-208-2026-07-15).**
 > (1) Sink для `Display`/`Debug` меняется с `Write` на **`Fmt`** (embeds `Write` через `use`,
@@ -18608,6 +18612,8 @@ closure-значения.
 `toml.nv`'s `is_bare_key_char`) в той же волне.
 
 ## D419. `Fmt` protocol — format-spec context для `@display_fmt` (Plan 152.7.2, 2026-07-13)
+<a name="current-d419"></a>
+<!-- feature: syntax; revised-by: D422; revises: -; status: superseded -->
 
 > **AMEND (Plan 208 Ф.0, 2026-07-15) — RETRACT/SUPERSEDED целиком → [D422](#d422-unified-formatter--единый-displaymut-f-fmt--debug-байтовый-write-zero-alloc-pad-plan-208-2026-07-15).**
 > Два опциональных метода (`@display(mut w Write)` + отдельный `@display_fmt(mut f Fmt)`)
@@ -18751,7 +18757,7 @@ sink (Plan 175 Ф.3(d)); примитивы/fallback-путь (`nova_int_to_str`
 
 ## D422. Unified Formatter — единый `@display(mut f Fmt)` + `@debug`, байтовый `Write`, zero-alloc pad (Plan 208, 2026-07-15)
 <a name="current-d422"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: -; revises: D229 D374 D419 -->
 
 **Keystone.** Решение владельца 2026-07-15 (все развилки закрыты, полная карта —
 [docs/plans/208-unified-formatter.md](../../docs/plans/208-unified-formatter.md)). Сворачивает

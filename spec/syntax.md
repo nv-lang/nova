@@ -46,9 +46,8 @@ Leading zeros count. The literal `x""` is empty. Underscores, spaces
 and line breaks are ignored. An odd number of hexadecimal digits raises
 `E_HEX_BLOB_ODD`. An invalid character raises `E_HEX_BLOB_CHAR`.
 
-The call `embed("path")` includes the file bytes at compile time. Supply
-a string literal relative to the source file within the project tree.
-A missing file raises `E_EMBED_NOT_FOUND`. File changes count as build
+The call `embed("path")` includes the file bytes at compile time.
+File changes count as build
 inputs. For both sources, a `ro` binding views static data without
 copying. A mutable binding or a `consume` transfer for mutation creates
 a copy on the garbage-collected heap.
@@ -73,18 +72,124 @@ fn main() Io -> () {
 }
 ```
 
+## Embedding files and directories
+
+The compiler resolves the free calls `embed`, `embed_str` and `embed_dir`
+before type checking. These names are reserved in that position. Method
+calls with the same names follow ordinary method resolution.
+
+Supply a string literal relative to the calling source file. Use `/` on
+every platform. A nonliteral path raises `E_EMBED_ARG_NOT_STR_LITERAL`,
+a backslash raises `E_EMBED_PATH_BACKSLASH`, and leaving the calling
+package tree raises `E_EMBED_OUTSIDE_PROJECT`. The boundary also applies
+to files visited during traversal.
+
+| Call | Result | Missing path | Wrong kind of path |
+| --- | --- | --- | --- |
+| `embed("file")` | `[]u8` | `E_EMBED_NOT_FOUND` | `E_EMBED_IS_A_DIR` |
+| `embed_str("file")` | `str` | `E_EMBED_NOT_FOUND` | `E_EMBED_IS_A_DIR` |
+| `embed_dir("dir")` | `EmbeddedDir` | `E_EMBED_DIR_NOT_FOUND` | `E_EMBED_NOT_A_DIR` |
+
+File contents retain their original bytes, including line endings.
+`embed_str` requires UTF-8. On failure, `E_EMBED_NOT_UTF8` reports the
+byte offset of the first invalid sequence.
+
+### Selecting directory entries
+
+`embed_dir` walks subdirectories recursively. It skips names beginning
+with a dot unless `hidden: true` is set. This filter applies inside
+the directory, so an explicitly named root such as `".assets"` is valid.
+Symbolic links encountered during traversal are skipped with
+`W_EMBED_DIR_SYMLINK_SKIPPED` even when hidden entries are included.
+
+Keys are relative paths with `/` separators, normalized to Unicode NFC.
+A collision raises `E_EMBED_DIR_NFC_COLLISION`. Use the normalized key
+for lookup. The optional `glob` filter matches the resulting keys.
+`?` matches one character except `/`. The wildcard `*` matches zero or
+more characters except `/`, and `**` can also cross `/`. Other characters
+match literally. Thus `glob: "**/x"` selects `nested/x` but excludes
+a root-level `x` because the slash is required.
+
+Use a string literal for `glob` and a Boolean literal for `hidden`.
+A nonliteral pattern raises `E_EMBED_ARG_NOT_STR_LITERAL`. Unknown or
+duplicate options, extra positional arguments and a spread after the path
+raise `E_EMBED_DIR_BAD_ARG`.
+
+An empty result is valid and produces `W_EMBED_DIR_EMPTY`. Non-ASCII names
+produce `W_EMBED_DIR_NON_ASCII_PATH`. More than 4096 files or more than
+16 MiB in total produce `W_EMBED_DIR_LARGE`.
+
+### Reading and combining directories
+
+An immutable `EmbeddedDir` provides `len()`, `has(path)`, sorted `paths()`
+and a read-only `entries()` view. Each `EmbeddedEntry` has a `path` and
+`data`. The call `get(path)` returns `Option[[]u8]`. Treat the embedded
+bytes as read-only. Copy them before mutation.
+
+Keys are case-sensitive and sorted by UTF-8 bytes. Lookup requires an
+exact match. `get` neither normalizes the query nor removes `./` or resolves
+`..`. It returns `None` if the key is absent.
+
+`EmbeddedDir.new(entries)` verifies that paths are sorted and unique,
+then makes a shallow copy. Invalid input causes a panic.
+`merge(other)` combines the two sorted sets and panics on a shared path.
+[D412](decisions/03-syntax.md#current-d412)
+
 ## String interpolation — `"... ${expr} ..."`
 
-In an ordinary string literal, `${expr}` inserts the value using
-`Display`. Primitive types implement this protocol. For a user-defined
-type, declare `#impl(Display)`. To customize formatting, define
-`@display(mut f Fmt)` under [D422](decisions/02-types.md#current-d422) and
-[D186](decisions/02-types.md#current-d186).
+In an ordinary string, `${expr}` uses `Display` and `${expr:?}` uses
+`Debug`. Primitives support both. To derive both for a record, use
+`#impl(Display + Debug)`. Specify at least one protocol in `#impl`
+and separate names with `+`. The derived display lists field values
+in declaration order, as in `Point(1, 2)`. Debug includes their names,
+as in `Point { x: 1, y: 2 }`. The alternate form `${p:#?}` requests
+multiline debug output. Oracle 0.1.16 can print it on one line
+for a derived record formatter (plan 296, finding 43).
+[D186](decisions/02-types.md#current-d186) · [D229](decisions/02-types.md#current-d229)
 
-The default `Display` for a record prints its fields in order, as in
-`Point(1, 2)`. Use `${x:?}` with the `Debug` protocol to include
-field names (D422 §4, D109). Declare at least one protocol in `#impl`.
-Separate multiple protocols with `+`, as in `#impl(Display + Equal)`.
+To customize output, implement `@display(mut f Fmt)` or
+`@debug(mut f Fmt)`. An explicit implementation overrides the derived
+method. The formatter combines byte output through `Write` with access
+to the format options. Use `f.kind()` to inspect the requested format,
+`f.alternate()` to test `#` and `f.pad(bytes)` to apply padding once.
+Once the formatter has applied padding, the caller must not pad again.
+For composite and user-defined values, Oracle still runs the outer padding
+step unconditionally. Precision does not automatically truncate these
+values. A custom formatter can read `f.precision()`.
+
+[D374](decisions/02-types.md#current-d374) · [D419](decisions/02-types.md#current-d419) → [D422](decisions/02-types.md#current-d422)
+
+For a nongeneric record, sum, named tuple or newtype with no applicable
+formatting method, derivation or conversion, plain `${x}` raises
+`E_INTERP_NO_DISPLAY` and plain `${x:?}` raises
+`E_DEBUG_PRINTABLE_NOT_IMPLEMENTED`.
+For a richer specification such as `${x:#?}`, a missing `Debug`
+implementation raises `E_BAD_FORMAT_SPEC` during the build.
+
+### Format options
+
+In `${expr:SPEC}`, write the options in this order.
+
+`[[fill]align][+][#][0][width][.precision][type]`
+
+| Option | Meaning |
+| --- | --- |
+| `align` | `<` left, `^` center, `>` right. An optional fill character precedes the alignment. Numbers default to right alignment, other values to left alignment. |
+| `+` | Always show a numeric sign. An explicit minus flag is invalid. |
+| `#` | Use alternate formatting. Integer prefixes are `0x`, `0o` and `0b`, even with uppercase hexadecimal digits. |
+| `0` | Insert zeros after the sign and prefix, before the digits. |
+| `width` | Minimum field width in Unicode scalar values. |
+| `.precision` | Fractional digits for `f64`, truncation limit for `str`. |
+| `type` | `x` or `X` for hexadecimal, `b` for binary, `o` for octal, `?` for debug output. Omit for display. |
+
+For `n = 255`, `${n:#08X}` yields `0x0000FF` and `${n:*^7}` yields
+`**255**`. Negative integers use two’s complement for hexadecimal output.
+
+An empty specification raises `E_FORMAT_SPEC_EMPTY`, an unknown type
+raises `E_FORMAT_SPEC_UNKNOWN` and extra characters after a type raise
+`E_FORMAT_SPEC_TRAILING`. A malformed option such as a decimal point
+without precision digits raises `E_BAD_FORMAT_SPEC`.
+[D258](decisions/03-syntax.md#current-d258)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolation_example.nv -->
 
@@ -485,7 +590,7 @@ Do not use them for other purposes.
   inferred**: a structural check would see a plain number inside and conclude
   "safe to copy" — the semantics contradict the field layout.
 - `Display`/`@display(mut f Fmt)` — string representation for
-  `${expr}` interpolation; a bare `${x}` needs `#impl(Display)`
+  `${expr}` interpolation. Use `#impl(Display)` for a derived implementation
   ([D422](decisions/02-types.md#current-d422), [D186](decisions/02-types.md#current-d186)).
 - `@hash()` — hash, `@clone()` — copy, `@iter()`/`@next()` — iterator.
 - **Error names** ([D30](decisions/03-syntax.md#current-d30)) — with a type / domain:

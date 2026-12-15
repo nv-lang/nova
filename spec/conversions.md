@@ -50,6 +50,10 @@ explicitly.
 [D55](decisions/02-types.md#current-d55) · [Literal rules](syntax.md) ·
 [D44](decisions/03-syntax.md#current-d44) · [D489](decisions/02-types.md#current-d489)
 
+Literal type selection determines the value before interpolation.
+[Format options](syntax.md#format-options) control its text representation.
+For example, `${n:#08X}` renders the integer `255` as `0x0000FF`.
+
 ### Explicit numeric conversions
 
 | Conversion | Result |

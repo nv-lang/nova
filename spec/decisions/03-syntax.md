@@ -2705,7 +2705,7 @@ Migration: ~10 примеров trailing с params в spec/.
 
 ## D44. Числовые литералы
 <a name="current-d44"></a>
-<!-- feature: conversions; revised-by: D489; revises: - -->
+<!-- feature: conversions; revised-by: D258 D489; revises: - -->
 
 > **Уточнено [D489](02-types.md#d489) (2026-10-02):** какой тип литерал получает в позиции и когда это ошибка — единое правило литерала; суффиксы по-прежнему отвергнуты.
 
@@ -12396,6 +12396,8 @@ Roundtrip-инвариант: `from_utf16(s.encode_utf16()) == Ok(s)` на ASCII
 ---
 
 ## D258. Формат-спеки в интерполяции — Rust-style mini-language
+<a name="current-d258"></a>
+<!-- feature: syntax; revised-by: -; revises: D44 D183 D229 -->
 
 Added: 2026-06-14  Status: B1 (format mini-language) IMPLEMENTED 2026-06-14 (Plan 152.7-B); B2 (Write-sink обобщение) — отложено в 152.7.1 (breaking). AMEND D229/D44/D183.
 
