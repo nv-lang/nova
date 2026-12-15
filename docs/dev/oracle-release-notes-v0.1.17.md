@@ -4,7 +4,7 @@
 The initial candidate was [cf2724e11](https://github.com/nv-lang/nova/commit/cf2724e11e44eeb6d70de45460737150e7417b7f).
 Cancellation can now skip code following a wait in a helper function.
 Strict effect checking can reject closures that compiled with 0.1.16.
-A [handler restoration failure](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2853) still blocks release.
+A crash during a TLS handshake timeout still blocks release.
 
 ## Upgrading
 
@@ -52,6 +52,9 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
   locally. This check is specific to strict mode.
 
 ## Fixed
+
+- When cancellation leaves a nested `with`, Oracle restores the outer
+  effect handler before running enclosing cleanup ([2331](https://github.com/nv-lang/nova/commit/160d226886105e5ff1dd96d5349a9857f72ab803)).
 
 - When a call in `spawn` or `detach` uses only default arguments, the
   generated names no longer hide a variable captured from the caller.
@@ -104,9 +107,9 @@ by number or search for `wake_guard` for the channel stall.
 
 ### Cancellation and handlers
 
-- **Release blocker ([2331](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2853)).** On Windows, cancelling a sleep inside
-  a nested handler can leave the inner handler active after `supervised`.
-  Later effects can reach the wrong handler. No verified workaround is known.
+- **Release blocker.** On Windows, a TLS client test can terminate with
+  `0xC0000028` when a deadline interrupts a stalled handshake. This also
+  happens in isolation, before and after the nested handler fix.
 - **Channel waits ([2159](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2631)).** A cancelled wait can skip the rest of
   a resource layer. Register cleanup before waiting. Verification of cleanup
   and handler ordering across all three channel operations is still pending.
@@ -160,7 +163,7 @@ will work only after the `oracle-v0.1.17` tag is created.
 
 <!-- Pre-publication review
 - Check that the changelog, title and release metadata all use 0.1.17.
-- Reconcile the registry with the final source, especially 2331, 2159,
+- Reconcile the registry with the final source, especially 2334, 2159,
   and 2332. Verify cancellation, masks, completed transfers, handler
   restoration and cleanup order for both owners and children.
 - Recheck normal and strict examples with the pinned dependency, filesystem
