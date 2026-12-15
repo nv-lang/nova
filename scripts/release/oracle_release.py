@@ -120,6 +120,7 @@ class Stopped(Exception):
 
 # ── transport ──────────────────────────────────────────────────────────────
 
+NOT_FOUND = object()
 POLL_SECONDS_OVERRIDE = None      # the selftest sets this; None means the constant
 
 
@@ -130,7 +131,8 @@ def token():
     return value
 
 
-def api(method, path, body=None, accept="application/vnd.github+json", raw=None, content_type=None):
+def api(method, path, body=None, accept="application/vnd.github+json", raw=None, content_type=None,
+        missing_ok=False):
     """One call to the GitHub API. Refusals come back as Stopped with GitHub's words."""
     headers = {"Accept": accept, "User-Agent": NAME,
                "X-GitHub-Api-Version": "2022-11-28",
@@ -148,6 +150,8 @@ def api(method, path, body=None, accept="application/vnd.github+json", raw=None,
         with urllib.request.urlopen(request, timeout=120) as response:
             text = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as error:
+        if missing_ok and error.code == 404:
+            return NOT_FOUND
         detail = error.read().decode("utf-8", errors="replace").strip()
         raise Stopped("GitHub refused %s %s: HTTP %d %s" % (method, path, error.code, detail[:400]))
     except urllib.error.URLError as error:
@@ -207,8 +211,13 @@ def archives(version, directory):
 
 def draft_of(tag):
     releases = api("GET", "/repos/%s/releases?per_page=100" % REPO)
-    found = [r for r in releases if r.get("draft") and r.get("tag_name") == tag]
-    return max(found, key=lambda r: r.get("id") or 0) if found else None
+    # A published prerelease can be absent from the first page. Only the
+    # tag endpoint's 404 permits proceeding, even when a draft was found.
+    matching = [r for r in releases if r.get("tag_name") == tag]
+    if (any(r.get("draft") is not True for r in matching) or
+            api("GET", "/repos/%s/releases/tags/%s" % (REPO, tag), missing_ok=True) is not NOT_FOUND):
+        raise Stopped("%s is already published; refusing to attach or publish again" % tag)
+    return max(matching, key=lambda r: r.get("id") or 0) if matching else None
 
 
 def sha256(path):

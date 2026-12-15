@@ -358,6 +358,56 @@ if sorted(sums_lines(gh)) == want:
 else:
     bad("SHA256SUMS расходится с байтами на сервере: %s" % sums_lines(gh))
 
+class PublishedTag(GitHub):
+    """The published prerelease is outside the visible release page."""
+
+    def __init__(self):
+        super().__init__()
+        self.writes = []
+        self.page = []
+        self.releases = [{"id": 8, "tag_name": TAG, "draft": False,
+                          "prerelease": True, "assets": []}]
+
+    def __call__(self, request, timeout=None):
+        if request.get_method() != "GET":
+            self.writes.append(request.get_method())
+            raise Refused(403, "unexpected mutation")
+        if "/releases?" in request.full_url:
+            return Reply(json.dumps(self.page))
+        return super().__call__(request, timeout)
+
+
+for flags in ([], ["--publish"]):
+    replay = PublishedTag()
+    if flags:
+        replay.page = [{"id": 9, "tag_name": TAG, "draft": True, "assets": []}]
+    case("повтор опубликованного тега %s" % flags, ATTACH + flags, 1,
+         "already published", replay, tmp)
+    if replay.writes:
+        bad("попытки записи: %s" % replay.writes)
+    else:
+        ok("опубликованный тег без попыток записи")
+
+replay = PublishedTag()
+replay.refuse[("GET", "/releases/tags/")] = (403, "lookup denied")
+case("статус публикации неизвестен", ATTACH, 1, "lookup denied", replay, tmp)
+if replay.writes:
+    bad("запись после отказа проверки публикации")
+
+# A rerun for an old tag must execute the workflow revision's guarded helper.
+workflow = (REPO_ROOT / ".github/workflows/oracle-release.yml").read_text(encoding="utf-8")
+steps = workflow.split("uses: actions/checkout@v4")
+if (len(steps) == 3 and "ref: ${{ github.sha }}" in steps[1]
+        and "ref: ${{ github.event.workflow_run.head_sha }}" in steps[2]
+        and "path: tagged" in steps[2]
+        and "python3 scripts/release/oracle_release.py wait " in steps[2]
+        and re.search(r"python3 scripts/release/oracle_release.py attach .*--root tagged\b", steps[2])
+        and "working-directory:" not in workflow):
+    ok("старый тег даёт исходники, helper взят из ревизии workflow")
+else:
+    bad("workflow может выполнить старый helper из тега")
+
+
 gh = GitHub(); fresh_runs(gh)
 case("без --publish черновик не публикуется", ATTACH, 0, "publication not requested", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
 if release_of(gh) and release_of(gh)["draft"]:

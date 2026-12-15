@@ -52,10 +52,20 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
     steps:
+      # Older tags may predate the published-tag check. Run both commands
+      # from the workflow revision and use the tag only as the source root.
+      - name: Checkout release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Checkout the tagged commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          path: tagged
+          persist-credentials: false
 
       - name: Wait for the other packaging run of this commit
         id: runs
@@ -97,4 +107,4 @@ jobs:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          python3 scripts/release/oracle_release.py attach --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --source-sha "$SOURCE_SHA" --dir dist/release
+          python3 scripts/release/oracle_release.py attach --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --source-sha "$SOURCE_SHA" --dir dist/release --root tagged
