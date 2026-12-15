@@ -2,7 +2,7 @@
 
 **Статус:** сверка [RU](../../spec/syntax.ru.md) и [EN](../../spec/syntax.md)
 начата по Oracle 0.1.16, коммит `574827559f5b369ebf9dba281e078dd50263f639`.
-Проверка примеров охватывает главу целиком. Сверка норм дошла до размещения и передачи значений.
+Проверка примеров охватывает главу целиком. Сверка норм дошла до протоколов.
 Границы проверки на Oracle 0.1.17 описаны в конце карты.
 
 | Участок | Проверено | Осталось |
@@ -24,7 +24,8 @@
 | D50, D71, D75, D92, D94, D408, D414, D415, D442, D449, D503 | Запуск, сроки, передача, выбор и ожидания | Находка 69, границы проверок ниже |
 | D63, D448, D493 | Запрет в блоке, файле и строке слота | Не обобщать проверку Exclusive на будущие маркеры |
 | D32, D131, D172, D175, D326, D447, D473, D488 | Размещение, копирование и передача | Порог для результата и фактическое размещение захватов |
-| Разделы 30–35 | Выполнены привязанные примеры | Сверить от протоколов до литералов коллекций |
+| Протоколы | Сверены сигнатуры, поиск методов и подстановка функций | Находки 20, 21, 70–73 |
+| Разделы 31–35 | Выполнены привязанные примеры | Сверить от параметров типов до литералов коллекций |
 
 ## Примеры главы
 
@@ -575,7 +576,7 @@ D62 и D448 сверены с обеими редакциями раздела �
 ## Промежуточный аудит главы
 
 В RU и EN совпадают число разделов второго уровня (35), число подразделов
-(21) и последовательность всех 21 путей `nova-example`. Команда из раздела
+(23) и последовательность всех 21 путей `nova-example`. Команда из раздела
 «Примеры главы» с путями рабочей главы дала 21 успешный результат на
 0.1.17 в дереве релиза с добавленным `spec_pointer_bulk_example.nv`.
 Повторы с адресными наборами не суммируются.
@@ -589,7 +590,8 @@ D62 и D448 сверены с обеими редакциями раздела �
 | 25–26, контракты и обработчики | Сверены с инструментальным журналом и `effects`. Ограничения ниже |
 | 27–28, конкурентность, запреты | Сверены с `concurrency`, `effects` и `modules`. №2361 передан интегратору |
 | 29, размещение и передача значений | Повтор на границе трёх слов и проверка прав на значение приведены ниже |
-| 30–32, протоколы, параметры типов и границы, преобразования | Проверить также подраздел о множествах типов и согласованность с `conversions` |
+| 30, протоколы | Матрицы и открытые границы приведены ниже |
+| 31–32, параметры типов и границы, преобразования | Проверить также подраздел о множествах типов и согласованность с `conversions` |
 | 33–35, тестовые блоки, паника, литералы коллекций | Сверить нормы и отрицательные случаи |
 
 Для приёмки нужна обратная сверка от каждого действующего правила к
@@ -901,3 +903,51 @@ fn main() Io -> () {
 Вывод `7` и `7`. Дополнительная строка `println(t.take())` после
 `finish(t)` отклонена при проверке и сборке как использование
 потреблённой переменной. Проверка не измеряет автоматическую очистку.
+
+### Протоколы
+
+Oracle 0.1.17 Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+Из корня дерева релиза в Bash выполнены три набора. В успешных прогонах
+37 разных путей (19, 6 и 12).
+
+```bash
+nova test spec_tests/conformance/{standalone/{spec_protocol_bound_example,fn_type_protocol_alias_mut_pos,p31_generic_protocol_bound_pos},pos_anon_protocol_bound,generic_consume_protocol_bound_ok,pos_user_protocol_static,d209_protocol_method_at_recv_mut,d142_protocol_literal_symmetry,pos_protocol_lit_{basic,dispatch,closure_capture,method_name_shadowing,multi_method},neg/{neg_protocol_lit_unknown,neg_protocol_lit_static_method,neg_protocol_lit_missing_method,neg_protocol_lit_call_undefined,fn_type_protocol_alias_mut_neg,generic_consume_protocol_bound_missing_impl_neg}}.nv --jobs 3 --full --toolchain clang
+nova test spec_tests/conformance/{d268_opt_in_conformance_impl,d72_generic_bound_protocol,m_embvt_protocolbox_embed_callarg_ok,standalone/fn_type_protocol_variance_pos,neg/{fn_type_protocol_variance_neg,neg_protocol_param_embed_incomplete}}.nv --jobs 3 --full --toolchain clang
+nova test spec_tests/conformance/{neg,standalone}/fn_proto*.nv --jobs 3 --full --toolchain clang
+```
+
+| Правило | Проверка и граница |
+| --- | --- |
+| D53, D72, D209, D143 | Анонимное ограничение, статическая функция, режим получателя. Пропущенный `@` даёт `E_PROTO_METHOD_NEEDS_AT`. [Снятая форма](296-spec-findings.md#20-анонимный-протокол-теряет-вызов-метода) и [сигнатуры](296-spec-findings.md#21-результат-метода-при-проверке-протокола) проверены отдельно. |
+| D145, D183 | Для `Detailed` с `use Measured` и `@extra` сумма `x.size() + x.extra()` дала 8, без реализации `extra` отказ E7301. Цикл, поздний `use` и повтор метода из двух источников дали соответственно `E_PROTOCOL_EMBED_CYCLE`, `E_PROTOCOL_EMBED_AFTER_METHOD`, `E_PROTOCOL_EMBED_DUPLICATE`. Два разных метода приняты. |
+| D142, D186, D268 | Литерал с `size() => 7` дал 7, пустой отвергнут. Верная подпись с `#impl(Measured)` перед методом дала 7, результат `str` вместо `int` дал `E_IMPL_SIGNATURE_MISMATCH`. [Тело по умолчанию](296-spec-findings.md#70-реализация-по-умолчанию-в-обобщённом-вызове) проверено с обязательным методом и без него. |
+| D497, D448 | Взять протоколы из [находки 71](296-spec-findings.md#71-покрытие-результата-функции-в-слоте), определить `fn read(x Detailed) -> int => x.size()`, `fn accept(f fn(Measured) -> int) -> () {}`, вызвать `accept(read)`. Только эта пара из четырёх отвергнута при проверке и сборке (E7301). Результат функции и сборка с конкретным типом разобраны в находках 71–73. |
+
+Вложенные `fn_proto_method_*` проверяют типы внутри сигнатуры метода.
+Общая рекурсия D497 п. 9, все сочетания строк эффектов, список нескольких
+протоколов в `#impl` и ранжирование по D464 отдельными пробами не покрыты.
+
+**Открытый сбой группового запуска.** Вторая команда сначала дала
+SIGSEGV в объединённом запуске. Имя в отчёте не устанавливает причину.
+Команда `nova test spec_tests/conformance/d268_opt_in_conformance_impl.nv --jobs 1 --full --toolchain clang`
+дала 1/1, повтор второй команды дал 6/6. При повторении сбоя локализовать
+минимальную группу. Ниже журнал первого запуска с относительными путями.
+
+```text
+Toolchain: clang, mode=Dev, jobs=3, paths=[spec_tests/conformance/d268_opt_in_conformance_impl.nv, spec_tests/conformance/d72_generic_bound_protocol.nv, spec_tests/conformance/m_embvt_protocolbox_embed_callarg_ok.nv, spec_tests/conformance/standalone/fn_type_protocol_variance_pos.nv, spec_tests/conformance/neg/fn_type_protocol_variance_neg.nv, spec_tests/conformance/neg/neg_protocol_param_embed_incomplete.nv]
+warning: orphan doc-comment (`///`) before `}` -- no record field follows it (D104 rev-2). span: Span { start: 2611, end: 2643, file_id: 122 }
+warning: orphan doc-comment (`///`) before `}` -- no record field follows it (D104 rev-2). span: Span { start: 2611, end: 2643, file_id: 122 }
+warning: orphan doc-comment (`///`) before `}` -- no record field follows it (D104 rev-2). span: Span { start: 2611, end: 2643, file_id: 122 }
+PASS           spec_tests/conformance/m_embvt_protocolbox_embed_callarg_ok
+PASS           spec_tests/conformance/neg/fn_type_protocol_variance_neg  # (negative)
+PASS           spec_tests/conformance/d72_generic_bound_protocol
+PASS           spec_tests/conformance/neg/neg_protocol_param_embed_incomplete  # (negative)
+RUN-FAIL       spec_tests/conformance/d268_opt_in_conformance_impl  # [MERGED CU, 1188 файлов] файл-виновник НЕ определён (нет однозначного кадра в SEGV-стеке — нужен NOVA_DIAG_SEGV-совместимый crash или уникальный `nova_fn_...` кадр) | exit=-1 (0xFFFFFFFF), убит сигналом SIGSEGV(11) |   PASS: matrix: sum-тип |   PASS: matrix: вложенный []T |   PASS: iterator без len — ленивый источник собирается в []T |   PASS: пустой вход → пустой []T (канал закрывается parent-tx, дренаж None сразу) |   PASS: один элемент |   PASS: completion order: все результаты присутствуют, порядок не гарантирован | кандидаты: d268_opt_in_conformance_impl.nv, a_q3_println_debug_record.nv, … [обрезано: 600 из 870 символов; полностью — NOVA_DEBUG_RUN_DUMP=1]
+PASS           spec_tests/conformance/standalone/fn_type_protocol_variance_pos
+
+===== SUMMARY =====
+RUN-FAIL       spec_tests/conformance/d268_opt_in_conformance_impl  # [MERGED CU, 1188 файлов] файл-виновник НЕ определён (нет однозначного кадра в SEGV-стеке — нужен NOVA_DIAG_SEGV-совместимый crash или уникальный `nova_fn_...` кадр) | exit=-1 (0xFFFFFFFF), убит сигналом SIGSEGV(11) |   PASS: matrix: sum-тип |   PASS: matrix: вложенный []T |   PASS: iterator без len — ленивый источник собирается в []T |   PASS: пустой вход → пустой []T (канал закрывается parent-tx, дренаж None сразу) |   PASS: один элемент |   PASS: completion order: все результаты присутствуют, порядок не гарантирован | кандидаты: d268_opt_in_conformance_impl.nv, a_q3_println_debug_record.nv, … [обрезано: 600 из 870 символов; полностью — NOVA_DEBUG_RUN_DUMP=1]
+
+PASS: 5  FAIL: 1
+error: 1 test(s) failed
+```

@@ -1721,27 +1721,90 @@ allocation on the managed heap. For cleanup and placement, see
 
 ## Protocols
 
-A protocol defines a method contract. Declare it with
-`type Name protocol { … }`. A type satisfies the contract
-structurally. A parameter such as `x Measured` accepts different
-concrete types and dispatches the method at runtime. In protocol
-method declarations, `Self` denotes the receiver type (D66).
-[D53](decisions/02-types.md#current-d53) ·
+Declare a set of methods as `type Measured protocol { @size() -> int }`.
+An instance method requires the `@` prefix. Its receiver is read-only
+by default. Write `ro`, `mut` or `consume` before `@`. A static requirement
+starts with a dot, as in `.make(x int) -> Self`. A static function of the
+type implements it. In a method signature, `Self` denotes the receiver
+type (D66, D143, D209).
+
+A type satisfies a protocol structurally. Calls through a parameter
+`x Measured` dispatch at run time. Use a named protocol for an ordinary
+parameter. An anonymous contract is allowed in a type parameter bound,
+as in `[T protocol { @size() -> int }]`. Oracle can accept an anonymous
+contract on an ordinary parameter and return `0` instead of the method
+result (plan 296, finding 20).
+[D53](decisions/02-types.md#current-d53) · [D72](decisions/02-types.md#current-d72) ·
 [D42](decisions/02-types.md#current-d42) · [D9](decisions/01-philosophy.md#current-d9) ·
-[D15](decisions/02-types.md#current-d15).
+[D15](decisions/02-types.md#current-d15)
 
-An ordinary function parameter refers to a named protocol.
-An anonymous contract can appear in a type parameter bound under D72.
+### Method lookup and signature checks
 
-Ordinary protocol parameters and type bounds check the full method
-signature after type substitution. Receiver and parameter modes
-(`ro`, `mut`, `consume`) must match. The return type includes its
-qualifier, as in `-> ro T` (D176).
+At the start of a protocol body, `use Reader, Writer` combines the
+methods of both protocols. You can write several `use` lines before
+the methods. Cycles are invalid. Methods from different embedded
+protocols conflict if their names and arities match (D145).
 
-D497 refines the separate case of assigning a function with a
-protocol parameter to a function-typed slot. The slot's protocol
-must supply all methods required by the assigned function.
-Method signatures are compared under [D497](decisions/02-types.md#current-d497).
+The method name and arity identify candidates. Both an ordinary protocol
+parameter and a bound such as `[T Measured]` require a full signature
+check after substitution of type parameters and `Self`. Parameter
+types and modes, the receiver mode and the result type including its
+qualifier (such as `-> ro T`) must match. Effect rows must be compatible.
+Bounds filter overloads without increasing a candidate's rank.
+In the probes, `nova check` missed both a result type mismatch and a
+receiver mode mismatch. Only the type mismatch stopped the build
+(plan 296, finding 21).
+[D176](decisions/02-types.md#current-d176) · [D464](decisions/10-overloading.md#current-d464)
+
+A method without a body requires an implementation. A body written as
+`=> expr` or `{ … }` provides a default. The type's own implementation
+takes precedence. A parameter `x Measured` or bound `[T Measured]` makes
+the default available without `#impl(Measured)`. A direct call on the
+concrete type needs `#impl(Measured)` to obtain the default from the
+protocol. Oracle can fail to build a generic call to a default method
+without the attribute (plan 296, finding 70).
+[D183](decisions/02-types.md#current-d183)
+
+To check conformance at the type declaration, put one nonempty list
+such as `#impl(Reader + Writer)` before the type. Before a method,
+`#impl(Measured)` checks its signature and associates the protocol with
+the receiver type (D268).
+[D186](decisions/02-types.md#current-d186)
+
+A literal such as `protocol Measured { size() => 7 }` creates a value
+implementing the protocol. Write method names without `@` in the literal.
+Supply all required instance methods. Captures follow the closure rules.
+A literal cannot implement a static function.
+[D142](decisions/02-types.md#current-d142)
+
+### Protocols in function types
+
+When assigning a function to a slot, the slot's parameter protocol must
+provide every method the assigned function requires of that parameter.
+For example, if `Detailed` includes `Measured` and adds a required method,
+a function taking `Measured` and returning `int` fits a
+`fn(Detailed) -> int` slot. The reverse substitution is invalid.
+For results the direction reverses. The returned type must provide
+every method promised by the slot's result.
+
+Oracle can accept a function returning `Measured` for a slot promising
+`Detailed` (plan 296, finding 71).
+Returning a concrete record as a protocol can also fail at link time
+or, for a `ro` result, during C compilation (plan 296, findings 72 and 73).
+
+If the slot takes a protocol, the function cannot demand a particular
+nominal record or sum type in that position. In the reverse direction
+the concrete type must satisfy the function's protocol.
+
+For each method pair, parameter and result types after substitution of
+`Self` and receiver modes must match exactly. In parameter position the
+slot protocol's method row must include every effect of the corresponding
+method required by the callee. For the function itself, the value's row
+must include the slot's effects. Apply these rules recursively to nested
+function types when both sides can be resolved. If comparison is
+impossible, for example because a type is erased, this check does
+not reject the substitution.
+[D497](decisions/02-types.md#current-d497) · [D448](decisions/04-effects.md#current-d448)
 
 ## Type parameters and bounds
 
