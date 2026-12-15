@@ -15,6 +15,8 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Multi-file C builds now recognize preprocessor directives after comments,
+  including in programs using `#no_prelude`.
 - Strict effect checking now checks typed closures against their own effect
   row, including when the row is empty or omitted.
 - Record updates can spread the result of a function call. The call runs once.
