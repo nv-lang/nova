@@ -121,11 +121,10 @@ If GitHub cannot preview the large file, search the [raw issue registry](https:/
 
 ### Source and build workarounds
 
-- **MSVC process waits ([2129](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2611)):** the optional Windows/MSVC process suite
-  can fail with `integer overflow: +` while waiting for a child or applying
-  its timeout. The cause remains unresolved. Use the default clang toolchain;
-  the earlier comparison passed with clang. This does not claim general
-  MSVC process support.
+- **MSVC process waits ([2129](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2611)):** earlier Windows builds reported
+  `integer overflow: +` while waiting for a child or applying a timeout.
+  The [MSVC process suite](https://github.com/nv-lang/nova/actions/runs/49464054867/job/152267989400)
+  passed on the 0.1.16 candidate. The original cause remains unconfirmed.
 - **Record spread ([2154](https://github.com/nv-lang/nova/blob/56d5ff8c7b6286e5cd7e16ac834cac90615b2482/docs/plans/221.1-bug-sweep.md#L2638)):** a call used directly as the source of a record
   spread can be rejected. Bind its result to a named local before spreading
   it.
