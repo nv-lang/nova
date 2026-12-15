@@ -40,7 +40,7 @@ jobs:
           cargo build --locked --release --jobs 2 --manifest-path nova-cli/Cargo.toml
           cli="$PWD/nova-cli/target/release/nova"
           "$cli" --version
-          lipo -verify_arch arm64 "$cli"
+          lipo "$cli" -verify_arch arm64
           echo "CLI=$cli" >> "$GITHUB_ENV"
           echo "NOVA_STD_PATH=$PWD/std/src" >> "$GITHUB_ENV"
           echo "NOVA_CG_INCLUDE=$PWD/compiler-codegen" >> "$GITHUB_ENV"
@@ -51,7 +51,7 @@ jobs:
           for mode in 0 1; do
             bin="$RUNNER_TEMP/hello-$mode"
             NOVA_MULTI_TU=$mode "$CLI" build examples/basics/hello.nv --toolchain clang -o "$bin"
-            lipo -verify_arch arm64 "$bin"
+            lipo "$bin" -verify_arch arm64
             otool -L "$bin"
             test "$("$bin")" = 'Hello, Nova!'
           done
