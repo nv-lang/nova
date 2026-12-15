@@ -2680,8 +2680,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Row 2329 tracks a spurious default argument capture.
 # Rows 2330 through 2332 record compatibility findings from the Polaris and TLS suites.
 # Row 2333 tracks duplicate ChanReader declarations in generated C.
-rows=2241
-max=2333
+# Row 2334 records the Windows TLS cancellation run.
+rows=2242
+max=2334
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
