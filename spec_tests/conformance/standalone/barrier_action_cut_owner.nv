@@ -3,7 +3,7 @@
 //
 // D442 (#2159): the owner's unmasked sleep throws CANCEL from the
 // primitive's body. The primitive must record failure and rethrow the
-// cancellation, preserving its kind. The owner's caller must not run on.
+// cancellation, preserving its kind. This test checks that cancellation stops the caller.
 
 module standalone.barrier_action_cut_owner
 

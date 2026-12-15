@@ -1,3 +1,4 @@
+// no-marker: The test block checks the peer constant by parsing the JSON field.
 module standalone.p2327_peer
 
 import std.encoding.json.{Json, JsonObject, JsonValue}

@@ -21,7 +21,7 @@ fn wait_in_layer(kind int, rx ChanReader[int], other ChanReader[int],
         if kind == 0 {
             ro _ = rx.recv()
         } else if kind == 1 {
-            ro _ = tx.send(2)
+            assert(tx.send(2), "cancelled send reported a closed channel")
         } else {
             select {
                 Some(x) = rx => { ro _ = hits.fetch_add(10) }

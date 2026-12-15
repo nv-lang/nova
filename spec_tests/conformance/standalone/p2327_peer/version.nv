@@ -1,3 +1,4 @@
+// no-marker: Peer declaration used by the test block in frame.nv.
 module standalone.p2327_peer
 
 const VERSION = 1

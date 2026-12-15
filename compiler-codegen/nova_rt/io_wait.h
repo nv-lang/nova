@@ -56,9 +56,9 @@ static inline int nova_io_publish_ready(NovaIoOutcome* o) {
  * finds its own bit already there. It must not read the READY of a
  * completion that lost as one that came first. */
 static inline void nova_io_publish_cancel(NovaIoOutcome* o) {
-    /* Publish the verdict in one step. A waiter already woken by READY
-     * must never see CANCELLED without READY_FIRST in between two stores:
-     * the callback has handed ownership of its result to that waiter. */
+    /* One CAS publishes both flags when READY wins. The callback has
+     * already transferred its result to the waiter, so a separate CANCELLED
+     * store would let the waiter discard that result (r2322_io_outcome.c). */
     int32_t prev = __atomic_load_n(&o->word, __ATOMIC_SEQ_CST);
     while (!(prev & NOVA_IO_CANCELLED)) {
         int32_t next = prev | NOVA_IO_CANCELLED;
