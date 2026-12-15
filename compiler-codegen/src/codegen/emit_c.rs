@@ -16787,6 +16787,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             self.line(&format!("NovaFailFrame {};", f));
             self.line(&format!("nova_fail_push(&{});", f));
+            // D449: land at on_timeout before any enclosing Fail.
+            // Other errors redispatch after this frame is popped.
+            if has_on_timeout {
+                self.line(&format!("{f}.dispatch_boundary = 1;"));
+            }
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", f));
             self.indent += 1;
             Some(f)

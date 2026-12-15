@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT on_timeout
+// D449: only the local timeout callback handles this deadline.
+module standalone.r2342_on_timeout_precedence
+
+import std.time.duration
+
+fn main() Io -> () {
+    mut hits = 0
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+        interrupt ()
+    } {
+        supervised(timeout: 5000.to_millis()) {
+            10.to_millis().sleep()
+        }
+    }
+    assert(hits == 0, "unexpected failure before deadline")
+    with Fail[TimeoutError] = |_e| {
+        hits += 1
+        interrupt ()
+    } {
+        supervised(timeout: 30.to_millis(), on_timeout: |_e| { println("on_timeout") }) {
+            3000.to_millis().sleep()
+        }
+    }
+    assert(hits == 0, "outer Fail ran despite on_timeout")
+}

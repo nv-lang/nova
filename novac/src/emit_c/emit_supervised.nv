@@ -158,6 +158,8 @@ fn Emitter mut @emit_sup_frames_open(u int, has_cancel bool = false, has_outer b
     if has_outer {
         @body.append("        NovaFailFrame _novac_sotf${u};\n")
         @body.append("        nova_fail_push(&_novac_sotf${u});\n")
+        // D449: catch locally before dispatching to an enclosing Fail.
+        @body.append("        _novac_sotf${u}.dispatch_boundary = 1;\n")
         @body.append("        if (setjmp(_novac_sotf${u}.jmp) != 0) goto _novac_sotfail${u};\n")
     } else {
         // No outer frame for this scope: nothing to declare (`sup_has_outer_frame`).
