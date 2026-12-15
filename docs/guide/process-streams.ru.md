@@ -36,11 +36,12 @@ fn run() Proc Io -> Result[(), IoError] {
     consume child = started(Command.new("sort").stdin(Stdio.Piped).stdout(Stdio.Piped).start())
     consume tx = child.take_stdin().unwrap()      // ChildStdin  - io.Write
     consume rx = stdout_of(child.take_stdout())   // ChildStdout - io.Read
-    write_all(tx, "b\na\n".bytes())?
+    write_all(tx, "b\r\na\r\n".bytes())?  // CRLF works with Windows sort.exe and POSIX sort
     tx.close()                                    // end of input
-    ro out = read_to_end(rx)?                     // "a\nb\n"
+    ro out = read_to_end(rx)?                     // "a\r\nb\r\n"
     ro status = child.wait()?                     // parks the fiber
-    println(unsafe { out.to_str_unchecked() })    // a, then b, each on its own line
+    ro text = out.to_str() ?? panic("sort output is not UTF-8")
+    print(text.replace("\r\n", "\n"))            // a, then b, each on its own line
     Ok(())
 }
 
