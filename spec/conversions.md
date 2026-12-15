@@ -294,7 +294,7 @@ For an already typed value, declare `#coerce` on the target sum. An exact match 
 
 The literal exception in D55 allows scalar, collection, record and map literals in a position with a known expected type to wrap in a unique matching unary variant without the attribute. An already typed value inside a literal follows the normal wrapping rule. The same conditions apply in error channels (`throw`, `?`, `??`).
 
-Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. D496 records the compiler implementation as pending.
+Wrapping has the cost of the corresponding constructor. Representation and placement follow D477 and D488. Oracle 0.1.15 accepts `#coerce` only on functions. The 0.1.16 candidate supports it on sums such as `JsonValue`. It still accepts some typed values for unmarked sums.
 See [Runtime semantics](runtime.md) for placement and passing.
 After Oracle 0.1.12, value representation for sums is planned in stages, covering storage in `Option` and `Vec`, variant payloads, and explicit indirection. D477 §5b records the earlier parser support.
 

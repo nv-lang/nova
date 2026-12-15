@@ -1,0 +1,4 @@
+// EXPECT_COMPILE_ERROR on a type requires a sum with variants
+module neg.d496_record
+#coerce
+type NotSum value { text str }

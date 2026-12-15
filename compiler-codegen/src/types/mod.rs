@@ -25392,7 +25392,16 @@ impl<'a> TypeCheckCtx<'a> {
                 );
             }
             let lookup = |n: &str| self.types_get_here(n).map(|td| td.kind.clone());
-            let candidates = single_wrap_candidates(&lookup, expected);
+            let mut candidates = single_wrap_candidates(&lookup, expected);
+            if let TypeRef::Named { path, generics, .. } = expected {
+                if let Some(td) = path.last().and_then(|n| self.types_get_here(n))
+                    .filter(|td| td.attrs.contains(&TypeAttr::Coerce)) {
+                    let params: Vec<_> = td.generics.iter().map(|g| g.name.clone()).collect();
+                    let actual = if is_untyped_const_expr(expr) { None }
+                        else { self.infer_expr_type(expr, scope) };
+                    coerce_sum_candidates(&mut candidates, &params, generics, actual.as_ref());
+                }
+            }
             if !candidates.is_empty() {
                 let found_kind = self.wrap_kind_of_expr(expr, scope);
                 if let Some(found_kind) = found_kind {
@@ -32812,6 +32821,28 @@ pub enum WrapKind {
     Named(String),
     Other,
 }
+
+// D496: a typed operand must match exactly. Filter before the shared
+// selector so numeric-family fallback cannot widen a typed payload.
+fn coerce_sum_candidates(
+    candidates: &mut Vec<(WrapTarget, TypeRef)>,
+    params: &[String],
+    args: &[TypeRef],
+    actual: Option<&TypeRef>,
+) {
+    if params.len() != args.len() {
+        candidates.clear();
+        return;
+    }
+    let bindings = params.iter().cloned().zip(args.iter().cloned()).collect();
+    for (_, inner) in candidates.iter_mut() {
+        *inner = substitute_coerce_shape(inner, &bindings);
+    }
+    if let Some(ty) = actual {
+        candidates.retain(|(_, inner)| typeref_equal(inner, ty));
+    }
+}
+
 
 /// #1637 (D55, D489, D491): which wrap candidate a value of kind `found` takes --
 /// ONE answer for the checker (`assignable`) and the rewrite pass
@@ -56963,6 +56994,7 @@ struct MapLitCtx {
     /// (let/const/call-arg/array-element/tuple/record-field/…) instead of a
     /// parallel pass — one walker, one place.
     wrap_types: HashMap<String, TypeDeclKind>,
+    coerce_sums: HashMap<String, Vec<String>>,
     /// Plan 214 (D429): `#coerce` pair registry — I type name → applicable
     /// pairs. Built by `collect_coerce_pairs` (shared with `TypeCheckCtx`'s
     /// accept-path copy). Since #1451 the rewrite no longer decides from it --
@@ -57265,6 +57297,12 @@ impl MapLitCtx {
             fn_generics: HashSet::new(),
             from_pairs_types,
             record_field_types,
+            coerce_sums: module.items.iter().chain(module.peer_files.iter().flat_map(|p| &p.items_here))
+                .filter_map(|it| match it {
+                    Item::Type(d) if d.attrs.contains(&TypeAttr::Coerce) =>
+                        Some((d.name.clone(), d.generics.iter().map(|g| g.name.clone()).collect())),
+                    _ => None,
+                }).collect(),
             wrap_types,
             coerce_pairs,
             coerce_errors,
@@ -58786,7 +58824,20 @@ impl MapLitAnnotator<'_> {
     /// everything else the checker had accepted reached codegen as the bare
     /// payload (`Tok*` where `Nd*` was expected: an empty string, or a crash).
     fn try_wrap_leaf(&mut self, e: &mut Expr, expected: &TypeRef) {
-        let checker_kind = if e.id.is_set() { self.sum_wrap_kinds.get(&e.id).cloned() } else { None };
+        let marked = match expected {
+            TypeRef::Named { path, generics, .. } => path.last()
+                .and_then(|n| self.ctx.coerce_sums.get(n)).map(|params| (params, generics)),
+            _ => None,
+        };
+        let actual = if marked.is_some() && !is_untyped_const_expr(e) {
+            self.resolved_types.get(&e.id).and_then(|rt| ResolvedType::resolved_to_typeref(rt, e.span))
+                .or_else(|| match &e.kind {
+                    ExprKind::Ident(n) => self.var_types.get(n).cloned(),
+                    _ => None,
+                })
+        } else { None };
+        let checker_kind = self.sum_wrap_kinds.get(&e.id).cloned().or_else(||
+            actual.as_ref().map(|ty| wrap_kind_of(ty, &|n| self.ctx.wrap_types.get(n).cloned(), 0)));
         let found_kind = if let Some(k) = checker_kind { k } else { match &e.kind {
             ExprKind::IntLit(_) => WrapKind::IntFamily,
             ExprKind::Unary { op: UnOp::Neg, operand }
@@ -58812,7 +58863,10 @@ impl MapLitAnnotator<'_> {
             _ => return,
         } };
         let lookup = |n: &str| self.ctx.wrap_types.get(n).cloned();
-        let candidates = single_wrap_candidates(&lookup, expected);
+        let mut candidates = single_wrap_candidates(&lookup, expected);
+        if let Some((params, args)) = marked {
+            coerce_sum_candidates(&mut candidates, params, args, actual.as_ref());
+        }
         if candidates.is_empty() {
             return;
         }

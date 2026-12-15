@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR cannot return value
+module neg.d496_ambiguous
+#coerce
+type Choice enum
+    | First(str)
+    | Second(str)
+
+// nova:expect E7301 -- two unary variants accept str
+fn ambiguous(text str) -> Choice => text

@@ -1108,6 +1108,8 @@ impl Default for FnBody {
 /// правило. Точка расширения (`OrderedMap`, `BTreeMap`) — позже.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAttr {
+    /// D496: allow exact, unique unary payloads to construct this sum.
+    Coerce,
     /// `#from_fields` — str-keyed map-тип для D55 map-coercion (D108 / Plan 52).
     FromFields,
     /// Plan 52 Ф.23: `#from_pairs` — тип desugar'а map-литерала `[k: v]`.

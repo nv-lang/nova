@@ -2026,12 +2026,12 @@ impl Parser {
             ));
         }
         if coerce_attr
-            && !matches!(self.peek().kind, TokenKind::KwFn)
+            && !matches!(self.peek().kind, TokenKind::KwFn | TokenKind::KwType)
             && !matches!(self.peek().kind, TokenKind::Hash)
         {
             let span = self.peek().span;
             return Err(Diagnostic::new(
-                "`#coerce` is only valid before `fn`",
+                "`#coerce` requires a function or a sum type",
                 span,
             ));
         }
@@ -2182,7 +2182,16 @@ impl Parser {
         }
         let parsed = match self.peek().kind {
             TokenKind::KwFn => Item::Fn(self.parse_fn(is_export, is_external, extern_abi, realtime_attr, blocking_attr, thread_affine_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
-            TokenKind::KwType => Item::Type(self.parse_type_decl(is_export, is_external, type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
+            TokenKind::KwType => {
+                let mut decl = self.parse_type_decl(is_export, is_external, type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?;
+                if coerce_attr {
+                    if !matches!(decl.kind, TypeDeclKind::Sum(_)) {
+                        return Err(Diagnostic::new("`#coerce` on a type requires a sum with variants", decl.span));
+                    }
+                    decl.attrs.push(TypeAttr::Coerce);
+                }
+                Item::Type(decl)
+            }
             TokenKind::KwLet => {
                 if let Some(d) = &pending_doc {
                     // Plan 45 Ф.3: orphan `///` warning — doc-comment'ы

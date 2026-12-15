@@ -1,0 +1,22 @@
+// EXPECT_STDOUT json fields ok
+module standalone.d496_json_object
+
+import std.encoding.json.{JsonObject, JsonValue}
+
+type Event value {
+    kind str
+    code int
+}
+
+fn main() Io -> () {
+    ro item = Event { kind: "event", code: 3 }
+    ro data = "example"
+    ro exact = JsonValue.int(1)
+    ro frame JsonObject = { seq: exact, kind: item.kind, data, code: item.code }
+    ro expected JsonObject = {
+        seq: exact, kind: JsonValue.str(item.kind),
+        data: JsonValue.str(data), code: JsonValue.int(item.code)
+    }
+    assert(JsonValue.object(frame).to_str() == JsonValue.object(expected).to_str())
+    println("json fields ok")
+}

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR cannot return value
+module neg.d496_widen
+#coerce
+type Wide enum
+    | Number(i64)
+    | Empty
+
+// nova:expect E7301 -- typed i32 cannot implicitly select an i64 payload
+fn widen(n i32) -> Wide => n

@@ -230,6 +230,7 @@ export fn JsonObjectIter mut @next() -> Option[(str, JsonValue)] {
 /// defaults -- the precedent of `SqlValue.Int`, #1637).
 #stable(since = "0.1")
 #impl(Equal)
+#coerce
 export type JsonValue enum
     | Null
     | Bool(bool)

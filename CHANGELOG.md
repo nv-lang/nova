@@ -13,6 +13,13 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Added
+
+- A sum type can declare `#coerce` to accept a typed value through a unique
+  unary variant with the matching payload type. `JsonValue` uses this for
+  fields such as `kind: item.kind` in a `JsonObject` literal. Use the matching
+  0.1.16 compiler and standard library together.
+
 ### Fixed
 
 - On Windows, MSVC now checks integer overflow using the result's width and
