@@ -19,6 +19,7 @@ cd "$ROOT"
 if [ "$#" -eq 0 ]; then
     S=spec_tests/conformance/standalone
     set -- $S/fiber_park_until.nv \
+        $S/nvchan_close_drain.nv \
         $S/nvchan_mpmc_ring_stress.nv \
         $S/nvchan_select_mn_stress.nv \
         $S/nvchan_select_cancel.nv \
