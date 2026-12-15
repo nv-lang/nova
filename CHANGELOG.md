@@ -13,6 +13,11 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+Oracle 0.1.16 (alpha) includes source-incompatible changes under a
+[one-time versioning exception](docs/dev/engineering-conventions.md#2-отклонения-от-конвенции-по-описанию-релизов).
+Read the [upgrade steps](docs/dev/oracle-release-notes-v0.1.16.md#upgrading)
+before updating from 0.1.15.
+
 ### Changed
 
 - **Breaking:** When `spawn consume` or `detach consume` transfers mutable
