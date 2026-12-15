@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Nova Oracle 0.1.17 (alpha)
 
-This draft covers [cf2724e11](https://github.com/nv-lang/nova/commit/cf2724e11e44eeb6d70de45460737150e7417b7f).
+The initial candidate was [cf2724e11](https://github.com/nv-lang/nova/commit/cf2724e11e44eeb6d70de45460737150e7417b7f).
 Cancellation can now skip code following a wait in a helper function.
 Strict effect checking can reject closures that compiled with 0.1.16.
 A [handler restoration failure](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2853) still blocks release.
@@ -52,6 +52,10 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
   locally. This check is specific to strict mode.
 
 ## Fixed
+
+- When a call in `spawn` or `detach` uses only default arguments, the
+  generated names no longer hide a variable captured from the caller.
+  An explicit argument still uses the caller's value ([2329](https://github.com/nv-lang/nova/commit/12022ac09e7dcb94440d76e1741815175521cb0a)).
 
 - A move to another `consume` binding transfers cleanup only on the path
   that takes ownership ([1711](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2099)). When returning a tuple of resources,
@@ -106,9 +110,6 @@ by number or search for `wake_guard` for the channel stall.
 - **Channel waits ([2159](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2631)).** A cancelled wait can skip the rest of
   a resource layer. Register cleanup before waiting. Verification of cleanup
   and handler ordering across all three channel operations is still pending.
-- **Default arguments in spawned code ([2329](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2851)).** A call with a default
-  argument on the right of `??` inside `spawn` can generate a capture of
-  a nonexistent variable. No general workaround has been verified.
 - **Returning from a failure handler ([2332](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2854)).** A value at the end of
   a `Fail` handler can reach C generation but be lost at runtime, leaving
   `match` with a null value after a timeout. Use explicit `interrupt` for
@@ -160,7 +161,7 @@ will work only after the `oracle-v0.1.17` tag is created.
 <!-- Pre-publication review
 - Check that the changelog, title and release metadata all use 0.1.17.
 - Reconcile the registry with the final source, especially 2331, 2159,
-  2329 and 2332. Verify cancellation, masks, completed transfers, handler
+  and 2332. Verify cancellation, masks, completed transfers, handler
   restoration and cleanup order for both owners and children.
 - Recheck normal and strict examples with the pinned dependency, filesystem
   ownership, JSON and timestamps, TLS cancellation and slot release on the
