@@ -4010,10 +4010,7 @@ static inline void nova_scope_cancel_request(NovaFiberQueue* q, void* reason_ptr
     /* №398 (D442 amendment; same marker as above — one bug, two backends):
      * the broadcast above only reaches `nova_sched_register_pending`-style
      * ops (net.c: accept/read/write/connect). A direct-body `Time.sleep`
-     * never registers there — it arms itself under `owner_scope`'s
-     * `armed_sleeps_head` instead (driver-routed timer bookkeeping, see
-     * `_nova_sleep_via_driver`). Reach THAT mechanism too, targeted at the
-     * same (owner_scope, owner_slot) identity. */
+     * uses the driver instead. Target the same parking queue and slot. */
     _nova_cancel_via_driver_slot(q->owner_scope, q->owner_slot);
 }
 
@@ -4195,9 +4192,7 @@ static void _nova_early_dl_timer_cb(uv_timer_t* h) {
         /* №398 (same gap as nova_scope_deliver_cancel — see
          * _nova_cancel_via_driver_slot's doc comment): the call above only
          * reaches net.c-style ops registered via nova_sched_register_pending.
-         * A direct-body `Time.sleep` under M:N (driver started) arms itself
-         * on `dl->owner_scope`'s `armed_sleeps_head` instead — reach that
-         * too, same (owner_scope, owner_slot) target. This is what makes
+         * Reach driver sleeps by parking queue and slot too. This makes
          * `supervised(timeout:/deadline:) { Time.sleep(...) }` (no `spawn`)
          * actually interruptible while the M:N driver is running — under
          * bootstrap/single-thread (driver not started) `Time.sleep` takes
@@ -5502,6 +5497,7 @@ typedef struct NovaSleepState {
     nova_atomic_int  stage;   /* NovaSleepStage values */
 
     /* Plan 83.11 Ф.3: driver-path specific fields. */
+    int                       wait_mark;       /* deadline count at sleep entry */
     int                       home_worker_id;  /* worker that armed; wake target */
     NovaFiberQueue*           cancel_scope;    /* supervised scope (для armed_list) */
     struct NovaSleepState*    next_in_scope;   /* singly-linked, driver-only */
@@ -5996,6 +5992,7 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
     st.scope = scope;
     st.slot = slot;
     st.cancel_scope = cancel_scope;
+    st.wait_mark = _nv_wm;
     /* home_worker_id captured here — wake target. Cross-thread atomic read OK.
      * Через публичный аксессор, а не raw `extern __declspec(thread)`: тот был
      * (а) непортируем — `__declspec` не включён на Linux clang без -fdeclspec,
@@ -6179,23 +6176,10 @@ static inline void _nova_cancel_via_driver(NovaFiberQueue* scope) {
  * `Time.sleep` case): targeted single-(scope,slot) counterpart of
  * `_nova_cancel_via_driver`.
  *
- * Root cause this closes: a direct (non-`spawn`) blocking op written
- * straight in a `supervised{}` body runs on the SAME fiber that was
- * executing before entering the block — its `NovaSpawnCtxBase::_nova_
- * parent_scope` was fixed at THAT fiber's own creation time and does NOT
- * update on entry to a (possibly nested) `supervised(cancel:)`/`(deadline:)`
- * block. `_nova_sleep_via_driver`'s `cancel_scope` derivation therefore
- * resolves to the OWNER's ambient scope (`q->owner_scope`/`owner_slot` —
- * see fibers.h struct doc + nova_sched.h `nova_sched_cancel_pending_slot`)
- * for such an op, NOT the innermost scope `q` the cancel/deadline actually
- * fired on. `nova_scope_deliver_cancel`'s existing `_nova_cancel_via_driver(q)`
- * only walks `q`'s OWN `armed_sleeps_head` — empty, because the sleep is
- * armed under `owner_scope`'s list instead — so the CANCEL_SCOPE job is a
- * silent no-op for this case and the sleep runs to full term. This
- * targeted job reaches into `owner_scope`'s list but, mirroring
- * `nova_sched_cancel_pending_slot`'s single-slot contract, only touches
- * the ONE entry belonging to `owner_slot` — every other armed sleep on
- * that (possibly outer, longer-lived, unrelated) scope is left alone.
+ * №2335: a direct sleep keeps the fiber's spawn parent as cancel_scope
+ * across nested supervised blocks. That parent can differ from both the
+ * nested scope and the worker queue where the owner parks. CANCEL_SLOT
+ * selects by the latter queue and slot, independently of CANCEL_SCOPE.
  *
  * Same lifetime contract as `_nova_cancel_via_driver`: increments
  * `scope->pending_driver_jobs` (here `scope` == the OWNER scope, an

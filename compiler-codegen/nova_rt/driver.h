@@ -30,20 +30,9 @@ typedef enum {
     NOVA_DRV_JOB_CANCEL_SCOPE     = 2,
     NOVA_DRV_JOB_CANCEL_TIMER     = 3,
     NOVA_DRV_JOB_ARM_BLOCKING     = 4,
-    /* №398 (docs/plans/221.1-bug-sweep.md К1; D442 amendment): targeted
-     * counterpart of NOVA_DRV_JOB_CANCEL_SCOPE for a SINGLE (scope, slot) —
-     * needed because a direct (non-`spawn`) `Time.sleep` in a `supervised{}`
-     * body arms itself under the OWNER's ambient scope/slot (see fibers.h
-     * `_nova_sleep_via_driver`'s `cancel_scope` derivation — for a fiber
-     * that has not been freshly `spawn`-ed, `NovaSpawnCtxBase::_nova_parent_
-     * scope` still points at the OUTER scope the fiber was originally
-     * spawned into, not the innermost `supervised(cancel:)` scope it is
-     * lexically inside of), while `nova_scope_deliver_cancel`'s existing
-     * `_nova_cancel_via_driver(q)` only walks `q`'s OWN `armed_sleeps_head`.
-     * This job walks the OWNER scope's list but only touches the ONE entry
-     * matching `slot` — mirrors `nova_sched_cancel_pending_slot`'s
-     * single-slot contract (nova_sched.h) for the driver-armed-sleep
-     * bookkeeping that mechanism doesn't know about. */
+    /* №398, №2335: target the owner's parking queue and local slot.
+     * Its timer may belong to a different spawn parent's cancellation
+     * list, so CANCEL_SCOPE alone cannot reach a nested body sleep. */
     NOVA_DRV_JOB_CANCEL_SLOT      = 5,
     /* Sentinel — driver shutdown internal signal */
     NOVA_DRV_JOB__SHUTDOWN_SENTINEL = 99,
