@@ -79,11 +79,12 @@ typedef struct {
     NovaFiberQueue* scope;       /* where the request's fiber parks (cancel reach) */
     NovaFiberQueue* cancel_scope;
     int             slot;
-    int             wait_mark;     /* the slot's deadline-interrupt count at entry */
+    nova_bool       drain;
+    nova_bool       interrupted;
     NovaIoWaitNode    wait;        /* the parked fiber (wait rule В2: woken by pointer) */
     NovaIoOutcome    outcome;     /* one word: READY / CANCELLED, and which was first */
     nova_atomic_int  owners;     /* waiter unit + callback unit */
-    void*            keepalive;  /* the caller's buffer, rooted until the callback */
+    const void*      keepalive;  /* the caller's buffer, rooted until the callback */
     uv_fs_t         req;
     /* scandir-handle-only fields (unused by every other op): the entry the
      * last fs_scandir_next() call landed on, and whether the underlying
@@ -108,8 +109,12 @@ static void _fs_release(_NovaFsReq* fr) {
  * thread may still be inside the syscall, reading the request's buffers --
  * then the callback's own release cleans up. */
 static void _fs_done(_NovaFsReq* fr) {
-    /* Only the last owner cleans the libuv request, including issue failure. */
+    /* Both the normal return and an unwinding CANCEL relinquish the waiter.
+     * Snapshot before dropping the reference: the callback may be done. */
+    nova_bool interrupted = fr->interrupted;
+    NovaFiberQueue* source = fr->cancel_scope;
     _fs_release(fr);
+    if (interrupted) nova_sched_wait_cancelled(source);
 }
 
 /* The loop a late completion of this request is delivered on. */
@@ -124,14 +129,18 @@ static void _fs_discard_close_cb(uv_fs_t* req) {
  * open that went through in the pool thread produced a descriptor nobody
  * will close -- close it here, on the loop thread, after the callback. */
 static void _fs_discard(_NovaFsReq* fr) {
-    if (fr->req.type == UV_FS_OPEN && fr->req.result >= 0) {
+    if (fr->req.fs_type == UV_FS_OPEN && fr->req.result >= 0) {
         uv_fs_t* creq = (uv_fs_t*)malloc(sizeof(*creq));
-        if (!creq) return;
-        memset(creq, 0, sizeof(*creq));
-        if (uv_fs_close(req_loop(fr), creq, (uv_file)fr->req.result,
-                        _fs_discard_close_cb) != 0) {
+        uv_file fd = (uv_file)fr->req.result;
+        if (creq) {
+            if (uv_fs_close(req_loop(fr), creq, fd, _fs_discard_close_cb) == 0) return;
+            uv_fs_req_cleanup(creq);
             free(creq);
         }
+        /* No callback owns the descriptor if allocation or submission failed. */
+        uv_fs_t fallback;
+        (void)uv_fs_close(NULL, &fallback, fd, NULL);
+        uv_fs_req_cleanup(&fallback);
     }
 }
 
@@ -180,7 +189,6 @@ static _NovaFsReq* _fs_begin(void* keepalive) {
         abort();
     }
     fr->cancel_scope = _fs_cancel_scope(fr->scope);
-    fr->wait_mark = nova_sched_wait_mark(fr->scope, fr->slot);
     /* Published before any request is issued: the completion callback may
      * land before the park (see _fs_wait). */
     nova_wait_publish(&fr->wait);
@@ -202,33 +210,30 @@ static void _fs_cancel_apply(_NovaFsReq* fr) {
 /* Park until the issued request completes. Returns req.result (>= 0 or the
  * negative UV code). */
 static ssize_t _fs_wait(_NovaFsReq* fr, int issue_rc) {
-    ssize_t r;
     if (issue_rc < 0) {
-        nova_wait_retract(&fr->wait);   /* never issued: no callback will come */
-        nova_aint_store(&fr->owners, 1);
-        r = issue_rc;
-    } else {
-        NovaFiberQueue* scope = fr->scope;
-        int slot = fr->slot;
-        nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
-        nova_sched_park_until(scope, slot, _fs_ready, fr);
-        nova_sched_unregister_pending(scope, slot);
         nova_wait_retract(&fr->wait);
-        /* Readiness wins (rule В6): a callback that landed reports, whatever
-         * the canceller wrote after it. */
-        if (nova_io_ready_won(&fr->outcome)) {
-            r = (ssize_t)fr->req.result;
-        } else {
-            _fs_cancel_apply(fr);
-            r = UV_ECANCELED;
-        }
+        nova_aint_store(&fr->owners, 1);  /* no callback, caller owns cleanup */
+        return issue_rc;
     }
-    /* [221.1 №2060] interrupted by the cancel or the deadline of a
-     * `supervised` block this op is written directly in the body of: the op
-     * has returned by its contract, the CANCEL ends the body here. */
-    if (nova_abool_load(&fr->cancel_scope->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(fr->scope, fr->slot, fr->wait_mark);
-    return r;
+    NovaFiberQueue* scope = fr->scope;
+    int slot = fr->slot;
+    /* A submitted close must finish even during cancellation. The directory
+     * fsync protocol also owns an fd until its final close. */
+    nova_bool protected_op = fr->req.fs_type == UV_FS_CLOSE || fr->drain;
+    if (!protected_op) {
+        nova_sched_register_pending(scope, slot, fr, _fs_stop_cb);
+        if (nova_abool_load(&fr->cancel_scope->cancel_requested)) _fs_stop_cb(fr);
+    }
+    nova_sched_park_until(scope, slot, _fs_ready, fr);
+    if (!protected_op) nova_sched_unregister_pending(scope, slot);
+    nova_wait_retract(&fr->wait);
+    /* A winning open transfers the descriptor. A later cancel cannot jump
+     * over the caller taking possession of it. */
+    if (nova_io_ready_won(&fr->outcome)) return (ssize_t)fr->req.result;
+
+    if (!nova_io_ready(&fr->outcome)) _fs_cancel_apply(fr);
+    fr->interrupted = true;
+    return UV_ECANCELED;  /* _fs_done delivers after dropping our unit */
 }
 
 /* Result → Nova int (fd / count on success, negated POSIX errno on failure). */
@@ -516,6 +521,7 @@ nova_int fs_fsync_dir(const uint8_t* path) {
     if (r < 0) return 0;   /* best-effort */
     uv_file dfd = (uv_file)r;
     _NovaFsReq* fsn = _fs_begin(NULL);
+    fsn->drain = true;
     int rc2 = uv_fs_fsync(nova_current_loop(), &fsn->req, dfd, _fs_cb);
     (void)_fs_wait(fsn, rc2);
     _fs_done(fsn);
