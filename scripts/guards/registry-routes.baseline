@@ -1,3 +1,4 @@
+# 2026-12-15: rows 2307-2309, nested JSON objects, invalid array output and nvchan count mismatch. Open blockers 123 -> 126 pending acceptance.
 # 2026-12-14: reg 2197 closed by exact 0.1.15 released-package checks and six flagship builds; measured blockers 124 -> 123. No inherited waiver.
 # 2026-12-14: reg 2229 records late deadline registration and hidden active ancestor; measured blockers 123 -> 124 pending unified gate.
 # 2026-12-14: reg 2228 records coroutine diagnostic stack ownership corruption; measured open blockers 122 -> 123 until final-head and Windows acceptance.
@@ -1742,7 +1743,7 @@ no_caveat=0
 # 2026-12-12, integrator (0.1.15): row 2197 added, OPEN, BLOKIRUET TEG: DA -- packages return
 #   readonly string bytes under a mutable slice contract; they must pass nova check
 #   on the released compiler. Blockers 120 -> 121.
-blockers=123
+blockers=126
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
