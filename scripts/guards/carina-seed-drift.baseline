@@ -251,3 +251,4 @@ std/src/os/proc_control/proc_control_test.nv # task 2332 (D31, D61 inline Fail h
 std/src/os/proc_streams/proc_streams_test.nv # task 2332 (D31, D61 inline Fail handler migration)
 std/src/os/pty/pty_test.nv # task 2332 (D31, D61 inline Fail handler migration)
 std/src/encoding/serde/json.nv # task 456 (Canopus, Serialize element requirement, documentation only)
+std/src/net/error.nv # task 1862 (D302, closed TCP streams map to Closed instead of a retryable interruption)
