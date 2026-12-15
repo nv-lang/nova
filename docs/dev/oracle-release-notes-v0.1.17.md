@@ -34,11 +34,13 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
   enclosing `with`. Use `interrupt ()` for a unit result. A handler that
   throws or otherwise never returns needs no additional `interrupt`.
   A normal return now produces `E_FAIL_HANDLER_RETURN`.
-- For the examples, update the [Polaris lock entry](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/examples/nova.lock.toml#L25-L29)
-  from 0.2.9 to 0.2.11. If your project uses the affected callbacks, update
-  its dependency and lockfile too. Version 0.2.11 corrects four effect rows.
-  The [Windows example checks](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2634) passed in normal and strict modes
-  with that dependency. Both reported warnings.
+- Update [the example dependencies](https://github.com/nv-lang/nova/blob/55a6aaf278071504ebc3bfeeb2a56046497348f2/examples/nova.lock.toml#L15-L29)
+  to [nova-http 0.3.5](https://github.com/nv-lang/nova-http/tree/v0.3.5) and
+  [Polaris 0.2.12](https://github.com/nv-lang/nova-polaris/tree/v0.2.12).
+  Both packages now exit timeout handlers explicitly.
+  The latter also includes the four callback effect
+  annotations introduced in 0.2.11. Refresh your lockfile if you use
+  these packages.
 
 ## Changed
 
