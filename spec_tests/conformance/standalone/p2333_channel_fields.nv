@@ -8,7 +8,7 @@ type Holder { rx ChanReader[int], tx ChanWriter[int] }
 fn main() Io -> () {
     ro ch = Channel[int].new(1)
     ro h = Holder { rx: ch.rx, tx: ch.tx }
-    ro _ = h.tx.send(7)
+    assert(h.tx.send(7), "channel rejected the value")
     h.tx.close()
     match h.rx.recv() {
         Some(value) => {
