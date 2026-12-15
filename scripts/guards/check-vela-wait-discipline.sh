@@ -308,7 +308,8 @@ if [ -d "$CG_DIR" ]; then
         fi
         trap 'rm -rf -- "$cg_work"' EXIT
         # Кэш сборки не замечает смены заголовков: носитель собирается мимо кэша.
-        if ! TMPDIR="$cg_work" NOVA_CACHE=0 "$NOVA_BIN" build "$cg_src" \
+        # Windows uses TEMP for retained C files, Unix uses TMPDIR.
+        if ! TMPDIR="$cg_work" TEMP="$cg_work" TMP="$cg_work" NOVA_CACHE=0 "$NOVA_BIN" build "$cg_src" \
                 --toolchain clang --keep-artifacts -o "$cg_work/carrier.bin" \
                 > "$cg_work/build.log" 2>&1; then
             cg_bad "codegen [${cg_carrier%.nv}]" "носитель не собрался (лог: $cg_work/build.log)"

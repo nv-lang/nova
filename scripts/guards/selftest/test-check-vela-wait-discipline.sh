@@ -134,6 +134,8 @@ mk_toy_cg() { # $1 = каталог, $2 = содержимое сгенерир�
 #!/usr/bin/env bash
 # Подставной компилятор: $FAKE_C (носитель OnceCell/Lazy) или $FAKE_C2
 # (носитель остальных эмиттеров) становится C-файлом сборки.
+# Keep generated files in the scan directory on Unix and Windows.
+[[ -n ${TMPDIR:-} && ${TEMP:-} == "$TMPDIR" && ${TMP:-} == "$TMPDIR" ]] || exit 2
 out=""
 src=""
 while [ $# -gt 0 ]; do
