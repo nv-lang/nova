@@ -24,7 +24,7 @@
  * to interrupt and returns NOVA_STOP_SYNC -- that is all it does: it closes
  * no handle, on no thread. The cancel walk readies the parked fiber, and the
  * OWNER of the wait applies the cancel in its own one site after its wake
- * (_nn2_listener_cancel_apply, _nn2_stream_cancel_apply, _nn2_udp_cancel_apply;
+ * (_nn2_listener_cancel_apply, _nn2_stream_abort, _nn2_udp_cancel_apply;
  * a DNS lookup has nothing to close). One outcome per wait: a completion
  * published before the cancel returns its result, a cancel that was first
  * is applied whatever the callback reports afterwards. A waiter cancelled
@@ -916,10 +916,10 @@ static void _nn2_connect_cb(uv_connect_t* req, int status) {
     nova_wait_wake(&s->op_wait);
 }
 
-/* The one site that applies a cancel to a stream -- run by the owner of
- * the cancelled connect / read / write after its wake (rule В5). Try
- * IDLE→CLOSING; if a read/write is PENDING, transition that too. */
-static void _nn2_stream_cancel_apply(NovaNet2Stream* s) {
+/* The wait owner aborts a failed connect or a cancelled operation.
+ * Claim the close once, then dispatch to the handle's loop (the owner
+ * may have resumed on another worker). */
+static void _nn2_stream_abort(NovaNet2Stream* s) {
     int32_t expected = NN2_IDLE;
     if (!__atomic_compare_exchange_n((volatile int32_t*)&s->stage,
             &expected, NN2_CLOSING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -1032,15 +1032,21 @@ void* net_tcp_connect(const NovaNetAddr* addr, nova_int* out_err) {
     /* One outcome (rule В6): a connect that reported before the cancel
      * returns its result; a cancel that was first is applied here, by the
      * owner. */
-    if (!nova_io_ready_won(&s->op_out)) {
-        if (nova_io_cancelled(&s->op_out)) _nn2_stream_cancel_apply(s);
-        if (nova_io_cancelled(&s->op_out)
+    if (!nova_io_ready_won(&s->op_out)
+        && (nova_io_cancelled(&s->op_out)
             || nova_abool_load(&cancel_sc->cancel_requested)
-            || nova_aint_load(&s->stage) == NN2_CLOSED) {
-            if (out_err) *out_err = UV_ECANCELED; result = NULL; goto out;
-        }
+            || nova_aint_load(&s->stage) == NN2_CLOSED)) {
+        rc = UV_ECANCELED;
+    } else {
+        rc = s->op_err;
     }
-    if (s->op_err != 0) { if (out_err) *out_err = s->op_err; result = NULL; goto out; }
+    if (rc != 0) {
+        /* #2316: no caller will own this stream. Preserve the completion
+         * error and let close_cb drop the existence reference. */
+        if (out_err) *out_err = rc;
+        _nn2_stream_abort(s);
+        result = NULL; goto out;
+    }
 
     nova_aint_store(&s->stage, NN2_IDLE);
     if (out_err) *out_err = 0;
@@ -1197,7 +1203,7 @@ nova_int net_tcp_read(void* sv, uint8_t* buf, nova_int cap) {
      * cancel that was first is applied here, by the owner; `read_ptr` then
      * stays until the close callback (see _nn2_do_read_start_deferred). */
     if (!nova_io_ready_won(&s->read_out)) {
-        if (nova_io_cancelled(&s->read_out)) _nn2_stream_cancel_apply(s);
+        if (nova_io_cancelled(&s->read_out)) _nn2_stream_abort(s);
         if (nova_io_cancelled(&s->read_out)
             || nova_abool_load(&cancel_sc->cancel_requested)
             || nova_sched_wait_interrupted(scope, slot, _nv_wm)
@@ -1338,7 +1344,7 @@ nova_int net_tcp_write(void* sv, const uint8_t* buf, nova_int len) {
      * returned as written. A cancel that was first is applied here, by the
      * owner; the req stays linked for libuv to finish (close_cb drops it). */
     if (!nova_io_ready_won(&s->write_out)) {
-        if (nova_io_cancelled(&s->write_out)) _nn2_stream_cancel_apply(s);
+        if (nova_io_cancelled(&s->write_out)) _nn2_stream_abort(s);
         if (nova_io_cancelled(&s->write_out)
             || nova_abool_load(&cancel_sc->cancel_requested)
             || nova_sched_wait_interrupted(scope, slot, _nv_wm)
