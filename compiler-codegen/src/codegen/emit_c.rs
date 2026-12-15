@@ -16929,12 +16929,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if let Some(tv) = &cancel_tok_var {
                 self.line(&format!("nova_cancel_token_unbind({});", tv));
             }
-            // D75/D408 handle the block's own cancellation at join. An
+            // The early deadline callback interrupts a wait before the join
+            // sets cancel_requested. Leave an elapsed deadline to D408 so
+            // the join can select TimeoutError. An
             // enclosing cancellation interrupted the body without producing
             // a value. Cancel this block's children, then propagate after
             // joining so primary failures and cleanup retain priority (D414).
             self.line(&format!(
-                "if ({g}.error_kind == NOVA_THROW_CANCEL && !nova_abool_load(&{queue_var}.cancel_requested)) {{"
+                "if ({g}.error_kind == NOVA_THROW_CANCEL && !nova_abool_load(&{queue_var}.cancel_requested) && \
+                 ({queue_var}.deadline_ns == 0 || time_monotonic_ns() < {queue_var}.deadline_ns)) {{"
             ));
             self.line(&format!("    {g}_outer_cancel = 1;"));
             self.line(&format!(
