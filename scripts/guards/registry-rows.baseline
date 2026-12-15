@@ -2671,8 +2671,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Row 2315 records early sleep completion under overlapping timers.
 # Row 2316 records socket ownership on asynchronous TCP connection failure.
 # Row 2317 records repeated draft creation for an already published Oracle tag.
-rows=2225
-max=2317
+# Row 2318 separates numeric loop binding from the negative test runner.
+rows=2226
+max=2318
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
