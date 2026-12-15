@@ -35,7 +35,7 @@ fn main() Io Detach -> () {
                     }
                 }
                 ro _ = parents.rx.recv()
-                ro _ = joining.tx.send(id)
+                assert(joining.tx.send(id))
                 ()
             }
         }
