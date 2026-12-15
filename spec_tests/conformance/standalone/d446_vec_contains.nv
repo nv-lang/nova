@@ -1,0 +1,38 @@
+// EXPECT_STDOUT contains ok
+
+module standalone.d446_vec_contains
+
+import std.runtime.sync.{Mutex}
+
+#share
+type Store value priv {
+    ro lock Mutex
+    mut users Vec[str]
+    mut ids Vec[int]
+    mut flags Vec[bool]
+    mut scores Vec[f64]
+    mut letters Vec[char]
+}
+
+fn Store.new() -> Store =>
+    { lock: Mutex.new(), users: ["Ada"], ids: [7], flags: [true], scores: [1.5], letters: ['A'] }
+
+fn Store @has_user(username str) -> bool {
+    consume g = @lock.lock()
+    ro found = @users.contains(username)
+    found
+}
+
+fn Store @matches(id int) -> bool {
+    consume g = @lock.lock()
+    @ids.contains(id) && @flags.contains(true) && @scores.contains(1.5) && @letters.contains('A')
+}
+
+fn main() Io {
+    ro store = Store.new()
+    assert(store.has_user("Ada"))
+    assert(!store.has_user("Eve"))
+    assert(store.matches(7))
+    assert(!store.matches(8))
+    print("contains ok")
+}

@@ -80,6 +80,7 @@ struct Summary {
 enum ContainerAccess {
     View,
     HashIter,
+    VecContains,
     Write,
     HashView,
     HashWrite,
@@ -553,6 +554,24 @@ impl Body<'_, '_, '_> {
                 ancestry.remove(&decl.span);
                 readable
             }
+            _ => false,
+        }
+    }
+
+    // Vec.contains compares elements with T's equality. Only built-in
+    // equality is known to retain neither operand. A user-defined equal
+    // must still go through the ordinary call analysis.
+    fn primitive_vec_equality(&self, receiver: &Expr) -> bool {
+        let Some(ResolvedType::Named { name, args, .. }) =
+            self.program.types.get(&receiver.id).map(ResolvedType::peel_view)
+        else { return false };
+        if name != "Vec" { return false; }
+        let [element] = args.as_slice() else { return false };
+        match element.peel_view() {
+            ResolvedType::Scalar { .. } | ResolvedType::Float { .. }
+            | ResolvedType::Bool | ResolvedType::Str => true,
+            ResolvedType::Named { name, args, module } =>
+                name == "char" && args.is_empty() && module.is_empty(),
             _ => false,
         }
     }
@@ -1460,6 +1479,9 @@ impl Body<'_, '_, '_> {
             let primitive_key = args.first().is_some_and(|arg| self.primitive_hash_key(arg.expr()));
             match access {
                 Some(ContainerAccess::View | ContainerAccess::HashIter) => return receiver,
+                Some(ContainerAccess::VecContains) if obj.is_some_and(|o| self.primitive_vec_equality(o)) => {
+                    return Origins::new();
+                }
                 Some(ContainerAccess::HashView) if primitive_key => return receiver,
                 Some(ContainerAccess::Write) => {
                     for (arg, origins) in args.iter().zip(&values) {
@@ -1783,6 +1805,7 @@ pub(in crate::types) fn check_contracts(
             | ("Vec", "collections/vec/access.nv", "first" | "last" | "get")
             | ("HashMap", "collections/hash_map/core.nv", "len")
             | ("Vec", "collections/vec/mutate.nv", "remove") => ContainerAccess::View,
+            ("Vec", "collections/vec/access.nv", "contains") => ContainerAccess::VecContains,
             ("HashMap", "collections/hash_map/core.nv", "iter") => ContainerAccess::HashIter,
             // Vec mutations do not dispatch a user-supplied equality, hash,
             // or comparison routine. Argument graphs are checked below.
