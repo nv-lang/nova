@@ -769,6 +769,8 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
 
 pub struct CEmitter {
     out: String,
+    /// Byte positions of the emitter's own deferred sections (#2325).
+    section_offsets: HashMap<&'static str, usize>,
     /// File-scope handler impl function bodies (ctx structs + forward decls + bodies)
     deferred_impls: String,
     /// File-scope lambda forward declarations (static fn sig only). Flushed before fn definitions.
@@ -2988,6 +2990,7 @@ impl CEmitter {
     pub fn new() -> Self {
         Self {
             out: String::new(),
+            section_offsets: HashMap::new(),
             deferred_impls: String::new(),
             lambda_forward_decls: String::new(),
             user_type_fwd_decls: String::new(),
@@ -9084,7 +9087,7 @@ impl CEmitter {
         // bodies (measured on the first probe: static at line 628, struct
         // body at 633 -> 'incomplete type'). The `_buf` arrays they reference
         // are fine either way -- they sit at the earlier marker.
-        self.line("/*__CALLERLOC_STATICS__*/");
+        self.mark_section("/*__CALLERLOC_STATICS__*/");
 
         // Plan 52.2 Ф.2: forward-declare mono'd struct types для
         // const-decls с generic-типом. Без этого `const X HashMap[K,V] = [...]`
@@ -9795,20 +9798,20 @@ impl CEmitter {
         self.drain_generic_type_worklist()?;
 
         // Plan 48 Ф.3: placeholder for generic type instance definitions (filled after drain).
-        self.line("/*__GENERIC_TYPE_DEFS__*/");
+        self.mark_section("/*__GENERIC_TYPE_DEFS__*/");
         // [M-153.2-flat-map-inner-option]: NovaOpt typedefs for value-record
         // payloads (NovaValue_… by-value) must come AFTER the generic-type-defs
         // splice so that the struct body is complete before NovaOpt uses it in a
         // field declaration. Pointer payloads (Nova_X*) only need a forward-typedef
         // and stay in __NOVAOPT_TYPEDEFS__ which is earlier in the file.
-        self.line("/*__NOVAOPT_VR_TYPEDEFS__*/");
+        self.mark_section("/*__NOVAOPT_VR_TYPEDEFS__*/");
         // [M-181-result-over-named-tuple-codegen]: NovaRes struct bodies whose Ok/Err
         // payload is a by-value LATE-emitted type (named tuple / mono value-record)
         // must come AFTER those struct bodies too — same reason as NovaOpt VR above.
         // The forward `typedef struct NovaRes_<n> NovaRes_<n>;` stays in the early
         // __NOVARES_TYPEDEFS__ marker (pointer use in fn prototypes is fine).
-        self.line("/*__NOVARES_VR_TYPEDEFS__*/");
-        self.line("/*__VR_UEQ_PROTOS__*/");
+        self.mark_section("/*__NOVARES_VR_TYPEDEFS__*/");
+        self.mark_section("/*__VR_UEQ_PROTOS__*/");
 
         // 1b1-moved. Plan 152.4 (D199 ro-runtime side): module-level
         // `ro NAME = EXPR` — a lazy-static global. The strict const/ro partition
@@ -9961,7 +9964,7 @@ impl CEmitter {
             }
         }
         // Plan 48: placeholder for mono function forward declarations (filled at end)
-        self.line("/*__MONO_FWD_DECLS__*/");
+        self.mark_section("/*__MONO_FWD_DECLS__*/");
         // [M-172.1-option-eq-record-structural] (L1): placeholder for structural
         // `nova_opt_eq_<X>` functions (heap user sum/record payloads). Placed AFTER
         // both the regular fn-forward-decls and /*__MONO_FWD_DECLS__*/ so any
@@ -9976,8 +9979,8 @@ impl CEmitter {
         // + method fwd-decls already visible); stripped (with its newline) when
         // no cyclic type triggered the named-fn path, so zero-impact files stay
         // byte-identical to the clean binary.
-        self.line("/*__STRUCT_EQ_PROTOS__*/");
-        self.line("/*__NOVAOPT_EQ_FNS__*/");
+        self.mark_section("/*__STRUCT_EQ_PROTOS__*/");
+        self.mark_section("/*__NOVAOPT_EQ_FNS__*/");
         // Forward declarations for test impl functions
         {
             let mut idx = 0usize;
@@ -10242,7 +10245,7 @@ impl CEmitter {
                 "/* Plan 36: forward decls для user types — нужны для NovaOpt_<T> */\n{}",
                 self.user_type_fwd_decls)
         };
-        self.out = self.out.replace("/*__USER_TYPE_FWD_DECLS__*/", &user_fwd_replacement);
+        self.fill_section("/*__USER_TYPE_FWD_DECLS__*/", &user_fwd_replacement);
 
         // [реестр 221.1 №139 Round 3] `render_unified_value_types` computes
         // ONE topologically-sorted section covering user value-records,
@@ -10356,7 +10359,7 @@ impl CEmitter {
                 vr_defs
             )
         };
-self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
+        self.fill_section("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
 
         // Plan 14 Ф.1: splice NovaOpt_<T> typedefs в позицию маркера.
         // К этому моменту все type_ref_to_c-вызовы (включая в bodies)
@@ -10379,7 +10382,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
         } else {
             format!("{}{}", vr_protos, replacement)
         };
-        self.out = self.out.replace("/*__NOVAOPT_TYPEDEFS__*/", &replacement);
+        self.fill_section("/*__NOVAOPT_TYPEDEFS__*/", &replacement);
         // Plan 59 Ф.7.5: splice mono'd NovaRes_<ok>_<err> typedefs.
         let novares_typedefs = self.novares_typedefs_buf.borrow().clone();
         let novares_replacement = if novares_typedefs.is_empty() {
@@ -10390,7 +10393,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
                  Order: registration */\n{}",
                 novares_typedefs)
         };
-        self.out = self.out.replace("/*__NOVARES_TYPEDEFS__*/", &novares_replacement);
+        self.fill_section("/*__NOVARES_TYPEDEFS__*/", &novares_replacement);
         // Plan 95 Ф.2.4: splice forward-deklarations mono'd builtin-sum-
         // method'ов. ПОСЛЕ NovaOpt/NovaRes typedef splice'ей — сигнатуры
         // могут содержать NovaOpt_<T> (by-value, complete-type required)
@@ -10406,7 +10409,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
                  complete/forward typedef visible). */\n{}",
                 builtin_sum_fwd)
         };
-        self.out = self.out.replace(
+        self.fill_section(
             "/*__BUILTIN_SUM_METHOD_FWD_DECLS__*/",
             &builtin_sum_fwd_replacement);
         // Plan 48 Ф.3: splice generic type instance definitions. [реестр
@@ -10418,7 +10421,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
         // untouched direct path — safely able to depend on anything in the
         // unified section since it now comes textually BEFORE this marker.
         let generic_type_defs = std::mem::take(&mut self.generic_type_defs_buf);
-        self.out = self.out.replace("/*__GENERIC_TYPE_DEFS__*/", &generic_type_defs);
+        self.fill_section("/*__GENERIC_TYPE_DEFS__*/", &generic_type_defs);
         // [M-153.2-flat-map-inner-option]: splice value-record NovaOpt typedefs
         // (placed AFTER __GENERIC_TYPE_DEFS__ so struct bodies are complete).
         let vr_typedefs = self.novaopt_vr_typedefs_buf.borrow().clone();
@@ -10430,7 +10433,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
                  after generic struct bodies */\n{}",
                 vr_typedefs)
         };
-        self.out = self.out.replace("/*__NOVAOPT_VR_TYPEDEFS__*/", &vr_replacement);
+        self.fill_section("/*__NOVAOPT_VR_TYPEDEFS__*/", &vr_replacement);
         // [M-181-result-over-named-tuple-codegen]: splice NovaRes struct bodies +
         // constructors for wrappers whose by-value payload is a late-emitted named
         // tuple / value-record (placed AFTER __NOVAOPT_VR_TYPEDEFS__ so the payload
@@ -10442,46 +10445,45 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
             // files stay byte-identical to the clean binary (this marker line did
             // not exist before this change; leaving a bare `\n` would add a blank
             // line to EVERY file). Mirrors `self.line(...)` emitting `marker\n`.
-            self.out = self.out.replace("/*__NOVARES_VR_TYPEDEFS__*/\n", "");
+            self.fill_section("/*__NOVARES_VR_TYPEDEFS__*/\n", "");
         } else {
             let novares_vr_replacement = format!(
                 "/* [M-181-result-over-named-tuple-codegen]: NovaRes struct bodies + \
                  ctors for by-value named-tuple/value-record payloads — after struct bodies */\n{}",
                 novares_vr);
-            self.out = self.out.replace("/*__NOVARES_VR_TYPEDEFS__*/", &novares_vr_replacement);
+            self.fill_section("/*__NOVARES_VR_TYPEDEFS__*/", &novares_vr_replacement);
         }
         // Plan 48: splice monomorphized fn forward declarations
         let mono_fwd = self.mono_fwd_decls.clone();
-        self.out = self.out.replace("/*__MONO_FWD_DECLS__*/", &mono_fwd);
+        self.fill_section("/*__MONO_FWD_DECLS__*/", &mono_fwd);
         // [M-172.1-option-eq-record-structural] (L1): splice structural opt_eq fns
         // AFTER all method forward-decls (regular + mono) so any record/field
         // `@equal` call inside them resolves to a visible prototype. Strip the
         // marker AND its trailing newline when empty so zero-impact files stay
         // byte-identical to the clean binary (mirrors __NOVARES_VR_TYPEDEFS__).
-        self.out = self.out.replace("/*__VR_UEQ_PROTOS__*/
-", "");
+        self.fill_section("/*__VR_UEQ_PROTOS__*/\n", "");
         // [M-result-direct-recursive-enum] / [M-option-self-recursive-record-mono]
         // (Plan 186): splice `nova_struct_eq_<T>` prototypes BEFORE the eq-fn
         // bodies (mirrors the __NOVARES_VR_TYPEDEFS__ empty/non-empty pattern).
         let struct_eq_protos = self.struct_eq_protos_buf.borrow().clone();
         if struct_eq_protos.is_empty() {
-            self.out = self.out.replace("/*__STRUCT_EQ_PROTOS__*/\n", "");
+            self.fill_section("/*__STRUCT_EQ_PROTOS__*/\n", "");
         } else {
             let struct_eq_protos_replacement = format!(
                 "/* [M-result-direct-recursive-enum]/[M-option-self-recursive-record-mono]: \
                  named struct-eq fn prototypes for self-/mutually-recursive heap types */\n{}",
                 struct_eq_protos);
-            self.out = self.out.replace("/*__STRUCT_EQ_PROTOS__*/", &struct_eq_protos_replacement);
+            self.fill_section("/*__STRUCT_EQ_PROTOS__*/", &struct_eq_protos_replacement);
         }
         let eq_fns = self.novaopt_eq_fns_buf.borrow().clone();
         if eq_fns.is_empty() {
-            self.out = self.out.replace("/*__NOVAOPT_EQ_FNS__*/\n", "");
+            self.fill_section("/*__NOVAOPT_EQ_FNS__*/\n", "");
         } else {
             let eq_fns_replacement = format!(
                 "/* [M-172.1-option-eq-record-structural]: structural nova_opt_eq fns \
                  for heap user sum/record payloads — after method fwd-decls */\n{}",
                 eq_fns);
-            self.out = self.out.replace("/*__NOVAOPT_EQ_FNS__*/", &eq_fns_replacement);
+            self.fill_section("/*__NOVAOPT_EQ_FNS__*/", &eq_fns_replacement);
         }
         // [M-tuple-fixarr-typedef-order] fix (2026-07-19), SUPERSEDED by
         // [реестр 221.1 №139 Round 3]: mono tuple/fixed-array typedefs used
@@ -10499,12 +10501,12 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
         // `/*__MONO_FIXARR_TYPEDEFS__*/`'s existing retirement below) so a
         // compile-unit with zero tuple/fixarr instances keeps identical
         // preamble output.
-        self.out = self.out.replace("/*__MONO_TUPLE_TYPEDEFS__*/\n", "");
+        self.fill_section("/*__MONO_TUPLE_TYPEDEFS__*/\n", "");
         // Plan 186 [bug-2 audit-197 fix]: splice extern prototypes for FREE
         // external fn returning a tuple (see `extern_fn_tuple_protos` field
         // doc). Empty/non-empty pattern mirrors __NOVARES_VR_TYPEDEFS__ above.
         if self.extern_fn_tuple_protos.is_empty() {
-            self.out = self.out.replace("/*__EXTERN_FN_PROTOS__*/\n", "");
+            self.fill_section("/*__EXTERN_FN_PROTOS__*/\n", "");
         } else {
             let replacement = format!(
                 "/* Plan 186 [bug-2 audit-197 fix]: extern prototypes for user-declared \
@@ -10512,7 +10514,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
                  implicit `int` return declaration, which cannot initialize the tuple-struct \
                  call-site temp. */\n{}",
                 self.extern_fn_tuple_protos);
-            self.out = self.out.replace("/*__EXTERN_FN_PROTOS__*/", &replacement);
+            self.fill_section("/*__EXTERN_FN_PROTOS__*/", &replacement);
         }
 
         // [M-tuple-fixarr-typedef-order] fix (2026-07-19): the `[N]T` INLINE
@@ -10524,7 +10526,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
         // is consumed together with the marker (mirrors the empty-case pattern
         // above for `/*__EXTERN_FN_PROTOS__*/`) so it doesn't leave a stray
         // blank line behind.
-        self.out = self.out.replace("/*__MONO_FIXARR_TYPEDEFS__*/\n", "");
+        self.fill_section("/*__MONO_FIXARR_TYPEDEFS__*/\n", "");
 
         // Plan 148 Ф.4 [M-codegen-unify-tuple-repr]: splice the legacy
         // all-`nova_int` `_NovaTupleN` typedefs — emitted ON DEMAND, only for
@@ -10546,7 +10548,7 @@ self.out = self.out.replace("/*__VALUE_RECORD_DEFS__*/", &vr_replacement);
                     "typedef struct {{ {} }} _NovaTuple{};\n#endif\n", fields, n));
             }
         }
-        self.out = self.out.replace("/*__LEGACY_TUPLE_TYPEDEFS__*/", &legacy_decls);
+        self.fill_section("/*__LEGACY_TUPLE_TYPEDEFS__*/", &legacy_decls);
 
         // Plan 173 Ф.5 п.2 (D192-РЕТРАКТ): CleanupTimeoutError type-id
         // registration + typed-throw splice УДАЛЕНЫ вместе с типом —
@@ -10639,8 +10641,8 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         } else {
             (String::new(), String::new())
         };
-        self.out = self.out.replace("/*__SUPERVISOR_DECIDE_IMPL__*/", &sup_impl);
-        self.out = self.out.replace("/*__SUPERVISOR_DECIDE_INIT__*/", &sup_init);
+        self.fill_section("/*__SUPERVISOR_DECIDE_IMPL__*/", &sup_impl);
+        self.fill_section("/*__SUPERVISOR_DECIDE_INIT__*/", &sup_init);
 
         // D462: the runtime also reports throws outside the generated TU.
         let mut tid_defines = String::new();
@@ -10688,11 +10690,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
                 ));
             }
         }
-        // #2325: only the standalone preamble line is a slot. The same
-        // bytes inside a user constant must keep their original length.
-        self.out = self.out.replacen(
-            "\n/*__TYPEID_DEFINES__*/\n", &format!("\n{tid_defines}\n"), 1,
-        );
+        self.fill_section("/*__TYPEID_DEFINES__*/", &tid_defines);
 
         // Plan 174.4: effect-registry compile-time размер marker. N = число
         // distinct-эффектов в реестре (built-in Fail/Time + user-defined;
@@ -10707,7 +10705,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
         // Registry 221.1 №1916 (D63 runtime barrier): +1 for the `forbid`
         // chain head — it is registered as effect storage too (per-fiber).
         let effect_count = (self.effect_schemas.len() + self.per_e_fail_types.len() + 1).max(1);
-        self.out = self.out.replace(
+        self.fill_section(
             "/*__EFFECT_COUNT_MARKER__*/",
             &format!("/* nova-effect-count: {} */", effect_count),
         );
@@ -10734,12 +10732,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             (String::new(), String::new())
         };
-        self.out = self.out.replace("/*__SCOPE_TIMEOUT_IMPL__*/", &to_impl);
-        self.out = self.out.replace("/*__SCOPE_TIMEOUT_INIT__*/", &to_init);
+        self.fill_section("/*__SCOPE_TIMEOUT_IMPL__*/", &to_impl);
+        self.fill_section("/*__SCOPE_TIMEOUT_INIT__*/", &to_init);
 
         // Plan 61 followup #4: per-E Fail dispatch splice.
         let per_e_decls = self.render_per_e_fail_decls();
-        self.out = self.out.replace("/*__PER_E_FAIL_DECLS__*/", &per_e_decls);
+        self.fill_section("/*__PER_E_FAIL_DECLS__*/", &per_e_decls);
 
         // Plan 139 Ф.6: interned string-literal statics splice. Collected
         // during body emission (intern_str_literal), emitted at the preamble
@@ -10760,7 +10758,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 186 (D412): blob statics share the same preamble marker
         // (plain uint8_t arrays -- no type dependencies).
         let interned_blobs = self.render_interned_blob_literals();
-        self.out = self.out.replace(
+        self.fill_section(
             "/*__INTERNED_STR_LITERALS__*/",
             &format!("{}{}", interned, interned_blobs),
         );
@@ -10772,7 +10770,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // records reference live at the EARLIER marker, so that direction of
         // the dependency is satisfied by construction.
         let interned_clocs = self.render_interned_callerloc();
-        self.out = self.out.replace("/*__CALLERLOC_STATICS__*/", &interned_clocs);
+        self.fill_section("/*__CALLERLOC_STATICS__*/", &interned_clocs);
 
         // Plan 70 Ф.B0 (session 2): strict-error finalization gate.
         // Cascade-blocked sites (infer_expr_c_type, register_mono_instance,
@@ -11212,6 +11210,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     // ---- preamble ----
 
+    // A marker can also be user data, even before its own section. Record
+    // the emitted position after indentation instead of searching C text.
+    fn mark_section(&mut self, marker: &'static str) {
+        self.line(marker);
+        let start = self.out.len() - marker.len() - 1;
+        let previous = self.section_offsets.insert(marker, start);
+        debug_assert!(previous.is_none());
+    }
+
+    fn fill_section(&mut self, marker: &str, body: &str) {
+        // Some empty sections consume their newline to preserve C snapshots.
+        let key = marker.strip_suffix('\n').unwrap_or(marker);
+        let start = self.section_offsets.remove(key).expect("missing C section");
+        let end = start + marker.len();
+        assert_eq!(&self.out[start..end], marker);
+        self.out.replace_range(start..end, body);
+        for offset in self.section_offsets.values_mut() {
+            if *offset >= end {
+                *offset = *offset - marker.len() + body.len();
+            }
+        }
+    }
+
     fn emit_preamble(&mut self) {
         // Plan 174.4: effect-registry compile-time size marker. MUST be line 1.
         // The build layer reads `nova-effect-count: N` from here and passes
@@ -11223,7 +11244,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // registry). N = distinct effects (built-in Fail/Time + user) from the
         // effect_schemas registry (§0/§3, not hardcoded). Spliced in finalize; if
         // absent (hand-written .c), effects.h `#ifndef` falls back to 32 uniformly.
-        self.line("/*__EFFECT_COUNT_MARKER__*/");
+        self.mark_section("/*__EFFECT_COUNT_MARKER__*/");
         self.line("/* Generated by nova-codegen. Do not edit. */");
         self.line("#include \"nova_rt/nova_rt.h\"");
         self.line("");
@@ -11234,27 +11255,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // arities the erased-generic fallback genuinely requests (registered via
         // `register_legacy_tuple`). Splice marker filled in finalize, file scope
         // (avoids MSVC C2011 redefinition when used inside functions).
-        self.line("/*__LEGACY_TUPLE_TYPEDEFS__*/");
+        self.mark_section("/*__LEGACY_TUPLE_TYPEDEFS__*/");
         // Plan 36 followup: forward decls user types ДО NovaOpt typedef'ов.
         // Иначе `NovaOpt_Nova_Range_p { Nova_Range* value; }` падает с
         // `unknown type name 'Nova_Range'` — типы декларируются после
         // марker'а в emit_type_decl, а NovaOpt splice'ится в marker.
         // Решение: pre-pass forward-decl всех user types через отдельный
         // marker, splice'ится в emit_module finalize.
-        self.line("/*__USER_TYPE_FWD_DECLS__*/");
+        self.mark_section("/*__USER_TYPE_FWD_DECLS__*/");
         // Plan 61 Ф.1: TypeId defines splice marker — replaced в finalize
         // (`__TYPEID_DEFINES__` секция). Per-type `#define NOVA_TID_USER_<X> N`
         // эмитятся для каждого type, встреченного в throw / handler / any.
-        self.line("/*__TYPEID_DEFINES__*/");
+        self.mark_section("/*__TYPEID_DEFINES__*/");
         // Plan 61 followup #4: per-E Fail dispatch — splice marker. Замещён
         // в finalize per-E vtable + TLS slot + throw entry для each registered
         // E type (через `per_e_fail_types`).
-        self.line("/*__PER_E_FAIL_DECLS__*/");
+        self.mark_section("/*__PER_E_FAIL_DECLS__*/");
         // Plan 91.12 fix: complete value-record struct definitions (NovaValue_X
         // bodies). Placed BEFORE /*__MONO_TUPLE_TYPEDEFS__*/ so that tuples
         // carrying value-records by value see a complete type (not just the
         // forward typedef). Definitions are spliced in finalize.
-        self.line("/*__VALUE_RECORD_DEFS__*/");
+        self.mark_section("/*__VALUE_RECORD_DEFS__*/");
         // Plan 59: mono'd tuple struct typedefs — splice marker; replaced
         // в finalize. Layout: typedef struct { T1 f0; T2 f1; ... }
         // _NovaTuple____<T1>__<T2>__...;. Real types (e.g. nova_str, не
@@ -11273,12 +11294,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // comment) — tuple and fixarr typedefs are topo-sorted together as
         // one DAG so `(T, [N]U)` (tuple-of-fixarr) and `[N](T,U)`
         // (fixarr-of-tuple) are both correctly ordered, at any nesting depth.
-        self.line("/*__MONO_TUPLE_TYPEDEFS__*/");
+        self.mark_section("/*__MONO_TUPLE_TYPEDEFS__*/");
         // Plan 186 [bug-2 audit-197 fix]: extern prototypes for FREE external
         // fn returning a tuple (see `extern_fn_tuple_protos` field doc).
         // Placed AFTER the tuple typedefs marker above so the struct type a
         // prototype returns by value is always already complete.
-        self.line("/*__EXTERN_FN_PROTOS__*/");
+        self.mark_section("/*__EXTERN_FN_PROTOS__*/");
         // [M-fixed-array-value-semantics] (2026-07-10, D27-амендмент) / retired by
         // [M-tuple-fixarr-typedef-order] fix (2026-07-19): `[N]T` INLINE-array struct
         // typedefs used to splice HERE, after the tuple marker — correct for
@@ -11289,16 +11310,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `/*__MONO_TUPLE_TYPEDEFS__*/` above (see comment there). This marker is
         // kept as a permanent no-op splice (always empty) so zero-fixarr compile-units
         // keep byte-identical preamble output.
-        self.line("/*__MONO_FIXARR_TYPEDEFS__*/");
+        self.mark_section("/*__MONO_FIXARR_TYPEDEFS__*/");
         // Plan 14 Ф.1: маркер для splice'а typedef'ов NovaOpt_<T> (для T
         // без NOVA_ARRAY_DECL в runtime). Заполняется в `register_novaopt_decl`
         // в registration order (innermost first); splice'ится в финальный
         // `out` через `replace` после полного emit_module.
-        self.line("/*__NOVAOPT_TYPEDEFS__*/");
+        self.mark_section("/*__NOVAOPT_TYPEDEFS__*/");
         // Plan 59 Ф.7.5: маркер для splice'а mono'd NovaRes_<ok>_<err>
         // typedef'ов. ПОСЛЕ NovaOpt-маркера — NovaRes-структуры ссылаются
         // на NovaOpt_<ok>/<err> (return-типы ok()/err()).
-        self.line("/*__NOVARES_TYPEDEFS__*/");
+        self.mark_section("/*__NOVARES_TYPEDEFS__*/");
         // Plan 95 Ф.2.4: маркер для splice'а forward-deklarations
         // mono'd Option/Result-method'ов. **ПОСЛЕ** NovaOpt/NovaRes typedef
         // маркеров — сигнатура содержит `NovaOpt_<T>` by-value / `NovaRes_<n>*`,
@@ -11306,12 +11327,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Standard `/*__MONO_FWD_DECLS__*/` маркер (file position X) идёт
         // ДО NovaOpt маркера (file position Y) — fwd-decl там → CC-fail
         // `incomplete type`. См. `builtin_sum_method_fwd_decls`.
-        self.line("/*__BUILTIN_SUM_METHOD_FWD_DECLS__*/");
+        self.mark_section("/*__BUILTIN_SUM_METHOD_FWD_DECLS__*/");
         // Plan 139 Ф.6: interned string-literal statics splice marker.
         // Replaced in finalize with one shared `static const uint8_t[]` +
         // `static const nova_str` per distinct literal content. Placed at
         // file scope AFTER the nova_rt.h include (nova_str/uint8_t in scope).
-        self.line("/*__INTERNED_STR_LITERALS__*/");
+        self.mark_section("/*__INTERNED_STR_LITERALS__*/");
         self.line("");
     }
 
@@ -31961,12 +31982,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 174 (D349): typed TimeoutError throw impl splice — emitted
         // ПОСЛЕ user-type struct definitions (Nova_TimeoutError + tid macro),
         // ДО int main().
-        self.line("/*__SCOPE_TIMEOUT_IMPL__*/");
+        self.mark_section("/*__SCOPE_TIMEOUT_IMPL__*/");
         // Plan 173.2 (supervision-as-effect): Supervisor decision-bridge impl
         // splice — after NovaVtable_Supervisor + Nova_Decision definitions
         // (type-decl stage), before main(). Replaced in finalize when the CU
         // knows the Supervisor effect + Decision sum (prelude present).
-        self.line("/*__SUPERVISOR_DECIDE_IMPL__*/");
+        self.mark_section("/*__SUPERVISOR_DECIDE_IMPL__*/");
 
         // Plan 22 Ф.5 / [M-bare-fiber-accept-bootstrap-park-invalid-slot]
         // (221.1 №108, D92 Правило 6 ретракция): main-body now runs AS A
@@ -32129,10 +32150,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 173 Ф.5 п.2 (D192-ретракт): __CLEANUP_TIMEOUT_INIT__ удалён.
         // Plan 174 (D349): assign typed TimeoutError throw fn pointer (if
         // TimeoutError referenced). Spliced via __SCOPE_TIMEOUT_INIT__.
-        self.line("/*__SCOPE_TIMEOUT_INIT__*/");
+        self.mark_section("/*__SCOPE_TIMEOUT_INIT__*/");
         // Plan 173.2: assign the Supervisor decision bridge (if the CU knows
         // the Supervisor effect). Spliced via __SUPERVISOR_DECIDE_INIT__.
-        self.line("/*__SUPERVISOR_DECIDE_INIT__*/");
+        self.mark_section("/*__SUPERVISOR_DECIDE_INIT__*/");
         // Plan 22 Ф.5 (D92): implicit main-scope. Top-level main теперь
         // имеет supervised-like scope для detach'ей, pending timer'ов и
         // background fiber'ов. Они доработают до quiescence перед exit.
