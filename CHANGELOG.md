@@ -15,6 +15,8 @@ its own notes in `docs/dev/`.
 
 ### Fixed
 
+- Typed errors propagated by `!!` now report the payload type in text and JSON.
+- String literals containing internal C section markers keep their original bytes.
 - Multi-file C builds now recognize preprocessor directives after comments,
   including in programs using `#no_prelude`.
 - Strict effect checking now checks typed closures against their own effect
