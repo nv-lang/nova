@@ -1,0 +1,19 @@
+// EXPECT_STDOUT explicit ok
+module standalone.p2326_explicit
+
+import std.encoding.json.{Json, JsonObject, JsonValue}
+
+fn check_payload(seed str, replace bool) -> () {
+    mut data = seed
+    if replace { data = "updated" }
+    ro o JsonObject = { payload: data }
+    ro parsed = Json.parse(JsonValue.object(o).to_str())!!
+    ro expected = if replace { "updated" } else { seed }
+    assert(parsed.object()!!.get("payload") == Some(JsonValue.str(expected)))
+}
+
+fn main() Io -> () {
+    check_payload("initial", false)
+    check_payload("initial", true)
+    println("explicit ok")
+}

@@ -1,0 +1,22 @@
+// EXPECT_STDOUT local ok
+module standalone.p2327_local
+
+import std.encoding.json.{Json, JsonObject, JsonValue}
+
+const VERSION = 1
+const FLAG = true
+const RATIO = 1.5
+
+#coerce
+type P2327Number enum Small(i32) | Default(int)
+
+fn main() Io -> () {
+    ro o JsonObject = { version: VERSION, flag: FLAG, ratio: RATIO }
+    ro parsed = Json.parse(JsonValue.object(o).to_str())!!
+    assert(parsed.object()!!.get("version") == Some(JsonValue.int(1)))
+    assert(parsed.object()!!.get("flag") == Some(JsonValue.bool(true)))
+    assert(parsed.object()!!.get("ratio") == Some(JsonValue.num(1.5)))
+    ro n P2327Number = VERSION
+    assert(n == P2327Number.Default(1))
+    println("local ok")
+}

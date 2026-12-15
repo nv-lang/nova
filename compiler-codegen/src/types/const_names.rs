@@ -126,6 +126,14 @@ impl<'a> TypeCheckCtx<'a> {
         Some(imported)
     }
 
+    /// Resolve a context-adaptive literal through the same file and import
+    /// rules as any other bare name. Never guess between declarations.
+    pub(super) fn module_literal(&self, name: &str, at: Span) -> Option<&'a Expr> {
+        let decls = self.module_value_decl(name, at)?;
+        let [v] = decls.as_slice() else { return None };
+        (v.ty.is_none() && is_untyped_const_expr(v.value)).then_some(v.value)
+    }
+
     pub(super) fn has_visible_module_value(&self, name: &str, at: Span) -> bool {
         self.module_value_decl(name, at).is_some_and(|decls| !decls.is_empty())
     }

@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR избыточная форма поля
+module neg.p2326_redundant
+
+import std.encoding.json.{JsonObject}
+
+fn redundant(data str) -> () {
+    ro obj JsonObject = { data: data }
+}
