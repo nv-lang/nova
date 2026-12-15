@@ -136,6 +136,86 @@ rejects a direct `path` with `E_DEP_PATH_OUTSIDE_REPO`. For a local
 substitution outside the repository, use the root package's
 `nova.override.toml`. [D420](decisions/09-tooling.md#current-d420)
 
+## Conditional compilation
+
+Place a `#cfg` attribute before a `module` declaration or before an item to
+make the file or the item depend on the build configuration: the target OS
+and the enabled feature set. A peer file or a standalone test can also
+select its platform by a filename suffix: `_windows`, `_linux`, `_macos`,
+`_unix` and `_posix`. A file without a suffix is always active.
+[D99](decisions/07-modules.md#current-d99)
+
+Write a condition from atoms combined with `||`, `&&`, `!` and parentheses.
+An atom is a category and a name: `os.linux`, `os.unix`, `feature.tls`.
+
+```text
+cfg      := cfg_or
+cfg_or   := cfg_and ('||' cfg_and)*
+cfg_and  := cfg_not ('&&' cfg_not)*
+cfg_not  := '!' cfg_not | cfg_atom
+cfg_atom := '(' cfg_or ')' | category '.' identifier | category '.' string
+category := 'os' | 'feature'
+```
+
+`!` binds tighter than `&&`, and `&&` binds tighter than `||`. Parentheses
+group a condition. [D99](decisions/07-modules.md#current-d99)
+
+| Atom | True when the target OS is |
+| --- | --- |
+| `os.windows`, `os.linux`, `os.macos` | the same OS |
+| `os.unix`, `os.posix` | `linux` or `macos` |
+| `feature.<name>` | any OS, when `<name>` is in the enabled feature set |
+
+The names of OSes and categories are closed: any other name after `os.` and
+any category other than `os` or `feature` is an error. Names are
+case-sensitive and lowercase. The feature set is open: a feature that is not
+enabled has the value `false`, and its name is never an error. Write a
+feature name that is not an identifier, or that is a keyword, as a Nova
+string: `feature."http-2"`. The compiler compares feature names byte for
+byte and does not turn a hyphen into an underscore.
+[D99](decisions/07-modules.md#current-d99)
+
+Before the compiler evaluates a condition, it checks every atom of every
+`#cfg` attribute of the declaration. An unknown OS name is an error under
+`!`, in a false operand of `&&`, in the right operand of a true `||`, and in
+a condition that is false for the current configuration. Whitespace, line
+breaks and comments may separate tokens, but not the parts of an atom. The
+compiler must consume the whole condition; an empty part, a missing
+parenthesis, a single `&` or `|`, a trailing dot or text after an atom is an
+error. [D99](decisions/07-modules.md#current-d99)
+
+Several `#cfg` attributes before one declaration are joined with AND: the
+declaration is active when every condition is true.
+[D99](decisions/07-modules.md#current-d99)
+
+A disabled file and an inactive function differ:
+
+* When a `#cfg` attribute before `module` is false, the file is disabled. The
+  compiler does not parse its body, register its items or load its imports.
+  The attributes that follow `module` in a disabled file are not read.
+* When a `#cfg` attribute before a function is false, the function is
+  inactive. Its declaration and body stay syntactically valid, but its body
+  is not checked semantically, and the function takes no part in duplicate
+  checks, shadowing, overload resolution or emission.
+  [D99](decisions/07-modules.md#current-d99)
+  [D495](decisions/07-modules.md#current-d495)
+
+The target OS comes from `novac emit --target-os`, then from
+`NOVA_TARGET_OS`, then from the host OS. The explicit flag takes precedence
+over the environment variable. Only `windows`, `linux` and `macos` are
+supported values. The feature set comes from an explicit `--features`, then
+from `NOVA_FEATURES`, and is empty when neither is given. An explicit
+`--features` replaces the environment variable instead of adding to it:
+`NOVA_FEATURES=a` with `--features b` enables only `b`. Both sources hold a
+comma-separated list of names. These features are unrelated to the Cargo
+features of the compiler and to the `[features]` section of `nova.toml`.
+The configuration selects source code only; it does not select or run a C
+toolchain. [D99](decisions/07-modules.md#current-d99)
+
+The `category.name` notation replaced `key = "value"` in 0.1.18 at the same
+time as the source migrator was released; the old notation is an error from
+that release on. [D99](decisions/07-modules.md#current-d99)
+
 ## C build output
 
 With `NOVA_MULTI_TU=1`, `nova build` emits one deterministic C translation

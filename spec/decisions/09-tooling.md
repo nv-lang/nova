@@ -1201,8 +1201,8 @@ fn sha256(data []u8) -> [32]u8 = ...
 - `#stable(since = "...")` — committed API. `since` рекомендован;
   default `unknown`.
 - `#unstable(feature = "name")` — opt-in через feature-флаг на этапе
-  билда (Plan 42.12 `#cfg(feature = "name")`-precedent). Use-сайт вне
-  `#cfg(feature = "name")`-скоупа — hard error.
+  билда (Plan 42.12, прецедент — `#cfg(feature.name)`). Use-сайт вне
+  `#cfg(feature.name)`-скоупа — hard error.
 - `#experimental(note = "...")` — proof-of-concept. Use-сайты эмитят
   warning. `note` ДОЛЖЕН описывать, что может измениться.
 
@@ -1498,7 +1498,7 @@ failure-mode-механики не нужно.
   в `examples/foo.nv` добавляет indirection, теряет co-location.
   Inline — каноническая форма.
 - **Модификатор `run_only_if_feature("name")`** — дублирует
-  `#cfg(feature = ...)` (Plan 42.12). Если документируемый item
+  `#cfg(feature.<имя>)` (Plan 42.12, запись — [D99](07-modules.md#current-d99)). Если документируемый item
   feature-gated, тест наследует gate.
 - **Модификатор `expected_output = "..."` для stdout-сравнения** —
   assert'ы внутри теста более гибкие. Если нужно stdout-matching —

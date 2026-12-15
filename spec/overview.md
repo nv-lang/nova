@@ -72,7 +72,13 @@ language explicitly optimized for the pair "LLM writes, human reviews".
     Empty, unsupported, or repeated values are errors with a nonzero exit;
     selection does not fall back to the next source. This selection controls
     source inclusion only and does not select or invoke a C toolchain; `--target`
-    is reserved for a separate C-toolchain integration.
+    is reserved for a separate C-toolchain integration. A condition is
+   written from atoms `os.<name>` and `feature.<name>`; the `key = "value"`
+   notation is an error from 0.1.18. The feature set comes from an explicit
+   `--features`, then from `NOVA_FEATURES`, and is empty when neither is
+   given; an explicit `--features` replaces the environment variable
+   instead of adding to it. Every atom is checked before the condition is
+   evaluated, so an unknown OS name is an error under `!` as well.
     For function items, target applicability precedes duplicate checks and
     resolution ([D495](decisions/07-modules.md#d495)): inactive functions retain
     their AST identity but their bodies are not semantically checked. This is not
