@@ -1,0 +1,166 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+# Nova Oracle 0.1.17 (alpha)
+
+This draft covers [cf2724e11](https://github.com/nv-lang/nova/commit/cf2724e11e44eeb6d70de45460737150e7417b7f).
+Cancellation can now skip code following a wait in a helper function.
+Strict effect checking can reject closures that compiled with 0.1.16.
+A [handler restoration failure](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2853) still blocks release.
+
+## Upgrading
+
+- Update the compiler and standard library together and rebuild native programs.
+  If you package the runtime headers yourself, include [vela_runq.h](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/compiler-codegen/nova_rt/vela_runq.h)
+  alongside the existing `runq.h` include.
+- Audit both the owner of a supervised scope and its children. Register
+  protected cleanup **before** a cancellable wait. Move mandatory actions
+  such as releasing a permit out of the statements following `send`, `recv`
+  or `select`. Apply the same rule to sleep, I/O and synchronization waits
+  inside helpers at every call depth. Do not retry a transfer
+  that already completed.
+- Run `nova check` with `--strict-effects` on your project. For
+  `E_UNDECLARED_TRANSITIVE_EFFECT`, declare the effect on the closure itself
+  and update the callback type where necessary, or handle the effect inside
+  the closure. An enclosing handler or the caller's effect row is insufficient.
+- For the examples, update the [Polaris lock entry](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/examples/nova.lock.toml#L25-L29)
+  from 0.2.9 to 0.2.11. If your project uses the affected callbacks, update
+  its dependency and lockfile too. Version 0.2.11 corrects four effect rows.
+  The [Windows example checks](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2634) passed in normal and strict modes
+  with that dependency. Both reported warnings.
+
+## Changed
+
+- **Breaking:** Under [D442](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/spec/decisions/06-concurrency.md#current-d442),
+  structural cancellation that wins an unmasked wait raises internal
+  `CANCEL` with the scope's reason for owners and children alike. The backend
+  first finishes its wait protocol and releases untransferred resources.
+  Ordinary code after the interrupted wait is skipped. Register protected
+  cleanup in advance. The rule requires each layer to run it once during
+  unwinding before the handler runs. See [2331](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2853) for nested handlers.
+  A mask defers delivery until the next unmasked suspension point.
+  A completed channel transfer or a `FIRED` select arm keeps its result
+  under [D508](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/spec/decisions/06-concurrency.md#current-d508).
+- **Breaking:** With `--strict-effects`, [typed closures](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/compiler-codegen/tests/strict_effects_flag.rs#L143-L187)
+  must account for transitive effects in their own body or effect row,
+  even when the row is empty or omitted. Declare or handle each effect
+  locally. This check is specific to strict mode.
+
+## Fixed
+
+- A move to another `consume` binding transfers cleanup only on the path
+  that takes ownership ([1711](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2099)). When returning a tuple of resources,
+  the callee retains cleanup until every element succeeds. The caller then
+  owns the resources ([2328](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2850)).
+- Vela publishes cancellation and the outcome of an I/O race together.
+  A result that was ready first keeps priority ([2322](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2844)).
+  If cancellation wins before a successful file open, the runtime closes
+  the discarded descriptor. It cleans each filesystem request once and
+  handles directory EOF and repeated close without accessing a released
+  request ([2319–2321](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2841-L2843)).
+- A record spread can use a function call directly. Oracle evaluates it
+  once ([2154](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2638)). Object literals now wrap shorthand fields,
+  reassigned locals and named constants in the expected sum variant,
+  including [JSON fields](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2848-L2849).
+- A guarded `Vec[str].contains` can return a Boolean without triggering
+  `E_LOCK_VIEW_ESCAPE`. The [primitive comparison rule](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2852) does not
+  permit arbitrary user comparisons or returning the protected vector.
+- `!!` preserves the typed error payload and reports its type in text and
+  the JSON `payload_type` field ([692](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L1081)). A `match` inside `interrupt`
+  can bind a name in one arm and read the outer name in another ([2323](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2845)).
+- Changing field-cache settings invalidates [cached build results](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2639).
+  Multi-file C builds recognize directives after comments, including with
+  `#no_prelude`. String literals retain bytes that resemble internal
+  section markers or `TypeId` placeholders ([2324–2325](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2846-L2847)).
+- The [Oracle draft workflow](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2839) now stops before writing if it
+  finds an already published release for the tag. Avoid concurrent publication
+  between the check and the write.
+
+[Follow-up checks on 0.1.16](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/295-oracle-release-v0-1.md#L83-L93)
+also confirmed two earlier fixes. Negative tests reject mismatched diagnostic
+lines and extra diagnostics. MSVC process waits no longer trigger the false
+integer overflow seen with the old arithmetic checks.
+
+## Added
+
+- Integer values now support [checked_to_unix_millis()](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/std/src/time/duration/timestamp.nv#L52-L70).
+  It returns `Some(Timestamp)` for Unix milliseconds from −9,223,372,036,854
+  through 9,223,372,036,854 inclusive and `None` outside that range.
+  Use it for external timestamps that might overflow nanoseconds.
+
+## Known issues
+
+If GitHub cannot display a linked entry, search the [raw registry](https://raw.githubusercontent.com/nv-lang/nova/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md)
+by number or search for `wake_guard` for the channel stall.
+
+### Cancellation and handlers
+
+- **Release blocker ([2331](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2853)).** On Windows, cancelling a sleep inside
+  a nested handler can leave the inner handler active after `supervised`.
+  Later effects can reach the wrong handler. No verified workaround is known.
+- **Channel waits ([2159](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2631)).** A cancelled wait can skip the rest of
+  a resource layer. Register cleanup before waiting. Verification of cleanup
+  and handler ordering across all three channel operations is still pending.
+- **Default arguments in spawned code ([2329](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2851)).** A call with a default
+  argument on the right of `??` inside `spawn` can generate a capture of
+  a nonexistent variable. No general workaround has been verified.
+- **Returning from a failure handler ([2332](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2854)).** A value at the end of
+  a `Fail` handler can reach C generation but be lost at runtime, leaving
+  `match` with a null value after a timeout. Use explicit `interrupt` for
+  a result. Native verification of this case is pending.
+
+### Concurrency and collection
+
+The following historical failures have no verified general workaround.
+
+- [Concurrent nvchan progress](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L5519-L5556). A four-producer,
+  four-consumer workload stalled with `wake_guard`. The stall did not recur
+  in the recorded runs after its removal. The cause remains unknown.
+- [Detached shutdown (2191)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2704). A program can stall or exit with code 70
+  after its tests finish. The nested join fix does not explain the original exit.
+- [Scheduler crashes (2200)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2712). Historical crashes involving sleep frames
+  remain unexplained despite successful stress runs.
+- [Main-thread timers (2092)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2574). Early exit or cancellation of a timed
+  scope has left the main thread waiting until the test deadline.
+- [Collector signals (2091)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2573). A nested Linux workload aborted when
+  Boehm GC could not deliver a stop-the-world signal.
+
+Separately, [incremental collection (2257)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2770) has been associated with
+a Linux crash. Leave it disabled at the Linux default. Short runs in both
+modes did not establish the cause.
+
+### Checking and diagnostics
+
+- [Numeric loop bindings (2318)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2840). Oracle can accept a narrowing
+  loop variable for an existing integer array. Keep the element type and
+  check the range before converting explicitly.
+- [Cleanup scope (672)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L1061). [D432](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/spec/decisions/02-types.md#current-d432)
+  covers eligible non-container consume parameters, typed closure parameters
+  and consume-scope results in block bodies with effect-free `@cleanup`.
+  A consume receiver still needs explicit consumption. Consume each
+  `while` pattern binding on
+  every path through the iteration. Untyped closure parameters fall outside
+  this rule.
+- [Idle diagnostics (2155)](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2630). The join check runs when a coroutine
+  resumes. A permanently suspended join can remain silent. Use an external
+  timeout to bound the wait.
+
+## Artifacts
+
+This draft has no verified release archives or checksums.
+
+[Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17)
+will work only after the `oracle-v0.1.17` tag is created.
+
+<!-- Pre-publication review
+- Resolve the version under section 2 of the release convention. Check the
+  approved version, changelog, title and release metadata together.
+- Reconcile the registry with the final source, especially 2331, 2159,
+  2329 and 2332. Verify cancellation, masks, completed transfers, handler
+  restoration and cleanup order for both owners and children.
+- Recheck normal and strict examples with the pinned dependency, filesystem
+  ownership, JSON and timestamps, TLS cancellation and slot release on the
+  integrated candidate. See [plan 295](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/295-oracle-release-v0-1.md#L99-L132).
+- Verify Linux and Windows packages, both scheduler headers, source archive,
+  consumer results, CI and SHA256SUMS. Replace draft text with verified
+  filenames and checksum instructions. Verify the comparison against the
+  actual release tag and recheck all links.
+-->
