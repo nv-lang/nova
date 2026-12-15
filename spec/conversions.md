@@ -72,7 +72,7 @@ operation truncates toward zero before checking the range. Positive
 infinity gives `AboveMax`. Negative infinity and NaN give `BelowMin`.
 [D430](decisions/04-effects.md#current-d430).
 
-In Oracle 0.1.15, `nova check` rejects `to_i16()` and `to_u8()` on
+In Oracle 0.1.16, `nova check` rejects `to_i16()` and `to_u8()` on
 `f32` and `f64` with `E_TYPE_NOT_IN_SET`.
 [Tested combinations](../docs/plans/296-conversions-coverage.md#d430)
 
@@ -367,9 +367,10 @@ the constructor directly and has the same cost as an explicit call.
 
 The attribute alone does not guarantee allocation-free wrapping.
 
-On Oracle 0.1.15, `nova check` rejects `#coerce` on a sum declaration and can accept
-a typed value without the attribute.
-[Implementation limits](../docs/plans/296-conversions-coverage.md#d496)
+The standard library declares `JsonValue` and `SqlValue` with `#coerce`.
+For a target sum without this attribute, wrap a typed value with an
+explicit constructor call.
+[Wrapping checks](../docs/plans/296-conversions-coverage.md#d496)
 
 See [Runtime semantics](runtime.md) for placement and passing.
 [D280](decisions/08-runtime.md#current-d280) gives the size and alignment of a reference. For a sum represented by value, these queries describe the inline representation defined by D477.

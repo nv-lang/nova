@@ -52,9 +52,9 @@ Normal completion returns `Completed(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
-In Oracle 0.1.15, `Finished(value)` represents normal completion and
+In Oracle 0.1.16, `Finished(value)` represents normal completion and
 `Aborted` represents token cancellation.
-[Oracle 0.1.15 prelude](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/std/src/prelude/concurrency.nv#L144) ·
+[Oracle 0.1.16 prelude](https://github.com/nv-lang/nova/blob/574827559f5b369ebf9dba281e078dd50263f639/std/src/prelude/concurrency.nv#L144) ·
 [D455 implementation gap](../docs/plans/296-spec-findings.md#5-имена-вариантов).
 
 ## Deadlines and scope outcomes
@@ -109,9 +109,9 @@ child of the cancelled scope and cancellation is unmasked, the wait
 throws `CANCEL` with the scope's reason. With cancellation masked, cleanup
 continues and delivery remains pending. `Cleanup[E]` remains protected.
 
-In Oracle 0.1.15, cancellation of a channel wait can cut short the
+In Oracle 0.1.16, cancellation of a channel wait can cut short the
 cleanup protocol of an enclosing resource layer. The release tracks this
-case as [issue 2159](https://github.com/nv-lang/nova/blob/af3a06ce5962df1976bde3b2dd95cd50e35e2edc/docs/releases/oracle-0.1.15-known-issues.md#shutdown-and-concurrency).
+case as [issue 2159](https://github.com/nv-lang/nova/blob/574827559f5b369ebf9dba281e078dd50263f639/docs/dev/oracle-release-notes-v0.1.16.md#shutdown-and-concurrency).
 
 A deadline sets the time of the request. Cleanup and uninterruptible work
 may take longer. If the compiler proves that a path under an explicit or
@@ -133,7 +133,7 @@ round becomes broken. If cancellation interrupts the initializer of a
 
 ## Fiber boundaries
 
-The capture check applies at `spawn`, `parallel for`, and `detach`.
+The ordinary capture check applies at `spawn`, `parallel for`, and `detach`.
 Immutable views can cross a fiber boundary for reading. A mutable capture
 requires a type that permits safe mutation through aliases. A mutable
 scalar alone does not meet that requirement. The compiler must verify
@@ -162,12 +162,36 @@ that child's handler stack. The capture restrictions also apply to an
 already constructed handler installed around the launch.
 [D80](decisions/06-concurrency.md#current-d80) · [D441](decisions/06-concurrency.md#current-d441).
 
-Use `spawn consume` or `detach consume` to transfer tracked ownership to the
-child at launch. After the transfer, using the original binding is an
-error. The form with `=` also accepts an independent value snapshot. In
-that case, the child receives the snapshot at launch and the source remains
-available. If a copy gives access to shared mutable state, including
-through a field, the compiler rejects that source.
+### Transfer at launch
+
+For `spawn consume` and `detach consume`, apply the first matching rule
+at launch.
+
+1. Tracked ownership passes to the child regardless of representation.
+   The parent loses the source. Exactly one owner is responsible for
+   cleanup on success, failure, cancellation and explicit close.
+2. If the value is independent throughout its fields and elements, the
+   form with `=` gives the child a snapshot and leaves the source available
+   to the parent. Without `=`, the named binding itself moves. Independent
+   copies remain available.
+3. For other objects the compiler must prove isolation of all reachable
+   mutable data within the function. Every related reference must be known
+   on every path. An unknown escape or another capture of the same group
+   prevents transfer. Permission to share alone does not prove isolation.
+   The parent permanently loses all related bindings. The child receives
+   the same object with its type permissions and D446 restrictions.
+   No new cleanup obligation arises.
+
+A list can combine resources and isolated objects. The entire list is
+checked against one initial state and transferred as a unit. Repeating a mutable group and writing
+`a, b = expr` are forbidden. Right-hand names resolve in the outer scope.
+An identifier's value is fixed at launch. For a compound expression,
+captured operands are checked too. Transfer preserves which side performs
+effects. References to the parent frame cannot outlive it.
+Transfer does not create a temporary borrow until the group finishes.
+
+An ordinary [cleanup block](runtime.md#scope-cleanup) requires `Cleanup[E]`
+even inside a fiber.
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
 
 Scope cleanup follows the [runtime rules](runtime.md). [D188](decisions/03-syntax.md#current-d188) → [D314](decisions/03-syntax.md#current-d314)

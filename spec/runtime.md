@@ -67,6 +67,16 @@ scope, including on return, failure, panic or interruption.
 Process exit through `exit` bypasses scope cleanup.
 [D314](decisions/03-syntax.md#current-d314)
 
+In `consume x = expr { … }`, the result type of `expr` must implement
+`Cleanup[E]` for some `E`. This applies to names and computed expressions,
+including inside a fiber. Use a local binding for ordinary data.
+[Transfer at launch](concurrency.md#transfer-at-launch) follows D503.
+Initialization finishes before scope entry. Unwrap a `Result` or
+`Option` before entering the scope. All branches of an `if` or `match`
+must yield a compatible resource type. For a method chain, the type
+of the final call's result determines eligibility.
+[D196](decisions/03-syntax.md#current-d196) · [D503](decisions/06-concurrency.md#current-d503)
+
 Use `consume x = expr { … }` to bind a resource for one scope, or
 `consume x { … }` for an existing owned binding. If the scope still owns the resource on exit, it cleans up the
 resource once. After a transfer, the new owner is responsible for cleanup.
