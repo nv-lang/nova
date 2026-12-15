@@ -2050,16 +2050,42 @@ specified separately. Oracle support is limited (plan 296, finding 9).
 
 ## Collection literals
 
-In a position that expects a type marked `#from_pairs`, a literal
-`[key: value]` constructs a value of that type. The `#from_fields`
-attribute provides the corresponding conversion for `{field: value}`.
+Inside square brackets list elements `[a, b]` or pairs
+`[k: v, other: w]`. A top-level colon after the first expression starts
+a list of pairs. Do not mix pairs with individual elements. A trailing
+comma is allowed after the last pair. The expected type determines the
+collection kind for `[]`. Write `[]` for an empty map. An empty
+block `{}` has type `()`. An array can interleave elements with several
+`...xs` spreads of the same element type (D60).
 
-The compiler passes the element count to `Type.new(cap: …)` and
-fills the collection with `insert`. If the type defines
-`insert_new`, the compiler can use it in place of `insert`.
-A marked type without the constructor is rejected.
-[D108](decisions/03-syntax.md#current-d108) ·
-[D450](decisions/02-types.md#current-d450).
+A key inside square brackets is an expression. The default result type
+is `HashMap[K, V]`. Keys must share a type `K` and values a type `V`.
+If the expected type carries `#from_pairs`, the literal constructs that
+type. For `#from_fields`, use `{name: value}`, where the field name
+supplies a string key. When key and value types are known, each literal
+must be representable in its own position.
+[D55](decisions/02-types.md#current-d55) · [D489](decisions/02-types.md#current-d489)
+
+Pairs evaluate from left to right, key before value within each pair.
+Iteration order in a `HashMap` is unspecified. In `[...base, k: v]`
+spread a map of the same type at `...base`. Multiple spreads such as
+`[...a, ...b]` are allowed. For repeated keys the last
+entry wins. Duplicate constant keys trigger a warning. A constant key
+`f32.NAN` or `f64.NAN` also requires a warning. Looking up NaN cannot
+find the entry because NaN does not equal itself. With only
+`[...base]`, an expected type marked `#from_pairs` selects a map spread.
+
+Both attributes require exactly one static `new` constructor with an optional named
+parameter `cap int`. A constructor without `cap` does not qualify.
+For `n` pairs or fields without a spread, the compiler
+calls `Type.new(cap: n)`. With spreads, the exact argument is unspecified.
+The type must support insertion via `insert`. For a new entry before the first
+spread it uses `insert_new` if available. This method may be private.
+Otherwise it uses `insert`. During and after a spread it uses `insert`
+because the key may already exist.
+When a function returns a map literal, Oracle can fail during code
+generation with `E_CODEGEN_TYPE_UNKNOWN` (plan 296, finding 78, registry entry 2370).
+[D108](decisions/03-syntax.md#current-d108) · [D450](decisions/02-types.md#current-d450)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 
