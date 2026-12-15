@@ -190,7 +190,7 @@ fn JsonSerializer mut @end_seq() -> Result[(), SerError] {
 /// `HashMap[str, JsonValue]` as fields of a `#impl(Serialize)` record.
 ///
 /// Numbers keep the scalar contract of the `Serializer` they are pushed to:
-/// the JSON backend rejects `Int`/`U64` beyond ±2^53 (`SerLossyInteger`) and a
+/// the JSON backend rejects `Int`/`U64` with magnitude >= 2^53 (`SerLossyInteger`) and a
 /// non-finite `F64` (`NonFiniteFloat`) instead of writing lossy bytes.
 #unstable
 fn JsonValue @serialize[S Serializer](mut s S) -> Result[(), SerError] {
