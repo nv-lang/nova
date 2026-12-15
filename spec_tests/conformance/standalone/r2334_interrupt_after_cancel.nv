@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cleanup and timeout in both orders
+// EXPECT_TIMEOUT_MS 15000
+module standalone.r2334_interrupt_after_cancel
+
+import std.time.duration
+import std.runtime.sync.{AtomicIntCell}
+
+type Resource consume { hits AtomicIntCell }
+fn Resource consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(1) }
+
+// Both forms install a cleanup frame inside the supervised body. CANCEL
+// leaves the function before the join projects TimeoutError via interrupt.
+fn blocked(hits AtomicIntCell, scoped bool) Time -> () {
+    if scoped {
+        consume r = Resource { hits } {
+            3000.to_millis().sleep()
+            hits.store(100)
+        }
+    } else {
+        defer { ro _ = hits.fetch_add(1) }
+        3000.to_millis().sleep()
+        hits.store(100)
+    }
+}
+
+fn probe(scoped bool, cancel_first bool) Time -> () {
+    ro hits = AtomicIntCell.new(0)
+    ro token = CancelToken.new()
+    ro result = with Fail[TimeoutError] = |_e| { interrupt 7 } {
+        if cancel_first {
+            supervised(cancel: token) {
+                spawn { 40.to_millis().sleep(); token.cancel("stop") }
+                blocked(hits, scoped)
+            }
+            assert(hits.load() == 1)
+        }
+        supervised(timeout: 60.to_millis()) {
+            blocked(hits, scoped)
+        }
+        0
+    }
+    assert(result == 7)
+    ro expected = if cancel_first { 2 } else { 1 }
+    assert(hits.load() == expected)
+}
+
+fn main() Io Time -> () {
+    supervised {
+        spawn {
+            probe(true, false)
+            probe(false, true)
+            probe(false, false)
+            probe(true, true)
+        }
+    }
+    println("cleanup and timeout in both orders")
+}

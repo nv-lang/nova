@@ -32833,6 +32833,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         for l in lines { self.line(&l); }
     }
 
+    /// D314 / #2334: defer and consume have two entrances to the same
+    /// cleanup. Link both frames before setjmp so either landing can retire
+    /// its sibling before cleanup runs. The active side is popped before
+    /// propagation. Neither longjmp returns through the normal exit.
+    fn emit_cleanup_fail_guard(&mut self, fail: &str, interrupt: &str) {
+        self.line(&format!("NovaFailFrame {fail};"));
+        self.line(&format!("NovaInterruptFrame {interrupt};"));
+        self.line(&format!("nova_fail_push(&{fail});"));
+        self.line(&format!("nova_interrupt_push_defer(&{interrupt});"));
+        self.line(&format!("if (setjmp({fail}.jmp) != 0) {{"));
+        self.indent += 2;
+        self.emit_landing_refresh();
+        self.line(&format!("nova_interrupt_leave(&{interrupt});"));
+    }
+
+    fn emit_cleanup_interrupt_guard(&mut self, fail: &str, interrupt: &str) {
+        self.line(&format!("if (setjmp({interrupt}.jmp) != 0) {{"));
+        self.indent += 2;
+        self.emit_landing_refresh();
+        self.line(&format!("_nova_fail_top = {fail}.prev;"));
+    }
+
     fn enter_defer_scope(&mut self, block: &Block, is_loop_body: bool) -> usize {
         // D432 rev-2: this body's `consume` params of an effect-pure-cleanup
         // type force the scope too — they get the first entries (so they run
@@ -33119,12 +33141,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // value in a register that longjmp restores -- the landing then sees
         // "nothing armed" and skips every cleanup of the scope.
         self.line(&format!("volatile int {} = 0;", failframe_popped_var));
-        self.line(&format!("NovaFailFrame {};", failframe_var));
-        self.line(&format!("nova_fail_push(&{});", failframe_var));
-        self.line(&format!("if (setjmp({}.jmp) != 0) {{", failframe_var));
-        self.indent += 1;
-        self.indent += 1;
-        self.emit_landing_refresh();
+        let intframe_var = format!("_defer_{}_if", block_id);
+        self.emit_cleanup_fail_guard(&failframe_var, &intframe_var);
         // Error path: invoke defer + errdefer; SKIP okdefer (D160: success-only).
         // Plan 100.4.4 (D161): per-defer NovaFailFrame wrap; LIFO continues
         // despite individual failures. Primary error = scope's outer fail-frame
@@ -33205,18 +33223,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // interrupt longjmp, запускает `defer` cleanup (НЕ errdefer/okdefer — это
         // handled exit), pop'ает interrupt-frame и re-interrupt'ит с тем
         // же value, чтобы outer interrupt-frame получил value.
-        let intframe_var = format!("_defer_{}_if", block_id);
         let intframe_popped_var = format!("_defer_{}_if_popped", block_id);
         self.line(&format!("volatile int {} = 0;", intframe_popped_var));
-        self.line(&format!("NovaInterruptFrame {};", intframe_var));
-        // Plan 61 followup #1: defer scopes использ kind=DEFER_SCOPE — это
-        // tells nova_interrupt route handler-arm interrupts через cleanup
-        // chain (vs cross-effect direct-jump к owner).
-        self.line(&format!("nova_interrupt_push_defer(&{});", intframe_var));
-        self.line(&format!("if (setjmp({}.jmp) != 0) {{", intframe_var));
-        self.indent += 1;
-        self.indent += 1;
-        self.emit_landing_refresh();
+        self.emit_cleanup_interrupt_guard(&failframe_var, &intframe_var);
         // Interrupt path: invoke defer (Plan 173 Ф.1 #4 — все defer'ы плейн,
         // бегут на interrupt так же как на normal/error exit).
         //
@@ -34214,12 +34223,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // value in a register that longjmp restores -- the landing then sees
         // "nothing armed" and skips every cleanup of the scope.
         self.line(&format!("volatile int {} = 0;", failframe_popped_var));
-        self.line(&format!("NovaFailFrame {};", failframe_var));
-        self.line(&format!("nova_fail_push(&{});", failframe_var));
-        self.line(&format!("if (setjmp({}.jmp) != 0) {{", failframe_var));
-        self.indent += 1;
-        self.indent += 1;
-        self.emit_landing_refresh();
+        let intframe_var = format!("_defer_{}_if", block_id);
+        self.emit_cleanup_fail_guard(&failframe_var, &intframe_var);
         // FAIL run-site: body threw/panicked/cancelled. Run the consume-cleanup
         // with the outcome derived from the fail-frame, compose per §4a; the
         // generic pop + rethrow below carries the primary (body-throw, or a
@@ -34249,15 +34254,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // INTERRUPT run-site: `interrupt v` unwinds through here (D314 §2 aligns
         // impl to spec — the ex-monolith skipped cleanup on interrupt). Run the
         // consume-cleanup with a Failure("interrupt") outcome, then re-interrupt.
-        let intframe_var = format!("_defer_{}_if", block_id);
         let intframe_popped_var = format!("_defer_{}_if_popped", block_id);
         self.line(&format!("volatile int {} = 0;", intframe_popped_var));
-        self.line(&format!("NovaInterruptFrame {};", intframe_var));
-        self.line(&format!("nova_interrupt_push_defer(&{});", intframe_var));
-        self.line(&format!("if (setjmp({}.jmp) != 0) {{", intframe_var));
-        self.indent += 1;
-        self.indent += 1;
-        self.emit_landing_refresh();
+        self.emit_cleanup_interrupt_guard(&failframe_var, &intframe_var);
         self.line(&format!("if ({}) {{", active));
         self.indent += 1;
         self.line(&format!("{} = 0;", active));
