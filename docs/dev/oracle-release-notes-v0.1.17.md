@@ -8,6 +8,10 @@ A [handler restoration failure](https://github.com/nv-lang/nova/blob/cf2724e11e4
 
 ## Upgrading
 
+Oracle 0.1.17 is an alpha prerelease. The project owner approved a one-time
+exception to the minor-version rule for the upgrade from 0.1.16 to 0.1.17.
+This patch changes cancellation behavior and can reject code accepted by 0.1.16.
+
 - Update the compiler and standard library together and rebuild native programs.
   If you package the runtime headers yourself, include [vela_runq.h](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/compiler-codegen/nova_rt/vela_runq.h)
   alongside the existing `runq.h` include.
@@ -21,6 +25,9 @@ A [handler restoration failure](https://github.com/nv-lang/nova/blob/cf2724e11e4
   `E_UNDECLARED_TRANSITIVE_EFFECT`, declare the effect on the closure itself
   and update the callback type where necessary, or handle the effect inside
   the closure. An enclosing handler or the caller's effect row is insufficient.
+- In a `Fail` handler, use `interrupt value` to supply a result to the
+  enclosing `with`. Use `interrupt ()` for a unit result. A handler that
+  throws or otherwise never returns needs no additional `interrupt`.
 - For the examples, update the [Polaris lock entry](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/examples/nova.lock.toml#L25-L29)
   from 0.2.9 to 0.2.11. If your project uses the affected callbacks, update
   its dependency and lockfile too. Version 0.2.11 corrects four effect rows.
@@ -151,8 +158,7 @@ This draft has no verified release archives or checksums.
 will work only after the `oracle-v0.1.17` tag is created.
 
 <!-- Pre-publication review
-- Resolve the version under section 2 of the release convention. Check the
-  approved version, changelog, title and release metadata together.
+- Check that the changelog, title and release metadata all use 0.1.17.
 - Reconcile the registry with the final source, especially 2331, 2159,
   2329 and 2332. Verify cancellation, masks, completed transfers, handler
   restoration and cleanup order for both owners and children.
