@@ -320,6 +320,7 @@ typedef struct Nova_Vec____nova_int Nova_Vec____nova_int;
 typedef struct Nova_Vec____nova_byte Nova_Vec____nova_byte;
 typedef struct Nova_Vec____nova_str Nova_Vec____nova_str;
 typedef struct Nova_Vec____Nova_Vec____nova_byte_p Nova_Vec____Nova_Vec____nova_byte_p;
+typedef struct Nova_Vec____Nova_DirEntry_p Nova_Vec____Nova_DirEntry_p;
 typedef struct Nova_Vec____int64_t Nova_Vec____int64_t;
 typedef struct Nova_Vec____nova_bool Nova_Vec____nova_bool;
 typedef struct Nova_Vec____NovaValue_MockProcRule Nova_Vec____NovaValue_MockProcRule;
@@ -327,13 +328,12 @@ typedef struct Nova_Vec____NovaValue_EnvVar Nova_Vec____NovaValue_EnvVar;
 typedef struct Nova_Vec____Nova_Slot____Nova_K_p__Nova_V_p_p Nova_Vec____Nova_Slot____Nova_K_p__Nova_V_p_p;
 typedef struct Nova_Vec_____NovaTuple2 Nova_Vec_____NovaTuple2;
 typedef struct Nova_Vec____NovaRes_nova_int_nova_str_p Nova_Vec____NovaRes_nova_int_nova_str_p;
+typedef struct Nova_Vec____Nova_SerFrame_p Nova_Vec____Nova_SerFrame_p;
 typedef struct Nova_Vec____void_p Nova_Vec____void_p;
+typedef struct Nova_Vec____Nova_EmbeddedEntry_p Nova_Vec____Nova_EmbeddedEntry_p;
 typedef void* Nova_CancelToken;
 typedef struct Nova_Vec____Nova_JsonValue_p Nova_Vec____Nova_JsonValue_p;
-typedef struct Nova_Vec____Nova_SerFrame_p Nova_Vec____Nova_SerFrame_p;
-typedef struct Nova_Vec____Nova_EmbeddedEntry_p Nova_Vec____Nova_EmbeddedEntry_p;
 typedef struct Nova_Vec____Nova_ProbeShape_p Nova_Vec____Nova_ProbeShape_p;
-typedef struct Nova_Vec____Nova_DirEntry_p Nova_Vec____Nova_DirEntry_p;
 typedef struct Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p;
 typedef struct Nova_Vec____Nova_Slot____nova_str__nova_int_p Nova_Vec____Nova_Slot____nova_str__nova_int_p;
 typedef struct Nova_Vec____Nova_Slot____nova_int__nova_unit_p Nova_Vec____Nova_Slot____nova_int__nova_unit_p;
@@ -719,6 +719,14 @@ struct Nova_Vec____Nova_Vec____nova_byte_p {
     nova_int cap;
 };
 
+typedef struct Nova_DirEntry Nova_DirEntry;
+typedef struct Nova_Vec____Nova_DirEntry_p Nova_Vec____Nova_DirEntry_p;
+struct Nova_Vec____Nova_DirEntry_p {
+    Nova_DirEntry** data;
+    nova_int len;
+    nova_int cap;
+};
+
 typedef struct Nova_Vec____int64_t Nova_Vec____int64_t;
 struct Nova_Vec____int64_t {
     int64_t* data;
@@ -755,25 +763,17 @@ struct Nova_Vec_____NovaTuple2 {
     nova_int cap;
 };
 
-typedef struct Nova_Vec____void_p Nova_Vec____void_p;
-struct Nova_Vec____void_p {
-    void** data;
-    nova_int len;
-    nova_int cap;
-};
-
-typedef struct Nova_JsonValue Nova_JsonValue;
-typedef struct Nova_Vec____Nova_JsonValue_p Nova_Vec____Nova_JsonValue_p;
-struct Nova_Vec____Nova_JsonValue_p {
-    Nova_JsonValue** data;
-    nova_int len;
-    nova_int cap;
-};
-
 typedef struct Nova_SerFrame Nova_SerFrame;
 typedef struct Nova_Vec____Nova_SerFrame_p Nova_Vec____Nova_SerFrame_p;
 struct Nova_Vec____Nova_SerFrame_p {
     Nova_SerFrame** data;
+    nova_int len;
+    nova_int cap;
+};
+
+typedef struct Nova_Vec____void_p Nova_Vec____void_p;
+struct Nova_Vec____void_p {
+    void** data;
     nova_int len;
     nova_int cap;
 };
@@ -786,18 +786,18 @@ struct Nova_Vec____Nova_EmbeddedEntry_p {
     nova_int cap;
 };
 
-typedef struct Nova_ProbeShape Nova_ProbeShape;
-typedef struct Nova_Vec____Nova_ProbeShape_p Nova_Vec____Nova_ProbeShape_p;
-struct Nova_Vec____Nova_ProbeShape_p {
-    Nova_ProbeShape** data;
+typedef struct Nova_JsonValue Nova_JsonValue;
+typedef struct Nova_Vec____Nova_JsonValue_p Nova_Vec____Nova_JsonValue_p;
+struct Nova_Vec____Nova_JsonValue_p {
+    Nova_JsonValue** data;
     nova_int len;
     nova_int cap;
 };
 
-typedef struct Nova_DirEntry Nova_DirEntry;
-typedef struct Nova_Vec____Nova_DirEntry_p Nova_Vec____Nova_DirEntry_p;
-struct Nova_Vec____Nova_DirEntry_p {
-    Nova_DirEntry** data;
+typedef struct Nova_ProbeShape Nova_ProbeShape;
+typedef struct Nova_Vec____Nova_ProbeShape_p Nova_Vec____Nova_ProbeShape_p;
+struct Nova_Vec____Nova_ProbeShape_p {
+    Nova_ProbeShape** data;
     nova_int len;
     nova_int cap;
 };
