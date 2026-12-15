@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT [1,11,12,13,23,24,34,35,45,55]
+module standalone.p1711_consume_transfer
+
+import std.runtime.sync.{AtomicIntCell}
+
+// D133, D432 §4: explicit release adds 1, automatic cleanup adds 10.
+// Observe after each function returns, including its outer cleanup.
+type Ticket consume { hits AtomicIntCell }
+
+fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+
+fn direct(hits AtomicIntCell) -> () {
+    consume a = Ticket { hits }
+    consume b = a
+    b.release()
+}
+
+fn conditional(hits AtomicIntCell, n int) -> () {
+    consume a = Ticket { hits }
+    if n > 2 {
+        consume b = a
+        b.release()
+    }
+}
+
+fn parameter(consume a Ticket, take bool) -> () {
+    if take {
+        consume b = a
+        b.release()
+    }
+}
+
+fn scoped(hits AtomicIntCell, take bool) -> () {
+    consume a = Ticket { hits }
+    if take {
+        consume b = a { b.release() }
+    }
+}
+
+fn outer(hits AtomicIntCell, take bool) -> () {
+    consume a = Ticket { hits } {
+        if take {
+            consume b = a
+            b.release()
+        }
+    }
+}
+
+fn chain(hits AtomicIntCell) -> () {
+    consume a = Ticket { hits }
+    consume b = a
+    consume c = b
+    // Only c should clean up.
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    direct(hits)
+    print("[${hits.load()}")
+    conditional(hits, 2)
+    print(",${hits.load()}")
+    conditional(hits, 3)
+    print(",${hits.load()}")
+    parameter(Ticket { hits }, true)
+    print(",${hits.load()}")
+    parameter(Ticket { hits }, false)
+    print(",${hits.load()}")
+    scoped(hits, true)
+    print(",${hits.load()}")
+    scoped(hits, false)
+    print(",${hits.load()}")
+    outer(hits, true)
+    print(",${hits.load()}")
+    outer(hits, false)
+    print(",${hits.load()}")
+    chain(hits)
+    println(",${hits.load()}]")
+}
