@@ -2008,8 +2008,45 @@ test "the handler supplies a counter value" {
 
 ## Panic
 
-See [Runtime semantics](runtime.md) and [Effects](effects.md)
-for cleanup during panic and how failures are observed.
+Calling `panic("message")` interrupts execution of the current fiber.
+A failed `assert(condition)` also triggers a panic. The assertion message
+identifies the file, line and tested expression. Supply a message with
+`assert(condition, message)`. Both functions are
+available without imports. A panic does not appear in the effect row.
+A `Fail` handler cannot catch it. Use `throw` and `Fail[E]` for errors
+the caller should handle.
+[D13](decisions/08-runtime.md#current-d13)
+
+Stack unwinding runs [cleanup](runtime.md#panic-and-process-exit).
+At the fiber boundary, [supervision rules](effects.md#panic-and-supervision)
+determine the outcome.
+[D314](decisions/03-syntax.md#current-d314)
+
+For an unhandled panic or failure the runtime writes a message, the
+panic or throw site (`at file:line`) and propagation sites to stderr, oldest site
+first. The sequence includes `?` sites and rethrow boundaries.
+Calls that do not propagate the failure add no sites. The runtime
+keeps the most recent 16 sites and reports how many it dropped
+on overflow (D437).
+
+With `NOVA_PANIC_FORMAT` unset or set to `text`, the report is plain text.
+With `NOVA_PANIC_FORMAT=json`, the report is one JSON line starting with
+the field `"nova_failure":1`. The `site` field identifies the panic or throw site,
+`trace` lists propagation sites and `trace_dropped` counts omitted sites.
+When `!!` turns an `Err` into a failure, the throw site is the `!!`
+expression. The `Err` value may have been created earlier. Oracle can
+label this site `(?)` in text output.
+
+For a failed `assert`, Oracle can include the location only in the
+message and omit the `at` line or the `site` field
+(see [finding 77](../docs/plans/296-spec-findings.md#77-место-паники-при-нарушении-assert)).
+
+The `kind` field distinguishes `fail`, `typed`, `panic` and `cancel`.
+For a typed failure, `payload_type` identifies the payload type.
+The `suppressed` field lists suppressed cleanup failures. The format controls output only. Access from a handler through `report()` is
+specified separately. Oracle support is limited (plan 296, finding 9).
+[Report fields and programmatic access](effects.md#failure-reports).
+[D462](decisions/08-runtime.md#current-d462) · [D463](decisions/08-runtime.md#current-d463)
 
 ## Collection literals
 

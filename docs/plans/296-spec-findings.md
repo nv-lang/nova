@@ -2424,3 +2424,36 @@ fn main() Io -> () {
 В отдельной программе `fn num() -> ro int => 7`,
 `fn wrap(n int) -> ro Boxed => num()` и `match wrap(7)` дали 0/0 и
 вывод `7`. Связь с №1260 и №2365 не установлена.
+
+## 77. Место паники при нарушении assert
+
+**№2369.** Oracle 0.1.17 Linux x86_64,
+`4010542fe1c2bfb200e45002a720f641009c6d34`. D13 задаёт координаты
+в сообщении утверждения. D437 и [D462](../../spec/decisions/08-runtime.md#current-d462)
+описывают место возникновения в отчёте. В пакете `functions`
+проверена программа `b34assert.nv`.
+
+```nova
+module functions.b34assert
+fn main() Io -> () {
+    defer { println("cleanup") }
+    assert(false)
+}
+```
+
+Команды `nova check b34assert.nv` и
+`nova build --toolchain clang b34assert.nv -o app` дали 0.
+При `NOVA_PANIC_FORMAT=text ./app` и `NOVA_PANIC_FORMAT=json ./app`
+код выхода 101, stdout содержит `cleanup`. В stderr первого запуска
+только `panic: b34assert.nv:4: assert failed: false`, отдельной строки
+`at` нет. Во втором запуске адрес есть только в сообщении.
+
+```json
+{"nova_failure":1,"kind":"panic","message":"b34assert.nv:4: assert failed: false","trace":[],"trace_dropped":0,"suppressed":[]}
+```
+
+В контролях на строке 4 стоят `panic("probe34")` или `throw "probe34"`.
+Оба дают 0/0, затем 101 в каждом режиме. Есть строка `at` в тексте,
+объект `site` с номером 4 в JSON и `cleanup` в stdout. Вид отказа
+соответственно `panic` и `fail`. Отличие касается отдельного поля
+отчёта. Оно не означает потери самого сообщения или координат.
