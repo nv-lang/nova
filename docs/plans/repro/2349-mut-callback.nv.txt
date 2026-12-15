@@ -1,0 +1,11 @@
+type Box value { n int }
+fn inc(mut s Box) -> int {
+    s.n += 1
+    s.n
+}
+fn apply[T](mut s T, f fn(mut T) -> int) -> int => f(s)
+fn main() Io {
+    mut s = Box { n: 1 }
+    println(apply(s, inc))
+    println(s.n)
+}
