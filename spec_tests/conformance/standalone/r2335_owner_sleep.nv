@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested owner sleep ok
+// EXPECT_TIMEOUT_MS 15000
+module standalone.r2335_owner_sleep
+
+import std.time.duration
+
+fn now_ms() -> int { Timestamp.now().unix_millis() }
+
+fn uninterrupted() Time -> () {
+    ro start = now_ms()
+    240.to_millis().sleep()
+    assert(now_ms() - start >= 220)
+}
+
+fn owner() Time -> () {
+    ro token = CancelToken.new()
+    ro start = now_ms()
+    supervised(cancel: token) {
+        spawn { 40.to_millis().sleep(); token.cancel("stop") }
+        3000.to_millis().sleep()
+        assert(false)
+    }
+    ro after_token = now_ms()
+    uninterrupted()
+    ro before_timeout = now_ms()
+    ro caught = with Fail[TimeoutError] = |_e| { interrupt true } {
+        supervised(timeout: 60.to_millis()) {
+            3000.to_millis().sleep()
+            assert(false)
+        }
+        false
+    }
+    ro after_timeout = now_ms()
+    uninterrupted()
+    assert(caught)
+    assert(after_token - start < 1500)
+    assert(after_timeout - before_timeout < 1500)
+}
+
+fn main() Io Time -> () {
+    supervised {
+        // Worker queues can use the same local slot number.
+        spawn { uninterrupted(); uninterrupted() }
+        spawn { owner() }
+        spawn { uninterrupted(); uninterrupted() }
+    }
+    println("nested owner sleep ok")
+}
