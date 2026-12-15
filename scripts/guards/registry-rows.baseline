@@ -2672,8 +2672,10 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Row 2316 records socket ownership on asynchronous TCP connection failure.
 # Row 2317 records repeated draft creation for an already published Oracle tag.
 # Row 2318 separates numeric loop binding from the negative test runner.
-rows=2226
-max=2318
+# Rows 2319 and 2320 track discarded open results and request cleanup.
+# Rows 2321 and 2322 track directory handles and I/O outcome publication.
+rows=2230
+max=2322
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
