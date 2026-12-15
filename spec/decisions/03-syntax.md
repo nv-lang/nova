@@ -731,6 +731,8 @@ closure: `|x|` (light, untyped) + `fn(...)` (full, typed). Триггер —
 ---
 
 ## D23. `return` — только для раннего выхода
+<a name="current-d23"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 ### Что
 `return` есть, но используется **исключительно** для guard-clauses /
@@ -7284,6 +7286,8 @@ extension), отдельно от runtime-side D82 в `08-runtime.md`.
 ---
 
 ## D132. `-> @` — fluent-return (метод возвращает receiver)
+<a name="current-d132"></a>
+<!-- feature: syntax; revised-by: D326 D409; revises: - -->
 
 > **Plan 77.** Принято 2026-05-21 (вариант B обсуждения Plan 73).
 
@@ -9327,6 +9331,8 @@ test {
 ---
 
 ## D409. `-> @`: автоматический возврат приёмника (2026-07-06) {#d409}
+<a name="current-d409"></a>
+<!-- feature: syntax; revised-by: -; revises: D132 D181 -->
 
 > **Решение владельца.** Амендит [D181](02-types.md#d181-array-methods----fluent-mut-chain--slice-syntax)
 > (беглые цепочки `-> @`) и D132 (ретракция требования «тело обязано

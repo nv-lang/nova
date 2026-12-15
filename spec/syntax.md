@@ -391,10 +391,28 @@ fn main() Io -> () {
 
 ## Closures
 
-The short form `|x| expr` gets its types from context or its first call.
-For example, the first call `inc(41)` below determines that the parameter
-is an `int`. The full form `fn(x int) Io -> () => expr` declares its
-signature explicitly. Both forms accept a block body.
+A short closure starts with an untyped parameter list. Write `||` for
+no parameters or `|x, y|` for two. Each `_` counts as a parameter but
+does not introduce a usable name. An expression or block follows the
+closing bar directly. Use the full form to specify parameter types,
+effects or a result type. For example, `fn(x int) Io -> () => println(x)`
+declares all three. Every parameter of a full closure needs a type.
+
+A short closure needs an unambiguous signature. A function parameter,
+a binding annotation, an expected return type or an element of a typed
+result tuple can supply it. Otherwise the first call fixes the signature.
+In the example below, `inc(41)` fixes the parameter type as `int`.
+Subsequent calls must match. The body must produce the expected result.
+Oracle 0.1.16 can accept a missing context or an incompatible second
+call. Calling closures obtained by destructuring a returned tuple can
+also fail at link time (plan 296, findings 49–50).
+
+Free names resolve when the closure is created. Parameters of one
+closure are outside the scope of its siblings. Closures capturing the
+same mutable binding share updates, even after the creating function
+returns. Another invocation creates a separate binding. Redeclaring
+the name leaves an earlier capture attached to its original binding.
+A `return` inside a closure block exits that closure.
 
 Under [D22](decisions/03-syntax.md#current-d22),
 the effects of a short closure are inferred from its body. They must fit
@@ -413,6 +431,13 @@ value's type, the row specifies a minimum under
 minimum rule has one exception: a function value passes only from a
 slot whose row explicitly says `forbid Exclusive` (D493).
 
+A full closure does not inherit the enclosing function’s effects.
+A handler inside the body can handle an operation. A handler active
+only when the closure is created does not cover a later call.
+Oracle 0.1.16 can miss an undeclared transitive effect in a full closure
+even with `--strict-effects` when the enclosing function declares it
+(issue 2149).
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_closure_example.nv -->
 
 ```nova
@@ -427,18 +452,45 @@ fn main() Io -> () {
 
 ## Function bodies and results
 
-Under [D40](decisions/03-syntax.md#current-d40), write one expression after
-`=>` or enclose multiple steps in `{ … }`. The expression after
-`=>` or the final expression of the block supplies the result.
+Write either `=> expr` or a block `{ … }` for a named function, method,
+handler method or full closure. A statement block has no preceding
+`=>`. In a `match` arm the arrow introduces the result even when the
+result is a block. [D40](decisions/03-syntax.md#current-d40)
 
-Under [D45](decisions/03-syntax.md#current-d45), an expression body can
-infer its result type. For a block body, write `-> T` when the
-result type differs from `()`. State the result type of exported
-functions explicitly under the style conventions.
+The expression after `=>` or the last expression of a block supplies
+the result. Use `return` for an early exit from a block. It is a statement
+and cannot serve as the expression after `=>`. When each branch simply
+returns a value, prefer an `if` or `match` expression.
+[D23](decisions/03-syntax.md#current-d23)
+
+In a `with` body, `return` exits the enclosing function. In a block
+passed after the call parentheses, it exits that block. If the block
+consists solely of a `return` with a value, Oracle 0.1.16 can fail
+during C compilation (plan 296, finding 55).
+
+An expression body can infer its result type from the expression.
+A block without a result annotation declares `()`. A non-unit result
+requires `-> T`, even if every branch explicitly returns a value.
+Omitting the required type raises `E_MISSING_RETURN_TYPE`. Style
+conventions recommend explicit result types for exported functions.
+[D45](decisions/03-syntax.md#current-d45)
 
 If an expression body constructs a record, spell its type once.
 With an explicit result `-> Point`, write `=> { x, y }`.
 With an inferred result, write `=> Point { x, y }`.
+
+### Returning the receiver
+
+A method with result `-> @` automatically returns the receiver itself
+at the end of the body or on a bare `return`. A final expression
+that produces another value is evaluated and its result discarded.
+An explicit `return other` cannot substitute another object.
+An explicit trailing `@`, `return @` or `=> @` raises
+`E_EXPLICIT_SELF_RETURN`. Delegating to another `-> @` method is valid.
+For a value receiver the result denotes a reference to the receiver.
+For a heap receiver it denotes the same object. A consuming receiver
+cannot return `@`.
+[D132](decisions/03-syntax.md#current-d132) · [D181](decisions/02-types.md#current-d181) · [D409](decisions/03-syntax.md#current-d409)
 
 ## Function arguments after call parentheses
 
@@ -1155,16 +1207,26 @@ are in bytes. [D216](decisions/02-types.md#current-d216)
 ### Reference types
 
 Use `ref T` for read access to a location and `ref mut T` for write
-access. A reference is fixed to its location. You can return a
-reference to a location that outlives the call. A generic function
-can return such a reference. If you bind the returned expression to an
-ordinary local name, the binding reads the value. The language
-disallows reference types on named locals, fields, and type arguments.
-[D480](decisions/02-types.md#current-d480) ·
-[D326](decisions/02-types.md#current-d326).
+access. A reference cannot be redirected. Explicit `ro ref T` and
+`ref ro T` are redundant (`E_REDUNDANT_REF_RO`). For a heap type `H`,
+`ref H` normalizes to `H` before position checks.
 
-Oracle 0.1.11 runs this example and prints `7`. The checked Carina
-build rejects the return type.
+A reference result must designate storage that outlives the call.
+This includes caller storage passed through a `mut` parameter, a
+surviving receiver or its field, and a surviving location addressed
+by a pointer argument. A local variable cannot supply that storage.
+A read-only parameter may be a local copy. Its name alone cannot
+justify returning a reference. A generic function follows the same
+lifetime rule.
+
+Binding the result to an ordinary local reads the value. A reference
+to value storage cannot be the declared type of a named local, field,
+sum payload or type argument.
+[D326](decisions/02-types.md#current-d326) · [D480](decisions/02-types.md#current-d480)
+
+Oracle 0.1.16 accepts some prohibited local references and returns
+of references to local storage. It also fails to diagnose both redundant
+`ro` spellings consistently (plan 296, findings 51–53).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_reference_return_example.nv -->
 

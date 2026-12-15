@@ -8702,6 +8702,8 @@ fn User.guest() -> Self => { name: "guest", email: "", is_admin: false }
 ---
 
 ## D181. Array methods — `-> @` fluent mut chain + slice syntax
+<a name="current-d181"></a>
+<!-- feature: syntax; revised-by: D326 D409; revises: - -->
 
 **Статус:** active (Plan 91.7, 2026-05-28).
 
@@ -17402,7 +17404,7 @@ Codegen fix: при вызове `@[j].compare(key)` внутри generic `fn[T 
 
 ## D326 — `ref` как режим передачи параметра (safe in-out / borrow); `@`/`-> @` формализация (Plan 172.5, 2026-06-26) {#d326}
 <a name="current-d326"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: D480; revises: D132 D181 -->
 
 > **Уточнено [D488](#d488) (2026-10-01):** размещение и передача значения — там единственный дом правила (место решает убегание, передачу `ro` — размер, порог три слова; `mut` — указатель). Где этот блок расходится с D488, действует D488.
 
@@ -20484,7 +20486,7 @@ heap-тип по значению занимает размер указател
 
 ## D480. Тип-ссылка: запись `ref T` / `ref mut T`; возврат ссылки из обобщённой функции (решение владельца 2026-09-20)
 <a name="current-d480"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: -; revises: D326 -->
 
 **Статус:** ПРИНЯТО 2026-09-20 (решение владельца в разговоре; обсуждено с интегратором
 до утверждения; номер выдан интегратором). **Реализация — половина есть, половины нет,

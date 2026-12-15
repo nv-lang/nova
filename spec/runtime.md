@@ -225,11 +225,10 @@ fn main() Io -> () {
 
 ### Local aliases
 
-For a value type `T`, the binding `ro y ref T = x.field` names an
-existing location. Reading the alias yields the target value. With
-mutable access, `mut y ref T = x.field` lets you write to the field
-through `y`. Assignment updates the target in place. The alias cannot
-be redirected.
+A named local cannot have reference type `ref T` or `ref mut T` for
+value storage. Use the field path directly to change a field. Binding
+a reference result to an ordinary local reads the value.
+[D480](decisions/02-types.md#current-d480)
 
 Write the parameter mode without `ref`. For a value type, the receiver
 `@` and the result `-> @` denote a reference to the receiver. A method
@@ -247,7 +246,7 @@ The address cannot escape through a return, capture or field assignment.
 
 External functions have no body. `extern "nova"` binds a function to
 the Nova runtime. `extern "C"` uses the C symbol name without a prefix.
-Use a raw pointer `*T` or `*mut T` to pass an address. A local alias
+Use a raw pointer `*T` or `*mut T` to pass an address. A reference
 `ref T` is not an external parameter type.
 
 The following types are valid for `extern "C"` parameters and results.
