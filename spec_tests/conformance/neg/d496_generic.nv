@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR cannot return value
+module neg.d496_generic
+
+#coerce
+type Choice[T] enum
+    | Generic(T)
+    | Integer(int)
+    | Pair(T, int)
+    | Empty
+
+// nova:expect E7301 -- both unary payloads are int after substitution
+fn ambiguous(n int) -> Choice[int] => n
+// nova:expect E7301 -- default numeric payload must also be unique
+fn literal() -> Choice[int] => 1
+// nova:expect E7301 -- a binary constructor cannot supply the missing payload
+fn missing(n bool) -> Choice[str] => n

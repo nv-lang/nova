@@ -33,6 +33,7 @@ import std.text          // []str @join(sep) — используется в sql
 // (D229 §4), else it's a compile error now instead of a silent heap-address
 // garbage print.
 #impl(Debug)
+#coerce
 export type SqlValue enum
     | Int(int)
     | I8(i8)

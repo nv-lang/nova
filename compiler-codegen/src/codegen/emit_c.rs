@@ -40852,13 +40852,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             .cloned()
                             .unwrap_or_else(|| inner_ty.clone());
                         let err_ctor = self.result_ctor_name(&ret_result_ty, "Err");
+                        // D496: the checker selected a unary constructor for the
+                        // propagated error. Only evaluate it on the Err path.
+                        let mut payload = format!("{try_tmp}->payload.Err._0");
+                        if let Some((sum, index)) = self.resolved_variant_ctors.get(&expr.id) {
+                            let err_ty = self.novares_ok_err(&ret_result_ty).map(|(_, e)| e);
+                            let base = err_ty.as_deref().and_then(Self::debt_struct_name_from_c_type)
+                                .unwrap_or_else(|| self.ref_type_base(sum, &[]));
+                            let variant = self.sum_schema_registry.lookup_sum_schema(&base)
+                                .and_then(|schema| schema.variants.get(*index))
+                                .map(|v| v.variant_name.clone())
+                                .or_else(|| self.reconstruct_mono_sum_schema(&base)
+                                    .and_then(|vs| vs.get(*index).map(|(name, _)| name.clone())))
+                                .ok_or_else(|| format!("missing error constructor for {sum}"))?;
+                            payload = format!("nova_make_{base}_{variant}({payload})");
+                        }
                         // [M-173-error-return-trace]: push перед early-return
                         // Err — value-mode звено той же `?`-цепочки.
                         let push = self.throw_stamp("nova_throw_trace_push", &trace_file, trace_line)?;
                         self.emit_try_return(
                             &format!("{}->tag == NOVA_TAG_Result_Err", try_tmp),
                             &format!("{} ", push),
-                            &format!("{}({}->payload.Err._0)", err_ctor, try_tmp));
+                            &format!("{err_ctor}({payload})"));
                     }
                     Ok(format!("({}->payload.Ok._0)", try_tmp))
                 } else {

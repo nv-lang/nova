@@ -10,6 +10,7 @@ module standalone.p320_sumlift_concrete_pos
 
 type Wrap value { ro key str, ro val int }
 
+#coerce
 type Node enum Empty | Leaf(Wrap)
 
 fn make(w Wrap) -> ro Node => w

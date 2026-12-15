@@ -18,7 +18,7 @@ fn main() Io -> () {
     assert(Json.parse(value.to_str())!! == value)
     ro n = 7
     ro empty JsonObject = []
-    ro mixed JsonValue = [[], JsonValue.object(empty), true, "x", n, [value], { child: { n } }]
+    ro mixed JsonValue = [[], empty, true, "x", n, [value], { child: { n } }]
     assert(mixed.to_str() == "[[],{},true,\"x\",7,[${value.to_str()}],{\"child\":{\"n\":7}}]")
     assert(Json.parse(mixed.to_str())!! == mixed)
     println("nested ok")

@@ -14,6 +14,8 @@ module spec_tests.conformance
 
 type D55Rec { n int }
 
+// D496: this fixture also lifts a typed variable.
+#coerce
 type D55Sum enum I(int) | S(str) | B(bool)
 type D55UserId int
 

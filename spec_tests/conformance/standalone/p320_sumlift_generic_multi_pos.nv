@@ -33,6 +33,7 @@ module standalone.p320_sumlift_generic_multi_pos
 type Wrap[K, V] value { ro key K, ro val V }
 type Pair[A, B] value { ro a A, ro b B }
 
+#coerce
 type Node2[K, V] enum Empty | Leaf(Wrap[K, V]) | Paired(Pair[K, V])
 
 fn make_leaf[K, V](w Wrap[K, V]) -> ro Node2[K, V] => w
