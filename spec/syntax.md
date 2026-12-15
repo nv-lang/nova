@@ -942,6 +942,7 @@ fn main() Io -> () {
 `pattern => result`. An optional `if condition` runs after the
 pattern matches. The first matching arm whose condition holds
 provides the result. Arm result types must be compatible.
+An arm may use a block, `pattern => { … }` (D40).
 [D19](decisions/03-syntax.md#current-d19)
 
 | Form | Example |
@@ -960,12 +961,15 @@ A literal is checked against the expected type of the matched
 value, including the distinction between integers and characters
 (D128). To compare against a named constant, use an arm condition
 such as `n if n == LIMIT`.
+A variant takes precedence over a constant of the same name.
+A constant used as a pattern raises `E_MATCH_CONST_PATTERN`.
+An integer literal can match `f32` or `f64` if exactly representable.
+Neither a character nor a fractional literal matches an integer type (D489).
 
 Alternatives separated by `|` bind the same names with the same
 types. Each name takes its value from the matching alternative.
-In Oracle 0.1.11, combining the example's `First(n, label)` and
-`Second(label, n)` arms reproduces defect 1510.
-[Defect registry](../docs/plans/221.1-bug-sweep.md).
+On Oracle 0.1.17, `Pair(a, b) | Swap(b, a)` gave `12` for `a * 10 + b`
+on `Swap(1, 2)` where `21` was expected (issue 1510).
 
 | Position | Restrictions |
 |---|---|
@@ -978,15 +982,39 @@ declare a single binder with `if ro name = expr`. For a binding
 inside a pattern, put the mode on the name, as in
 `Some(mut value)` or `Some(consume value)`. An annotation on a
 name checks its type. Use `..` to skip fields or elements.
+
+In bindings and `for` headers, literals, variant constructors, array
+patterns and alternatives are invalid even in nested positions
+(`E_REFUTABLE_BINDING`). Destructure records and named tuples by field
+name in braces and positional tuples in parentheses. Omitting elements
+requires `..` in records, tuples and arrays.
+
+The outer mode of a binding supplies the default. Override it on
+individual names, as in `ro (mut a, b) = pair`. In a condition, a mode
+cannot precede a compound pattern. An unmarked inner name is read-only.
+A nested wildcard such as `Some(_)` is allowed subject to ownership rules.
 [D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486)
 
-A `_` arm covers the remaining values. For exhaustiveness, cover
-all sum variants or both `bool` values. Open types usually need
-a catch-all. Incomplete coverage raises `E_MATCH_NON_EXHAUSTIVE`.
-A wildcard cannot discard a linear value. Bind an owned payload
-using `consume`, with implicit transfer in the tail or constructor
-positions covered by D157.
-[D461](decisions/03-syntax.md#current-d461). Name restrictions follow D487.
+Cover every case of a closed set, including all sum variants, both
+`bool` values and every possible type in an `is T` match over a type
+set. An unguarded `_` covers the remaining values. Open types usually
+need a catch-all. Incomplete coverage is an error
+(`E_MATCH_NON_EXHAUSTIVE`). The diagnostic lists missing variants.
+[D65](decisions/04-effects.md#current-d65)
+
+`match @field` borrows the field and leaves it available.
+`match consume @field` transfers ownership to the arm bindings and
+consumes the source. Mark an owned linear payload with `consume`.
+D157 permits omission for a single forced transfer in the arm tail,
+a `return`, a sum variant constructor or a record literal. An ordinary
+function or method call, a capture, a borrow, a second use or `?`
+does not qualify.
+
+Neither `_` nor a name such as `_x` may discard a linear value.
+A name starting with `_` cannot be read. The prefixes `_nv_`, `_nova_`,
+`_at_` and `__` are reserved even in rest bindings and field shorthand
+(`E_RESERVED_NAME`, D487).
+[D461](decisions/03-syntax.md#current-d461)
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_matching_example.nv -->
 
@@ -1047,14 +1075,23 @@ Each iteration creates a new binding. Bindings are immutable by default.
 Use `mut` to allow reassignment (D32, D33).
 
 An annotation on a name in a pattern checks the element type (D486).
-The checked Oracle accepts `for n int in …` and rejects
-`for (a int, b) in …`. [Implementation status](decisions/README.md#consolidation-pilot).
+Oracle 0.1.17 accepts `for n int in …` but rejects `for (a int, b) in pairs`.
+With `for (a, b) in [(1, 2), (3, 4)]`, code generation failed in the
+probe. Binding the array to `pairs` first worked (plan 296, findings 15 and 58).
 
 `break` exits the loop and `continue` starts the next iteration.
 Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
-`break` inside `loop` may supply the loop's result. The checked Oracle
-and Carina binaries reject that form.
-[Implementation status](decisions/README.md#consolidation-pilot).
+`break` targets the nearest loop. Only `loop` accepts a result on
+the same line as `break`. Both `for` and `while` reject it.
+A `while` loop has no `else`.
+
+A `loop` with no `break` targeting it has type `never`. With only bare
+exits it has type `()`. With value exits it has the common type of
+their expressions, as for `match` arms. Mixing bare and value exits
+raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
+`E_LOOP_BREAK_TYPE_MISMATCH`. Oracle 0.1.17
+rejects `loop { break 42 }` (plan 296, finding 16).
+The tested Carina build also rejected a value after `break`.
 
 ### Matching in a condition
 
@@ -1066,9 +1103,13 @@ a single-name pattern.
 
 `while` evaluates its condition before each iteration. A mismatch or
 a false guard ends the loop. Each iteration binds fresh values.
-The loop has type `()`. The checked Carina rejects references to
-pattern names in the condition after `&&`.
-[Implementation status](decisions/README.md#consolidation-pilot).
+The loop has type `()`. The first top-level `&&` starts the guard.
+Parenthesize a Boolean combination in the matched expression, as in
+`if ro ok = (a || b)`. A top-level `||` there is invalid.
+Oracle 0.1.17 can fail to link a function called only in such a guard
+(plan 296, finding 59).
+The Carina build tested in plan 296, finding 17, rejected a pattern
+name after `&&`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
 
