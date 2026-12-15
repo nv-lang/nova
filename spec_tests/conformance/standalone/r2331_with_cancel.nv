@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT inner then outer, once each
+// EXPECT_TIMEOUT_MS 10000
+module standalone.r2331_with_cancel
+
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+type Probe effect { fn id() -> int }
+type Layer consume { trace AtomicIntCell }
+
+fn Layer consume @cleanup(_outcome ScopeOutcome) Probe -> () {
+    ro before = @trace.load()
+    @trace.store(before * 10 + Probe.id())
+}
+
+fn inner(trace AtomicIntCell, cancel bool) Probe Time -> () {
+    with Probe = effect Probe { id() -> int => 2 } {
+        consume inside = Layer { trace } {
+            if cancel { 3000.to_millis().sleep() }
+            trace.store(3)
+        }
+    }
+}
+
+fn probe(cancel bool) -> () {
+    ro trace = AtomicIntCell.new(0)
+    ro token = CancelToken.new()
+    with Probe = effect Probe { id() -> int => 1 } {
+        supervised(cancel: token) {
+            if cancel {
+                spawn { 50.to_millis().sleep(); token.cancel("stop") }
+            }
+            consume outside = Layer { trace } {
+                inner(trace, cancel)
+                assert(trace.load() == 32)
+            }
+        }
+        ro expected = if cancel { 21 } else { 321 }
+        if trace.load() != expected || Probe.id() != 1 {
+            panic("cleanup order ${trace.load()}, handler ${Probe.id()}")
+        }
+    }
+}
+
+fn main() Io -> () {
+    probe(false)
+    probe(true)
+    println("inner then outer, once each")
+}

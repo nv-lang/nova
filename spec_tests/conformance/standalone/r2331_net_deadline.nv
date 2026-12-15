@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT session exit, stream close, peer EOF
+// EXPECT_TIMEOUT_MS 15000
+module standalone.r2331_net_deadline
+
+import std.net.{Net, NetError, TcpListener, TcpStream, SocketAddr, real_net}
+import std.runtime.sync.{AtomicIntCell}
+import std.concurrency.nvchan.{Chan}
+import std.time.duration
+
+type Session consume { trace AtomicIntCell }
+fn Session consume @cleanup(_outcome ScopeOutcome) -> () { @trace.fetch_add(1) }
+
+fn serve(consume stream TcpStream, trace AtomicIntCell) Net Fail[TimeoutError] -> () {
+    consume stream {
+        consume session = Session { trace } {
+            supervised(deadline: Monotonic.now() + 100.to_millis()) {
+                ro _ = stream.read_bytes(1)
+                trace.store(100)
+            }
+        }
+    }
+}
+
+fn main() Io -> () {
+    with Net = real_net() {
+        ro ports = Chan[int].new(1)
+        ro observed = AtomicIntCell.new(0)
+        supervised {
+            spawn {
+                ro trace = observed
+                consume listener = TcpListener.bind(SocketAddr.loopback(0))!!
+                ro _sent = ports.tx.send(listener.local_port())
+                consume tcp = listener.accept()!!
+                listener.close()
+                with Net = effect Net {
+                    read(s TcpStream, mut buf []u8) -> Result[int, NetError] {
+                        with Net = real_net() { Net.read(s, buf) }
+                    }
+                    close_stream(s TcpStream) -> () {
+                        ro before = trace.load()
+                        trace.store(before * 10 + 2)
+                        with Net = real_net() { Net.close_stream(s) }
+                    }
+                } {
+                    ro timed = AtomicIntCell.new(0)
+                    ro _result = with Fail[TimeoutError] = |_e| { timed.store(1); 0 } {
+                        serve(tcp, trace)
+                        1
+                    }
+                    assert(timed.load() == 1)
+                }
+            }
+            spawn {
+                ro port = ports.rx.recv() ?? 0
+                consume peer = TcpStream.connect(SocketAddr.loopback(port))!!
+                ro data = peer.read_bytes(1)!!
+                peer.close()
+                assert(data.len() == 0)
+            }
+        }
+        if observed.load() != 12 { panic("expected 12, got ${observed.load()}") }
+    }
+    println("session exit, stream close, peer EOF")
+}
