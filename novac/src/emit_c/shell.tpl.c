@@ -9761,6 +9761,7 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
                     _nova_spawn_0_ctx->_nova_init_snapshot = NULL;
                     nova_fiber_spawn_into(&_nova_scope_q_0, _nova_spawn_0, _nova_spawn_0_ctx);
                 }
+                _defer_se_active = 0;  /* №379: spawn/detach-consume — outer auto-cleanup дизармлен перед файбером */
                 NOVA_UNIT;
                 NOVA_DIRECT_AFTER();
                 NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_tmp_689 = nova_fn_3std2io11read_to_end____NovaValue_ChildStdout(so);
