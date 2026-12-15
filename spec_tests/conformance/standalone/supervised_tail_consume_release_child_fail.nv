@@ -37,8 +37,8 @@ fn scope_of(tag str) Fail[str] -> X5cRes {
 
 fn main() Fail[TimeoutError] Fail[str] -> () {
     mut hits = AtomicInt.new(0)
-    with Fail[TimeoutError] = |_e| { println("unreachable: timed out") } {
-        with Fail[str] = |_m| { hits.fetch_add(1) } {
+    with Fail[TimeoutError] = |_e| { println("unreachable: timed out"); interrupt () } {
+        with Fail[str] = |_m| { hits.fetch_add(1); interrupt () } {
             consume r = scope_of("child failure")
             println("unreachable: got ${r.n}")
             r.close()

@@ -56,7 +56,7 @@ test "spawn consume ws = s.share() {} inline from a mut-param builds and runs" {
     with Net = real_net() {
         ro (port_tx, port_rx) = Channel[u16].new(1)
         ro (got_tx, got_rx) = Channel[int].new(1)
-        with Fail[TimeoutError] = |_e| {} {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 3.to_seconds()) {
                 spawn {
                     consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {

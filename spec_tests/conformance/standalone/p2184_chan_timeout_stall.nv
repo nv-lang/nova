@@ -60,9 +60,7 @@ fn asker(reqs ChanTx[Req], rounds int) Time -> () {
     for k in 0..rounds {
         ro reply = Chan[int].new(1)
         ro sent = reqs.try_send(Req { n: k, reply: reply.tx })
-        with Fail[TimeoutError] = |_e| {
-            ()
-        } {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             ro answer = supervised(timeout: 3.to_millis()) { reply.rx.recv() }
             ()
         }

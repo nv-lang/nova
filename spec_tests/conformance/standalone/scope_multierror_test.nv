@@ -31,7 +31,7 @@ test "MultiError: не-primary детская ошибка читается supp
     mut caught = AtomicInt.new(-1)
     ro _ = with Fail[int] = |e| {
         caught.store(e)
-        0
+        interrupt 0
     } {
         with Supervisor = effect Supervisor {
             on_child_fail(_idx, _err) -> Decision {
@@ -74,7 +74,7 @@ test "MultiError: Stop-решённые ошибки retained, но в suppresse
     mut reset = -1
     ro _ = with Fail[int] = |e| {
         reset = e
-        0
+        interrupt 0
     } {
         throw 5
         99
@@ -107,7 +107,7 @@ test "MultiError: default-Escalate — suppressed ⊆ прочие детски�
     mut caught = AtomicInt.new(-1)
     ro _ = with Fail[int] = |e| {
         caught.store(e)
-        0
+        interrupt 0
     } {
         supervised {
             spawn { throw 501 }

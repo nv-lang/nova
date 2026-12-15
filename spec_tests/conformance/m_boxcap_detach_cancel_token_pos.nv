@@ -78,7 +78,7 @@ test "m_boxcap detach box-capture + reachable CancelToken: serve, respond, cance
         ro (m_boxcap_port_tx, m_boxcap_port_rx) = Channel[u16].new(1)
         ro (m_boxcap_got_tx, m_boxcap_got_rx) = Channel[[]u8].new(1)
         ro m_boxcap_stop = CancelToken.new()
-        with Fail[TimeoutError] = |_e| {} {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 5.to_seconds()) {
                 spawn {
                     consume m_boxcap_lst = match TcpListener.bind(SocketAddr.loopback(0)) {

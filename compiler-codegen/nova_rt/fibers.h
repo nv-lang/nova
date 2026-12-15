@@ -4443,7 +4443,9 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
         nv_panic_payload_ex(msg, payload, tid, suppressed);
         return;  /* unreachable */
     }
-    nova_throw_ex(msg, suppressed);
+    /* D414: a child string throw reaches its matching Fail only here,
+     * just like the typed path above. Cleanup landings defer dispatch. */
+    nova_fail_string_ex(msg, suppressed);
 }
 
 /* Re-throw a scope's primary error out of the scope WITH its kind, its

@@ -33,7 +33,7 @@ fn main() -> () {
         mut recv_returned = false
         with Fail[TimeoutError] = |_e| {
             timed_out = true
-            0
+            interrupt 0
         } {
             supervised(deadline: Monotonic.now() - 1.to_millis()) {
                 ro answer = resolve("127.0.0.1", 9)

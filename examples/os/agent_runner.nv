@@ -84,7 +84,7 @@ fn main() Os Proc Io -> () {
         i += 1
     }
     mut outcome = "not run"
-    ro timed_out = with Fail[TimeoutError] = |_e| { true } {
+    ro timed_out = with Fail[TimeoutError] = |_e| { interrupt true } {
         supervised(timeout: BUDGET_SECONDS.to_seconds()) {
             match run_agent(argv[1], extra, "task: demo\n") {
                 Ok(code) => { outcome = "agent exited with code ${code}" }

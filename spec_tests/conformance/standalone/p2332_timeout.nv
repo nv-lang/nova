@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT timeout bytes
+module standalone.p2332_timeout
+
+import std.time.duration
+
+type ReadAttempt enum
+    | Bytes([]u8)
+    | TimedOut
+    | Errored
+
+fn read_attempt(deadline Monotonic, wait bool) Time -> ReadAttempt {
+    with Fail[TimeoutError] = |_e| { interrupt ReadAttempt.TimedOut } {
+        supervised(deadline: deadline) {
+            if wait { 3000.to_millis().sleep() }
+            ReadAttempt.Bytes([]u8.new())
+        }
+    }
+}
+
+fn label(a ReadAttempt) -> str {
+    match a {
+        Bytes(_) => "bytes"
+        TimedOut => "timeout"
+        Errored => "error"
+    }
+}
+
+fn main() Io Time -> () {
+    ro a = label(read_attempt(Monotonic.now() + 50.to_millis(), true))
+    ro b = label(read_attempt(Monotonic.now() + 30.to_seconds(), false))
+    print("${a} ${b}")
+}

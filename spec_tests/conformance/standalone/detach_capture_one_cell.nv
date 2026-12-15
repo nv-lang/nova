@@ -49,7 +49,7 @@ fn top(n int) Detach -> int {
 }
 
 fn nested(n int) Detach -> int {
-    with Fail[int] = |_e| { 0 } {
+    with Fail[int] = |_e| { interrupt 0 } {
         mut c = AtomicInt.new(0)
         for i in 0..n {
             ro _ = c.fetch_add(1)
@@ -61,7 +61,7 @@ fn nested(n int) Detach -> int {
 }
 
 fn record(n int) Detach -> int {
-    with Fail[int] = |_e| { 0 } {
+    with Fail[int] = |_e| { interrupt 0 } {
         mut h = Holder { v: AtomicInt.new(0) }
         for i in 0..n {
             ro _ = h.v.fetch_add(1)

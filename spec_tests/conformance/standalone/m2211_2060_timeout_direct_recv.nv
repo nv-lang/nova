@@ -22,6 +22,7 @@ fn main() {
     mut trace = ""
     with Fail[TimeoutError] = |_e| {
         trace = "${trace}timeout handler\n"
+        interrupt ()
     } {
         supervised(timeout: 100.to_millis()) {
             trace = "${trace}entered\n"

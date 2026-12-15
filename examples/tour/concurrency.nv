@@ -13,7 +13,7 @@ fn probe(latency_ms int, deadline Monotonic) Time -> str {
     // scope'а — mut-флаг там был бы гонкой (E_HANDLER_MUT_CAPTURE_IN_FIBER).
     // AtomicBool — синхронизированная альтернатива (D415 белый список).
     mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
+    with Fail[TimeoutError] = |_e| { timed_out.store(true); interrupt () } {
         supervised(deadline: deadline) {
             spawn {
                 latency_ms.to_millis().sleep()

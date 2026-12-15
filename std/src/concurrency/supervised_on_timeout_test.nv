@@ -49,7 +49,7 @@ test "without on_timeout: Fail[TimeoutError] still escapes (D408 unchanged)" {
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 100.to_millis()) {
             spawn { 5000.to_millis().sleep() }

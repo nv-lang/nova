@@ -96,7 +96,7 @@ fn main() Fs Os Time -> () {
             // ── Round B: `timeout:` of a block with a direct open ──────────
             ro t1 = Timestamp.now().unix_millis()
             mut direct_entered = false
-            with Fail[TimeoutError] = |_e| {} {
+            with Fail[TimeoutError] = |_e| { interrupt () } {
                 supervised(timeout: 400.to_millis()) {
                     direct_entered = true
                     match File.open(path.to_path()) {

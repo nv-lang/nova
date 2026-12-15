@@ -131,6 +131,9 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    deadline/token you need `spawn { … }`.
    Channel selection and asynchronous filesystem waits recheck readiness
    when committing to park ([D93](decisions/06-concurrency.md#d93)).
+   The scope owner delivers an escalated child error to the outer `Fail`
+   handler once, after joining the children, selecting the primary error
+   and completing cleanup. [D414](decisions/06-concurrency.md#current-d414)
    Failure supervision is an ordinary `Supervisor` effect
    ([D416](decisions/06-concurrency.md#d416)): ready-made policies
    `escalate()`/`stop()`, custom ones — a handler literal

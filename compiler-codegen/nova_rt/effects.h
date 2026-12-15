@@ -1906,6 +1906,19 @@ static inline NOVA_NOINLINE NovaVtable_Fail** nova_handler_Fail_slot(void) {
 }
 #define _nova_handler_Fail (*nova_handler_Fail_slot())
 
+/* D414/D441 (#2336): a child inherits the effect snapshot, but its
+ * fail stack starts fresh. An inherited Fail must wait for the scope to
+ * join, select the primary error and release its result. Compare addresses
+ * only: the owner frame may be live on another fiber. Legacy handlers
+ * without an owning frame retain their existing dispatch. */
+static inline int nova_fail_owner_is_local(const NovaFailFrame* owner) {
+    if (!owner) return 1;
+    for (const NovaFailFrame* f = _nova_fail_top; f; f = f->prev) {
+        if (f == owner) return 1;
+    }
+    return 0;
+}
+
 /* Registry 221.1 №2065 (D65 rule 2, "Lookup при `throw expr`"): the handler
  * for a thrown value of type `tid`, chosen on the handler STACK, top down:
  * the first `with Fail[E]` whose E equals the type of the value, else the
@@ -1920,7 +1933,9 @@ static inline NOVA_NOINLINE NovaVtable_Fail** nova_handler_Fail_slot(void) {
  * NOVA_TID_nova_str: `with Fail[str]` is its exact match. */
 static inline NovaVtable_Fail* nova_fail_lookup(NovaTypeId tid) {
     for (NovaVtable_Fail* n = _nova_handler_Fail; n; n = n->prev) {
-        if (n->handled_tid == NOVA_TID_NONE || n->handled_tid == tid) return n;
+        if (n->handled_tid == NOVA_TID_NONE || n->handled_tid == tid) {
+            return nova_fail_owner_is_local(n->owner_fframe) ? n : NULL;
+        }
     }
     return NULL;
 }
@@ -1951,12 +1966,12 @@ static inline int nova_fail_frame_accepts(const NovaFailFrame* f) {
  * _nova_handler_Fail = current->prev — если в handler-body встретится
  * `throw err`, он dispatch'ится на outer handler (D65 правило 3).
  * Восстанавливаем после return. */
-static inline nova_unit Nova_Fail_fail(nova_str msg) {
+static inline nova_unit nova_fail_string_ex(nova_str msg, NovaErrorChain* suppressed) {
     NOVA_FORBID_CHECK("Fail");   /* D63 runtime barrier: `forbid Fail[E] { .. }` */
     /* Ф.4 #5: capture BEFORE dispatch — a handler that `interrupt`s never
      * returns to the `nova_throw(msg)` fallback below, so the stable snapshot
      * must be stamped here for the interrupt-unwound cleanup to recover it. */
-    nova_last_error_set(msg, NOVA_THROW_USER, NULL, NOVA_TID_NONE);
+    nova_last_error_set_ex(msg, NOVA_THROW_USER, NULL, NOVA_TID_NONE, suppressed);
     /* Plan 173 Ф.4 #6: cleanup-unwind bypasses handler dispatch (model B).
      * №2065: a string value goes to the handler for `str`, not to whatever
      * `with Fail[E]` happens to be innermost. */
@@ -1980,8 +1995,12 @@ static inline nova_unit Nova_Fail_fail(nova_str msg) {
          * caller's perspective. Force unwind to the nearest fail-frame so
          * caller code after the throw doesn't execute. */
     }
-    nova_throw(msg);
+    nova_throw_ex(msg, suppressed);
     return NOVA_UNIT;  /* unreachable */
+}
+
+static inline nova_unit Nova_Fail_fail(nova_str msg) {
+    return nova_fail_string_ex(msg, NULL);
 }
 
 /* ---- Plan 61 Ф.2: Fail[any] typed erased path ---- *
@@ -2071,7 +2090,8 @@ static inline nova_unit nova_throw_typed_ex(nova_str msg_repr,
     }
     /* Step 2: erased typed slot.
      * Plan 173 Ф.4 #6: cleanup-unwind bypasses handler dispatch (model B). */
-    if (_nova_handler_Fail_any && !nova_in_cleanup_unwind()) {
+    if (_nova_handler_Fail_any && !nova_in_cleanup_unwind()
+        && nova_fail_owner_is_local(_nova_handler_Fail_any->owner_fframe)) {
         NovaVtable_Fail_any* current = _nova_handler_Fail_any;
         NovaInterruptFrame* saved_iframe = _nova_current_handler_iframe;
         _nova_handler_Fail_any = current->prev;

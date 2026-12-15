@@ -299,6 +299,7 @@ export fn Vec[T consume Cleanup[E]] consume @cleanup(outcome ScopeOutcome) Fail[
             if first.is_none() {
                 first = Some(e)
             }
+            interrupt ()
         } {
             elem.cleanup(outcome)
         }

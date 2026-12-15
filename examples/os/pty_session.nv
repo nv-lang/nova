@@ -64,7 +64,7 @@ fn main() Os Proc Io -> () {
     }
     ro extra = argv[2..]
     mut outcome = "not run"
-    ro timed_out = with Fail[TimeoutError] = |_e| { true } {
+    ro timed_out = with Fail[TimeoutError] = |_e| { interrupt true } {
         supervised(timeout: BUDGET_SECONDS.to_seconds()) {
             match run(argv[1], extra) {
                 Ok(code) => { outcome = "program exited with code ${code}" }

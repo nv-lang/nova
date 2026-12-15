@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 11 22 33
+module standalone.p2332_fail_paths
+
+fn stop() -> never => panic("unexpected handler branch")
+
+fn recover(code int) -> int {
+    with Fail[int] = |e| {
+        if e == 1 { interrupt 11 }
+        match e {
+            2 => interrupt 22
+            3 => { interrupt 33 }
+            _ => stop()
+        }
+    } {
+        throw code
+        0
+    }
+}
+
+fn main() Io -> () {
+    print("${recover(1)} ${recover(2)} ${recover(3)}")
+}

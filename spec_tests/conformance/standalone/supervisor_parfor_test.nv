@@ -31,7 +31,7 @@ test "Supervisor=escalate + parallel for: падение итерации эск
     ro _ = with Fail[int] = |e| {
         caught.store(true)
         got.store(e)
-        0
+        interrupt 0
     } {
         ro xs = with Supervisor = sup.escalate() {
             parallel for i in 0..8 {

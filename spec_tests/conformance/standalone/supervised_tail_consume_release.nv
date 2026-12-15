@@ -63,7 +63,7 @@ fn expired() Io Fail[TimeoutError] Fail[str] -> () {
     // A local: an `AtomicInt` is a value, a counter passed as a parameter
     // would be counted in its own copy.
     mut hits = AtomicInt.new(0)
-    with Fail[TimeoutError] = |_e| { hits.fetch_add(1) } {
+    with Fail[TimeoutError] = |_e| { hits.fetch_add(1); interrupt () } {
         consume r = scope_of(200, false, "expired")
         println("unreachable: got ${r.n}")
         r.close()

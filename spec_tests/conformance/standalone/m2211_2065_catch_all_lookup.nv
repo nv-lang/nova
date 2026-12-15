@@ -19,9 +19,11 @@ fn main() Io -> () {
     mut trace = ""
     with Fail[TimeoutError] = |_e| {
         trace = "${trace}first: outer handler\n"
+        interrupt ()
     } {
         with Fail = |_e| {
             trace = "${trace}first: inner catch-all\n"
+            interrupt ()
         } {
             supervised(timeout: 30.to_millis()) {
                 3000.to_millis().sleep()
@@ -33,9 +35,11 @@ fn main() Io -> () {
 
     with Fail = |_e| {
         trace = "${trace}second: outer catch-all\n"
+        interrupt ()
     } {
         with Fail[OtherError] = |_e| {
             trace = "${trace}second: inner handler\n"
+            interrupt ()
         } {
             supervised(timeout: 30.to_millis()) {
                 3000.to_millis().sleep()

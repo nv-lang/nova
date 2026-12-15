@@ -153,7 +153,7 @@ fn refused_signal_kind() -> ErrorKind => ErrorKind.InvalidInput
 // True ONLY for a real end of stream: a timeout closes the stream (NotConnected) and is false.
 fn drained_within(mut rx ChildStdout, secs int) -> bool {
     mut eof = false
-    with Fail[TimeoutError] = |_e| { () } {
+    with Fail[TimeoutError] = |_e| { interrupt () } {
         supervised(timeout: secs.to_seconds()) {
             match read_to_end(rx) {
                 Ok(_) => { eof = true }
@@ -174,7 +174,7 @@ test "p294 R1: read_to_end cut by supervised(timeout:) returns NotConnected - no
     consume rx = ctl_stdout(child.take_stdout())
     ro t0 = Timestamp.now().unix_millis()
     mut kind = ErrorKind.Other(0)
-    with Fail[TimeoutError] = |_e| { () } {
+    with Fail[TimeoutError] = |_e| { interrupt () } {
         supervised(timeout: 500.to_millis()) {
             match read_to_end(rx) {
                 Ok(_) => panic("a sleeping child closed nothing: no end of stream expected")
@@ -250,7 +250,7 @@ test "p294 S7: supervised(timeout:) around wait() of a Tree.Group child kills th
     consume rx = ctl_stdout(child.take_stdout())
     assert(both_writers_alive(rx))
     ro t0 = Timestamp.now().unix_millis()
-    ro r = with Fail[TimeoutError] = |_e| { 0 } {
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(timeout: 1.to_seconds()) {
             match child.wait() {
                 Ok(st) => panic("expected the wait to be interrupted, got exit ${st.code()}")
@@ -294,7 +294,7 @@ test "p294 S8b: stop(grace) of a child that obeys Terminate returns at once, lon
 
 test "p294 S9a: a scope cancelled while waiting reaps the child - the pid is gone afterwards" {
     mut pid = 0
-    ro r = with Fail[TimeoutError] = |_e| { 0 } {
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(timeout: 300.to_millis()) {
             consume child = ctl_child(ctl_sleep(30).start(), "start")
             pid = child.pid()

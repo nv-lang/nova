@@ -99,7 +99,7 @@ test "timeout: wakes a directly-parked accept() with no spawn at all (#165)" {
         // two independent, correct signals for the SAME timeout (the direct
         // op AND the scope as a whole) — a real caller wraps `timeout:`
         // in `with Fail[TimeoutError]` for exactly this reason (D349).
-        ro r = with Fail[TimeoutError] = |_e| { 0 } {
+        ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
             supervised(timeout: 100.to_millis()) {
                 match lst.accept() {
                     Ok(consume _s) => {

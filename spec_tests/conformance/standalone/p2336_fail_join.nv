@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT local stopped escalated
+module standalone.p2336_fail_join
+
+import std.concurrency.supervisor as sup
+import std.runtime.sync.{AtomicIntCell}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    ro local = AtomicIntCell.new(0)
+    ro result = with Fail[int] = |e| {
+        hits.fetch_add(1)
+        interrupt e
+    } {
+        supervised {
+            spawn {
+                ro inner = with Fail[int] = |e| interrupt e {
+                    throw 17
+                    0
+                }
+                local.store(inner)
+            }
+        }
+        assert(local.load() == 17)
+        assert(hits.load() == 0)
+        with Supervisor = sup.stop() {
+            supervised { spawn { throw 23 } }
+        }
+        assert(hits.load() == 0)
+        supervised { spawn { throw 42 } }
+        0
+    }
+    assert(result == 42)
+    assert(hits.load() == 1)
+    println("local stopped escalated")
+}

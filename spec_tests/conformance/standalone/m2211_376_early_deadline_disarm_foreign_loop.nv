@@ -71,9 +71,7 @@ fn asker(reqs ChanTx[Req], rounds int) Time -> int {
         for i in 0..20 {
             churn = "${churn}x${i}"
         }
-        with Fail[TimeoutError] = |_e| {
-            ()
-        } {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             match supervised(timeout: 500.to_millis()) { reply.rx.recv() } {
                 Some(v) => {
                     if v == k {

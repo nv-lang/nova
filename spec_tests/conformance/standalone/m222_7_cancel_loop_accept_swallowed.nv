@@ -34,7 +34,7 @@ import std.time.duration
 
 test "supervised(timeout:) cancels a while-loop-retried accept() (no leak/hang)" {
     with Net = real_net() {
-        with Fail[TimeoutError] = |_e| {} {
+        with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 500.to_millis()) {
                 spawn {
                     consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {

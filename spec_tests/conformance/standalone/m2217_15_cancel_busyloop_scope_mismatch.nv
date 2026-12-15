@@ -61,7 +61,7 @@ module standalone.m2217_15_cancel_busyloop_scope_mismatch
 import std.time.duration
 
 test "supervised(timeout:) cancels a pure CPU-bound busy loop (no consume-scope shield) via cooperative preempt" {
-    with Fail[TimeoutError] = |_e| {} {
+    with Fail[TimeoutError] = |_e| { interrupt () } {
         supervised(timeout: 300.to_millis()) {
             spawn {
                 mut n = 0

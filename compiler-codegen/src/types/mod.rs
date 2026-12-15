@@ -22,6 +22,7 @@ mod fiber_transfer;
 /// reachability over the resolved call graph — see `fail_reach.rs`'s own
 /// module doc for the full design/rationale.
 mod fail_reach;
+mod fail_handler;
 
 /// Registry 221.1 #895: a static type-set blanket called on a primitive — see
 /// `static_blanket.rs`'s module doc.
@@ -15363,6 +15364,7 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::With { bindings, body } => {
                 for b in bindings {
                     self.f1_expr(&b.handler, gs, scope, errors);
+                    fail_handler::check(b, &self.resolved_types_buf.borrow(), errors);
                 }
                 self.f1_block(body, gs, scope, errors)
             }

@@ -93,7 +93,7 @@ test "direct-body sleep: within timeout budget — no TimeoutError (negative)" {
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 2.to_seconds()) {
             20.to_millis().sleep()
@@ -207,7 +207,7 @@ test "direct-body sleep: timeout: wakes it early under M:N driver (#398)" {
         spawn { 1.to_millis().sleep() }
     }
     ro t0 = Timestamp.now().unix_millis()
-    with Fail[TimeoutError] = |_e| { 0 } {
+    with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(timeout: 150.to_millis()) {
             3000.to_millis().sleep()
         }
@@ -228,7 +228,7 @@ test "direct-body sleep: deadline: (absolute) wakes it early under M:N driver (#
         spawn { 1.to_millis().sleep() }
     }
     ro t0 = Timestamp.now().unix_millis()
-    with Fail[TimeoutError] = |_e| { 0 } {
+    with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(deadline: Monotonic.now() + 150.to_millis()) {
             3000.to_millis().sleep()
         }
@@ -252,7 +252,7 @@ test "direct-body sleep: cancel:+timeout: — cancel fires first (#398)" {
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
         timed_out.store(true)
-        0
+        interrupt 0
     } {
         supervised(cancel: tok, timeout: 30.to_seconds()) {
             spawn {
@@ -276,7 +276,7 @@ test "direct-body sleep: cancel:+timeout: — cancel fires first (#398)" {
 test "direct-body sleep: cancel:+timeout: — timeout fires first (#398)" {
     ro tok = CancelToken.new()
     ro t0 = Timestamp.now().unix_millis()
-    with Fail[TimeoutError] = |_e| { 0 } {
+    with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(cancel: tok, timeout: 150.to_millis()) {
             3000.to_millis().sleep()
         }
@@ -403,7 +403,7 @@ test "direct-body sleep: timeout: nothing after the interrupted sleep runs, Time
     ro t0 = Timestamp.now().unix_millis()
     with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 150.to_millis()) {
             3000.to_millis().sleep()

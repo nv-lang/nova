@@ -19,6 +19,7 @@ fn main() Io -> () {
     mut caught = false
     with Fail[WrappedError] = |err| {
         caught = err == WrappedError.Message("thrown")
+        interrupt ()
     } {
         raise_error("thrown")
     }

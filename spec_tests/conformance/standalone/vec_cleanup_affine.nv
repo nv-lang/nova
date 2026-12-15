@@ -77,7 +77,7 @@ fn ints() Io -> int {
 
 fn main() Io -> () {
     plain()
-    with Fail[str] = |e| {} {
+    with Fail[str] = |e| { interrupt () } {
         failable()
         failable_unannotated()
     }

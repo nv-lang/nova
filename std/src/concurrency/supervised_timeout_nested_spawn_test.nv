@@ -30,7 +30,7 @@ test "no false positive: fast op nested in child spawn body completes within bud
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 2.to_seconds()) {
             spawn {
@@ -54,7 +54,7 @@ test "timeout fires through a blocking recv nested in ONE child spawn" {
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 200.to_millis()) {
             spawn {
@@ -85,7 +85,7 @@ test "timeout fires through two sibling spawns, each blocked on its own recv" {
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
-        0
+        interrupt 0
     } {
         supervised(timeout: 200.to_millis()) {
             spawn {
