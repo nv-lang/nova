@@ -61,6 +61,12 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 
 ## Fixed
 
+- A [TCP write after a peer disconnect](https://github.com/nv-lang/nova/blob/62ea3732992d4f19b4dfc1753f16ab6abbf0f609/spec_tests/conformance/standalone/r1862_tcp_peer_drop.nv)
+  on Windows could cause `std.io.write_all` to retry indefinitely. When
+  libuv reports cancellation without a cancelled Nova wait or scope,
+  TCP now returns `Closed`. This also stops retries on a stream already
+  closed by an earlier read timeout.
+
 - A vector field now keeps its [record element type](https://github.com/nv-lang/nova/blob/31d75554b29ea6301dbb17162d6d3536f73095e4/spec_tests/conformance/standalone/r2344_forward_record_vec.nv)
   in generated C even when the element is declared after the containing record.
 - A record can store [channel endpoints](https://github.com/nv-lang/nova/blob/bd1421e8a60fe531b017500f816983c488e948ea/spec_tests/conformance/standalone/p2333_channel_fields.nv)
