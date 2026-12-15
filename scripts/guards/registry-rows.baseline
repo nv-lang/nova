@@ -2667,8 +2667,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Row 2310 records ordinary consume initializer checks under D196.
 # Row 2311 records the D94 import-alias collision.
 # Row 2312 records temporary directory selection for the Vela codegen guard.
-rows=2220
-max=2312
+# Rows 2313 and 2314 track Carina D409 emitter state and D196 applicability.
+rows=2222
+max=2314
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
