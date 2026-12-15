@@ -641,6 +641,24 @@ describes the error variants, byte offsets and rounding of tiny values.
 
 ## Naming conventions
 
+A reserved word cannot name a variable, parameter, field, method, type,
+function or module path component. This restriction applies even where
+the grammar expects a name. There is no escape syntax. Use `input`
+instead of `in` for a field. A word can occur within a longer name,
+as in `if_guard` (D83).
+
+Some words have special meaning only in a particular position.
+For example, `panics` introduces a panic expectation after a test name
+and is available as an identifier elsewhere (D348). The words `bench` and `raw` also
+depend on position. The word `use` introduces an import, an embedded
+record field or an embedded protocol. Elsewhere it is available as
+an ordinary name, including a module path component (D443).
+
+A prelude name such as `int` can be shadowed locally. D83 calls for a
+warning in this case. The specific lint `W_PRELUDE_SHADOW` applies
+to top-level declarations (D125). Oracle issued no warning in a probe
+using the local name `int`.
+
 A declared type name must have at least two characters
 (`E_TYPE_NAME_TOO_SHORT`). Reserve single letters for type parameters.
 
@@ -806,7 +824,75 @@ in every position and more specific in at least one. Candidates
 that are more specific in different positions are ambiguous.
 Argument validity follows the rules for the parameter mode, including D326.
 
+### Documentation comments
+
+To document the module, place `//!` lines after the module declaration
+and imports, before the first item. The optional module summary
+`#doc "Summary."` goes before `module`. It takes a single string literal
+without interpolation. Repeated summaries accumulate in source order.
+When both forms occur, the summary precedes the description (D101, D104).
+Repeating the same text in both forms warrants a `redundant-module-doc` warning.
+
+Place `///` before the declaration it documents, such as a
+function, type or constant. For a function with `#cfg`, place `///` above
+the attribute. Use ordinary comments for `module`, `import`,
+local bindings and test blocks. Document a record field or sum variant
+on the line above it or at the end of the element’s line, as in `lo int /// Inclusive.`
+Using both forms on one element raises `E_DOC_BOTH_FORMS`. A trailing
+`///` on a declaration such as a function raises `E_DOC_TRAILING_ON_DECL`.
+
+Consecutive lines of the same kind form one block. The lexer removes
+the prefix, one optional space and the common indentation of nonempty
+lines. It preserves line breaks, trailing spaces and literal backslashes.
+A line containing just `///` inside the block keeps a blank line.
+An ordinary blank line ends the block. Four or more initial slashes
+start an ordinary comment.
+
+An empty documentation block or a `///` block without a following item
+warrants a warning. A comment just before a record's closing brace has
+no field to document. A separate `///` line after the last variant of a
+multiline sum documents the next declaration.
+
+Oracle can reject adjacent `//!` and `///` lines or attach the next
+declaration’s description to the last sum variant. At the end of a file
+an error can replace a warning. An empty block, a late `//!` or repeated
+module documentation can go without a warning (plan 296, findings 80–82).
+
+### Conditional declarations
+
+A filename suffix before `.nv` selects a target system for a peer file
+in a folder module or a standalone test. The suffixes are `_windows`,
+`_linux`, `_macos`, `_unix` and `_posix`.
+
+Put `#cfg` before `module` to select the file or before a top-level
+function, type or constant to select that item. It cannot appear in an
+expression. Test the target system with `target_os = "linux"` or a feature
+with `feature = "legacy"`. Set features with `NOVA_FEATURES` or `--features`.
+Combine tests with `!`, `&&` and `||` in
+decreasing precedence. Parentheses group tests. For example,
+`#cfg((target_os = "linux" || target_os = "macos") && !feature = "legacy")`
+requires either system and the absence of the feature. All attributes
+must match when several apply (D99).
+Oracle can reject a second attribute before a function (plan 296, finding 79).
+
+The compiler checks declaration syntax even for an inactive function,
+but skips semantic checks of its body. Inactive functions do not
+participate in name conflicts, shadowing or overload resolution.
+A matching condition gives no preference between active candidates.
+See [Modules](modules.md) and [D495](decisions/07-modules.md#current-d495).
+
 ## Type declarations
+
+Write `export` before `type` to expose the type. After the record name,
+write the modifiers you need in this order, as in
+`export type Handle consume value priv { id int }`. For this type also
+declare a consuming method such as
+`fn Handle consume @close() -> () { () }` (D133).
+The `consume` modifier requires consumption of the whole value,
+`value` selects its representation and `priv` makes fields private
+by default. Omitting a modifier preserves the order of the others.
+An inversion such as `value consume` raises `E_MODIFIER_ORDER`
+with a suggested correction (D241).
 
 | Form | Type |
 |---|---|
@@ -1251,8 +1337,12 @@ In a record, `use account Account` creates a field named `account`
 and delegates access to fields and methods of `Account`. The wrapper
 remains a distinct type. Choose a snake_case name (D30). In a record
 literal or pattern use that name. Arrays and tuples can also be
-embedded, for example `use data []T`. The form `use Account` is invalid.
-The keyword `use` cannot serve as a field name.
+embedded, for example `use data []T`. When a field separator or closing brace
+immediately follows `use Account`, the declaration names an ordinary
+field `use` of type `Account`. Initialize it with `Wrap { use: a }`
+for a wrapper named `Wrap` and access it through `w.use`. This form
+does not delegate methods. With a generic field type, as in `use Vec[T]`,
+the parser can mistake the field for an embedding (D443).
 
 Use `use _ Account` when no direct path is needed. Delegated methods
 remain available, but the embedded value has no field name for a
@@ -1267,9 +1357,8 @@ D39 requires distinct field names. Call `w.left.read()` or
 `w.right.read()`.
 [D39](decisions/02-types.md#current-d39)
 
-Oracle 0.1.17 accepted `use Account` as a field named `use`. Two embedded
-methods with the same name can cause a build failure even without a call
-(plan 296, findings 60 and 61). In the example below, the short call
+In Oracle, two embedded methods with the same name can cause a build
+failure even without a call (plan 296, finding 61). In the example below, the short call
 `audited.with_bonus(5)` worked. The short field access `audited.total`
 failed during C compilation (plan 296, finding 19).
 
