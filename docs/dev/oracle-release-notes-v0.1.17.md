@@ -4,9 +4,19 @@
 This draft describes the upgrade from Oracle 0.1.16.
 Cancellation can now skip code following a wait in a helper function.
 Strict effect checking can reject closures that compiled with 0.1.16.
-A crash during a TLS handshake timeout still blocks release.
+An outer cancellation during a nested deadline still needs verification.
 
 ## Upgrading
+
+An inline `Fail` handler must leave through `interrupt` or another
+non-returning path. Replace a final value with `interrupt value`.
+For a handler that only sets a flag, set it first and end with
+`interrupt ()`. Oracle reports `E_FAIL_HANDLER_RETURN` on normal return.
+
+A child can still handle its own failure. An unhandled user failure
+reaches the owner's handler once, after the children have joined,
+cleanup has run and the primary failure has been selected. The typed
+payload and suppressed failures travel with it.
 
 Oracle 0.1.17 is an alpha prerelease. The project owner approved a one-time
 exception to the minor-version rule for the upgrade from 0.1.16 to 0.1.17.
@@ -55,6 +65,11 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 
 - A record can store [channel endpoints](https://github.com/nv-lang/nova/blob/bd1421e8a60fe531b017500f816983c488e948ea/spec_tests/conformance/standalone/p2333_channel_fields.nv)
   without generating conflicting C declarations for `ChanReader` and `ChanWriter`.
+
+- Cancellation restores the paired failure and interrupt frames before
+  a timeout handler runs ([2334](https://github.com/nv-lang/nova/blob/2506e5cbe3af6b37d152bf8419e72d48fae15c0a/spec_tests/conformance/standalone/r2334_interrupt_after_cancel.nv)).
+  The scheduler now wakes the sleeping owner of a nested scope without
+  waiting for the original sleep to expire ([2335](https://github.com/nv-lang/nova/blob/2506e5cbe3af6b37d152bf8419e72d48fae15c0a/spec_tests/conformance/standalone/r2335_owner_sleep.nv)).
 
 - When cancellation leaves a nested `with`, Oracle restores the outer
   effect handler before running enclosing cleanup ([2331](https://github.com/nv-lang/nova/blob/160d226886105e5ff1dd96d5349a9857f72ab803/spec_tests/conformance/standalone/r2331_net_deadline.nv)).
@@ -110,17 +125,12 @@ by number or search for `wake_guard` for the channel stall.
 
 ### Cancellation and handlers
 
-- **Release blocker.** On Windows, a TLS client test can terminate with
-  `0xC0000028` when a deadline interrupts a stalled handshake. This also
-  happens in isolation, before and after the nested handler fix.
+- **Release blocker.** Cancelling an enclosing scope while a nested
+  deadline is active can leave the inner result unset. This affected
+  TLS handshakes and also occurred with a plain sleep.
 - **Channel waits ([2159](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2631)).** A cancelled wait can skip the rest of
   a resource layer. Register cleanup before waiting. Verification of cleanup
   and handler ordering across all three channel operations is still pending.
-- **Returning from a failure handler ([2332](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2854)).** A value at the end of
-  a `Fail` handler can reach C generation but be lost at runtime, leaving
-  `match` with a null value after a timeout. Use explicit `interrupt` for
-  a result. Native verification of this case is pending.
-
 ### Concurrency and collection
 
 The following historical failures have no verified general workaround.
@@ -166,7 +176,7 @@ will work only after the `oracle-v0.1.17` tag is created.
 
 <!-- Pre-publication review
 - Check that the changelog, title and release metadata all use 0.1.17.
-- Reconcile the registry with the final source, especially 2334, 2159,
+- Reconcile the registry with the final source, especially 2339, 2340, 2159,
   and 2332. Verify cancellation, masks, completed transfers, handler
   restoration and cleanup order for both owners and children.
 - Recheck normal and strict examples with the pinned dependency, filesystem
