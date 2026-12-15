@@ -1183,13 +1183,12 @@ static inline nova_bool nova_sync_wait_handoff(NovaSyncHandoff* h) {
 }
 
 /* The CANCEL of a wait that ended without its handoff: the scope's own
- * reason when a scope is cancelled, the plain CANCEL of an interrupted
- * slot otherwise. */
+ * reason or the reason carried by the interrupted owner's slot. */
 static inline void nova_sync_throw_wait_cancel(const NovaSyncHandoff* h) {
     (void)h;
     NovaFiberQueue* cs = nova_sync_cancel_scope();
     if (cs) nova_sync_throw_cancel(cs);
-    nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+    nova_sched_wait_cancelled(NULL);
     /* unreachable */
 }
 
@@ -1300,16 +1299,9 @@ static inline nova_bool _nova_wait_handoff(NovaSyncHandoff* h, NovaWaitNode* n,
 
 /* ── Interrupted body (registry 221.1 №TBD) ─────────────────────────────
  *
- * A wait interrupted by its fiber's cancel does not throw where it stands
- * (No.2146): it returns by its contract and leaves a note, and the frame
- * that owns the block delivers the CANCEL after its own call. A body run
- * by a primitive on the fiber's behalf (Once.call_once, a barrier action)
- * therefore returns "normally" while cut short. The primitive publishes
- * the body's result before any owning frame sees the note, so it reads the
- * note itself: mark taken before the body, read after it. Not masked: the
- * same rule as the Condvar wait -- the scope is cancelled, or its own slot
- * was interrupted. Masked: one of the body's own waits was ended by the
- * cancel (see _nova_body_interrupted). */
+ * An unmasked interrupted wait unwinds through the primitive (D442).
+ * A protected body can return after an interruption. Detect that case
+ * before publishing a result, using the count local to this fiber. */
 typedef struct {
     NovaFiberQueue* scope;
     int      slot;
@@ -3273,9 +3265,7 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
     } else {
         _oc_panicked = true;
         _oc_msg = NOVA_CATCH(_oc_frame); /* catch: pops frame + returns msg */
-        /* Rule V5 (section 16.1): the wait of a cancelled scope leaves the
-         * body by a CANCEL throw when the body runs in a fiber that does
-         * not own the block (nova_sched.h, nova_sched_wait_cancelled).
+        /* D442: the owner's wait and the child's wait both throw CANCEL.
          * It lands here like a panic -- and it is not one: the cell is
          * POISONED either way (the body did not finish), and the runner
          * must unwind by the CANCEL, not by a Fail. The reason travels on. */
@@ -3308,11 +3298,8 @@ static inline nova_unit Nova_Once_method_call_once(Nova_Once* o, NovaClosBase* b
 
     /* Two ways out of a body that did not finish, one terminal state
      * (POISONED) and two exits:
-     *  - cut: the body RETURNED, its wait interrupted under the cancel mask
-     *    or in the fiber that owns the block (No.2146). Nothing was caught,
-     *    _oc_msg was never written: the runner is not re-thrown. Its CANCEL
-     *    is delivered by the frame that owns the interrupted block (same
-     *    rule as the barrier action, sync_barrier.h).
+     *  - cut: a protected body returned after an interruption.
+     *    Nothing was caught, so there is no exception to rethrow.
      *  - cancelled: the body LEFT by a CANCEL throw (Rule V5, section
      *    16.1): the runner leaves by the same CANCEL, with the scope's
      *    reason. */
@@ -4075,7 +4062,7 @@ static inline nova_int nova_fn_fiber_park_until_ns(NovaClosBase* pred,
     }
     if (cancel_scope) nova_sync_throw_cancel(cancel_scope);
     if (cancel_interrupted) {
-        nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+        nova_sched_wait_cancelled(NULL);
     }
     if (woken) return 0;
     return 1;

@@ -320,6 +320,31 @@ static NovaStopMode _nova_channel_waiter_stop_cb(void* handle) {
     return NOVA_STOP_SYNC;
 }
 
+/* Helper to release channel mutex from nova_sched_park_with_unlock callback. */
+static inline void _nova_unlock_mutex_cb(void* arg) {
+    nova_park_mutex_unlock((nova_park_mutex_t*)arg);
+}
+
+/* D442 / D508. A masked channel operation must obtain a real result.
+ * Leave its waiter available to partners, even on an already cancelled
+ * slot. A bare wake is harmless: the normal retry loop rechecks readiness.
+ * Outside the mask recheck after publishing the park node, too: the walk
+ * may have finished between registration and park, or before either. */
+static inline nova_bool _nova_channel_cancelled(void* arg) {
+    BaseWaiter* w = (BaseWaiter*)arg;
+    return !nova_cancel_mask_active() &&
+           (nova_abool_load(&w->cancelled) || nova_sched_fiber_cancelled_scope());
+}
+
+static inline void _nova_channel_park_locked(BaseWaiter* w, Nova_ChannelState* st) {
+    nova_bool shielded = nova_cancel_mask_active() != 0;
+    if (!shielded)
+        nova_sched_register_pending(w->scope, w->slot, w, _nova_channel_waiter_stop_cb);
+    nova_sched_park_with_unlock_or_ready(w->scope, w->slot, _nova_unlock_mutex_cb,
+                                         &st->mu, _nova_channel_cancelled, w);
+    if (!shielded) nova_sched_unregister_pending(w->scope, w->slot);
+}
+
 /* Ready a linked waiter by pointer (wait rule В2). Caller MUST hold the
  * channel lock (that is what makes the record alive, see BaseWaiter.co).
  * A cancelled waiter is not readied here: the cancel walk that stamped it
@@ -328,11 +353,6 @@ static NovaStopMode _nova_channel_waiter_stop_cb(void* handle) {
  * transfer path already skip cancelled records before they get here. */
 static inline void _nova_channel_ready_waiter(BaseWaiter* w) {
     if (!nova_abool_load(&w->cancelled)) nova_goready(w->co);
-}
-
-/* Helper to release channel mutex from nova_sched_park_with_unlock callback. */
-static inline void _nova_unlock_mutex_cb(void* arg) {
-    nova_park_mutex_unlock((nova_park_mutex_t*)arg);
 }
 
 /* ── Factory ───────────────────────────────────────────────────── */
@@ -550,20 +570,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
 
-    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
-    /* [221.1 #2050] register_pending interrupts the waiter itself when a
-     * cancel was already waiting on this slot — our stop_cb is SYNC and a
-     * wake finds nothing parked yet (parked_co is published inside the
-     * park), so parking now would wait for a wake that already happened.
-     * The waiter is cancelled: release the lock the park would have
-     * released and fall through to the cancelled check below. */
-    if (nova_abool_load(&w->cancelled)) {
-        nova_park_mutex_unlock(&st->mu);
-    } else {
-    /* Plan 44.1 R2 C6: atomically transition to parked state + release lock. */
-    nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
-    }
-    nova_sched_unregister_pending(sc, sl);
+    _nova_channel_park_locked(w, st);
 
     /* Plan 44.1 R3-7 + C2: re-acquire lock, check fired/cancelled, drain. */
     nova_park_mutex_lock(&st->mu);
@@ -585,19 +592,16 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
      * same-scope case at all (there `w->cancelled` and `sc->cancel_requested`
      * are always both true together — same stop_cb, same caller). */
     /* Wait rule В6 (one outcome per wait; readiness beats cancellation —
-     * convention §16, owner's word pending in §16.1): `fired` is read
+     * convention §16, D508): `fired` is read
      * BEFORE the cancel check. A sender that won the CAS under this lock
      * already returned `true` for the value it copied into recv_val; a
      * cancel landing between that hand-off and our resume used to throw
      * CANCEL here and the value reached nobody (registry 221.1 №2159). */
     int32_t fired = nova_aint_load(&w->fired);
-    if (!fired &&
-        (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled))) {
+    if (!fired && _nova_channel_cancelled(w)) {
         if (w->channel) _nova_waiter_unlink_locked(w);
         nova_park_mutex_unlock(&st->mu);
-        nova_throw_cancel_reason(
-            nova_str_from_cstr("scope cancelled"),
-            sc->cancel_reason_ptr);
+        nova_sched_wait_cancelled(nova_sched_fiber_cancelled_scope());
     }
 
     /* Plan 44.1 R8-6: wake helper writes в recv_val (раньше через send_val). */
@@ -693,25 +697,16 @@ static inline int nova_chan_reader_wait_ready(Nova_ChanReader* rx, int closed_on
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
 
-    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
-    /* [221.1 #2050]: an already-cancelled waiter must not park — see recv. */
-    if (nova_abool_load(&w->cancelled)) {
-        nova_park_mutex_unlock(&st->mu);
-    } else {
-        nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
-    }
-    nova_sched_unregister_pending(sc, sl);
+    _nova_channel_park_locked(w, st);
 
     nova_park_mutex_lock(&st->mu);
     if (w->channel) _nova_waiter_unlink_locked(w);
     /* Plan 221.1 №165: `w->cancelled` too — a directly wrapped
      * `supervised(cancel:/timeout:)` reaches this waiter by a targeted
      * single-slot wake (see recv). */
-    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+    if (_nova_channel_cancelled(w)) {
         nova_park_mutex_unlock(&st->mu);
-        nova_throw_cancel_reason(
-            nova_str_from_cstr("scope cancelled"),
-            sc->cancel_reason_ptr);
+        nova_sched_wait_cancelled(nova_sched_fiber_cancelled_scope());
     }
     nova_park_mutex_unlock(&st->mu);
     /* A wake with nothing this call asks for: park again. */
@@ -848,16 +843,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
 
-    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
-    /* [221.1 #2050] same as recv above: an already-cancelled waiter must
-     * not park (SYNC stop_cb, wake already spent) — release the lock the
-     * park would have released; the cancelled check follows the re-lock. */
-    if (nova_abool_load(&w->cancelled)) {
-        nova_park_mutex_unlock(&st->mu);
-    } else {
-    nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
-    }
-    nova_sched_unregister_pending(sc, sl);
+    _nova_channel_park_locked(w, st);
 
     nova_park_mutex_lock(&st->mu);
 
@@ -870,13 +856,10 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
      * own result or into the buffer); the transfer happened, and the
      * sender reports it — a CANCEL here reported a send that never was. */
     int32_t fired = nova_aint_load(&w->fired);
-    if (!fired &&
-        (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled))) {
+    if (!fired && _nova_channel_cancelled(w)) {
         if (w->channel) _nova_waiter_unlink_locked(w);
         nova_park_mutex_unlock(&st->mu);
-        nova_throw_cancel_reason(
-            nova_str_from_cstr("scope cancelled"),
-            sc->cancel_reason_ptr);
+        nova_sched_wait_cancelled(nova_sched_fiber_cancelled_scope());
     }
 
     /* fired=1 means recv-side / close picked us up. If close — return false. */
@@ -1026,22 +1009,13 @@ static inline int nova_chan_writer_wait_ready(Nova_ChanWriter* tx, int closed_on
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
 
-    nova_sched_register_pending(sc, sl, w, _nova_channel_waiter_stop_cb);
-    /* [221.1 #2050]: an already-cancelled waiter must not park — see send. */
-    if (nova_abool_load(&w->cancelled)) {
-        nova_park_mutex_unlock(&st->mu);
-    } else {
-        nova_sched_park_with_unlock(sc, sl, _nova_unlock_mutex_cb, &st->mu);
-    }
-    nova_sched_unregister_pending(sc, sl);
+    _nova_channel_park_locked(w, st);
 
     nova_park_mutex_lock(&st->mu);
     if (w->channel) _nova_waiter_unlink_locked(w);
-    if (nova_abool_load(&sc->cancel_requested) || nova_abool_load(&w->cancelled)) {
+    if (_nova_channel_cancelled(w)) {
         nova_park_mutex_unlock(&st->mu);
-        nova_throw_cancel_reason(
-            nova_str_from_cstr("scope cancelled"),
-            sc->cancel_reason_ptr);
+        nova_sched_wait_cancelled(nova_sched_fiber_cancelled_scope());
     }
     nova_park_mutex_unlock(&st->mu);
     /* A wake with nothing this call asks for: park again. */
@@ -1314,7 +1288,7 @@ static inline int _nova_select_count_live(SelectCtx* ctx) {
 
 static inline nova_bool _nova_select_ready(void* arg) {
     SelectCtx* ctx = (SelectCtx*)arg;
-    if (nova_abool_load(&ctx->scope->cancel_requested)) return true;
+    if (nova_sync_cancel_scope()) return true;
     for (int i = 0; i < ctx->n_arms; i++) {
         SelectSlot* arm = &ctx->arms[i];
         BaseWaiter* w = &ctx->waiters[i].base;
@@ -1444,12 +1418,13 @@ static inline void nova_select_park(SelectCtx* ctx) {
             w->arm_idx       = i;
             _nova_waiter_insert_locked(&w->base);
             nova_park_mutex_unlock(&st->mu);
-            nova_sched_register_pending(scope, slot, w, _nova_select_waiter_stop_cb);
+            if (!nova_cancel_mask_active())
+                nova_sched_register_pending(scope, slot, w, _nova_select_waiter_stop_cb);
             registered++;
         }
 
         if (registered) nova_sched_park_until(scope, slot, _nova_select_ready, ctx);
-        nova_sched_unregister_pending(scope, slot);
+        if (!nova_cancel_mask_active()) nova_sched_unregister_pending(scope, slot);
 
         /* Unlink remaining waiters under their channel's lock. */
         for (i = 0; i < n; i++) {
@@ -1490,19 +1465,17 @@ static inline void nova_select_park(SelectCtx* ctx) {
         }
 
         if (ctx->which < 0) {
-            nova_bool _nv_sel_cancelled = nova_abool_load(&scope->cancel_requested);
+            nova_bool _nv_sel_cancelled = nova_sync_cancel_scope() != NULL;
             if (!_nv_sel_cancelled) {
                 for (i = 0; i < n; i++) {
-                    if (nova_abool_load(&ctx->waiters[i].base.cancelled)) {
+                    if (ctx->waiters[i].base.scope && nova_abool_load(&ctx->waiters[i].base.cancelled)) {
                         _nv_sel_cancelled = true;
                         break;
                     }
                 }
             }
             if (_nv_sel_cancelled) {
-                nova_throw_cancel_reason(
-                    nova_str_from_cstr("scope cancelled"),
-                    scope->cancel_reason_ptr);
+                nova_sched_wait_cancelled(nova_sched_fiber_cancelled_scope());
             }
         }
         /* No waiter fired — try_immediate retry handles closed-channels case

@@ -844,8 +844,10 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    if (!result) {
+        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
+        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    }
     return result;
 }
 
@@ -1072,8 +1074,10 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    if (!result) {
+        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
+        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    }
     return result;
 }
 
@@ -1221,8 +1225,10 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    if (result == UV_ECANCELED) {
+        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
+        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    }
     return result;
 }
 
@@ -1363,8 +1369,10 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    if (result == UV_ECANCELED) {
+        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
+        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    }
     return result;
 }
 
@@ -2005,8 +2013,10 @@ out:
      * `supervised` block this op is written directly in the body of. The
      * op is through with its own state (the release above): the CANCEL
      * ends the body here, as the post-wake check of a sleep ends it. */
-    if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();  /* No.2146 */
-    nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    if (result == UV_ECANCELED) {
+        if (cancel_sc && nova_abool_load(&cancel_sc->cancel_requested)) nova_sched_note_set();
+        else nova_sched_wait_interrupt_note(scope, slot, _nv_wm);
+    }
     return result;
 }
 

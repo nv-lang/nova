@@ -1,16 +1,7 @@
-//! Registry 221.1 No.2146: the CANCEL of an interrupted wait is delivered
-//! by the frame that owns the interrupted block, right after the call that
-//! went into the wait -- never from inside the layer the call went through.
-//!
-//! A wait op that was interrupted leaves a note (`nova_sched_wait_interrupt_note`)
-//! and returns by its own contract. In an owning frame -- the body of a
-//! `supervised` block, the body of a spawned child -- the generator wraps
-//! every call expression as `(NOVA_DIRECT_AFTER(), (call))`: the CANCEL is
-//! thrown as soon as the call is over, before any code of the statement (a
-//! `match` arm, the next operand) runs. A nested frame -- a closure, a
-//! handler, a library function -- emits no check: its calls return to it,
-//! its code runs to the end, and the owning frame's check fires when the
-//! statement that called it is over.
+//! D442 (#2159): an unmasked interrupted wait throws from the runtime
+//! after completing its backend protocol. The generated owner checks
+//! remain for deferred delivery after protected cleanup. They do not
+//! allow ordinary layer code to resume after an unmasked interruption.
 //!
 //! WHO OWNS A CALL. By position, not by an emission flag: a call is the
 //! body's own when the callee expression is written inside the span of the

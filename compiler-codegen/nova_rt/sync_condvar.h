@@ -439,14 +439,10 @@ static inline void _nova_condvar_finish(const NovaCondvarCancel* cancel, int out
     nova_sched_interrupt_count_next();
     NovaFiberQueue* scope = nova_sync_cancel_scope();
     if (scope) nova_sync_throw_cancel(scope);
-    /* Shielded by the cancel mask, or cancelled at the slot alone: the
-     * CANCEL is a note for the frame that owns the interrupted block (the
-     * cleanup of a consume value), to be delivered at the next suspend
-     * point. A channel wait is the exception that still throws from the
-     * wait itself (No.2159, channels.h). */
+    /* Direct-body slot interruption follows D442 after reacquiring the mutex. */
     if (!nova_sched_wait_interrupted(cancel->scope, cancel->slot, cancel->mark)) return;
     if (nova_cancel_mask_load(mco_running()) != 0) return;
-    nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), NULL);
+    nova_sched_wait_cancelled(NULL);
     /* unreachable */
 }
 

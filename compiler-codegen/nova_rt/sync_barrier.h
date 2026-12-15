@@ -522,17 +522,12 @@ static inline nova_int Nova_Barrier_method_wait_with_action(Nova_Barrier* b, voi
             if (NOVA_TRY(_ba_frame)) {
                 ((nova_unit(*)(void*))clos->fn)(clos->env);
                 nova_fail_pop();
-                /* A cancel cuts the action short without a throw (No.2146):
-                 * the round it completed is not whole. Same rule as the
-                 * Once body (sync_primitives.h); the CANCEL of the fiber
-                 * that ran the action is delivered by its owning frame. */
+                /* A protected action can return after a masked interruption. */
                 _ba_cut = _nova_body_interrupted(&_ba_interrupt);
             } else {
                 _ba_panicked = true;
                 _ba_msg = NOVA_CATCH(_ba_frame); /* catch: pops frame + returns msg */
-                /* Rule V5 (section 16.1): the wait of a cancelled scope leaves
-                 * the action by a CANCEL throw when it runs in a fiber that does
-                 * not own the block (nova_sched.h, nova_sched_wait_cancelled).
+                /* D442: owner and child both unwind through the action.
                  * It lands here like a panic -- and it is not one: the round is
                  * broken either way (the action did not finish), and the last
                  * arrival must unwind by the CANCEL, not by a Fail. Same rule as
