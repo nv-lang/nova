@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT outer cancelled
+module standalone.r2339_outer_cancel
+import std.time.duration
+
+fn parked() Time -> Result[int, str] {
+    3000.to_millis().sleep()
+    Ok(42)
+}
+
+fn bounded() Time Fail[TimeoutError] {
+    ro result = supervised(deadline: Monotonic.now() + 5.to_seconds()) {
+        parked()
+    }
+    match result {
+        Ok(_) => panic("cancelled body returned Ok")
+        Err(_) => panic("cancelled body returned Err")
+    }
+}
+
+fn main() Io {
+    supervised {
+        spawn {
+            ro token = CancelToken.new()
+            supervised(cancel: token) {
+                spawn { 80.to_millis().sleep(); token.cancel() }
+                with Fail[TimeoutError] = |_e| { interrupt () } { bounded() }
+                panic("outer cancellation did not leave the token scope")
+            }
+        }
+    }
+    println("outer cancelled")
+}

@@ -16835,6 +16835,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let need_body_guard = cancel_tok_var.is_some() || deadline.is_some();
         let guard_var = if need_body_guard {
             let g = format!("_nova_sup_guard_{}", id);
+            self.line(&format!("int {g}_outer_cancel = 0;"));
             self.line(&format!("NovaFailFrame {};", g));
             self.line(&format!("nova_fail_push(&{});", g));
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", g));
@@ -16927,20 +16928,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if let Some(tv) = &cancel_tok_var {
                 self.line(&format!("nova_cancel_token_unbind({});", tv));
             }
-            // Registry 221.1 №2060 (D442 / D75 / D408): a CANCEL out of the
-            // body is a direct (non-`spawn`) wait of the body that its own
-            // block's `cancel:` or deadline interrupted (a channel wait, a
-            // `sleep`, a net op -- see nova_sched.h `nova_sched_wait_
-            // interrupt_throw`). It is the block's OWN outcome, the one a
-            // cancelled child hands the join below: nothing flies out for
-            // `cancel:` (Plan 49 Ф.3; D75: the scope is cancelled, the caller
-            // continues), and for `timeout:`/`deadline:` the join's gate
-            // throws the typed `TimeoutError` (D408 step 4), caught by the
-            // `on_timeout:` frame opened above when there is one. So: no
-            // re-throw -- fall through to the join. Before, the same throw
-            // left the block as `nova: unhandled Fail: scope cancelled`
-            // (exit 101). Anything else is a real error of the body and is
-            // re-thrown as before.
+            // D75/D408 handle the block's own cancellation at join. An
+            // enclosing cancellation interrupted the body without producing
+            // a value. Cancel this block's children, then propagate after
+            // joining so primary failures and cleanup retain priority (D414).
+            self.line(&format!(
+                "if ({g}.error_kind == NOVA_THROW_CANCEL && !nova_abool_load(&{queue_var}.cancel_requested)) {{"
+            ));
+            self.line(&format!("    {g}_outer_cancel = 1;"));
+            self.line(&format!(
+                "    nova_scope_cancel_request(&{queue_var}, {g}.error_reason_ptr, NOVA_CANCEL_CAUSE_ANCESTOR);"
+            ));
+            self.line("}");
             self.line(&format!(
                 "if ({g}.error_kind != NOVA_THROW_CANCEL) {{",
                 g = g
@@ -16995,6 +16994,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Restore previous active scope (may be NULL or outer scope).
         self.line(&format!("_nova_active_scope = {};", prev_scope_var));
+
+        if let Some(g) = &guard_var {
+            self.line(&format!(
+                "if ({g}_outer_cancel) nova_throw_cancel_reason({g}.error_msg, {g}.error_reason_ptr);"
+            ));
+        }
 
         // The result variable was filled by the body's own tail, before the
         // join (D414, variant B). Nothing of the body runs after the join: a
