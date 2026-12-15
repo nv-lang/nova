@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D188-not-consumable
+module neg.p2310_overload_neg
+
+type Plain { n int }
+fn Plain @cleanup(_outcome ScopeOutcome) -> () => ()
+
+fn main() -> () {
+    ro v = Plain { n: 1 }
+    // nova:expect D188-not-consumable -- the method does not consume its receiver
+    consume w = v { ro _n = w.n }
+}

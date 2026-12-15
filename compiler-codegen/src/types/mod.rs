@@ -4652,6 +4652,8 @@ struct TypeCheckCtx<'a> {
     /// unwritten for that call-site, exactly like `resolved_types_buf`'s materialize-only-
     /// when-fully-resolved contract. [M-196.5-node-substs]
     node_substs: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
+    /// D196. Only ordinary binding scopes require a Cleanup implementation.
+    cleanup_sources: std::cell::RefCell<HashMap<Span, TypeRef>>,
     /// D503. Source types in the lexical scope preceding each launch.
     transfer_types: std::cell::RefCell<HashMap<Span, TypeRef>>,
     /// Plan 172.1 U.4.4(b): per-expr resolved-type channel the checker fills during the
@@ -5676,6 +5678,7 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
             // Plan 172.1 U.4.4(b): empty checker-side resolved-type channel.
+            cleanup_sources: Default::default(),
             transfer_types: Default::default(),
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
@@ -6826,7 +6829,15 @@ impl<'a> TypeCheckCtx<'a> {
     /// - No generic parameters (cleanup methods on concrete types).
     fn validate_on_exit_signature(&self, type_name: &str, init_span: Span, errors: &mut Vec<Diagnostic>) {
         let Some(decls) = self.method_overloads(type_name, "cleanup") else { return; };
+        // An unrelated overload must not invalidate an applicable cleanup.
+        let candidate = |d: &&FnDecl| d.receiver.as_ref().is_some_and(|r|
+            r.consume && matches!(r.kind, ReceiverKind::Instance))
+            && d.params.len() == 1
+            && matches!(&d.params[0].ty, TypeRef::Named { path, .. }
+                if path.last().is_some_and(|n| n == "ScopeOutcome"));
+        let has_candidate = decls.iter().any(candidate);
         for decl in decls {
+            if has_candidate && !candidate(decl) { continue; }
             // Param[0] must be `outcome ScopeOutcome`.
             let first_param_ok = decl.params.first()
                 .map(|p| matches!(&p.ty, TypeRef::Named { path, .. }
@@ -11063,7 +11074,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // Plan 110 D188: walk init + body (full D188 R1-R6 check лежит
             // в Plan 110.1.2/110.1.3 — здесь scaffold walking).
-            Stmt::ConsumeScope { binding, type_annot, init, body, transfer, .. } => {
+            Stmt::ConsumeScope { binding, type_annot, init, body, transfer, re_consume, .. } => {
                 self.f1_expr(init, gs, scope, errors);
                 self.f4_check_value(init, scope, errors);
                 // №49 (221.1) [M-module-name-shadows-local]: `binding` was
@@ -11091,6 +11102,20 @@ impl<'a> TypeCheckCtx<'a> {
                     .unwrap_or_else(|| prim_ref("Any", init.span));
                 if transfer.is_some() {
                     self.transfer_types.borrow_mut().insert(init.span, bind_ty.clone());
+                } else if !re_consume {
+                    // A binding annotation cannot certify the initializer.
+                    let source = self.infer_expr_type(init, scope)
+                        .or_else(|| self.resolved_types_buf.borrow().get(&init.id)
+                            .and_then(|rt| Self::resolved_to_typeref_tp(rt, init.span)))
+                        .or_else(|| self.infer_consume_init_typeref(init))
+                        .unwrap_or_else(|| prim_ref("Any", init.span));
+                    let bounded = typeref_flat_name(&source)
+                        .and_then(|n| gs.get(&n))
+                        .is_some_and(|g| g.bounds.iter().any(|b| matches!(b,
+                            TypeRef::Named { path, .. } if path.last().is_some_and(|p| p == "Cleanup"))));
+                    if !bounded {
+                        self.cleanup_sources.borrow_mut().insert(init.span, source);
+                    }
                 }
                 let prev_binding = scope.insert(binding.clone(), bind_ty);
                 for s in &body.stmts {
@@ -50875,6 +50900,34 @@ fn check_consume(
         }
     };
     check_linearity_markers(module, &lin_reg, errors);
+    // D196. The early D188 walk handles malformed signatures, wrapped
+    // initializers and divergent branches. Use the same instantiated
+    // Cleanup gates as automatic scope exit for the inferred source.
+    let sources = types.cleanup_sources.borrow();
+    let mut pending: Vec<_> = sources.iter().collect();
+    pending.sort_by_key(|(span, _)| (span.file_id, span.start));
+    for (&span, source) in pending {
+        let _file = types.enter_file(span.file_id);
+        let full = source.strip_modifiers();
+        let name = typeref_flat_name(full).unwrap_or_default();
+        if matches!(name.as_str(), "never" | "Never")
+            || errors.iter().any(|d| d.span == span
+                && (d.message.starts_with("[D188-") || d.message.starts_with("[D196-")))
+        {
+            continue;
+        }
+        if lin_reg.cleanup_effects_for(&name, Some(full)).is_some() {
+            // The registry verifies the instance receiver, consuming mode,
+            // ScopeOutcome parameter and conditional container bounds. Check
+            // the remaining signature constraints for inferred names too.
+            types.validate_on_exit_signature(&name, span, errors);
+            continue;
+        }
+        errors.push(Diagnostic::new(format!(
+            "[D188-not-consumable] initializer of type `{}` has no applicable Cleanup[E] implementation",
+            typeref_display(full)
+        ), span));
+    }
     fiber_transfer::check(module, types, &lin_reg, errors);
     let variant_ctor_names = collect_variant_ctor_names(module);
 
