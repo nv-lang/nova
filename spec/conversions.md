@@ -41,10 +41,13 @@ result, `-1` is out of range.
 In overload resolution, an integer literal outside the range of `int`
 but within `u64` excludes signed candidates and selects the `u64`
 overload. A positive integer beyond `u64` fails for both choices.
-For a sum with multiple numeric variants, first determine the literal's
-default type, then check that exactly one variant matches.
 
-[Literal rules](syntax.md) ·
+For a sum, first consider variants in the literal's numeric family.
+For example, given `I(i64)` and `F(f64)`, the integer literal `1`
+selects `I`. With multiple variants in the same family, exactly one
+must have the default type (`int` or `f64`). Otherwise name the variant
+explicitly.
+[D55](decisions/02-types.md#current-d55) · [Literal rules](syntax.md) ·
 [D44](decisions/03-syntax.md#current-d44) · [D489](decisions/02-types.md#current-d489)
 
 ### Explicit numeric conversions
@@ -112,12 +115,24 @@ Valid radices are 2 through 36. If a digit is invalid, the error is
 digit. Out-of-range values return `AboveMax` or `BelowMin`.
 [Integer parsing](../std/src/runtime/string/parse.nv) · [D325](decisions/04-effects.md#current-d325).
 
+An invalid radix gives `InvalidRadix`. With a valid radix, an empty
+string or a sign alone gives `Empty` for signed targets. Unsigned
+targets return `Empty` for an empty string or a lone `+`. They accept a leading `+` and reject `-` with `InvalidDigit` at
+offset 0. Letter digits in bases above 10 are case-insensitive.
+Byte offsets start at zero.
+
 Use `to_f32()` or `to_f64()` to parse a decimal value. Both methods
 accept an optional sign and exponent and use a decimal point. They
 reject whitespace, digit separators, hexadecimal notation, `nan` and
 `inf`. Each method rounds directly to its target type. If the
 notation is malformed, `Malformed { at int }` reports the first
-invalid byte offset. [Float parsing](../std/src/runtime/float_parse/door.nv).
+invalid byte offset. If digits are missing at the end, the offset is
+the byte length. For `"1e+"` it is 3. [Float parsing](../std/src/runtime/float_parse/door.nv).
+
+For floating-point targets an empty string gives `ParseFloatError.Empty`.
+Overflow toward positive or negative infinity gives `TooLarge` or
+`TooSmall`, respectively. A tiny magnitude can round to a subnormal
+number or zero without an error.
 
 Use `to_bool()` to parse the exact text `"true"` or `"false"`.
 An empty string gives `ParseBoolError.Empty`. Any other spelling gives
@@ -130,10 +145,15 @@ floating-point values, the shortest format produces a decimal value
 that parses back to the same floating-point value.
 [D410](decisions/03-syntax.md#current-d410) · [D475](decisions/02-types.md#current-d475).
 
-Use `f64_shortest_decimal` from `std.runtime.fmt_buf` to obtain the
-sign, shortest round-tripping decimal significand and base-10 exponent
-for a custom formatter. It preserves the sign of zero and returns
-`None` for NaN and infinities.
+For custom formatting, call `f64_shortest_decimal` from
+`std.runtime.fmt_buf`. A finite input gives `Some(ShortestDecimal64)`.
+The `negative` field supplies the sign and the magnitude is
+`significand × 10^exponent10`. Parsing with round-to-nearest, ties-to-even
+recovers the original `f64` bits. For nonzero values, the significand
+has the fewest possible digits and no trailing zeros. Among equally short
+representations, choose the closest to the exact value, breaking ties
+with an even significand. Zero has a zero significand and exponent and
+retains its sign. NaN and infinities give `None`.
 
 ## `char`, `u8`, `[]u8` and `str`
 
@@ -273,11 +293,16 @@ With an expected type of `Row`, an untyped constant expression
 follows the rules of the underlying type. Arithmetic on two
 values of the same numeric newtype returns that type. A literal
 operand takes the expected type under D489.
+Do not mix operands of distinct newtypes or a newtype and a typed
+value of its underlying type. Convert them to one type before the
+operation. This rule also applies to compound assignments.
+
 [D55](decisions/02-types.md#current-d55)
 
-Under D52, the constructor rejects an argument of the same newtype
-with `E_NEWTYPE_CTOR_SELF`. The Oracle deviation is tracked in
-registry entry 1596.
+The constructor rejects an argument of the newtype itself. If `r`
+already has type `Row`, use `r`. The required diagnostic for `Row(r)`
+is `E_NEWTYPE_CTOR_SELF`. Oracle 0.1.16 can accept this call during
+checking ([issue 1596](../docs/plans/296-conversions-coverage.md#d52)).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_newtype_conversion_example.nv -->
 
@@ -316,6 +341,11 @@ fn main() Io -> () => println(ErrorCode.NotFound as int)
 
 Conditions in `if` and `while` and the operands of `&&` and `||`
 have type `bool`. To test a number, use a comparison such as `n != 0`.
+
+The `!` operator also requires `bool`. In Oracle 0.1.16, `nova check`
+can miss an integer condition. For `&&` and `||` the build can also
+accept an integer operand.
+[D54](decisions/03-syntax.md#current-d54) · [Probes](../docs/plans/296-spec-findings.md#35-целое-в-логической-позиции)
 
 ## Implicit conversion with `#coerce`
 
@@ -394,6 +424,16 @@ constructor. Use the prefix `try_` only when there is a corresponding
 operation without the prefix that cannot fail. These names do not
 introduce conversion protocols. Implement each conversion direction
 explicitly. [D73](decisions/08-runtime.md#current-d73) · [D77](decisions/08-runtime.md#current-d77)
+
+A variant name visible from only one sum needs no qualifier.
+If several visible sums share a name, the declared type of a function
+result, parameter, binding or field selects the sum. That type also
+applies inside `if` and `match` branches in the same position. Neighboring
+expressions do not supply this type. Without an expected type, write
+`Type.Variant`. An ambiguity diagnostic must name both sums and request
+qualification. Omit parentheses for a variant without fields.
+Oracle 0.1.16 can [miss this ambiguity](../docs/plans/296-spec-findings.md#36-неоднозначное-имя-варианта).
+[D478](decisions/02-types.md#current-d478)
 
 ### Option of a value-represented sum
 

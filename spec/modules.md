@@ -38,6 +38,10 @@ Use `import path.mod.{Item}` to bring a named public member into scope.
 Use `import path.mod` to access members through `mod`. Use
 `import path.mod as alias` to choose a different qualifier. A redundant
 alias identical to the last path segment is rejected.
+A selective import `import path.mod.{Item as Local}` introduces
+`Local` only in the importing file. The declaration keeps its name
+`Item` in the source module and other files. Wildcard imports such
+as `import path.mod.*` are forbidden.
 [D29](decisions/07-modules.md#current-d29) → [D289](decisions/07-modules.md#current-d289)
 
 Relative paths beginning with `./` or `../` start from the importing
@@ -54,8 +58,10 @@ A bare re-export of an entire module is rejected.
 ## Name resolution
 
 A selective import and a qualified path to the same member resolve
-to the same declaration. On a failed lookup, the diagnostic identifies
-the first unresolved segment. [D479](decisions/07-modules.md#current-d479)
+to the same declaration. Both spellings produce the same diagnostics
+and failure text. The diagnostic names the first unresolved segment
+and omits all subsequent segments.
+[D479](decisions/07-modules.md#current-d479)
 
 When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
@@ -70,6 +76,10 @@ functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-mo
 | `priv` or no modifier | The same module |
 | `priv(package)` | All modules in the same package |
 | `export` | Importing modules |
+
+Re-export does not widen visibility. A `priv(package)` declaration is
+inaccessible to another package even through a public facade in the
+same workspace.
 
 In a public signature or field, refer only to types accessible to
 code that uses the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
@@ -129,6 +139,19 @@ source. A Git dependency can specify a version requirement.
 of a declared dependency, put `[replace]` in the root package's
 `nova.override.toml`. A path to another package in the same Git
 repository can appear directly in `[dependencies]`.
+[D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
+
+For a Git dependency, `pin` records the original requirement and
+`commit` identifies the exact revision. An offline build from Git
+(`NOVA_OFFLINE=1`) needs that revision in the local Git cache.
+A root `[replace]` entry by package name applies to direct and transitive
+dependencies. The replacement is never written to `nova.lock.toml`.
+
+If a locked version no longer satisfies constraints from the root or
+an already selected package, `sync` selects the highest compatible
+version, updates `nova.lock.toml` and issues `W_LOCK_VERSION_DROPPED`.
+If no version satisfies the constraints, the diagnostic shows the
+constraint chain.
 [D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
 
 If the consumer and the target do not share a Git repository, Oracle

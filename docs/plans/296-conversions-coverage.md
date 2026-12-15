@@ -118,3 +118,58 @@ stdout через `diff -u` с пятью строками `é`, `invalid UTF-8 
 при обращении к потреблённому значению, а
 `m_ro_launder_j_l2_return_coerce_neg.nv` дал `E_READONLY_COERCE`.
 Неоднозначность разных перегрузок остаётся открытой по D429 R5.
+
+## Разбор и форматирование в 0.1.16
+
+Эталон и бинарь описаны в [плане](296-spec-consolidation.md#oracle-0116).
+Из каталога исходников релиза соберите следующий файл командой
+`nova build --toolchain clang <каталог>/main.nv -o <каталог>/demo`.
+При запуске получены `empty`, `3`, `ok` на отдельных строках.
+
+```nova
+fn main() Io {
+    assert("+".to_int() == Err(ParseIntError.Empty))
+    assert("ff".to_int(radix: 16) == Ok(255))
+    assert("0".to_int(radix: 37) == Err(ParseIntError.InvalidRadix))
+    assert("".to_bool() == Err(ParseBoolError.Empty))
+    assert("True".to_bool() == Err(ParseBoolError.Invalid))
+    assert("1e999".to_f64() == Err(ParseFloatError.TooLarge))
+    assert("-1e999".to_f64() == Err(ParseFloatError.TooSmall))
+    assert("1e-999".to_f64() == Ok(0.0))
+    match "".to_bool() {
+        Err(ParseBoolError.Empty) => println("empty")
+        _ => panic("wrong error")
+    }
+    match "1e+".to_f64() {
+        Err(e) => match e {
+            Malformed { at } => println(at)
+            _ => panic("wrong parse error")
+        }
+        _ => panic("accepted")
+    }
+    println("ok")
+}
+```
+
+У `"1e+"` смещение указывает на конец ввода. В
+[исходнике](https://github.com/nv-lang/nova/blob/574827559f5b369ebf9dba281e078dd50263f639/std/src/runtime/string/parse.nv#L116-L120)
+при пустой строке написано `Err(ParseIntError.Empty)`. На носителе
+сопоставление с `ParseBoolError.Empty` прошло. Ошибка результата
+не установлена. Правила знаков и оснований сверены с тем же файлом.
+
+Команда `nova test std/src/runtime/fmt_buf/shortest_test.nv --jobs 1 --full --toolchain clang`
+дала один успешный результат. В файле проверены компоненты
+`f64_shortest_decimal` и отсутствие разложения для NaN и бесконечностей.
+Выбор кратчайшей записи и разрешение равенства сверены по D475.
+
+## D52
+
+Для файла с `type Row int` и одной функцией `nova check` отверг
+`fn wrap(n int) -> Row => n` и `fn wrap(n Row) -> int => n` с `E7301`.
+Вариант `fn wrap(n Row) -> Row => Row(n)` принят вопреки требованию
+`E_NEWTYPE_CTOR_SELF` по D52. Носитель подтверждает №1596.
+Правила имён методов и конструкторов сверяются по D73/D77/D325/D410,
+разрешение вариантов — по D478. После независимой вычитки уточнены
+числовые семейства D55, граница выбора по объявленному типу и различие
+между проверкой и сборкой. Открыты [логические условия](296-spec-findings.md#35-целое-в-логической-позиции)
+и [неоднозначное имя](296-spec-findings.md#36-неоднозначное-имя-варианта).
