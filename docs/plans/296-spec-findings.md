@@ -1167,3 +1167,64 @@ fn main() Io -> () => println(api.pass())
 сборка после того же предупреждения выдаёт `E_REPLACE_PATH_MISSING`.
 
 Проверять имя подмены по всему графу зависимостей.
+
+## 41. Вызов с квалификатором по умолчанию в println
+
+Находки 41 и 42 проверены на Oracle 0.1.16, исходники
+`574827559f5b369ebf9dba281e078dd50263f639`, Linux, Clang. В пакете
+`probes` с версией `1.0.0` и `[lib]` с `src = "."` создайте два файла.
+
+`other.nv`
+
+```nova
+module probes.other
+export fn read_cycle() -> int => 42
+```
+
+`main.nv`
+
+```nova
+module probes.main
+import probes.other
+fn main() Io -> () => println(other.read_cycle())
+```
+
+По [D289](../../spec/decisions/07-modules.md#current-d289) «последний сегмент
+пути становится именем в scope». По [D479](../../spec/decisions/07-modules.md#current-d479)
+обе формы должны дать «одинаковый результат разрешения (тот же элемент)».
+
+`nova check main.nv` прошёл. В режиме `NOVA_MULTI_TU=1 nova build main.nv --keep-artifacts`
+в `module-probes.main.c` осталось `(nova_int)(other.read_cycle)`.
+Clang сообщил `use of undeclared identifier 'other'`. Варианты
+`import probes.other as alpha` с `alpha.read_cycle()` и
+`import probes.other.{read_cycle}` с `read_cycle()` прошли проверку,
+собрались и вывели `42`. Сбой воспроизводится без цикла импорта.
+При генерации аргумента следует сохранить разрешённый вызов для всех
+трёх форм. Другие контексты выражения требуют отдельной проверки.
+
+## 42. Приватный тип параметра экспортируемой функции
+
+В пакете из находки 41 добавьте файл `leak.nv`.
+
+```nova
+module probes.leak
+type Hidden { ro n int }
+export fn reveal(x Hidden) -> int => x.n
+```
+
+`consumer.nv`
+
+```nova
+module probes.consumer
+import probes.leak
+fn main() Io -> () => println(42)
+```
+
+[D47](../../spec/decisions/07-modules.md#current-d47) устанавливает
+«Приватный тип в публичной сигнатуре или поле — ошибка компиляции
+`E_PRIVATE_TYPE_IN_PUBLIC`». Проверки `nova check leak.nv`,
+`nova check consumer.nv` и сборка `NOVA_MULTI_TU=1 nova build consumer.nv`
+прошли без этой диагностики. После замены на `export type Hidden`
+проверка библиотеки и сборка потребителя также прошли. Потребитель
+не вызывает функцию. Требуется проверять публичную сигнатуру при
+объявлении независимо от наличия вызовов.

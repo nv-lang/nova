@@ -44,6 +44,10 @@ A selective import `import path.mod.{Item as Local}` introduces
 as `import path.mod.*` are forbidden.
 [D29](decisions/07-modules.md#current-d29) → [D289](decisions/07-modules.md#current-d289)
 
+With `NOVA_MULTI_TU=1`, Oracle 0.1.16 can lose a call using the default qualifier inside `println`
+during C generation. An explicit alias and a selective import both
+worked in the probe. See plan 296, finding 41.
+
 Relative paths beginning with `./` or `../` start from the importing
 file's directory and stay within the package.
 [D29](decisions/07-modules.md#current-d29)
@@ -72,6 +76,12 @@ the target OS. An inactive local function leaves active imported
 candidates available. The filter applies to free, static and instance
 functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-modules.md#current-d495)
 
+An inactive function must still have valid syntax and a valid declaration.
+Its body is neither checked semantically nor emitted. The function takes
+no part in duplicate or coherence checks, shadowing or overload resolution.
+Two active functions with identical signatures cause a duplicate definition
+error. This rule does not apply to types or constants.
+
 ## Visibility
 
 | Declaration | Where it is accessible |
@@ -85,8 +95,13 @@ Re-export does not widen visibility. A `priv(package)` declaration is
 inaccessible to another package even through a public facade in the
 same workspace.
 
-In a public signature or field, refer only to types accessible to
-code that uses the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
+Exported functions, methods, constants and protocols, as well as public
+fields of exported records, cannot expose a type the module does not export. This
+includes parameter, result and field types and generic arguments.
+To resolve `E_PRIVATE_TYPE_IN_PUBLIC`, export the type or narrow the
+declaration’s visibility. Oracle can miss this error in a function
+parameter. See plan 296, finding 42.
+[D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
 [D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
 
 The Oracle parser rejects `priv(package)` and bare `priv` on top-level
@@ -117,6 +132,11 @@ The dependency check does not follow reads through called functions.
 Use a qualified name such as `export ro Type.NAME …` for a public
 module-level `ro`. A public declaration with an unqualified name
 is rejected with `E_EXPORT_RO_UNQUALIFIED`. [D200](decisions/02-types.md#current-d200)
+
+Declare a compile-time value as `const Type.NAME`. Use `ro Type.NAME`
+for a value computed at startup before `main`. Access both through
+the type. Neither occupies space in an instance or can be supplied
+in a record literal.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_module_init_example.nv -->
 
@@ -176,7 +196,7 @@ replacement to a transitive dependency.
 Oracle 0.1.16, plan 296, finding 40.
 
 If a locked version no longer satisfies constraints from the root or
-an already selected package, `sync` selects the highest compatible
+an already selected package, the build selects the highest compatible
 version, updates `nova.lock.toml` and issues `W_LOCK_VERSION_DROPPED`.
 If no version satisfies the constraints, the diagnostic shows the
 constraint chain.
@@ -194,3 +214,11 @@ unit per logical module and one shared header. The files of a folder module
 belong to the same translation unit. Generic function and method instances
 have C internal linkage in every consuming module.
 [D506](decisions/09-tooling.md#current-d506)
+
+Names resolve across the entire module graph. With the same inputs and
+emission settings, the names and contents of the `.c` files and shared
+header are byte-for-byte identical across builds. This guarantee covers
+generated C sources. The builder rewrites a `.c` file only when its text
+changes, compiles units in parallel and links them in one invocation.
+Object reuse requires identical source, shared header, other C compiler
+inputs, flags and toolchain version.
