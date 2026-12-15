@@ -10614,7 +10614,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
     NovaSupervisorFailureView _previous = nova_supervisor_failure_swap(_selected);\n\
     NovaFailFrame _sf;\n\
     nova_fail_push(&_sf);\n\
-    _sf.supervisor_boundary = 1;\n\
+    _sf.dispatch_boundary = 1;\n\
     if (setjmp(_sf.jmp) == 0) {{\n\
         /* 173.4 Ph.2(v): child's pocket around the arm — see fibers.h. */
 \
@@ -16837,8 +16837,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let guard_var = if need_body_guard {
             let g = format!("_nova_sup_guard_{}", id);
             self.line(&format!("int {g}_outer_cancel = 0;"));
+            self.line(&format!("int {g}_body_failed = 0;"));
             self.line(&format!("NovaFailFrame {};", g));
             self.line(&format!("nova_fail_push(&{});", g));
+            // #2340: an outer Fail arm can interrupt. Let the body guard
+            // retract its deadline and finish the join before dispatch.
+            self.line(&format!("{g}.dispatch_boundary = 1;"));
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", g));
             self.indent += 1;
             Some(g)
@@ -16948,13 +16952,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "if ({g}.error_kind != NOVA_THROW_CANCEL) {{",
                 g = g
             ));
-            self.indent += 1;
+            self.line(&format!("    {g}_body_failed = 1;"));
             self.line(&format!(
-                "    nova_rethrow_scope({g}.error_msg.ptr, {g}.error_kind, \
-                 {g}.error_user_payload, {g}.error_user_type_id, {g}.error_suppressed);",
-                g = g
+                "    nova_scope_cancel_request(&{queue_var}, NULL, NOVA_CANCEL_CAUSE_ANCESTOR);"
             ));
-            self.indent -= 1;
             self.line("}");
             self.indent -= 1;
             self.line("}");
@@ -17000,6 +17001,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("_nova_active_scope = {};", prev_scope_var));
 
         if let Some(g) = &guard_var {
+            self.line(&format!(
+                "if ({g}_body_failed) nova_rethrow_scope({g}.error_msg.ptr, {g}.error_kind, \
+                 {g}.error_user_payload, {g}.error_user_type_id, {g}.error_suppressed);"
+            ));
             self.line(&format!(
                 "if ({g}_outer_cancel) nova_throw_cancel_reason({g}.error_msg, {g}.error_reason_ptr);"
             ));

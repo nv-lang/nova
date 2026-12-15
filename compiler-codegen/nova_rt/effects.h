@@ -105,7 +105,7 @@ typedef struct NovaFailFrame {
        the type comparison below has nothing to compare. `nova_scope_exit`
        reads it. Zeroed by nova_fail_push. */
     int fail_arm_ran;
-    int supervisor_boundary; /* A decision must finish before an outer Fail can interrupt. */
+    int dispatch_boundary; /* Finish a decision or leave a timed body before dispatching to an outer Fail. */
 } NovaFailFrame;
 
 /* Registry 221.1 №2065 (D65 rule 2): defined with the handler stack, below
@@ -168,7 +168,7 @@ static inline void nova_fail_push(NovaFailFrame* f) {
     f->error_suppressed = NULL;
     f->arm_shield = 0;  /* #680: stack-allocated frame, must not inherit garbage */
     f->fail_tid = NOVA_TID_NONE;  /* №2065: same reason -- accept-all until codegen says otherwise */
-    f->supervisor_boundary = 0;
+    f->dispatch_boundary = 0;
     f->fail_arm_ran = 0;          /* №2065: same reason -- no arm ran for this frame yet */
     f->prev = _nova_fail_top;
     _nova_fail_top = f;
@@ -1917,7 +1917,7 @@ static inline int nova_fail_owner_is_local(const NovaFailFrame* owner) {
     if (!owner) return 1;
     for (const NovaFailFrame* f = _nova_fail_top; f; f = f->prev) {
         if (f == owner) return 1;
-        if (f->supervisor_boundary) return 0;
+        if (f->dispatch_boundary) return 0;
     }
     return 0;
 }

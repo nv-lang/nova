@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested timeout released
+module standalone.r2340_nested_timeout_release
+
+import std.time.duration
+
+fn main() Io {
+    ro caught = with Fail[TimeoutError] = |_e| interrupt true {
+        supervised(timeout: 100.to_millis()) {
+            supervised(timeout: 30.to_seconds()) {
+                spawn { 5000.to_millis().sleep() }
+            }
+        }
+        false
+    }
+    assert(caught)
+    // The outer deadline must no longer be registered on this slot.
+    10.to_millis().sleep()
+    println("nested timeout released")
+}
