@@ -1,14 +1,20 @@
-//! #692: initializing the TypeId lookup must not rewrite string constants.
+//! #692, #2325: initializing the TypeId lookup must not rewrite string constants.
 use nova_codegen::{codegen::CEmitter, lexer::lex, parser::Parser};
 
-fn check_literal(extra: &'static str, registered: bool) {
+fn check_literal(marker: &'static str, registered: bool) {
+    // The prelude's deadline error is registered during finalization.
+    let extra = if registered {
+        "type TimeoutError { deadline_ns int }"
+    } else {
+        ""
+    };
     std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
         .spawn(move || {
             let source = format!(
                 r#"
 module marker
-const MARKER str = "/*__TYPEID_INIT__*/"
+const MARKER str = "{marker}"
 {extra}
 fn main() Io -> () {{
     panic(MARKER)
@@ -24,7 +30,7 @@ fn main() Io -> () {{
             assert_eq!(init.is_some(), registered);
             assert!(c.find("nova_init_user_types();").unwrap() < arm);
             assert!(
-                c.contains("\"/*__TYPEID_INIT__*/\""),
+                c.contains(&format!("\"{marker}\"")),
                 "literal was rewritten"
             );
         })
@@ -35,11 +41,20 @@ fn main() Io -> () {{
 
 #[test]
 fn empty_registry() {
-    check_literal("", false);
+    check_literal("/*__TYPEID_INIT__*/", false);
 }
 
 #[test]
 fn user_type() {
-    // The prelude's deadline error is registered during finalization.
-    check_literal("type TimeoutError { deadline_ns int }", true);
+    check_literal("/*__TYPEID_INIT__*/", true);
+}
+
+#[test]
+fn defines_literal_empty_registry() {
+    check_literal("/*__TYPEID_DEFINES__*/", false);
+}
+
+#[test]
+fn defines_literal_user_type() {
+    check_literal("/*__TYPEID_DEFINES__*/", true);
 }

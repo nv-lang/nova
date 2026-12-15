@@ -10688,7 +10688,11 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
                 ));
             }
         }
-        self.out = self.out.replace("/*__TYPEID_DEFINES__*/", &tid_defines);
+        // #2325: only the standalone preamble line is a slot. The same
+        // bytes inside a user constant must keep their original length.
+        self.out = self.out.replacen(
+            "\n/*__TYPEID_DEFINES__*/\n", &format!("\n{tid_defines}\n"), 1,
+        );
 
         // Plan 174.4: effect-registry compile-time размер marker. N = число
         // distinct-эффектов в реестре (built-in Fail/Time + user-defined;
