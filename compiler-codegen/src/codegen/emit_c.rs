@@ -34769,6 +34769,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         None
     }
 
+    /// D133, D432 §4 (#1711): a bare source transfers its cleanup obligation
+    /// to the new owner. Emit on the path that took the value, keeping the
+    /// source entry available to other paths through the same scope.
+    fn disarm_binding_source(&mut self, init: &Expr) {
+        if let ExprKind::Ident(source) = &init.kind {
+            if let Some(flag) = self.disarm_var_for(source) {
+                self.line(&format!("{flag} = 0;  /* D432: ownership transferred */"));
+            }
+        }
+    }
+
     /// План 253.4 Ф.1: множество имён активных Plan-201 re-consume-guard'ов
     /// (`consume X { … }`) — вторая роль снятого реестра `reconsume_scopes`.
     /// Читается из того же стека defer-скоупов.
@@ -35264,6 +35275,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.emit_stmt_inner(stmt)?;
         if let Some(span) = decl_span {
             if let Stmt::Let(decl) = stmt {
+                self.disarm_binding_source(&decl.value);
                 self.emit_auto_cleanup_arm(decl, span)?;
             }
         }
@@ -37234,35 +37246,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Stmt::ConsumeScope { span, binding, type_annot: _, init, body, re_consume, result, transfer } => {
                 let init_c_type = self.infer_expr_c_type(init);
                 let init_c_code = self.emit_expr(init)?;
-                // Plan 217 BUGFIX (folder-CU regression, `d188_reconsume_
-                // block.nv` — D201Boom sentinel panics + D188-on-exit-
-                // double-invocation): a re-consume block `consume X {
-                // body }` takes over `X`'s cleanup ENTIRELY for its
-                // duration (exactly-once, tail/return escape дизармит ITS
-                // OWN scope) — but if `X` was ALSO a bare auto-cleanup-
-                // eligible `consume X = e;` binding (registered in
-                // `auto_cleanup_active` by `enter_defer_scope`), that OUTER
-                // entry had NO idea this block exists and stayed armed.
-                // At the outer scope's exit it fired `@cleanup` A SECOND
-                // TIME (once via the block's own exactly-once dispatch,
-                // once via the outer auto-cleanup) — exactly the D188-r2
-                // ccount guard's "on-exit-double-invocation" panic, or (for
-                // a sentinel type whose cleanup itself panics) the wrong
-                // panic firing on a path that's supposed to be disarmed.
-                // Fix: entering ANY re-consume block on `X` is ITSELF a
-                // disarm point for the OUTER auto-cleanup flag — ownership
-                // management is handed to the block for its duration,
-                // unconditionally (mirrors the checker's own `owned`
-                // check + eventual `mark_consumed_bypass_guard`).
-                if *re_consume {
-                    if let ExprKind::Ident(outer_name) = &init.kind {
-                        if let Some(var) = self.disarm_var_for(outer_name) {
-                            self.line(&format!(
-                                "{} = 0;  /* Plan 217: re-consume блок берёт cleanup на себя — outer auto-cleanup дизармлен */",
-                                var));
-                        }
-                    }
-                }
                 let scope_id = self.defer_block_counter;
                 self.defer_block_counter += 1;
                 // Item 18 (canopus spike `consume_capture_vs_field`): the
@@ -37349,6 +37332,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.line(&format!("{} {} = {};", init_c_type, c_binding, init_tmp));
                 } else {
                     self.line(&format!("{} {} = {};", init_c_type, c_binding, init_c_code));
+                }
+                // Both `consume x { ... }` and `consume y = x { ... }` take
+                // ownership. Fiber transfers disarm in the parent frame.
+                if transfer.is_none() {
+                    self.disarm_binding_source(init);
                 }
                 // (the #define/#undef macro pair is gone: item 18 -- the macro
                 // rewrote same-name field tokens; see the c_binding note above)
