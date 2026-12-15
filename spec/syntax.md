@@ -1964,9 +1964,25 @@ explicitly. This also applies to local bindings, fields, returns,
 
 ## Test blocks
 
-Declare a test at module level as `test "name" { … }`.
-`nova test` runs the body. Use `with` to install an effect handler,
-as in an ordinary function. [D26](decisions/08-runtime.md#current-d26)
+Declare a test at module level as `test "name" { … }`. Write the
+name in natural language under [D30](decisions/03-syntax.md#current-d30). The command `nova test` runs the
+body. An ordinary test passes on normal completion (D348).
+Check conditions with `assert` under [D26](decisions/08-runtime.md#current-d26).
+Install an effect handler with `with` as in a function.
+
+To expect a panic, write `test "name" panics "text" { … }`. Here
+`panics` is contextual. Elsewhere it remains available as a name.
+The string literal after `panics` is required. The test passes only if the body
+panics and the message contains that substring, matching case. An empty
+string accepts any panic. For example, `panics "eed"` matches
+`panic("Needle")`, whereas `panics "needle"` does not.
+
+Failed assertions, bounds panics and overflow panics belong to the same
+class ([D13](decisions/08-runtime.md#current-d13)). A `Fail` handler cannot catch a panic. Normal completion,
+an escaping `throw`, cancellation and `exit` cannot
+satisfy `panics`. The expectation applies to one test. Check compilation
+errors, timeouts, exit codes and program output separately (D348, D89). For process
+isolation, use a standalone program marked `EXPECT_RUNTIME_PANIC` (D304).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_test_block_example.nv -->
 
