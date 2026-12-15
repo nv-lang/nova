@@ -87,22 +87,18 @@ waiting fiber early if the remaining work owns all resources independently
 and the operation discards the late result.
 [D442](decisions/06-concurrency.md#current-d442) → [D501](decisions/06-concurrency.md#current-d501)
 
-When cancellation interrupts a wait, each layer completes its own cleanup
-and returns according to its contract. The owning frame (the body of
-`supervised`, `spawn`, or `detach`) delivers internal `CANCEL` after the call
-that entered the wait. Ordinary execution in that frame stops there.
-`Cleanup[E]` remains protected. Cancellation does not roll back external
+From 0.1.17, an unmasked wait interrupted by structural cancellation throws
+`CANCEL` with the scope's reason for both the owner and its children. Once
+the operation finishes safely, unwinding skips ordinary code after the wait
+in every called layer. Each layer runs its protected cleanup exactly once.
+A mask defers delivery until the next unmasked suspension point.
+
+Cancellation does not roll back external
 effects. A deadline sets the time of the request. Cleanup and the completion
 of uninterruptible work may take longer. If the compiler proves that a
 path in a scope with an explicit or inherited deadline cannot be interrupted,
-it issues a warning. The wait is attributed to the fiber that owns the
-interrupted block: the owner of the scope gets a note and stops at its
-next suspension point; a child of the scope leaves the wait by a `CANCEL`
-throw carrying the scope's reason. Both cases are the norm from 0.1.15;
-the child's case waits for its code. The target is one rule for both: the
-cancel is thrown straight out of the wait and the called layer unwinds,
-its cleanup carried by its protected blocks. In 0.1.14 the owner's note
-is the rule in force.
+it issues a warning.
+
 [D442](decisions/06-concurrency.md#current-d442),
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
@@ -264,6 +260,8 @@ is empty. An operation that completed before a cancel was observed
 returns its result: `recv` hands over a value that was already copied in,
 `send` returns `true` once the receiver has taken the value, and in
 `select` only a fired arm outranks the cancel.
+Cancellation alone never closes a channel, returns `None` or `false`, or
+selects an arm. Without a transfer the ordinary wait cancellation rule applies.
 [D508](decisions/06-concurrency.md#current-d508) [D79](decisions/06-concurrency.md#current-d79) → [D91](decisions/06-concurrency.md#current-d91)
 
 A `select` uses one endpoint family. A receive arm accepts the built-in
