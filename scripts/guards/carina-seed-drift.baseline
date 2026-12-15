@@ -250,3 +250,4 @@ std/src/os/d453_os_process_run_test.nv # task 2332 (D31, D61 inline Fail handler
 std/src/os/proc_control/proc_control_test.nv # task 2332 (D31, D61 inline Fail handler migration)
 std/src/os/proc_streams/proc_streams_test.nv # task 2332 (D31, D61 inline Fail handler migration)
 std/src/os/pty/pty_test.nv # task 2332 (D31, D61 inline Fail handler migration)
+std/src/encoding/serde/json.nv # task 456 (Canopus, Serialize element requirement, documentation only)
