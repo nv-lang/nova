@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Nova Oracle 0.1.17 (alpha)
 
-This draft describes the upgrade from Oracle 0.1.16.
+Upgrading from Oracle 0.1.16 requires changes to some programs.
 Cancellation can now skip code following a wait in a helper function.
 Strict effect checking can reject closures that compiled with 0.1.16.
 Inline `Fail` handlers must exit explicitly.
@@ -132,10 +132,14 @@ integer overflow seen with the old arithmetic checks.
 
 ## Known issues
 
-If GitHub cannot display a linked entry, search the [raw registry](https://raw.githubusercontent.com/nv-lang/nova/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md)
+If GitHub cannot display a linked entry, search the [raw registry](https://raw.githubusercontent.com/nv-lang/nova/48c3993f2e9bc377f1b596d794b1566d0278e6df/docs/plans/221.1-bug-sweep.md)
 by number or search for `wake_guard` for the channel stall.
 
 ### Concurrency and collection
+
+The [late mutex contender test (2343)](https://github.com/nv-lang/nova/blob/48c3993f2e9bc377f1b596d794b1566d0278e6df/docs/plans/221.1-bug-sweep.md#L2865)
+intermittently missed its 1.5-second deadline in Linux CI. The timer also
+covers setup. The original failure does not establish a lost wakeup.
 
 The following historical failures have no verified general workaround.
 
@@ -173,21 +177,13 @@ modes did not establish the cause.
 
 ## Artifacts
 
-This draft has no verified release archives or checksums.
+Download `nova-oracle-0.1.17-linux-x86_64.tar.gz` for Linux or
+`nova-oracle-0.1.17-windows-x86_64.zip` for Windows. The Windows ZIP
+also includes the language server. The source archive
+`nova-oracle-0.1.17-src.tar.gz` includes the pinned submodules.
+
+Compare the SHA-256 digest of each download with its entry in `SHA256SUMS`.
+With all three archives and the checksum file in one directory, run
+`sha256sum -c SHA256SUMS`.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17)
-will work only after the `oracle-v0.1.17` tag is created.
-
-<!-- Pre-publication review
-- Check that the changelog, title and release metadata all use 0.1.17.
-- Reconcile the registry with the final source, especially 2339, 2340, 2159,
-  and 2332. Verify cancellation, masks, completed transfers, handler
-  restoration and cleanup order for both owners and children.
-- Recheck normal and strict examples with the pinned dependency, filesystem
-  ownership, JSON and timestamps, TLS cancellation and slot release on the
-  integrated candidate. See [plan 295](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/295-oracle-release-v0-1.md#L99-L132).
-- Verify Linux and Windows packages, both scheduler headers, source archive,
-  consumer results, CI and SHA256SUMS. Replace draft text with verified
-  filenames and checksum instructions. Verify the comparison against the
-  actual release tag and recheck all links.
--->
