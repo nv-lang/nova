@@ -17,8 +17,8 @@ name = "http"
 source = "git"
 git = "https://github.com/nv-lang/nova-http"
 pin = "version:>=0.3.0, <0.4.0"
-version = "0.3.3"
-commit = "56c1fe51b967a2edb51e3716fca6f289c559ed7a"
+version = "0.3.5"
+commit = "7d173b4376f17a87d238a67201b82d1bbcccf8f2"
 
 [[package]]
 name = "polaris"
