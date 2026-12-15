@@ -1038,3 +1038,132 @@ fn main() { ro c = Red }
 квалифицировать имя. Обе положительные замены `ro c Color = Red` и
 `ro c = Color.Red` приняты при проверке. Какая сумма фактически выбрана
 без квалификации, проба не определяет.
+
+## 37. Видимость функции в пакете
+
+Находки 37–40 относятся к Oracle 0.1.16, исходники
+`574827559f5b369ebf9dba281e078dd50263f639`. Для повторения создайте
+соседние каталоги `app` и `libb` внутри одного репозитория. В каждом
+`nova.toml` укажите в `[package]` имя каталога как `name`, версию
+`"1.0.0"` и в `[lib]` значение `src = "."`. В `app` добавьте
+`[dependencies]` с записью `libb = { path = "../libb" }`.
+Из `app` выполните `nova check main.nv` и для проб сборки
+`NOVA_OFFLINE=1 nova build main.nv`.
+
+[D457](../../spec/decisions/02-types.md#current-d457) разрешает
+«использовать из любого модуля того пакета, которому принадлежит файл».
+
+`libb/core.nv`
+
+```nova
+module libb.core
+priv(package) fn secret() -> int => 7
+export fn visible() -> int => 8
+```
+
+`app/main.nv`
+
+```nova
+module app.main
+import libb.core
+fn main() Io -> () => println(core.visible())
+```
+
+Даже `nova check ../libb/core.nv` выдаёт `E_PRIV_QUALIFIER` и
+«The only valid top-level form is `priv(file)` (file-private).»
+Проверка импортёра останавливается на том же объявлении. С отдельным
+`priv` проверка библиотеки сообщает «bare `priv` on a top-level item is
+not supported». Шкала D457 объединяет «`priv` / без модификатора
+(модуль)». Без модификатора сборка потребителя проходит. Доступ
+к `secret` через фасад эта проба не проверяет.
+
+Согласовать разбор модификаторов функций со шкалой D457.
+
+## 38. Неизвестный сегмент пути
+
+В библиотеке из находки 37 опустите модификатор у `secret`. В `app`
+сохраните `module app.main` и по очереди подставьте две пары строк.
+
+```nova
+import libb.core.{Missing}
+fn main() Io -> () => println(Missing.MAX)
+```
+
+```nova
+import libb.core
+fn main() Io -> () => println(core.Missing.MAX)
+```
+
+[D479](../../spec/decisions/07-modules.md#current-d479) требует
+«одинаковый ТЕКСТ отказа для обеих записей» и «Отказ называет ПЕРВЫЙ
+неразрешившийся сегмент и не называет последующие». Здесь это `Missing`.
+Обе проверки прошли. При сборке Clang сообщил в первом случае
+`use of undeclared identifier 'Missing_MAX'`, во втором
+`use of undeclared identifier 'core'; did you mean 'for'?` и
+`expected expression`. Контрольные обращения к `visible()` через
+селективный импорт и к `core.visible()` прошли проверку и сборку.
+
+Диагностировать отсутствующий сегмент при разрешении имён до генерации C.
+
+## 39. Косвенный импорт расширения
+
+В библиотеку из находки 38 добавьте в `core.nv` объявление
+`export fn str @indirect_probe() -> int => 78` и файл `bridge.nv`.
+
+```nova
+module libb.bridge
+import libb.core
+export fn pass() -> int => core.visible()
+```
+
+`app/main.nv`
+
+```nova
+module app.main
+import libb.bridge
+fn main() Io -> () => println("abc".indirect_probe())
+```
+
+По [D287](../../spec/decisions/07-modules.md#current-d287) расширение
+«требует явного import», «При нарушении — `E_EXTENSION_METHOD_NEEDS_IMPORT`».
+Входной модуль не импортирует `libb.core`. Проверка и сборка прошли,
+`./main` вывел `78`. В повторной серии менялась только строка импорта.
+С `import libb.core` и с `import libb.bridge` проверка и сборка прошли,
+обе программы вывели `78`. Без импорта проверка и сборка дали
+`E_UNKNOWN_METHOD`.
+
+Проверять прямой импорт модуля расширения в месте вызова.
+
+## 40. Предупреждение при транзитивной подмене
+
+В схему из находки 38 добавьте пакет `mid` с зависимостью от `libb`.
+В `app` оставьте единственную зависимость `mid = { path = "../mid" }`.
+В копии `libb` под именем каталога `alt` сохраните имя пакета и
+переименуйте `visible` в `local_value`. В `app/nova.override.toml`
+поместите в `[replace]` запись `libb = { path = "../alt" }`.
+
+`mid/api.nv`
+
+```nova
+module mid.api
+import libb.core
+export fn pass() -> int => core.local_value()
+```
+
+`app/main.nv`
+
+```nova
+module app.main
+import mid.api
+fn main() Io -> () => println(api.pass())
+```
+
+[D420](../../spec/decisions/09-tooling.md#current-d420) связывает
+`W_REPLACE_UNKNOWN_DEP` с подменой «на неизвестное имя» и распространяет
+поиск на граф «независимо от того, какой манифест владеет конкретным ребром».
+Сборка сообщает «нечего заменять [W_REPLACE_UNKNOWN_DEP]», хотя
+`./main` выводит `8` из функции, доступной только в подмене.
+В lock-файле остались `../mid` и `../libb`. С путём `../absent`
+сборка после того же предупреждения выдаёт `E_REPLACE_PATH_MISSING`.
+
+Проверять имя подмены по всему графу зависимостей.

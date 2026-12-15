@@ -63,6 +63,10 @@ and failure text. The diagnostic names the first unresolved segment
 and omits all subsequent segments.
 [D479](decisions/07-modules.md#current-d479)
 
+Oracle can accept both spellings of an unresolved name during type checking
+and report different errors during C compilation.
+[Probe 38](../docs/plans/296-spec-findings.md#38-неизвестный-сегмент-пути).
+
 When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
 candidates available. The filter applies to free, static and instance
@@ -85,6 +89,10 @@ In a public signature or field, refer only to types accessible to
 code that uses the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
 [D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
 
+The Oracle parser rejects `priv(package)` and bare `priv` on top-level
+functions with `E_PRIV_QUALIFIER`. Omit the modifier for module visibility.
+[Probe 37](../docs/plans/296-spec-findings.md#37-видимость-функции-в-пакете).
+
 If neither the type nor the field sets field visibility, a field of
 a public record is public. To restrict access, set visibility on the
 field or set the default for fields on the type, as in
@@ -93,10 +101,18 @@ field or set the default for fields on the type, as in
 
 ## Module value initialization
 
-A module-level `ro` binding is evaluated once before `main`.
-If its initializer reads another module binding, that binding is
-evaluated first. An initialization cycle raises `E_MODULE_INIT_CYCLE`.
+Module-level `ro NAME` and `ro Type.NAME` bindings are evaluated once
+before `main`. Both forms share one dependency graph. A binding read
+directly by an initializer is evaluated first, regardless of declaration
+order. Reads inside nested closures count. Parameters, local bindings
+and names bound by patterns shadow module values of the same name.
+
+A cycle, including a self-reference, raises `E_MODULE_INIT_CYCLE` at
+the declaration that closes the cycle. The message shows the dependency
+chain.
 [D184](decisions/03-syntax.md#current-d184)
+
+The dependency check does not follow reads through called functions.
 
 Use a qualified name such as `export ro Type.NAME …` for a public
 module-level `ro`. A public declaration with an unqualified name
@@ -125,6 +141,10 @@ method declared elsewhere, explicitly import the declaring module.
 Conflicting imported extension methods are ambiguous.
 [D286](decisions/07-modules.md#current-d286) · [D287](decisions/07-modules.md#current-d287)
 
+A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`. Oracle
+can accept a `str` extension imported only indirectly.
+[Probe 39](../docs/plans/296-spec-findings.md#39-косвенный-импорт-расширения).
+
 ## Package dependencies
 
 When importing a module from another package, declare that package
@@ -146,6 +166,14 @@ For a Git dependency, `pin` records the original requirement and
 (`NOVA_OFFLINE=1`) needs that revision in the local Git cache.
 A root `[replace]` entry by package name applies to direct and transitive
 dependencies. The replacement is never written to `nova.lock.toml`.
+The lock graph uses the declared sources. Replacement paths are relative
+to the root package. A missing active replacement path stops the build
+with `E_REPLACE_PATH_MISSING`. Replacements declared by dependencies
+are ignored with `W_REPLACE_IN_DEPENDENCY`.
+
+Oracle can issue `W_REPLACE_UNKNOWN_DEP` even when it applies a
+replacement to a transitive dependency.
+[Probe 40](../docs/plans/296-spec-findings.md#40-предупреждение-при-транзитивной-подмене).
 
 If a locked version no longer satisfies constraints from the root or
 an already selected package, `sync` selects the highest compatible
