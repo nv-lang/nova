@@ -404,7 +404,8 @@
 #   E_POINTER_DIST_RENAMED in the oracle): the bootstrap source speaks the new name
 #   and the self-build compiles it with Carina, so the name must live in the one
 #   builtins table. dist stays until Carina's own retraction cycle.
-builtins 123
+# D31 / #2332: parse and check share INTERRUPT_WORD for explicit Fail exits.
+builtins 124
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
