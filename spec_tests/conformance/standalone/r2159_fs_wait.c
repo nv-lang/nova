@@ -146,9 +146,25 @@ static void scan_probe(void) {
     puts("scandir: EOF and early close each released once");
 }
 
-int main(void) {
+// Pass an empty directory as argv[1] to check immediate EOF. The caller
+// owns the directory, and the probe never changes its contents.
+static void empty_scan_probe(const char* path) {
+    int before = scans_cleaned;
+    released = 0;
+    nova_int id = fs_scandir_open((const uint8_t*)path);
+    assert(id > 0);
+    assert(!fs_scandir_next(id));
+    assert(scans_cleaned == before + 1 && released == 1);
+    fs_scandir_close(id);
+    fs_scandir_close(id);
+    assert(scans_cleaned == before + 1 && released == 1);
+    puts("scandir: immediate EOF released once");
+}
+
+int main(int argc, char** argv) {
     for (mode = READY_FIRST; mode <= ISSUE_FAILED; ++mode) probe();
     scan_probe();
+    if (argc == 2) empty_scan_probe(argv[1]);
     assert(uv_loop_close(uv_default_loop()) == 0);
     return wrong != 0;
 }
