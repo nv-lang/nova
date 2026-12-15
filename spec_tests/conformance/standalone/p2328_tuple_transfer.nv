@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT tail[0,0][1,1] return[1,1][2,2] fail[12,12] params[12,12][13,13]
+module standalone.p2328_tuple_transfer
+
+import std.runtime.sync.{AtomicIntCell}
+
+// D133, D432: release adds 1 per owner, premature cleanup adds 10.
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+
+type Source consume { left AtomicIntCell, right AtomicIntCell }
+
+fn Source consume @into_split() -> (Ticket, Ticket) {
+    consume writer = Ticket { hits: @right }
+    consume reader = Ticket { hits: @left }
+    (reader, writer)
+}
+
+fn explicit(left AtomicIntCell, right AtomicIntCell, stop bool) Fail -> (Ticket, Ticket) {
+    consume writer = Ticket { hits: right }
+    consume reader = Ticket { hits: left }
+    if stop { throw "before transfer" }
+    return (reader, writer)
+}
+
+fn split_pair(consume reader Ticket, consume writer Ticket) -> (Ticket, Ticket) =>
+    (reader, writer)
+
+fn main() Io -> () {
+    ro left = AtomicIntCell.new(0)
+    ro right = AtomicIntCell.new(0)
+    consume src = Source { left, right }
+    consume (a, b) = src.into_split()
+    print("tail[${left.load()},${right.load()}]")
+    a.release()
+    b.release()
+    print("[${left.load()},${right.load()}]")
+
+    with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+        consume (c, d) = explicit(left, right, false)
+        print(" return[${left.load()},${right.load()}]")
+        c.release()
+        d.release()
+    }
+    print("[${left.load()},${right.load()}]")
+
+    with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+        consume (x, y) = explicit(left, right, true)
+        x.release()
+        y.release()
+    }
+    print(" fail[${left.load()},${right.load()}]")
+
+    consume (p, q) = split_pair(Ticket { hits: left }, Ticket { hits: right })
+    print(" params[${left.load()},${right.load()}]")
+    p.release()
+    q.release()
+    print("[${left.load()},${right.load()}]")
+}
