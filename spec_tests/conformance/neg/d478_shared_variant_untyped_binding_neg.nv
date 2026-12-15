@@ -3,7 +3,7 @@
 // declared type. The expected type is what reads a shared name (rule 2), and
 // `ro c = Red` has none -- the name fell to the checker's last resort, which
 // took the alphabetically first sum, in silence: `check` and `build` both
-// passed on 0.1.16/0.1.17. The diagnostic names BOTH sums (the D478 refusal
+// passed on 0.1.16/0.1.17. The same for a bare name standing as a statement. The diagnostic names BOTH sums (the D478 refusal
 // asks for exactly that) and asks for `Type.Variant`. Its text does not
 // depend on the order the sums are declared in: each pair here is pinned.
 // EXPECT_COMPILE_ERROR E_AMBIGUOUS_VARIANT
@@ -31,4 +31,7 @@ fn main() -> () {
     ro p = Red
     // nova:expect E_AMBIGUOUS_VARIANT -- a constructor call is read by its name too
     ro o = Other(5)
+    // nova:expect E_AMBIGUOUS_VARIANT -- a statement expression: its value is dropped, no type anywhere
+    Red
+    ro end = 0
 }

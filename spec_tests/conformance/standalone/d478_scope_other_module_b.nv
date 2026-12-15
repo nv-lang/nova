@@ -1,0 +1,16 @@
+// EXPECT_STDOUT b-red
+//
+// Registry 221.1 №2347 (D478 rule 3): the second file of the scope pair. This
+// one imports d478_scope_lib_b and NOT d478_scope_lib_a, which declares the
+// same variant `Red`: one sum in scope declares it, so the untyped binding
+// reads it without a qualification. Run alone and together with
+// d478_scope_other_module (which imports lib_a): the answer must not depend
+// on which files share the compile unit.
+module standalone.d478_scope_other_module_b
+
+import ./d478_scope_lib_b.{LibB, name_b}
+
+fn main() Io -> () {
+    ro c = Red
+    println(name_b(c))
+}

@@ -467,31 +467,29 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// Registry 221.1 №2347 (D478 rule 3): is `td` a sum the file `file` reads
-    /// in scope? Declared in that file, in a file it imports or in a file of
-    /// the same module. A sum of a module the file does not import does not
-    /// count: `variant_owners` is unit-wide, and a private `Empty` of some std
-    /// module must not make a file's own `Empty` look shared (№1030). A sum of
-    /// an embedded source with no file of its own (`OnceState` of the builtin
-    /// signatures, the language's `Option` / `Result`) does not count either:
-    /// the checker has no visibility model for those and reads their names
-    /// file-locally, as before this door.
+    /// in scope? Declared in that file or in a file it imports. Nothing else
+    /// counts: `variant_owners` is unit-wide, and a name is shared by what the
+    /// SOURCE imports, not by what happens to sit in the same compile unit --
+    /// a private `Empty` of some std module must not make a file's own `Empty`
+    /// look shared (№1030), and a file of another module that merely shares
+    /// the unit (or a module NAME: the test runner merges independent files
+    /// under one) is no neighbour of this one. A sum of an embedded source
+    /// with no file of its own (`OnceState` of the builtin signatures, the
+    /// language's `Option` / `Result`) does not count either: the checker has
+    /// no visibility model for those and reads their names file-locally, as
+    /// before this door.
     fn sum_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
-        if td.span.file_id == file {
-            return true;
-        }
-        let Some(path) = self.file_paths.get(&td.span.file_id) else {
-            return false;
-        };
-        if self
-            .file_imports
-            .get(&file)
-            .is_some_and(|imports| imports.iter().any(|import| Self::path_matches_import(path, import)))
-        {
-            return true;
-        }
-        self.module_value_files.get(&td.span.file_id).is_some_and(|module| {
-            self.module_value_files.get(&file) == Some(module)
-        })
+        let own = td.span.file_id == file;
+        let imported = !own
+            && self
+                .file_paths
+                .get(&td.span.file_id)
+                .is_some_and(|path| {
+                    self.file_imports
+                        .get(&file)
+                        .is_some_and(|imports| imports.iter().any(|import| Self::path_matches_import(path, import)))
+                });
+        own || imported
     }
 
     /// Registry 221.1 №2347 (D478 rule 3): the sums the file reads in scope

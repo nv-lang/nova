@@ -10597,7 +10597,12 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         match s {
-            Stmt::Expr(e) => self.f1_expr(e, gs, scope, errors),
+            Stmt::Expr(e) => {
+                self.f1_expr(e, gs, scope, errors);
+                // №2347: a bare shared variant name as a statement -- the value
+                // is dropped, so no position declares its type (D478 rule 3).
+                self.check_shared_variant_unqualified(e, scope, errors);
+            }
             Stmt::Let(d) => {
                 self.f1_expr(&d.value, gs, scope, errors);
                 self.f4_check_value(&d.value, scope, errors);

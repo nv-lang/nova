@@ -1,0 +1,16 @@
+// EXPECT_STDOUT a-red
+//
+// Registry 221.1 №2347 (D478 rule 3): the scope of a shared variant name is
+// what the SOURCE imports. This file imports d478_scope_lib_a and NOT
+// d478_scope_lib_b, which declares the same variant `Red`: one sum in scope
+// declares it, so the untyped binding reads it without a qualification. Run
+// alone and together with d478_scope_other_module_b (which imports lib_b):
+// the answer must not depend on which files share the compile unit.
+module standalone.d478_scope_other_module
+
+import ./d478_scope_lib_a.{LibA, name_a}
+
+fn main() Io -> () {
+    ro c = Red
+    println(name_a(c))
+}
