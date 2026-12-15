@@ -13,6 +13,8 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-15
+
 ### Added
 
 - Integer values now support `checked_to_unix_millis()`. It returns
@@ -1101,7 +1103,8 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.16...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.17...HEAD
+[0.1.17]: https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17
 [0.1.16]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...oracle-v0.1.16
 [0.1.15]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15
 [0.1.14]: https://github.com/nv-lang/nova/compare/oracle-v0.1.13...oracle-v0.1.14
