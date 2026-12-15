@@ -37,6 +37,9 @@ use std::collections::HashMap;
 
 /// Сигнатуры callee, доступные для нормализации.
 struct Sigs {
+    // #2329: a default-only call can shadow a real capture anywhere in
+    // the same fiber, even when it has no explicit argument to read.
+    in_fiber: std::cell::Cell<bool>,
     /// Free functions по имени. Только unambiguous (1 overload) —
     /// при overload нормализация пропускается (D102: overload нет, но
     /// bootstrap fn_decls может иметь несколько).
@@ -148,6 +151,7 @@ fn collect_sigs(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> Si
         .collect();
     Sigs {
         free, static_methods, instance_by_name,
+        in_fiber: std::cell::Cell::new(false),
         self_type: std::cell::RefCell::new(None),
         by_span,
         resolved_callees: resolved_callees.clone(),
@@ -270,7 +274,13 @@ fn normalize_stmt(s: &mut Stmt, sigs: &Sigs) {
 /// сам Call (bottom-up — вложенные Call'ы уже нормализованы).
 fn normalize_expr(e: &mut Expr, sigs: &Sigs) {
     // 1. Рекурсия в под-выражения.
-    walk_children(e, sigs);
+    if matches!(e.kind, ExprKind::Spawn(_) | ExprKind::Detach(_)) {
+        let outer = sigs.in_fiber.replace(true);
+        walk_children(e, sigs);
+        sigs.in_fiber.set(outer);
+    } else {
+        walk_children(e, sigs);
+    }
     // 2. Если это Call — попробовать нормализовать.
     if let ExprKind::Call { .. } = &e.kind {
         if let Some(new_kind) = try_normalize_call(e, sigs) {
@@ -784,10 +794,9 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
     //    сменился бы тихо неверным значением. Переименование снимает коллизию,
     //    на которой спотыкаются ОБА механизма, и не трогает ни один из них.
     //
-    //    КОГДА: только если фаза 1 вообще что-то положила. Нет явных
-    //    аргументов — нет и чтений до объявления, и вызов «только с
-    //    умолчаниями» остаётся байт-в-байт прежним.
-    let rename: HashMap<String, String> = if src_temp.is_empty() {
+    // #2329: also isolate all-default calls inside spawn/detach. Their
+    // synthetic locals must not hide an outer read in a sibling expression.
+    let rename: HashMap<String, String> = if src_temp.is_empty() && !sigs.in_fiber.get() {
         HashMap::new()
     } else {
         effective_params
@@ -841,7 +850,7 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
                 // rewrite is bounded to this synthesized clone -- the same
                 // licence rename_idents holds above. Deliberately BESIDE the
                 // rename `if`, not under it: a call made of only defaults
-                // leaves `rename` empty (registry 799's firing condition) and
+                // outside a fiber leaves `rename` empty (registry 799's firing condition) and
                 // still needs its span. BARE form only, mirroring C#/Swift
                 // (their caller-info applies to the whole default too);
                 // `caller_loc()` nested DEEPER inside a default expression is

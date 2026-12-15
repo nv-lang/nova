@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT value=8 outer=37
+// #2329: both sides of ?? have omitted arguments. D102 requires next
+// to read the preceding parameter, even with an outer cap in the fiber.
+module standalone.p2329_coalesce_option
+
+fn missing(limit int = 3) -> Option[int] => None
+fn fallback(cap int = 7, next int = cap + 1) -> int => next
+
+fn main() Io -> () {
+    ro cap = 37
+    supervised {
+        spawn {
+            ro got = missing() ?? fallback()
+            println("value=${got} outer=${cap}")
+        }
+    }
+}
