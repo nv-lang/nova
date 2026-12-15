@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Nova Oracle 0.1.17 (alpha)
 
-The initial candidate was [cf2724e11](https://github.com/nv-lang/nova/commit/cf2724e11e44eeb6d70de45460737150e7417b7f).
+This draft describes the upgrade from Oracle 0.1.16.
 Cancellation can now skip code following a wait in a helper function.
 Strict effect checking can reject closures that compiled with 0.1.16.
 A crash during a TLS handshake timeout still blocks release.
@@ -54,11 +54,11 @@ This patch changes cancellation behavior and can reject code accepted by 0.1.16.
 ## Fixed
 
 - When cancellation leaves a nested `with`, Oracle restores the outer
-  effect handler before running enclosing cleanup ([2331](https://github.com/nv-lang/nova/commit/160d226886105e5ff1dd96d5349a9857f72ab803)).
+  effect handler before running enclosing cleanup ([2331](https://github.com/nv-lang/nova/blob/160d226886105e5ff1dd96d5349a9857f72ab803/spec_tests/conformance/standalone/r2331_net_deadline.nv)).
 
 - When a call in `spawn` or `detach` uses only default arguments, the
   generated names no longer hide a variable captured from the caller.
-  An explicit argument still uses the caller's value ([2329](https://github.com/nv-lang/nova/commit/12022ac09e7dcb94440d76e1741815175521cb0a)).
+  An explicit argument still uses the caller's value ([2329](https://github.com/nv-lang/nova/blob/12022ac09e7dcb94440d76e1741815175521cb0a/spec_tests/conformance/standalone/p2329_coalesce_outer.nv)).
 
 - A move to another `consume` binding transfers cleanup only on the path
   that takes ownership ([1711](https://github.com/nv-lang/nova/blob/cf2724e11e44eeb6d70de45460737150e7417b7f/docs/plans/221.1-bug-sweep.md#L2099)). When returning a tuple of resources,
