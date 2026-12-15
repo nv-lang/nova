@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// ENV NOVA_MAXPROCS=2
+// EXPECT_STDOUT sleep minimum ok
+// D316: a timer tick may precede the end of the requested interval.
+// Overlapping periods wake the loop between ticks of the other timers.
+// Check each completed sleep independently, never an average.
+
+module standalone.d316_sleep_minimum
+
+import std.time.duration
+
+fn check_sleep(ms int, rounds int) {
+    for _ in 0..rounds {
+        ro start = Monotonic.now()
+        ms.to_millis().sleep()
+        ro elapsed = Monotonic.now().elapsed_since(start)
+        assert(elapsed.millis() >= ms)
+    }
+}
+
+fn main() Io -> () {
+    supervised {
+        spawn { check_sleep(5, 60) }
+        spawn { check_sleep(7, 43) }
+        check_sleep(50, 6)
+    }
+    println("sleep minimum ok")
+}
