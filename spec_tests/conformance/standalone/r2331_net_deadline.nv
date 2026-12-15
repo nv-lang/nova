@@ -44,7 +44,7 @@ fn main() Io -> () {
                     }
                 } {
                     ro timed = AtomicIntCell.new(0)
-                    ro _result = with Fail[TimeoutError] = |_e| { timed.store(1); 0 } {
+                    ro _result = with Fail[TimeoutError] = |_e| { timed.store(1); interrupt 0 } {
                         serve(tcp, trace)
                         1
                     }
