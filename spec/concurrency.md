@@ -71,6 +71,16 @@ When it returns normally, the scope wraps that value as a completed
 outcome, just as it wraps the value returned by the body.
 [D449](decisions/06-concurrency.md#current-d449) → [D455](decisions/06-concurrency.md#current-d455)
 
+A child runs its own matching `Fail` handler locally. If a user error escapes
+the child, the scope records it for the supervisor. A stopped error does
+not reach the outer handler. After joining the children, selecting the
+primary error and completing required cleanup, the scope owner delivers
+the primary user error once to the matching outer `Fail` handler in the
+owner's fiber. The error retains its type, payload and suppressed errors.
+This rule applies at each nested scope. Panic and cancellation keep their
+own propagation rules.
+[D414](decisions/06-concurrency.md#current-d414)
+
 ## Delivery and cleanup
 
 The direct body of `supervised` runs in the calling fiber. Cancellation
@@ -137,6 +147,7 @@ those closures. If a closure captures mutable state without synchronization,
 it belongs to one fiber. This rule also applies if the closure crosses
 the boundary indirectly, such as through a record field. A handler that
 can run in a child fiber follows the same capture restrictions.
+This restriction includes an outer `Fail` handler that runs after the join.
 [D415](decisions/06-concurrency.md#current-d415) → [D441](decisions/06-concurrency.md#current-d441)
 
 Use `spawn consume` or `detach consume` to transfer tracked ownership to the
