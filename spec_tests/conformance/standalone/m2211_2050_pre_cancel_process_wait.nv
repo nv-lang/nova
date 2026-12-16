@@ -12,11 +12,9 @@
 // one while the block lives.
 //
 // D93 beyond sleep: `Command.run()` directly in the body of a block whose
-// token was cancelled first. The child (`sleep 30`) is spawned, the wait
-// registers, meets the latch, and the deferred kill lands on the real pid
-// (the №2038 guard: never signal pid 0). Before the fix the wait sat 30 s.
+// token was cancelled first. Under #2361 pre-cancellation exits the
+// body at run entry. Neither an Ok nor an Err may reach the caller.
 // EXPECT_STDOUT body entered
-// EXPECT_STDOUT run returned Err
 // EXPECT_STDOUT wait interrupted
 
 module standalone.m2211_2050_pre_cancel_process_wait
@@ -39,8 +37,8 @@ fn main() Proc Io Os Time -> () {
     supervised(cancel: tok) {
         println("body entered")
         match sleeper().run() {
-            Ok(_)  => println("run returned Ok")
-            Err(_) => println("run returned Err")
+            Ok(_)  => panic("pre-cancelled run returned Ok")
+            Err(_) => panic("pre-cancelled run returned Err")
         }
     }
     ro elapsed = now_ms() - t0
