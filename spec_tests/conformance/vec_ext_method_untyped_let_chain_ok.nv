@@ -39,8 +39,8 @@ test "unannotated let binding a vec_seq map[U] result, then chaining filter" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
     // Was: [E7320] no field or method `filter` on type `Vec` — `mapped`'s
     // binding type materializes through the channel described above.
-    ro mapped = v.map(|x| x * 2)
-    ro filtered = mapped.filter(|x| x > 4)
+    ro mapped = v.map{|x| x * 2}
+    ro filtered = mapped.filter{|x| x > 4}
     assert(filtered.len() == 3)
     assert(filtered[0] == 6)
     assert(filtered[1] == 8)
@@ -49,7 +49,7 @@ test "unannotated let binding a vec_seq map[U] result, then chaining filter" {
 
 test "same shape, one expression (no intermediate binding at all)" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
-    ro filtered = v.map(|x| x * 2).filter(|x| x > 4)
+    ro filtered = v.map{|x| x * 2}.filter{|x| x > 4}
     assert(filtered.len() == 3)
     assert(filtered[0] == 6)
     assert(filtered[1] == 8)
@@ -61,8 +61,8 @@ test "same shape, one expression (no intermediate binding at all)" {
 // THIS path is caught too.
 test "control: explicit binding-type annotation already worked" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
-    ro mapped []int = v.map(|x| x * 2)
-    ro filtered = mapped.filter(|x| x > 4)
+    ro mapped []int = v.map{|x| x * 2}
+    ro filtered = mapped.filter{|x| x > 4}
     assert(filtered.len() == 3)
     assert(filtered[0] == 6)
     assert(filtered[1] == 8)

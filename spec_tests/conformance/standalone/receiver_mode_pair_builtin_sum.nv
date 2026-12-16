@@ -76,7 +76,7 @@ fn get(k str) -> Option[str] => if k == "port" { Some("42") } else { Some("x") }
 // method chain, then `transpose`.
 fn port(key str, mut log []str) -> Result[int, str] {
     ro p = get(key)
-        .mapy(log, |s| s.to_int().map_err(|_| "bad"))
+        .mapy(log, |s| s.to_int().map_err{|_| "bad"})
         .transpose()? ?? 0
     Ok(p)
 }

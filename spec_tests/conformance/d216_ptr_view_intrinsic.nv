@@ -46,7 +46,7 @@ test "view with a lambda literal returns f(p.read())" {
     unsafe {
         mut p = RawMem.alloc(size_of[int]()) as *mut int
         p.write(41)
-        assert(p.view(|x| x + 1) == 42)
+        assert(p.view{|x| x + 1} == 42)
         assert(p.read() == 41)
     }
 }
@@ -71,7 +71,7 @@ test "the un-annotated lambda parameter takes the pointee type (f64, not int)" {
         p.write_at(0, 1.5)
         p.write_at(1, 2.25)
         assert(p.view_at(0, |x| x * 2.0) == 3.0)
-        assert(p.view(|x| x + 0.5) == 2.0)
+        assert(p.view{|x| x + 0.5} == 2.0)
         assert(p.view_at(1, |e| e > 2.0))
     }
 }

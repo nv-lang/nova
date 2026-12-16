@@ -89,7 +89,7 @@ test "field-sink write, #share-захват (AtomicInt) в bare fn-поле — 
 test "map/filter/fold HOF-лямбда с mut-захватом — НЕ escaping (никогда не пишется в поле), легально" {
     mut sum = 0
     ro nums = [1, 2, 3, 4]
-    ro doubled = nums.iter().map(|x| { sum = sum + x; x * 2 }).collect()
+    ro doubled = nums.iter().map{|x| { sum = sum + x; x * 2 }}.collect()
     assert(sum == 10)
     assert(doubled.len() == 4)
 }

@@ -4,6 +4,6 @@ import std.collections.vec_iter
 
 test "blanket chain through map" {
     ro v = Vec[int].of(1, 2, 3)
-    ro r = v.iter().map(|x| x * 2).collect()
+    ro r = v.iter().map{|x| x * 2}.collect()
     assert(r == Vec[int].of(2, 4, 6))
 }

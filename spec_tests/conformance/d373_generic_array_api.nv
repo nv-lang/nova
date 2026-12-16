@@ -64,24 +64,24 @@ test "min_of/max_of: значения и None на пустом (D373)" {
 
 test "sort_by_of: порядок задаёт callback — по убыванию (D373)" {
     mut xs []int = [3, 1, 4, 1, 5]
-    xs.sort_by_of(|a, b| b - a)
+    xs.sort_by_of{|a, b| b - a}
     assert(xs == [5, 4, 3, 1, 1])
 }
 
 test "min_by_of/max_by_of: по длине строки, без Compare-bound (D373)" {
     ro words []str = ["apple", "kiwi", "banana"]
-    assert(words.min_by_of(|a, b| a.len() - b.len()) == Some("kiwi"))
-    assert(words.max_by_of(|a, b| a.len() - b.len()) == Some("banana"))
+    assert(words.min_by_of{|a, b| a.len() - b.len()} == Some("kiwi"))
+    assert(words.max_by_of{|a, b| a.len() - b.len()} == Some("banana"))
 }
 
 test "utility: reverse_of / position_of / count_of / find_of (D373)" {
     mut xs []int = [1, 2, 3, 4]
     xs.reverse_of()
     assert(xs == [4, 3, 2, 1])
-    assert(xs.position_of(|x| x == 3) == Some(1))
-    assert(xs.count_of(|x| x > 2) == 2)
-    assert(xs.find_of(|x| x < 3) == Some(2))
-    assert(xs.find_of(|x| x > 100) == None)
+    assert(xs.position_of{|x| x == 3} == Some(1))
+    assert(xs.count_of{|x| x > 2} == 2)
+    assert(xs.find_of{|x| x < 3} == Some(2))
+    assert(xs.find_of{|x| x > 100} == None)
 }
 
 test "backward compat: concrete []int @sort() сохранён (D373)" {

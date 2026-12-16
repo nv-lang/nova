@@ -36,7 +36,7 @@ fn main() Io -> () {
         ro id = v.view(i, |r| r.id)
         order = if i == 0 { "${id}" } else { "${order},${id}" }
     }
-    v.sort_by(|a, b| a.id - b.id)
+    v.sort_by{|a, b| a.id - b.id}
     ro lent = v.view(3, |r| r.id)
     consume old = v.exchange(0, Res { id: 9 })
     made += 1

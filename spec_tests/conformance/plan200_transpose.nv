@@ -60,7 +60,7 @@ test "transpose: None -> Ok(None)" {
 // direct record-error-through-`Option[Result[..]]` regression test.
 fn plan200_transpose_port(config HashMap[str, str], key str, default_port int) -> Result[int, str] {
     ro port = config.get(key)
-        .map(|s| s.to_int().map_err(|_| "invalid port"))
+        .map{|s| s.to_int().map_err{|_| "invalid port"}}
         .transpose()? ?? default_port
     Ok(port)
 }

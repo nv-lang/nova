@@ -8,5 +8,5 @@ import std.collections.vec_lazy
 
 test "step_by zero panics" {
     ro v = Vec[int].of(1, 2, 3)
-    v.lazy().step_by(0).for_each(|_| {})
+    v.lazy().step_by(0).for_each{|_| {}}
 }

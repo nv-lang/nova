@@ -49,7 +49,7 @@ test "enumerate ПОСЛЕ filter: индекс рестартует с 0 над
     ro v = []int.of(1, 2, 3, 4, 5)
     // filter оставляет чётные (2,4) → enumerate переиндексирует доставленные: (0,2),(1,4).
     // Пропущенные элементы НЕ увеличивают i — индекс непрерывен с 0 по потоку.
-    ro got = v.iter().filter(|x| x % 2 == 0).enumerate().collect()
+    ro got = v.iter().filter{|x| x % 2 == 0}.enumerate().collect()
     assert(got.len() == 2)
     ro p0 = got[0]
     assert(p0.0 == 0 && p0.1 == 2)
@@ -60,8 +60,8 @@ test "enumerate ПОСЛЕ filter: индекс рестартует с 0 над
 test "filter на .0 (индекс) и на .1 (значение) пары — оба поля кортежа наблюдаемы (D284 §3)" {
     ro v = []int.of(10, 20, 30, 40, 50)
     // чётно-индексированные пары: индексы 0,2,4 → 3 пары
-    assert(v.iter().enumerate().filter(|p| p.0 % 2 == 0).count() == 3)
+    assert(v.iter().enumerate().filter{|p| p.0 % 2 == 0}.count() == 3)
     ro w = []int.of(1, 2, 3, 4, 5)
     // пары с нечётным значением .1: (0,1),(2,3),(4,5) → 3 пары
-    assert(w.iter().enumerate().filter(|p| p.1 % 2 == 1).count() == 3)
+    assert(w.iter().enumerate().filter{|p| p.1 % 2 == 1}.count() == 3)
 }

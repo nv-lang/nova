@@ -49,13 +49,13 @@ fn rm_gauge_sum_int(l RmGaugeList[int]) -> int => match l {
 
 test "self-recursive generic @map[U]: type-changing int -> str across a 3-element list, no erasure, order preserved" {
     ro l = RmGaugeCons(1, RmGaugeCons(2, RmGaugeCons(3, RmGaugeNil)))
-    ro mapped = l.map(|x| "n${x}")   // RmGaugeList[str] — the mono BEING built calls itself
+    ro mapped = l.map{|x| "n${x}"}   // RmGaugeList[str] — the mono BEING built calls itself
     assert(rm_gauge_join(mapped, ",") == "n1,n2,n3")
 }
 
 test "self-recursive generic @map[U]: empty list — recursion bottoms out at RmGaugeNil" {
     ro l RmGaugeList[int] = RmGaugeNil
-    ro mapped = l.map(|x| x * 2)
+    ro mapped = l.map{|x| x * 2}
     match mapped {
         RmGaugeNil => assert(true)
         RmGaugeCons(_, _) => assert(false)
@@ -64,6 +64,6 @@ test "self-recursive generic @map[U]: empty list — recursion bottoms out at Rm
 
 test "self-recursive generic @map[U]: U resolves to a concrete width-correct int, not erased placeholder" {
     ro l = RmGaugeCons(10, RmGaugeCons(20, RmGaugeNil))
-    ro mapped = l.map(|x| x + 1)
+    ro mapped = l.map{|x| x + 1}
     assert(rm_gauge_sum_int(mapped) == 32)   // (10+1) + (20+1) = 32
 }

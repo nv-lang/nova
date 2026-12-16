@@ -42,14 +42,14 @@ fn d119m_check_positive(n int) -> Result[int, str] {
 
 test "Option.map[U] type-changing int -> record, not collapsed to nova_int (D119/D85)" {
     ro o = Some(41)
-    ro w = o.map(|x| d119m_wrap(x + 1))
+    ro w = o.map{|x| d119m_wrap(x + 1)}
     assert(w.unwrap().n == 42)
     assert(w.unwrap().tag == "wrapped")
 }
 
 test "Option.map[U] chain int -> str -> record, no erasure across two hops (D119/D85)" {
     ro o = Some(9)
-    ro w = o.map(|x| x.to_str()).map(|s| d119m_wrap(s.byte_len()))
+    ro w = o.map{|x| x.to_str()}.map{|s| d119m_wrap(s.byte_len())}
     assert(w.unwrap().n == 1)
     assert(w.unwrap().tag == "wrapped")
 }
@@ -75,21 +75,21 @@ test "Option.ok_or[E] with a RECORD error type, cross-boundary E (D85)" {
 
 test "Result.map[U] type-changing int -> record on the Ok path (D119/D85)" {
     ro r = d119m_check_positive(6)
-    ro w = r.map(|x| d119m_wrap(x))
+    ro w = r.map{|x| d119m_wrap(x)}
     assert(w.unwrap().n == 6)
     assert(w.unwrap().tag == "wrapped")
 }
 
 test "Result.map[U] short-circuits on the Err path, E untouched (D119/D85)" {
     ro r = d119m_check_positive(-3)
-    ro w = r.map(|x| d119m_wrap(x))
+    ro w = r.map{|x| d119m_wrap(x)}
     assert(w.is_err())
     assert(w.err().unwrap() == "not positive")
 }
 
 test "Result.map_err[F] type-changing str -> record on the Err path (D119/D85)" {
     ro r = d119m_check_positive(-5)
-    ro w = r.map_err(|e| d119m_wrap_err(e))
+    ro w = r.map_err{|e| d119m_wrap_err(e)}
     assert(w.is_err())
     ro e = w.err().unwrap()
     assert(e.msg == "not positive")
@@ -98,6 +98,6 @@ test "Result.map_err[F] type-changing str -> record on the Err path (D119/D85)" 
 
 test "Result.map_err[F] short-circuits on the Ok path, T untouched (D119/D85)" {
     ro r = d119m_check_positive(4)
-    ro w = r.map_err(|e| d119m_wrap_err(e))
+    ro w = r.map_err{|e| d119m_wrap_err(e)}
     assert(w.unwrap() == 4)
 }

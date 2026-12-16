@@ -15,23 +15,23 @@ test "count on VecIter" {
 
 test "count on FilterIter counts matching elements" {
     ro v = Vec[int].of(1, 2, 3, 4, 5, 6, 7, 8)
-    ro n = v.iter().filter(|x| x > 4).count()
+    ro n = v.iter().filter{|x| x > 4}.count()
     assert(n == 4)
 }
 
 test "count on FilterIter all-pass" {
     ro v = Vec[int].of(10, 20, 30)
-    assert(v.iter().filter(|x| x > 0).count() == 3)
+    assert(v.iter().filter{|x| x > 0}.count() == 3)
 }
 
 test "count on FilterIter all-fail yields 0" {
     ro v = Vec[int].of(1, 2, 3)
-    assert(v.iter().filter(|x| x > 100).count() == 0)
+    assert(v.iter().filter{|x| x > 100}.count() == 0)
 }
 
 test "count after map on FilterIter" {
     ro v = Vec[int].of(1, 2, 3, 4, 5, 6)
     // map → MapIter, then filter → FilterIter, then count → blanket
-    ro n = v.iter().map(|x| x * 2).filter(|x| x > 6).count()
+    ro n = v.iter().map{|x| x * 2}.filter{|x| x > 6}.count()
     assert(n == 3)
 }

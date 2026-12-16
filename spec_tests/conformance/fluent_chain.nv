@@ -6,7 +6,7 @@ test "reserve chains" {
 }
 test "retain chains" {
     mut v = Vec[int].of(1, 2, 3, 4, 5, 6)
-    v.retain(|x| x % 2 == 0).push(8)
+    v.retain{|x| x % 2 == 0}.push(8)
     assert(v.equal(Vec[int].of(2, 4, 6, 8)))
 }
 test "long fluent chain" {

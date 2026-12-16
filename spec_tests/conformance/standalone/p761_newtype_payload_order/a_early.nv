@@ -46,20 +46,20 @@ fn show(o Option[int]) -> str {
 
 fn main() {
     ro book = Book { early: EarlyTarget.EarlyAt(2 as EarlyRow), late: LateTarget.LateAt(4 as LateRow), same: SameTarget.SameAt(6 as SameRow) }
-    println("early_fn=${show(early_of(EarlyTarget.EarlyAt(1 as EarlyRow)).map(|r| r as int))}")
-    println("early_method=${show(book.early_row().map(|r| r as int))}")
-    println("late_fn=${show(late_of(LateTarget.LateAt(3 as LateRow)).map(|r| r as int))}")
-    println("late_method=${show(book.late_row().map(|r| r as int))}")
-    println("same_file_fn=${show(same_of(SameTarget.SameAt(5 as SameRow)).map(|r| r as int))}")
-    println("same_file_method=${show(book.same_row().map(|r| r as int))}")
+    println("early_fn=${show(early_of(EarlyTarget.EarlyAt(1 as EarlyRow)).map{|r| r as int})}")
+    println("early_method=${show(book.early_row().map{|r| r as int})}")
+    println("late_fn=${show(late_of(LateTarget.LateAt(3 as LateRow)).map{|r| r as int})}")
+    println("late_method=${show(book.late_row().map{|r| r as int})}")
+    println("same_file_fn=${show(same_of(SameTarget.SameAt(5 as SameRow)).map{|r| r as int})}")
+    println("same_file_method=${show(book.same_row().map{|r| r as int})}")
     match late_range(LateTarget.LateRange(7 as LateRow, 8)) {
         Some((r, n)) => println("late_tuple=${r as int}:${n}")
         None => println("late_tuple=none")
     }
-    println("late_alias=${show(alias_of(AliasTarget.AliasAt(9 as LateAlias)).map(|r| r as int))}")
+    println("late_alias=${show(alias_of(AliasTarget.AliasAt(9 as LateAlias)).map{|r| r as int})}")
     if late_of(LateTarget.LateNone).is_none() { println("none=ok") } else { println("none=WRONG") }
 }
 
 test "an arm payload wrapped in Some keeps one representation in both file orders (#761)" {
-    assert(late_of(LateTarget.LateAt(3 as LateRow)).map(|r| r as int) == Some(3))
+    assert(late_of(LateTarget.LateAt(3 as LateRow)).map{|r| r as int} == Some(3))
 }

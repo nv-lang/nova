@@ -36,9 +36,9 @@ test "unstable matches stable on mixed input" {
 
 test "unstable_by descending + by_key" {
     mut v = Vec[int].of(4, 1, 7, 2, 9, 3)
-    v.sort_unstable_by(|x, y| y - x)
+    v.sort_unstable_by{|x, y| y - x}
     assert(v.equal(Vec[int].of(9, 7, 4, 3, 2, 1)))
     mut w = Vec[int].of(-5, 2, -1, 4, -3)
-    w.sort_unstable_by_key(|x| if x < 0 { 0 - x } else { x })
+    w.sort_unstable_by_key{|x| if x < 0 { 0 - x } else { x }}
     assert(w.equal(Vec[int].of(-1, 2, -3, 4, -5)))
 }
