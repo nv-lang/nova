@@ -1,0 +1,16 @@
+// EXPECT_STDOUT before=0 after=1
+module standalone.r2382_closure
+
+import std.runtime.sync.{AtomicIntCell}
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    ro pass = fn(consume t Ticket) -> Ticket { t }
+    consume b = pass(Ticket { hits })
+    ro before = hits.load()
+    b.close()
+    println("before=${before} after=${hits.load()}")
+}

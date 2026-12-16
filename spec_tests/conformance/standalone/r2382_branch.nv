@@ -1,0 +1,19 @@
+// EXPECT_STDOUT before=0 after=1
+module standalone.r2382_branch
+
+import std.runtime.sync.{AtomicIntCell}
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+
+fn choose(consume t Ticket, first bool) -> Ticket {
+    if first { t } else { t }
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    consume b = choose(Ticket { hits }, true)
+    ro before = hits.load()
+    b.close()
+    println("before=${before} after=${hits.load()}")
+}

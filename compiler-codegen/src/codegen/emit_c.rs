@@ -1671,6 +1671,7 @@ pub struct CEmitter {
     /// #1397: per emitted body (fn / test / closure), (names read as BOUND, names read as FREE) -- see `is_local_read`.
     pub(crate) local_frames: Vec<(HashSet<String>, HashSet<String>)>,
     pub(crate) capture_scope: super::local_frames::CaptureScope, // #1441, #1453: see `enter_capture_body`
+    returned_leaves: HashSet<crate::ast::ExprId>,
     pub(crate) discard_id: Option<crate::ast::ExprId>, // #1443: see `mark_discard`
     /// #1158: final C qualifiers (`c_name`) of lazy consts -- laziness of ONE const, not of a name.
     lazy_const_syms: HashSet<String>,
@@ -3186,7 +3187,7 @@ impl CEmitter {
             suppress_variadic_routing: false,
             emitted_fn_thunks: HashSet::new(),
             expected_fail_payload: None,
-            lazy_consts: HashSet::new(), pending_assoc_consts: Vec::new(), local_frames: Vec::new(), capture_scope: Default::default(), discard_id: None, lazy_const_syms: HashSet::new(), module_value_tys: HashMap::new(),
+            lazy_consts: HashSet::new(), pending_assoc_consts: Vec::new(), local_frames: Vec::new(), capture_scope: Default::default(), returned_leaves: HashSet::new(), discard_id: None, lazy_const_syms: HashSet::new(), module_value_tys: HashMap::new(),
             pending_const_inits: Vec::new(),
             record_field_fn_sigs: HashMap::new(),
             trailing_block_counter: 0,
@@ -15145,6 +15146,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .map(|s| matches!(s, Stmt::Return { .. }))
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
+                        if ret_ty != "nova_unit" { self.mark_return_branches(trailing); }
                         let v = self.emit_expr_nested(trailing)?;
                         self.disarm_returned_value(trailing, ret_ty == "nova_unit");
                         self.leave_defer_scope(hm_block_id);
@@ -15467,6 +15469,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .map(|s| matches!(s, Stmt::Return { .. }))
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
+                        if ret_c != "nova_unit" { self.mark_return_branches(trailing); }
                         let v = self.emit_expr_nested(trailing)?;
                         self.disarm_returned_value(trailing, ret_c == "nova_unit");
                         self.leave_defer_scope(pm_block_id);
@@ -29207,6 +29210,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.emit_stmt(stmt)?;
                 }
                 if let Some(trailing) = &block.trailing {
+                    if ret_c != "nova_unit" { self.mark_return_branches(trailing); }
                     self.emit_source_annotation_for_expr(trailing);
                     let trailing_ty = self.infer_expr_c_type(trailing);
                     let val = self.emit_expr(trailing)?;
@@ -29247,6 +29251,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.emit_stmt(stmt)?;
                 }
                 if let Some(trailing) = &block.trailing {
+                    if ret_c != "nova_unit" { self.mark_return_branches(trailing); }
                     self.emit_source_annotation_for_expr(trailing);
                     let trailing_ty = self.infer_expr_c_type(trailing);
                     // Plan 172.1 [M-172.1-some-target-coerce]: a `NovaOpt_<X>` / typed-integer
@@ -30432,6 +30437,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.emit_stmt(stmt)?;
                 }
                 if let Some(trailing) = &block.trailing {
+                    if ret_c != "nova_unit" { self.mark_return_branches(trailing); }
                     self.emit_source_annotation_for_expr(trailing);
                     let trailing_ty = self.infer_expr_c_type(trailing);
                     // Plan 172.1 [M-172.1-some-target-coerce]: a `NovaOpt_<X>` / typed-integer
@@ -34628,6 +34634,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // отработали ПОСЛЕ body (как и для explicit `return X`).
         let post_label = self.contracts_post_label.clone();
         if let Some(trailing) = &block.trailing {
+            if ret_ty != "nova_unit" { self.mark_return_branches(trailing); }
             self.emit_source_annotation_for_expr(trailing);
             // Plan 217: a fn-body's trailing expr can itself be a bare
             // consuming receiver-call (`fn f() { consume g = ...; g.close() }`
@@ -35065,6 +35072,47 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         None
+    }
+
+    // D432 (#2382). A conditional return transfers only the selected owner.
+    // Mark result expressions, never conditions, statements or call operands.
+    // Their cleanup flags must change inside the selected branch, after its
+    // preceding statements (which may throw) and before its defers run.
+    fn mark_return_branches(&mut self, value: &Expr) {
+        match &value.kind {
+            ExprKind::Block(b) => self.mark_return_block(b),
+            ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+                self.mark_return_block(then);
+                match else_.as_ref() {
+                    Some(ElseBranch::Block(b)) => self.mark_return_block(b),
+                    Some(ElseBranch::If(e)) => self.mark_return_branches(e),
+                    None => {}
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    match &arm.body {
+                        MatchArmBody::Expr(e) => self.mark_return_leaf(e),
+                        MatchArmBody::Block(b) => self.mark_return_block(b),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mark_return_block(&mut self, block: &Block) {
+        if let Some(tail) = &block.trailing {
+            self.mark_return_leaf(tail);
+        }
+    }
+
+    fn mark_return_leaf(&mut self, e: &Expr) {
+        if matches!(e.kind, ExprKind::Ident(_) | ExprKind::TupleLit(_)) {
+            if e.id.is_set() { self.returned_leaves.insert(e.id); }
+        } else {
+            self.mark_return_branches(e);
+        }
     }
 
     /// D133 (#1092), D432 (#2328): transfer the bindings in a returned
@@ -37356,6 +37404,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 self.collect_reconsume_disarm_names(v, &active)
                             }
                         };
+                    if ret_ty != "nova_unit" { self.mark_return_branches(v); }
                     let val = if !reconsume_disarm_names.is_empty() {
                         self.emit_expr_with_reconsume_disarm(v, &reconsume_disarm_names)?
                     } else if ret_ty != "nova_int" && ret_ty != "nova_unit" {
@@ -38494,10 +38543,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // after an independent copy of the arg's value exists, so this
         // REWRITES the Call (arg → hoisted temp) rather than just emitting a
         // preceding line — see `zero_on_move_rewrite_call` doc.
-        match self.zero_on_move_rewrite_call(expr) {
+        let transferred = self.returned_leaves.remove(&expr.id);
+        let result = match self.zero_on_move_rewrite_call(expr) {
             Some(rewritten) => self.emit_expr_inner(&rewritten),
             None => self.emit_expr_inner(expr),
-        }
+        }?;
+        if transferred { self.disarm_returned_value(expr, false); }
+        Ok(result)
     }
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<String, String> {
@@ -42999,6 +43051,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.emit_stmt_in_frame(stmt)?;
         }
         if let Some(trailing) = &block.trailing {
+            if ret_ty != "nova_unit" { self.mark_return_branches(trailing); }
             // Plan 217: same bare-consuming-receiver-call disarm as the
             // other block-trailing choke points (`emit_block_stmts` /
             // `emit_block_into`).
@@ -51735,6 +51788,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// routes here: `emit_expr_in_place` (fn/lambda arrow bodies), `tail_takes_place_type` (the four block-trailing gates).
     fn is_never_125(&self, e: &Expr) -> bool { matches!(self.resolved_types.get(&e.id), Some(crate::types::ResolvedType::Never)) || self.expr_diverges_125(e) }
     fn emit_expr_in_place(&mut self, e: &Expr, place_c: &str) -> Result<String, String> {
+        if place_c != "nova_unit" { self.mark_return_branches(e); }
         if self.is_never_125(e) {
             return self.emit_divergent_with_target_125(e, place_c);
         }

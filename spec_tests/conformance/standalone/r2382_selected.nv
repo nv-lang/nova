@@ -1,0 +1,33 @@
+// EXPECT_STDOUT left=11 right=22 match=23 throw=33
+module standalone.r2382_selected
+
+import std.runtime.sync.{AtomicIntCell}
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+
+fn pick(consume a Ticket, consume b Ticket, first bool) -> Ticket {
+    return if first { a } else { b }
+}
+fn select_one(consume t Ticket, first bool) -> Ticket {
+    match first { true => t, false => { ro _ = first; t } }
+}
+fn cut(consume t Ticket, should_fail bool) Fail -> Ticket {
+    if should_fail { throw "cut" } else { t }
+}
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    consume a = pick(Ticket { hits }, Ticket { hits }, true)
+    a.close()
+    ro left = hits.load()
+    consume b = pick(Ticket { hits }, Ticket { hits }, false)
+    b.close()
+    ro right = hits.load()
+    consume c = select_one(Ticket { hits }, true)
+    c.close()
+    ro selected = hits.load()
+    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
+        cut(Ticket { hits }, true)
+    }
+    println("left=${left} right=${right} match=${selected} throw=${hits.load()}")
+}
