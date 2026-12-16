@@ -953,6 +953,8 @@ step loop "rt-sigpipe-ign (SIG_IGN в двери драйвера — №664)"
 guard "$ROOT/scripts/guards/check-rt-sigpipe-ign.sh" "$ROOT" || fail "SIG_IGN(SIGPIPE) пропал из nova_driver_init (№664)"
 step loop "rt-wait-portability (слово ожидания OS-потока: публичный SDK, Darwin -> poll — №TBD)"
 guard "$ROOT/scripts/guards/check-rt-wait-portability.py" "$ROOT" || fail "слово ожидания выбрало частный механизм или nanosleep вызван выше <time.h> (macOS ARM64 CI 49597873654, №TBD)"
+step loop "rt-darwin-api (Linux-only вызовы C runtime недостижимы на Darwin, корни GC fiber_arena из публичного SDK — №TBD)"
+guard "$ROOT/scripts/guards/check-rt-darwin-api.py" "$ROOT" || fail "Linux-only API активен на Darwin или порт корней GC fiber_arena.c не на месте (macOS ARM64 CI 49620575373, №TBD)"
 step loop "retracted-param-form (снятая форма параметра в доке — D445, №611)"
 guard "$ROOT/scripts/guards/check-retracted-param-form.sh" "$ROOT" || fail "снятая постфиксная форма параметра в доке (D445 AMEND, №611)"
 step loop 'retracted-try-semantics (снятая трактовка `?` в доке — D85, №713)'

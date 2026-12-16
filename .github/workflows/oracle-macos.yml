@@ -50,6 +50,42 @@ jobs:
           echo "NOVA_STD_PATH=$PWD/std/src" >> "$GITHUB_ENV"
           echo "NOVA_CG_INCLUDE=$PWD/compiler-codegen" >> "$GITHUB_ENV"
           echo "NOVA_RT_DIR=$PWD/compiler-codegen/nova_rt" >> "$GITHUB_ENV"
+      - name: Compare worker stack bounds with the Darwin memory map
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > stack.c <<'EOF'
+          #include <pthread.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <unistd.h>
+          static void *worker(void *arg) {
+              char frame;
+              uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+              size_t size = pthread_get_stacksize_np(pthread_self());
+              printf("worker stack [%p,%p) frame=%p\n", (void *)(top-size), (void *)top, (void *)&frame);
+              fflush(stdout);
+              sleep(30);
+              return arg;
+          }
+          int main(void) {
+              pthread_t thread;
+              if (pthread_create(&thread, NULL, worker, NULL)) return 1;
+              return pthread_join(thread, NULL);
+          }
+          EOF
+          clang -pthread stack.c -o stack
+          ./stack > bounds &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..50}; do [[ -s bounds ]] && break; sleep 0.1; done
+          test -s bounds
+          cat bounds
+          if vmmap -w "$pid" > regions; then
+            grep -i 'stack' regions || echo "::warning::No stack entries in vmmap"
+          else
+            echo "::warning::vmmap unavailable for local pthread probe"
+          fi
       - name: Compile and run native programs in both translation modes
         run: |
           set -euo pipefail
@@ -64,6 +100,9 @@ jobs:
         run: |
           set -euo pipefail
           cases=(
+            pos_fibers_per_worker_concurrent
+            once_stress_mn_4workers_slow
+            m2211_2163_fork_spawn_gc_stop_world
             gc_pin_default_handler_survives_collect
             chan_cancel_handoff_recv
             chan_cancel_handoff_send
@@ -76,5 +115,6 @@ jobs:
           for c in "${cases[@]}"; do
             files+=("spec_tests/conformance/standalone/$c.nv")
           done
-          "$CLI" test "${files[@]}" --full --jobs 2 --mode release --toolchain clang --timeout 90 --color never | tee "$RUNNER_TEMP/results"
+          "$CLI" test "${files[@]}" --full --include-slow -v --jobs 2 --mode release --toolchain clang --timeout 90 --color never 2>&1 | tee "$RUNNER_TEMP/results"
+          if grep -Fq "nova: GC roots lost" "$RUNNER_TEMP/results"; then exit 1; fi
           grep -Eq "^PASS: ${#cases[@]} +FAIL: 0([[:space:]]|$)" "$RUNNER_TEMP/results"
