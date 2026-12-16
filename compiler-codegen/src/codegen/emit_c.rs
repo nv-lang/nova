@@ -53777,11 +53777,39 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     "{} {} = {}->data[{}];",
                     binding_c_ty, Self::mangle_field_name(&binding), vec_tmp, idx_tmp
                 ));
-                let prev_ty = self.var_types.insert(binding.clone(), binding_c_ty);
+                let prev_ty = self.var_types.insert(binding.clone(), binding_c_ty.clone());
+                // Registry 221.1 #1501 (residual of #1950): a TUPLE pattern
+                // (`for (a, b) in [(1, 2), (3, 4)]`) — `pattern_binding` hands
+                // back a fresh tmp that receives the whole mono'd tuple value,
+                // but the pattern parts were never bound, so `a` / `b` reached
+                // the body with no C type (E_CODEGEN_TYPE_UNKNOWN). Same
+                // destructure as the iter-protocol path above: element types
+                // come from the mono tuple name parsed off the iterator's own
+                // element type — never defaulted.
+                let is_tuple_pattern = matches!(pattern, Pattern::Tuple(_, _));
+                let prev_elem_tys = if is_tuple_pattern {
+                    // A tuple pattern whose element types cannot be read off
+                    // the iterator must stop here: the destructure helper
+                    // defaults an unknown element to `nova_int`.
+                    let elems = Self::parse_mono_tuple_elements(&binding_c_ty).ok_or_else(|| format!(
+                        "for-in over array literal: tuple pattern, but the element C-type \
+                         '{}' is not a mono'd tuple — element types unknown (221.1 #1501)",
+                        binding_c_ty))?;
+                    let prev = self.tuple_element_types.insert(binding.clone(), elems);
+                    self.pattern_destructure_tuple(pattern, &binding, false)?;
+                    prev
+                } else {
+                    None
+                };
                 self.emit_loop_body_inline(body)?;
                 match prev_ty {
                     Some(t) => { self.var_types.insert(binding.clone(), t); }
                     None => { self.var_types.remove(&binding); }
+                }
+                match prev_elem_tys {
+                    Some(t) => { self.tuple_element_types.insert(binding.clone(), t); }
+                    None if is_tuple_pattern => { self.tuple_element_types.remove(&binding); }
+                    None => {}
                 }
                 self.indent -= 1;
                 self.line("}");
