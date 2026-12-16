@@ -1,0 +1,57 @@
+// Registry 221.1 №2356 (D24): a FALSE `ensures` over `old(mut-param)` must
+// fail at runtime. Plan 33.1 evaluated `old(n)` as `n` at exit, so after
+// `n = n + 1` the postcondition `result == old(n)` compared the new value with
+// itself and passed silently. `old` is the entry value (D24), so these fail.
+
+module standalone.p2356_old_entry_snapshot_false_ensures
+
+fn increment(mut n int) -> int
+    ensures result == old(n)
+{
+    n = n + 1
+    n
+}
+
+fn bump_capped(mut n int, cap int) -> int
+    ensures result == old(n)
+{
+    if n >= cap {
+        n = n + 1
+        return n
+    }
+    n
+}
+
+// Distinct parameters: a contract true for one snapshot and false for the other.
+fn pair(mut a int, mut b int) -> int
+    ensures result == old(a) * 10 + old(b)
+{
+    ro r = a * 10 + b + 1
+    a = 0
+    b = 0
+    r
+}
+
+test "tail exit: false ensures over old(mut param) fails" panics "ensures failed:" {
+    mut a = 4
+    ro _ = increment(a)
+    println("UNREACHABLE")
+}
+
+test "early explicit return: the same ensures is checked there" panics "ensures failed:" {
+    mut c = 12
+    ro _ = bump_capped(c, 10)
+    println("UNREACHABLE")
+}
+
+test "the value is unchanged on this path: no failure, the contract is not a tautology" {
+    mut c = 3
+    assert(bump_capped(c, 10) == 3)
+}
+
+test "one wrong snapshot among distinct parameters fails" panics "ensures failed:" {
+    mut p = 1
+    mut q = 8
+    ro _ = pair(p, q)
+    println("UNREACHABLE")
+}

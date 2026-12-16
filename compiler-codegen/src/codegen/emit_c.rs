@@ -1322,6 +1322,15 @@ pub struct CEmitter {
     /// Trailing block-expression также. После label эмитятся ensures-checks
     /// и финальный return.
     contracts_post_label: Option<String>,
+    /// D24 (№2356): entry snapshots of `old(arg)` for the ensures that are
+    /// runtime-checked in the current fn. Key: the address of the `old(...)`
+    /// Call node inside `FnDecl.contracts` (the same node is emitted at entry
+    /// by `begin_ensures_checks` and at exit by `emit_expr`). Value: the C
+    /// variable. Scoped to one fn body, like `contracts_post_label`.
+    old_snapshots: std::collections::HashMap<usize, String>,
+    /// D24 (№2356): per-contract cache of `ensures_runtime_checked_uncached`
+    /// for the fn whose body is being emitted (set by `begin_ensures_checks`).
+    ensures_checked: Vec<bool>,
     /// Plan 33.3 Ф.9.1+Ф.9.7: имена ghost-vars в scope текущей fn.
     /// Используется в Stmt::AssertStatic / Stmt::Assume / inject'нутых
     /// loop invariants — если expression читает ghost-var, runtime check
@@ -3096,6 +3105,8 @@ impl CEmitter {
             current_fn_returns_protocol: None,
             current_fn_returns_any: false,
             contracts_post_label: None,
+            old_snapshots: std::collections::HashMap::new(),
+            ensures_checked: Vec::new(),
             ghost_vars: std::collections::HashSet::new(),
             proven_contracts: std::collections::HashSet::new(),
             proven_index_sites: std::collections::HashSet::new(),
@@ -29027,6 +29038,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 } else { false }
             } else { false }
         } else { false };
+        // D24 (№2356): `old(...)`-снимки проверяемых ensures — на входе.
+        let saved_ensures_state = if mono_has_ensures {
+            Some(self.begin_ensures_checks(fn_decl)?)
+        } else {
+            None
+        };
         // Emit body
         let body_clone = fn_decl.body.clone();
         if !bridge_emitted { match &body_clone {
@@ -29188,6 +29205,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             FnBody::External => {}
         } } // end: match body, if !bridge_emitted
+        // D24 (№2356): restore the caller's old-snapshot state.
+        if let Some(saved) = saved_ensures_state {
+            self.end_ensures_checks(saved);
+        }
         // Restore
         for (name, prev) in saved_var_types {
             match prev {
@@ -30547,20 +30568,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Подставляем `result` → `_nova_result` при emit'е выражения.
         // emit_expr на Ident("result") вернёт "result" (она в var_types),
         // нам нужно "_nova_result". Используем post-process подмену.
-        for c in &f.contracts {
-            if matches!(c.kind, ContractKind::Ensures) {
-                // Plan 194 A2.2 (D421 §3): `#debug ensures` erased outside `checked`.
-                if c.debug_only && self.mode_erases_debug() {
-                    continue;
-                }
-                // Plan 33.3 Ф.9.9: skip emit для proven контрактов (zero-cost).
-                if self.proven_contracts.contains(&(f.name.clone(), c.span.start)) {
-                    continue;
-                }
-                // D.1.3: квантор не может быть проверен в runtime — пропускаем.
-                if matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. }) {
-                    continue;
-                }
+        for (idx, c) in f.contracts.iter().enumerate() {
+            // Plan 194 A2.2 / 33.3 Ф.9.9 / D.1.3 skips — в `ensures_runtime_checked`.
+            if self.ensures_runtime_checked(f, idx, c) {
                 let expr_c = self.emit_expr(&c.expr)?;
                 // Простая подмена идентификатора `result` на `_nova_result`.
                 // Работает для случаев без collision (что справедливо в 33.1).
@@ -30579,6 +30589,130 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         Ok(())
+    }
+
+    /// D24 (№2356): будет ли ensures-контракт `c` функции `f` проверен в
+    /// runtime (`emit_ensures_checks`)? plan 33.1 Ф.4 разворачивал `old(e)`
+    /// в `e` на ВЫХОДЕ, предполагая, что аргумент не меняется; у `mut`
+    /// параметра значение к выходу другое. Снимок нужно брать только для
+    /// контрактов, которые реально эмитятся: proven, стёртый `#debug` и
+    /// квантор не оценивают ничего (нет лишней оценки).
+    fn ensures_runtime_checked_uncached(&self, f: &FnDecl, c: &Contract) -> bool {
+        if !matches!(c.kind, ContractKind::Ensures) {
+            return false;
+        }
+        // Plan 194 A2.2 (D421 §3): `#debug ensures` erased outside `checked`.
+        if c.debug_only && self.mode_erases_debug() {
+            return false;
+        }
+        // Plan 33.3 Ф.9.9: proven контракт элидирован (zero-cost).
+        if self.proven_contracts.contains(&(f.name.clone(), c.span.start)) {
+            return false;
+        }
+        // D.1.3: квантор не может быть проверен в runtime.
+        !matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. })
+    }
+
+    /// То же, но по кэшу `begin_ensures_checks`: `mode_erases_debug` считает
+    /// стёртое для отчёта №466, второй вызов завысил бы счётчик.
+    fn ensures_runtime_checked(&self, f: &FnDecl, idx: usize, c: &Contract) -> bool {
+        match self.ensures_checked.get(idx) {
+            Some(v) => *v,
+            None => self.ensures_runtime_checked_uncached(f, c),
+        }
+    }
+
+    /// D24: `old(arg)`-узлы ensures-выражения. Формы — те, что разбирает
+    /// проверка контрактов (`check_ensures_expr`); прочие `old` вне снимка
+    /// читают аргумент как раньше.
+    fn collect_old_calls<'a>(e: &'a Expr, out: &mut Vec<(&'a Expr, &'a Expr)>) {
+        use ExprKind::*;
+        match &e.kind {
+            Call { func, args, trailing } => {
+                if let Ident(n) = &func.kind {
+                    if n == "old" && args.len() == 1 && trailing.is_none() {
+                        out.push((e, args[0].expr()));
+                    }
+                }
+                Self::collect_old_calls(func, out);
+                for a in args {
+                    Self::collect_old_calls(a.expr(), out);
+                }
+            }
+            Binary { left, right, .. } | Coalesce(left, right) => {
+                Self::collect_old_calls(left, out);
+                Self::collect_old_calls(right, out);
+            }
+            Index { obj, index } => {
+                Self::collect_old_calls(obj, out);
+                Self::collect_old_calls(index, out);
+            }
+            Member { obj, .. } | TurboFish { base: obj, .. } => Self::collect_old_calls(obj, out),
+            Unary { operand, .. }
+            | As(operand, _)
+            | Is(operand, _)
+            | Try(operand)
+            | Bang(operand)
+            | RefArg(operand)
+            | Interrupt(Some(operand)) => Self::collect_old_calls(operand, out),
+            If { cond, then, else_ } => {
+                Self::collect_old_calls(cond, out);
+                if let Some(t) = &then.trailing {
+                    Self::collect_old_calls(t, out);
+                }
+                match else_ {
+                    Some(crate::ast::ElseBranch::Block(b)) => {
+                        if let Some(t) = &b.trailing {
+                            Self::collect_old_calls(t, out);
+                        }
+                    }
+                    Some(crate::ast::ElseBranch::If(e2)) => Self::collect_old_calls(e2, out),
+                    None => {}
+                }
+            }
+            Forall { range, body, .. } | Exists { range, body, .. } => {
+                Self::collect_old_calls(range, out);
+                Self::collect_old_calls(body, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// D24: снимки `old(arg)` на входе fn — до первого оператора тела. Для
+    /// каждого `old` проверяемого ensures: `<C-тип arg> _nova_old_<i> = <arg>;`.
+    /// Снимок — то же выражение, вычисленное на входе, обычное C-присваивание
+    /// (копия значения; без deep copy). Вызов — после `requires`, до тела;
+    /// `end_ensures_checks` — после последнего `emit_ensures_checks`.
+    fn begin_ensures_checks(&mut self, f: &FnDecl) -> Result<(Vec<bool>, std::collections::HashMap<usize, String>), String> {
+        let saved = (
+            std::mem::take(&mut self.ensures_checked),
+            std::mem::take(&mut self.old_snapshots),
+        );
+        self.ensures_checked = f.contracts.iter()
+            .map(|c| self.ensures_runtime_checked_uncached(f, c))
+            .collect();
+        let mut nodes = Vec::new();
+        for (idx, c) in f.contracts.iter().enumerate() {
+            if self.ensures_checked[idx] {
+                Self::collect_old_calls(&c.expr, &mut nodes);
+            }
+        }
+        for (i, (node, arg)) in nodes.iter().enumerate() {
+            let c_ty = self.infer_expr_c_type(arg);
+            let var = format!("_nova_old_{}", i);
+            let val = self.emit_expr(arg)?;
+            self.line(&format!("{} {} = {};", c_ty, var, val));
+            self.old_snapshots.insert(*node as *const Expr as usize, var);
+        }
+        Ok(saved)
+    }
+
+    fn end_ensures_checks(
+        &mut self,
+        saved: (Vec<bool>, std::collections::HashMap<usize, String>),
+    ) {
+        self.ensures_checked = saved.0;
+        self.old_snapshots = saved.1;
     }
 
     /// Простая текстовая подмена идентификатора `result` → `_nova_result`
@@ -31431,6 +31565,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let has_ensures = verifiable
             && !self.contracts_elided_for(ContractKind::Ensures)
             && f.contracts.iter().any(|c| matches!(c.kind, ContractKind::Ensures));
+        // D24 (№2356): `old(...)`-снимки проверяемых ensures — на входе.
+        let saved_ensures_state = if has_ensures {
+            Some(self.begin_ensures_checks(f)?)
+        } else {
+            None
+        };
         match &f.body {
             FnBody::Expr(e) => {
                 self.emit_source_annotation_for_expr(e);
@@ -31525,6 +31665,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // D82: external — этот path не должен вызываться для external fn,
             // т.к. emit_fn skip'ает их раньше. Safety-fallback.
             FnBody::External => {}
+        }
+        if let Some(saved) = saved_ensures_state {
+            self.end_ensures_checks(saved);
         }
         // Plan 113 (D172): restore in_realtime / in_blocking after fn body.
         self.in_realtime = prev_in_realtime;
@@ -39951,12 +40094,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 // Plan 33.1 Ф.4 (D24): `old(expr)` — special-case в контрактах.
-                // В 33.1 нет mut state, поэтому old(expr) — это просто expr
-                // (значение не меняется между entry и exit). Snapshot для mut —
-                // в 33.2 вместе с frame conditions.
+                // D24 (№2356): `old` — значение аргумента НА ВХОДЕ. Для ensures,
+                // которые проверяются в runtime, `begin_ensures_checks` снял
+                // снимок в прологе fn; здесь читаем его, а не аргумент (у
+                // `mut`-параметра к выходу значение уже другое). Без снимка
+                // (позиция вне ensures: invariant, не эмитящийся контракт)
+                // — как раньше, сам аргумент.
                 if let ExprKind::Ident(n) = &func.kind {
                     if n == "old" && args.len() == 1 && trailing.is_none() {
-                        // Просто emit аргумент.
+                        if let Some(var) = self.old_snapshots.get(&(expr as *const Expr as usize)) {
+                            return Ok(var.clone());
+                        }
                         return self.emit_expr(args[0].expr());
                     }
                 }

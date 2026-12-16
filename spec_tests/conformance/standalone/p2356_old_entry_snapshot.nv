@@ -1,0 +1,93 @@
+// Registry 221.1 №2356 (D24): `old(...)` in `ensures` is the value of its
+// argument AT ENTRY (docs/guide/contracts.ru.md, «old(...) в ensures»). Plan 33.1
+// emitted the argument itself at exit, which is the same value only for an
+// argument the body never changes. A `mut` parameter is in-out, so a true
+// postcondition failed and a false one passed. Every `old` of a runtime-checked
+// `ensures` is now read from a snapshot taken before the first body statement,
+// on every exit path.
+
+// EXPECT_STDOUT 5
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 13
+// EXPECT_STDOUT 18
+// EXPECT_STDOUT 15
+// EXPECT_STDOUT 15
+
+module standalone.p2356_old_entry_snapshot
+
+// The guide's own function: block body, mutation, tail exit.
+#verify
+fn increment(mut n int) -> int
+    ensures result == old(n) + 1
+{
+    n = n + 1
+    n
+}
+
+// Arrow body: no statement, the snapshot still precedes the expression.
+fn twice(mut n int) -> int
+    ensures result == old(n) * 2
+=> n * 2
+
+// Early explicit return and the tail return go through the same post-label.
+fn bump_capped(mut n int, cap int) -> int
+    ensures result == old(n) + 1
+{
+    if n >= cap {
+        n = n + 1
+        return n
+    }
+    n = n + 1
+    n
+}
+
+// Distinct parameters get distinct snapshots; the body clears both. The body
+// keeps its own copy in a local, computed before the mutation.
+fn pair(mut a int, mut b int) -> int
+    ensures result == old(a) * 10 + old(b)
+{
+    ro r = a * 10 + b
+    a = 0
+    b = 0
+    r
+}
+
+// Repeated `old`, an expression argument and a second contract on one fn.
+fn repeat(mut n int) -> int
+    ensures result == old(n) + old(n) + 1
+    ensures result == old(n * 2) + 1
+{
+    ro r = n + n + 1
+    n = n - 100
+    r
+}
+
+// Neighbour: an unchanged parameter keeps its entry value beside a changed one.
+fn mixed(mut n int, k int) -> int
+    ensures result == old(k) + old(n) * 3
+{
+    ro r = k + n * 3
+    n = 0
+    r
+}
+
+fn main() Io -> () {
+    mut a = 4
+    println(increment(a))
+
+    mut b = 2
+    println(twice(b))
+
+    mut c = 12
+    println(bump_capped(c, 10))
+
+    mut p = 1
+    mut q = 8
+    println(pair(p, q))
+
+    mut r = 7
+    println(repeat(r))
+
+    mut m = 4
+    println(mixed(m, 3))
+}
