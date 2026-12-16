@@ -53,14 +53,14 @@ test "reversed" {
 
 test "map applies function preserving structure" {
     ro l = LinkedList[int].from_array([1, 2, 3])
-    ro doubled = l.map(|x| x * 2)
+    ro doubled = l.map{|x| x * 2}
     assert(doubled.head() == Some(2))
     assert(doubled.len() == 3)
 }
 
 test "filter removes non-matching" {
     ro l = LinkedList[int].from_array([1, 2, 3, 4, 5])
-    ro even = l.filter(|x| x % 2 == 0)
+    ro even = l.filter{|x| x % 2 == 0}
     assert(even.len() == 2)
     assert(even.head() == Some(2))
 }

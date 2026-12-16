@@ -169,13 +169,13 @@ export fn str @to_int(radix int = 10) -> Result[int, ParseIntError] => @parse_in
 /// `int` on this platform — no range-check needed beyond the engine's own.
 #stable(since = "0.1")
 export fn str @to_i64(radix int = 10) -> Result[i64, ParseIntError] =>
-    @parse_int_core(radix).map(|v| v as i64)
+    @parse_int_core(radix).map{|v| v as i64}
 
 /// Decimal (default) or radix-N parse into `u64`. Same range as `uint` on
 /// this platform — no range-check needed beyond the engine's own.
 #stable(since = "0.1")
 export fn str @to_u64(radix int = 10) -> Result[u64, ParseIntError] =>
-    @parse_uint_core(radix).map(|v| v as u64)
+    @parse_uint_core(radix).map{|v| v as u64}
 
 /// Decimal (default) or radix-N parse into `u32`, range-checked (unsigned:
 /// a leading `-` is `Err(InvalidDigit { at: 0 })`, not negation).

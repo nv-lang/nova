@@ -85,8 +85,8 @@ fn date_at(s str, pos0 int) -> Result[(Date, int), ParseDateTimeError] {
     ro (mo, p2) = digits_at(s, pos, 2)?
     pos = expect_at(s, p2, "-")?
     ro (dd, p3) = digits_at(s, pos, 2)?
-    ro month = Month.from_number(mo as int).map_err(|_| InvalidValue(pos0, FieldKind.Month, mo))?
-    ro date = Date.new((sign * year) as i32, month, dd as i32).map_err(|_| InvalidValue(pos0, FieldKind.Day, dd))?
+    ro month = Month.from_number(mo as int).map_err{|_| InvalidValue(pos0, FieldKind.Month, mo)}?
+    ro date = Date.new((sign * year) as i32, month, dd as i32).map_err{|_| InvalidValue(pos0, FieldKind.Day, dd)}?
     Ok((date, p3))
 }
 
@@ -120,7 +120,7 @@ fn time_at(s str, pos0 int) -> Result[(TimeOfDay, int), ParseDateTimeError] {
             pos = fpos
         }
     }
-    ro t = TimeOfDay.new(h as int, mi as int, s: sec as int, ns: nano as int).map_err(|_| InvalidValue(pos0, FieldKind.Hour, h))?
+    ro t = TimeOfDay.new(h as int, mi as int, s: sec as int, ns: nano as int).map_err{|_| InvalidValue(pos0, FieldKind.Hour, h)}?
     Ok((t, pos))
 }
 
@@ -231,9 +231,9 @@ export fn str @to_zoned_datetime(conflict OffsetConflict) -> Result[ZonedDateTim
     ro zone_name = @[p5..close]
     expect_end(@, close + 1)?
 
-    ro tz = zone_name.to_timezone().map_err(|_| FormatMismatch(p5, "known time zone"))?
+    ro tz = zone_name.to_timezone().map_err{|_| FormatMismatch(p5, "known time zone")}?
     ro dt = d.at(t)
-    ro stored = Offset.from_seconds(off_sec as i32).map_err(|_| InvalidValue(p4, FieldKind.OffsetSec, off_sec as i64))?
+    ro stored = Offset.from_seconds(off_sec as i32).map_err{|_| InvalidValue(p4, FieldKind.OffsetSec, off_sec as i64)}?
 
     // Валиден ли сохранённый offset для этой wall-time в зоне?
     ro res = tz.resolve_local(dt)
