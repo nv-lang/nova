@@ -2041,11 +2041,13 @@ A literal cannot implement a static function.
 
 When assigning a function to a slot, the slot's parameter protocol must
 provide every method the assigned function requires of that parameter.
+Expand nested `use` declarations and exclude methods with default bodies
+from the requirements.
 For example, if `Detailed` includes `Measured` and adds a required method,
 a function taking `Measured` and returning `int` fits a
 `fn(Detailed) -> int` slot. The reverse substitution is invalid.
 For results the direction reverses. The returned type must provide
-every method promised by the slot's result.
+every required method of the slot's result.
 
 Oracle can accept a function returning `Measured` for a slot promising
 `Detailed` (plan 296, finding 71).
@@ -2060,10 +2062,24 @@ For each method pair, parameter and result types after substitution of
 `Self` and receiver modes must match exactly. In parameter position the
 slot protocol's method row must include every effect of the corresponding
 method required by the callee. For the function itself, the value's row
-must include the slot's effects. Apply these rules recursively to nested
-function types when both sides can be resolved. If comparison is
-impossible, for example because a type is erased, this check does
+must include the slot's effects. An empty slot row places no restriction
+on the function's effects.
+
+When a parameter or result is itself a function, repeat the coverage
+and method signature checks, including method effects, at each level.
+D497 item 9 lists items 1–4, 6 and 8. It leaves the function's own
+effect row at nested levels unspecified.
+For example, given a slot of type `fn(fn(Alpha) -> int) -> int` and a function
+of type `fn(fn(Bravo) -> int) -> int`, compare the methods of `Alpha` and `Bravo` too.
+If both require `one` but its parameter is `int` in one protocol and
+`str` in the other, the substitution is invalid. If the types cannot
+be compared, for example because of erasure, this check alone does
 not reject the substitution.
+
+Oracle accepts both directions of substitution for nested callbacks
+using `Measured` and `Detailed`, even though it rejects one direction
+for direct parameters. It also misses the method parameter mismatch
+in the nested `Alpha` and `Bravo` example (plan 296, finding 95).
 [D497](decisions/02-types.md#current-d497) · [D448](decisions/04-effects.md#current-d448)
 
 ## Type parameters and bounds
@@ -2117,6 +2133,28 @@ prefers `[T]` and a must-consume type admits only `[T consume]`. A lone
 type (`E_CONSUME_TYPE_ARG_UNBOUNDED`). Across several parameters the winner
 must be no broader in any position and narrower in at least one.
 Otherwise the choice is ambiguous.
+
+Two overloads may differ only in the `consume` marker on a type
+parameter of the function or its receiver. Their protocol bounds must
+match. When they differ, linearity does not break a tie. For example,
+for an ordinary type satisfying `Display`, otherwise equivalent forms
+`[T consume]` and `[T Display]` are ambiguous. If parameter modes also
+differ, first discard forms that fail the bound filter, then select by
+mode. Linearity does not enter the mode comparison.
+
+In a generic caller the declared bound determines the choice. With
+`[T consume]`, the caller selects the `[T consume]` form even when
+`int` is substituted later. With `[T]`, it selects the `[T]` form.
+The author must ensure that both forms give the same observable result
+for ordinary types. The compiler does not verify this.
+
+An `#impl(P)` attribute on either form of a method applies to the method
+name. Calls through the protocol follow the same selection rules.
+A protocol with an ordinary `[T]` parameter excludes must-consume types.
+
+Oracle can accept a must-consume type for a lone `[T]` form (plan 296,
+finding 94). For `[T consume]` it can require consumption even for a
+borrowed parameter (#1344).
 [D84](decisions/10-overloading.md#current-d84) · [D464](decisions/10-overloading.md#current-d464).
 
 ### Type sets

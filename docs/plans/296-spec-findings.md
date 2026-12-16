@@ -3037,3 +3037,84 @@ fn main() Io -> () {
 и в `y39direct` с прямым `a.ptr().write(9)` получены 1/1
 с `E_POINTER_RO_ASSIGN`. Во всех четырёх случаях запись внутри
 `unsafe`. Проба не решает вопрос о необходимости этого блока.
+
+## 94. Линейный аргумент обычной обобщённой функции
+
+**№2412.** [D464, пункт 3](../../spec/decisions/10-overloading.md#L901) требует
+для одиночной формы `[T]` отказа `E_CONSUME_TYPE_ARG_UNBOUNDED`.
+[Ограничение Oracle](../../spec/decisions/10-overloading.md#L950)
+описано в самом решении. №1519 относится к Карине.
+
+Для находок 94–96 использован Oracle 0.1.17 Linux x86_64
+`4010542fe1c2bfb200e45002a720f641009c6d34`. Для файла `f` из
+`p296/functions` выполнены `nova check "$f"` и независимо
+`nova build --toolchain clang "$f" -o "$d/${f%.nv}"` (коды через
+косую черту). Собранные программы запускали командой
+`timeout 5 "$d/${f%.nv}"`. Здесь `d` — каталог результатов.
+
+```nova
+module functions.v40narrow
+type Handle consume { id int }
+fn Handle consume @close() -> () { () }
+fn pick[T](x T) -> int => 7
+fn main() Io -> () {
+    consume h = Handle { id: 1 }
+    println(pick(h))
+    h.close()
+}
+```
+
+Получены 0/0 и вывод `7`. Для `fn pick(x Handle) -> int => 7` получены
+те же результаты (`v40control`). Для `fn pick[T consume](x T) -> int => 7`
+получены 1/1 с `D156-strict-forget` на параметре `x` (`v40broad`, №1344).
+Функция не принимает владение аргументом. Обязанность закрыть `h`
+выполняет вызывающий.
+
+В `y40plain` одиночная форма `fn echo[T](consume x T) -> T => x`
+приняла `consume h = echo(Handle { id: 7 })`. Затем `println(h.id)`
+и `h.close()` дали 0/0 и вывод `7`. Форма `[T consume]` в `y40broad`
+дала такой же результат. Обе пробы передают владение параметру.
+Выбор при наличии пары проверен отдельно в карте волны 40.
+
+## 95. Сравнение вложенных типов функций
+
+**№1915.** [D497, пункт 9](../../spec/decisions/02-types.md#L21200) распространяет
+проверку на вложенные типы. Внедрение этой части выделено отдельно.
+Находка 71 относится к результату самой функции, пункту 8.
+
+```nova
+module functions.v40nestedless
+type Measured protocol { @size() -> int }
+type Detailed protocol { @size() -> int; @extra() -> int }
+fn accept(f fn(fn(Measured) -> int) -> int) -> () {}
+fn callee(x fn(Detailed) -> int) -> int => 7
+fn main() Io -> () { accept(callee); println(1) }
+```
+
+В прямом контроле `v40directless` параметр слота имеет тип `Measured`,
+а `callee` принимает `Detailed`. Получены 1/1 с `E7301`. При обмене
+протоколов местами и при совпадении обоих с `Measured` получены 0/0
+и вывод `1`. При замене каждого типа `X` на `fn(X) -> int`,
+`fn(fn(X) -> int) -> int` или `fn() -> X` все девять сочетаний
+дали 0/0 и вывод `1`. Приём обеих перестановок не различает
+направления покрытия. Тело `accept` пустое, через слот вызовов нет.
+
+Вторая серия изолирует несовпадение параметра метода при одинаковом
+наборе имён. Имена протоколов удовлетворяют ограничению длины.
+
+```nova
+module functions.y40callbackbad
+type Alpha protocol { @one(x int) -> int }
+type Bravo protocol { @one(x str) -> int }
+fn takes(f fn(fn(Alpha) -> int) -> int) -> () {}
+fn callee(arg fn(Bravo) -> int) -> int => 7
+fn main() Io -> () { takes(callee); println(1) }
+```
+
+В прямом контроле `y40basebad` слот принимает `fn(Alpha) -> int`,
+а `callee` принимает `Bravo`. Получены 1/1,
+`E_FN_PROTO_METHOD_PARAM_MISMATCH`. Программа выше и варианты
+с `fn() -> X` и `fn(fn(X) -> int) -> int` вместо `fn(X) -> int`
+(`y40producerbad`, `y40outerbad`) дали 0/0 и вывод `1`. При замене
+`str` на `int` все четыре контроля с окончанием `ok` дали 0/0 и `1`.
+Это проверка допустимости передачи функции без вызова через слот.
