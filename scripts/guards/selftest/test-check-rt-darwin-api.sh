@@ -54,6 +54,9 @@ check "Linux-only под __linux__, порт на месте — зелёный"
 
 echo "== ловит =="
 { printf '#if defined(__linux__) || defined(__APPLE__)\nvoid f(void) { pthread_attr_t a; pthread_getattr_np(pthread_self(), &a); }\n#endif\n%s' "$PORT"; } | fx unguarded >/dev/null
+
+{ printf 'void f(void) { nova_gc_push_registered_roots(); }\n%s' "$PORT"; } | fx linuxroots >/dev/null
+check "Linux-only root registry on Darwin" "$(run linuxroots | grep -c 'A/B: .*nova_gc_push_registered_roots')" "1"
 check "pthread_getattr_np в ветке, активной на Darwin — красный" "$(run unguarded | tail -1)" "rc=1"
 check "  названы файл и вызов" "$(run unguarded | grep -c 'A/B: .*fiber_arena.c:[0-9]*: pthread_getattr_np')" "1"
 

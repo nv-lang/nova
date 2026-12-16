@@ -66,7 +66,9 @@ void  nova_gc_add_root(void* lo, void* hi);
 
 /* Push every range of that registry into the mark phase. Called by the
  * push_other_roots callback of fiber_arena.c only; Linux and Boehm only. */
+#if defined(__linux__)
 void  nova_gc_push_registered_roots(void);
+#endif
 
 /* 221.1 №1420: pin `p` and its whole object graph for the rest of the process;
  * returns `p`. For an object whose only other reference is a thread-local slot

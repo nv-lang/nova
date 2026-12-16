@@ -246,7 +246,7 @@ static void _arena_arm_sigaltstack(void) {
      * правки» не доказывает, что зелёным его сделала именно правка. */
     {
         const char* kill = getenv("NOVA_KILL_ALTSTACK");
-        if (kill && kill[0] == '1' && kill[1] == ' ') return;
+        if (kill && kill[0] == '1' && kill[1] == '\0') return;
     }
     memset(&ss, 0, sizeof(ss));
     ss.ss_sp    = _t_sigstack;
@@ -763,11 +763,13 @@ static void _nova_gc_push_eager(void* lo, void* hi) {
 /* Mark-фаза, мир остановлен → arena-list append-only + bitmap/high_water
  * стабильны; обход без лока безопасен (симметрия с Windows). */
 static void _nova_gc_push_other_roots(void) {
-    /* 221.1 №TBD: the roots registered at run time (alloc_boehm.c). The
+    #if defined(__linux__)
+    /* Linux keeps an additional registry in alloc_boehm.c. The
      * collector reads the dirtiness of such a range by soft-dirty bits and
      * misses the last page of an unaligned one; pushed here, the range is
      * scanned by every collection regardless of its pages. */
     nova_gc_push_registered_roots();
+    #endif
     /* №1857: the installed effect handlers -- TLS is not scanned by Boehm. */
     nova_effect_roots_push(_nova_gc_push_eager);
     /* (а) main-стек (текущая VMA). */

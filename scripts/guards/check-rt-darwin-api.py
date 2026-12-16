@@ -50,6 +50,7 @@ PLATFORM = DARWIN | {"__linux__", "__linux", "__unix__", "_WIN32", "_WIN64", "WI
                      "__x86_64__", "__i386__", "__arm64__", "__CYGWIN__", "__EMX__"}
 
 LINUX_ONLY = [
+    ("nova_gc_push_registered_roots", re.compile(r"\bnova_gc_push_registered_roots\s*\(")),
     ("pthread_getattr_np", re.compile(r"\bpthread_getattr_np\b")),
     ("pthread_attr_getstack", re.compile(r"\bpthread_attr_getstack\b")),
     ("SYS_gettid", re.compile(r"\bSYS_gettid\b")),
