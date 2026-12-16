@@ -130,7 +130,7 @@ The operation and scope contracts determine the outcome.
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
 
-If cancellation interrupts a `Barrier.wait_with_action` action, the
+From 0.1.15, if cancellation interrupts a `Barrier.wait_with_action` action, the
 round becomes broken. If cancellation interrupts the initializer of a
 `Once`, `OnceCell`, or `Lazy`, initialization fails. `Once` becomes
 `Poisoned`. `OnceCell` and `Lazy` leave the cell empty and rethrow
@@ -404,26 +404,122 @@ fn main() Io -> () {
 
 ## Synchronization and memory ordering
 
-`Mutex` provides mutual exclusion, `RwLock` admits multiple readers or
-one writer, and `ReentrantMutex` allows the same fiber to lock again.
-On contention, blocking acquisition suspends the fiber. By default
-`Mutex` grants the lock in FIFO order and `RwLock` prioritizes writers. `Mutex` and
-`RwLock` operations can use a `ro` receiver. When acquisition returns
-an owned guard, its cleanup releases the lock or semaphore permit.
+### Acquiring and releasing locks
+
+`Mutex.new()` grants exclusive access in FIFO order. Use `new_unfair()`
+when FIFO order is unnecessary. `RwLock.new()` admits multiple readers
+or one writer and prioritizes writers. Use `new_reader_priority()` to
+prefer readers. Both lock types accept a `ro` receiver. A blocking
+acquisition suspends the fiber on contention.
+
+| Operation | Owned result | Immediate attempt | Timed attempt | Release after a successful boolean attempt |
+| --- | --- | --- | --- | --- |
+| `Mutex.lock` | `MutexGuard` | `try_lock` | `lock_for` | `unlock` |
+| `RwLock.read` | `ReadGuard` | `try_read` | `read_for` | `read_unlock` |
+| `RwLock.write` | `WriteGuard` | `try_write` | `write_for` | `write_unlock` |
+
+Each attempt in the table returns `bool`. Timed attempts take a
+`Duration`. On success, release the lock using the last column. When
+you own a guard, consume it with its own `unlock()` or let cleanup release
+it. Never release the same acquisition twice. The helpers `with_lock`,
+`with_read` and `with_write` hold the corresponding lock during a call.
+
+`ReentrantMutex` takes a mutable receiver for acquisition and release.
+The same fiber can acquire it repeatedly. Each successful `lock()`,
+`try_lock()` or `lock_for(d)` adds one level. Balance each level with
+`unlock()`. Use `lock_count()` to inspect the depth.
+
+A plain mutex is nonreentrant. Releasing an unlocked mutex, releasing
+a write lock with `read_unlock()` or releasing another fiber's
+`ReentrantMutex` panics. The release methods in the last column and
+`Semaphore.release()` carry a deprecation annotation for edition 0.2.
+Boolean attempts return no guard. Prefer scoped helpers when possible.
 [D169](decisions/06-concurrency.md#current-d169) · [D174](decisions/06-concurrency.md#current-d174).
 
-`Semaphore` distributes permits. `Barrier` begins a new round when
-the required number of participants meet. `CountDownLatch` opens at zero;
-further decrements leave the count at zero. `Condvar.wait` requires a
-held mutex, releases it while entering the wait and reacquires it before
-returning normally. Notification alone does not reacquire the lock.
-Check the predicate after returning in a loop, or use `wait_until`.
+### Permits and coordination
+
+`Semaphore.new(n)` starts with a nonnegative permit count. Waiters
+queue in FIFO order. `acquire()` returns a `Permit` and `try_acquire()`
+returns `Option[Permit]` without waiting. Consume a permit with
+`release()` or transfer it into a binding eligible for automatic cleanup.
+A name bound by `Some(consume p)` gets no automatic cleanup.
+For `acquire_for(d)`, release on the semaphore only after `true`.
+Pair `acquire_n(n)` with `release_n(n)`. The available count is a snapshot.
+
+A negative initial count panics. Releasing extra permits can raise the
+count above its initial value. `try_acquire()` returns `None` if another
+waiter is queued. Use `with_permit` to hold a permit during a call.
+
+`Barrier.new(n)` requires at least one participant. Each round assigns
+arrival indices from zero through `n - 1`. With `wait_with_action`,
+the last arrival runs the action before releasing the others.
+A timeout in `wait_for(d)` returns `None` and breaks the round.
+Cancellation also breaks the round. Check `is_broken()` and use
+`reset()` to start a fresh round.
+
+An interrupted action does not count as completed. Calling `wait()` on
+a broken barrier fails.
+
+`CountDownLatch.new(n)` requires a positive count. `count_down()` and
+`count_down_n(k)` stop at zero. Once open, the latch stays open.
+A nonpositive argument to `count_down_n` leaves the latch unchanged.
+`await()` waits for zero. `try_await()` checks immediately and
+`await_for(d)` returns whether the latch opened within the interval.
+
+Call `Condvar.wait(m)` with the mutex held. The wait atomically releases
+the lock and parks the fiber. Normal return requires reacquisition.
+A wake can occur without notification. Check the predicate in a loop
+or use `wait_until`. For a `Mutex`, `wait_for(m, d)` returns a
+`WaitResult` of `Notified` or `TimedOut`. With a `ReentrantMutex`,
+`wait` releases all levels and reacquires just one. This overload warrants
+`W_REENTRANT_CONDVAR_RECOMMEND`. `notify_one()`
+wakes the oldest waiter and `notify_all()` wakes all waiters.
+Waiting without holding the mutex is a runtime error.
 [D170](decisions/06-concurrency.md#current-d170).
 
-After successful single initialization, `Once` publishes completion
-and `OnceCell` and `Lazy` publish the value to subsequent readers.
-The delivery and cleanup section describes cancellation during initialization.
+### Single initialization
+
+`Once.call_once` publishes completion after successful initialization.
+With `start()`, the winner receives `Some(guard)`. A `OnceGuard` has no
+automatic cleanup. Call `commit()` to publish completion or `abort()`
+to poison the instance. Both calls consume the guard and wake waiters.
+
+`OnceCell.get()` returns an option. Only the first successful `set(v)`
+stores the value. `get_or_init(f)` initializes an empty cell. Recursive
+initialization of the same cell panics. `take()` removes a completed
+value. Synchronize it externally with concurrent initialization.
+`Lazy.new(f)` stores the initializer. `force()` obtains the value and
+`is_forced()` reports completion. See the delivery and cleanup section
+for cancellation during initialization.
+
+A competing `start()` waits for initialization and returns `None` on
+success. After `abort()`, further attempts panic. A panic in the body
+of `call_once` or the initializer of `Lazy` permanently poisons that
+instance. A panic in `get_or_init` leaves the cell empty for a retry.
+`set` reports success as a boolean. `take()` returns `None` for an
+empty cell or while initialization is in progress.
 [D171](decisions/06-concurrency.md#current-d171).
+
+### Calling context and atomics
+
+Operations marked `#parks` are forbidden in both `#realtime` and
+`#blocking` functions. A `#wakes` operation such as `Mutex.unlock`
+is forbidden in `#realtime` but allowed in `#blocking`. Both contexts
+allow `Mutex.try_lock` and `OnceCell.get`.
+
+| Operation | `#realtime` | `#blocking` |
+| --- | --- | --- |
+| `Mutex.lock`, `RwLock.read` and `write`, `Semaphore.acquire`, `Condvar.wait`, `Barrier.wait`, `CountDownLatch.await`, `Once.call_once`, `OnceCell.get_or_init`, `Lazy.force` | `E_REALTIME_SYNC_PARK` | `E_BLOCKING_SYNC_PARK` |
+| `Condvar.notify_one`, `notify_all` | `E_REALTIME_SYNC_WAKE` | `W_BLOCKING_NOTIFY_RISK` |
+| `Mutex.lock_for` | `W_REALTIME_TRY_LOCK_FOR_TIMER` under D172 | Allowed |
+| `RwLock.read_for`, `write_for`, `ReentrantMutex.lock_for` | Forbidden | Forbidden |
+| `OnceCell.set`, `Once.is_completed`, `Lazy.is_forced` | Allowed | Allowed |
+
+Mark a user function that parks with `#parks`. The classification does
+not propagate automatically through unannotated functions. Within
+`#realtime`, a method without a synchronization annotation is treated
+as potentially parking.
+[D172](decisions/06-concurrency.md#current-d172)
 
 Atomic operations without explicit ordering use `SeqCst`. A paired
 `Release` and `Acquire` establish happens-before. `Relaxed` provides
