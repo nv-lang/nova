@@ -12,7 +12,7 @@ use crate::ast::{Import, Item, Module, PeerFile};
 use crate::diag::{byte_to_line_col, FileId, MAIN_FILE_ID};
 use crate::parser;
 use anyhow::{anyhow, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 // ─── Plan 162.1 Step 1: ModuleSigTable ───────────────────────────────────────
@@ -3480,60 +3480,97 @@ fn finalize_dep_pkg(dep_dir: &Path, dep_name: &str) -> DepLookup {
 /// SKIP. Резолвит `manifest_dir` независимо (path join / git checkout),
 /// с той же валидацией имени пакета что `finalize_dep_pkg`.
 ///
-/// **Честный маркер v1:** только ПРЯМЫЕ зависимости — транзитивные
-/// зависимости зависимостей не обходятся (см. docs/plans/03.1-*.md).
+/// **№2348 (2026-12-15): весь транзитивный граф, как его видит резолв
+/// `.nv`-импорта.** До этого обходился один уровень — собственные
+/// `[dependencies]` корня («честный маркер v1»), и шим пакета, достижимого
+/// только через другой пакет (приложение → `polaris` → `tls`), не линковался:
+/// `undefined symbol tls_server_cfg_new`, а прямая запись зависимости в
+/// приложение лечила. Теперь каждое ребро графа резолвится теми же правилами,
+/// что `lookup_dependency`:
 ///
-/// **Plan 204 дофикс №2 (go-scope invariant):** unconditionally honors
-/// `effective_source` (i.e. `[replace]`) for `pkg_dir`'s OWN dependencies —
-/// this is safe ONLY because every current caller passes the ROOT package
-/// of the build (`test_runner.rs`: `package_root_of(opts.nv_file)`, the
-/// entry file). If a future caller ever invokes this for a non-root
-/// (transitively-reached) package, it would need the same root-check as
-/// `lookup_dependency`'s `is_root_package` — `[replace]` must never apply
-/// to a dependency's OWN manifest (Go module semantics; see D420 §2-3).
+/// * ребро КОРНЯ — относительно корня; ребро зависимости — относительно её
+///   каталога (`[lib] src` ни при чём — здесь всегда `manifest_dir`);
+/// * `[replace]` КОРНЯ перекрывает по ИМЕНИ любое вхождение пакета в графе,
+///   прямое и транзитивное (план 204 дофикс №3, D420), и его путь считается
+///   от корня; собственный `[replace]` зависимости остаётся инертным;
+/// * lock — только корневой: он описывает весь граф, `nova.lock.toml`
+///   зависимости не читается (и в общую таблицу пинов не засеивается);
+/// * ромб — пакет попадает в список один раз (ключ — канонический каталог);
+///   его шим не должен уйти в линковку дважды. Два РАЗНЫХ каталога с одним
+///   именем (path + git) остаются оба, ровно как в компиляции — правило
+///   версий здесь не изобретается;
+/// * цикл обрывается по посещённому каталогу (корень внесён изначально).
+///   Своей диагностики нет: цикл пакетов — ошибка шага lock
+///   (`lockfile::collect_dep_graph`), она не дублируется;
+/// * недоступная или битая зависимость пропускается как и раньше — её
+///   честная диагностика живёт в `lookup_dependency`, если модуль реально
+///   импортируется.
+///
+/// Порядок: прямые зависимости корня в порядке объявления, затем транзитивные
+/// по мере обнаружения. Собственный `[ffi]` корня caller ставит первым.
+///
+/// **Plan 204 дофикс №2 (go-scope invariant):** `[replace]` читается ТОЛЬКО
+/// из манифеста `pkg_dir`. Это верно, лишь пока каждый caller передаёт КОРНЕВОЙ
+/// пакет сборки (`test_runner.rs`: `package_root_of(opts.nv_file)` и
+/// `nova-cli` `cmd_build`); для зависимости её собственный `[replace]` никогда
+/// не применяется (Go module semantics; see D420 §2-3).
 pub fn resolved_dependency_roots(pkg_dir: &Path) -> Vec<PathBuf> {
     let toml = pkg_dir.join("nova.toml");
-    let Some(manifest) = crate::manifest::parse_manifest(&toml, pkg_dir) else {
+    let Some(root_manifest) = crate::manifest::parse_manifest(&toml, pkg_dir) else {
         return Vec::new();
     };
     // №336: та же засветка lock-таблицы, что и в `lookup_dependency` —
-    // `pkg_dir` здесь ВСЕГДА корневой пакет сборки (см. doc выше), лок
-    // рядом с ним описывает весь граф. Best-effort как и остальная
-    // функция (недоступная зависимость и так молча пропускается ниже) —
-    // громкая диагностика битого лока живёт в `lookup_dependency`.
+    // лок рядом с КОРНЕМ описывает весь граф. Best-effort как и вся функция.
     let _ = crate::lockfile::ensure_pins_loaded(pkg_dir);
     let mut roots = Vec::new();
-    for d in &manifest.dependencies {
-        if d.name == "std" {
-            continue;
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    seen.insert(canonical_pkg_dir(pkg_dir));
+    let mut queue: VecDeque<(PathBuf, crate::manifest::Manifest)> = VecDeque::new();
+    queue.push_back((pkg_dir.to_path_buf(), root_manifest.clone()));
+    while let Some((dir, manifest)) = queue.pop_front() {
+        for d in &manifest.dependencies {
+            if d.name == "std" {
+                continue;
+            }
+            let root_override = root_manifest.replace.get(&d.name);
+            let (effective, base_dir): (&crate::manifest::DepSource, &Path) = match root_override {
+                Some(src) => (src, pkg_dir),
+                None => (&d.source, &dir),
+            };
+            let dep_dir = match effective {
+                crate::manifest::DepSource::Path(rel) => {
+                    let dir = base_dir.join(rel);
+                    if crate::source_index::is_dir(&dir) { Some(dir) } else { None }
+                }
+                crate::manifest::DepSource::Git { url, pin } => {
+                    crate::git_cache::resolve_git_dep(url, pin, None)
+                        .ok()
+                        .map(|r| r.checkout)
+                }
+                crate::manifest::DepSource::Registry(_) | crate::manifest::DepSource::Invalid(_) => {
+                    None
+                }
+            };
+            let Some(dep_dir) = dep_dir else { continue };
+            let dep_toml = dep_dir.join("nova.toml");
+            let Some(dep_manifest) = crate::manifest::parse_manifest(&dep_toml, &dep_dir) else {
+                continue;
+            };
+            if dep_manifest.package_name != d.name {
+                continue;
+            }
+            if seen.insert(canonical_pkg_dir(&dep_dir)) {
+                roots.push(dep_dir.clone());
+                queue.push_back((dep_dir, dep_manifest));
+            }
         }
-        // Plan 204: honor [replace] override, same as lookup_dependency.
-        let effective = manifest.effective_source(d);
-        let dep_dir = match &effective {
-            crate::manifest::DepSource::Path(rel) => {
-                let dir = pkg_dir.join(rel);
-                if crate::source_index::is_dir(&dir) { Some(dir) } else { None }
-            }
-            crate::manifest::DepSource::Git { url, pin } => {
-                crate::git_cache::resolve_git_dep(url, pin, None)
-                    .ok()
-                    .map(|r| r.checkout)
-            }
-            crate::manifest::DepSource::Registry(_) | crate::manifest::DepSource::Invalid(_) => {
-                None
-            }
-        };
-        let Some(dep_dir) = dep_dir else { continue };
-        let dep_toml = dep_dir.join("nova.toml");
-        let Some(dep_manifest) = crate::manifest::parse_manifest(&dep_toml, &dep_dir) else {
-            continue;
-        };
-        if dep_manifest.package_name != d.name {
-            continue;
-        }
-        roots.push(dep_dir);
     }
     roots
+}
+
+/// Канонический каталог пакета — ключ дедупликации графа (ромб, цикл, корень).
+fn canonical_pkg_dir(dir: &Path) -> PathBuf {
+    crate::source_index::canonicalize(dir).unwrap_or_else(|| dir.to_path_buf())
 }
 
 /// План 252 Ф.2 шаг 3 — **КАРТА МОДУЛЕЙ**: ключ запроса → разрешённые пути.
