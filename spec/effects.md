@@ -405,8 +405,16 @@ over an outer handler with an exact type match (plan 296, finding 30).
 Use `?` to return the failure value from the enclosing function.
 On success it extracts the value from `Result[T, E]` or `Option[T]`.
 On failure it returns `Err(e)` or `None`. The enclosing function must
-return a compatible wrapper. The `?` forms in `consume` initializers
-and `defer` bodies follow their own rules.
+return a compatible wrapper. The return type determines whether `?` is valid.
+For example, a function returning `Option[U]` can use `?` on an option
+even if it declares `Fail`. Outside either wrapper, ordinary propagation
+with `?` is an error (`E_TRY_IN_FAIL_FN`). Convert incompatible errors
+explicitly with `map_err`. There is no automatic `From` conversion.
+
+In `consume x = expr? { … }`, `?` unwraps the initializer for the binding.
+In a `Fail` context it throws on failure. Inside `defer`, use `?` only
+when the enclosing function declares the matching `Fail[E]` or a
+surrounding `with Fail` handles it.
 [D85](decisions/04-effects.md#current-d85) · [D158](decisions/03-syntax.md#current-d158) ·
 [D196](decisions/03-syntax.md#current-d196)
 
@@ -414,6 +422,8 @@ Use `!!` to extract a successful value or raise a failure. For
 `Err(e)` it throws `e`. For `None` it throws `RuntimeNoneError`.
 When the failure can leave an exported function, declare the matching
 `Fail[E]`. A local handler can intercept the failure.
+Omitting the required declaration gives `E_BANG_REQUIRES_FAIL`.
+For a private function the compiler can infer the effect.
 [D85](decisions/04-effects.md#current-d85) · [D28](decisions/04-effects.md#current-d28)
 
 Use `??` for fallback. The right operand runs only for `None` or

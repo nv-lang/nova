@@ -609,6 +609,26 @@ open end to fill in.
 [D299](decisions/02-types.md#current-d299).
 [Executable slice examples](../spec_tests/conformance/standalone/d470_slice_forms.nv).
 
+### String indexing and comparison
+
+String offsets count UTF-8 bytes (D249, D250, D410). Use `s.byte_len()`
+for the byte count in constant time and `s.bytes()[i]` for one byte.
+The byte view is read-only. Use `s.bytes().clone()` for an independent
+writable buffer. Neither `s.len()` (`E_STR_NO_LEN`) nor `s[i]`
+(`E_STR_NO_INT_INDEX`) selects a unit.
+
+The slice `s[a..b]` shares storage. It panics if a bound is out of range
+or splits a Unicode scalar. For `"aé"`, the range `1..3` selects `"é"`.
+Both `find` and `rfind` report byte offsets.
+
+Iterate over Unicode scalar values of type `char` with `for c in s`.
+On the iterator returned by `s.chars()`, `next()` advances and returns
+`Option[char]`. Use `is_empty()` to test for exhaustion and `count()`
+to count remaining scalars in linear time. The iterator has no random access.
+
+Strings compare lexicographically by byte, independently of locale.
+A proper prefix sorts first (D254).
+
 ## Numeric methods in the standard library
 
 Call a mathematical operation as a method on its first operand.
@@ -745,17 +765,21 @@ Do not use them for other purposes.
   value. [D246](decisions/02-types.md#current-d246)
 - **Tuple with named fields.** Pass required fields by position and fields
   with defaults by name. Declare fields with defaults after required fields.
-  The compiler rejects `type BadOrder(a int = 7, b int)` and
-  `fn g(x int = 0, y int)`. Destructure by field name with `{ x, y }`.
+  D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
+  `fn g(x int = 0, y int)`. Oracle accepts the former (registry entry 1096).
+  Destructure by field name with `{ x, y }`.
   Use `(x, y)` for a tuple with positional fields.
   [D102](decisions/03-syntax.md#current-d102) ·
   [D215](decisions/02-types.md#current-d215) →
   [D482](decisions/02-types.md#current-d482)
-- **Anonymous tuple with named components.** In
-  `fn loc() -> (file str, line int)`, the result type includes the
-  component names. The types `(file str, line int)` and
-  `(path str, line int)` differ. Construct the value by position, access
-  a field by name (`l.file`), and destructure with `{ file, line }`.
+- **Anonymous tuple with named components.** The result of
+  `fn loc() -> (file str, line int)` is a stack value. Do not apply
+  `value`. Structural identity includes names, so replacing `file` with
+  `path` changes the type. Supply required components by position, as in
+  `("main.nv", 42)`. Only components with defaults accept named arguments.
+  Use `l.file` and `ro { file, line } = l`. Neither `.0` nor positional
+  destructuring is valid. Oracle rejects the signature before checking
+  its uses (plan 296, finding 97).
   [D469](decisions/02-types.md#current-d469)
 - **Three levels of ownership strictness, two of them available on a type**
   ([D447](decisions/02-types.md#current-d447)): an ordinary type copies
@@ -784,7 +808,7 @@ Do not use them for other purposes.
   through a constructor.
 - Field privacy — the `priv` modifier; the `_`-prefix for "privacy by
   contract" is not used in Nova (details —
-  ["Visibility: export"](#видимость-export-для-публичных-деклараций) below).
+  [Visibility and module declarations](#visibility-and-module-declarations) below).
 - Test names — natural-language strings: `test "insert and get"`,
   not `"test_insert_and_get"`.
 
@@ -818,6 +842,7 @@ A property's read and write methods can share a name.
 A reader `@name()` takes no arguments. A writer
 `mut @name(v str) -> @` takes one argument and returns the mutable
 receiver under D409. Call a method with parentheses under D117.
+Use `xs.len()` for vector size. The expression `xs.len` accesses a field.
 Overloads that differ in parameter mode follow D84: `consume`,
 then `mut`, then `ro`. A candidate must be at least as specific
 in every position and more specific in at least one. Candidates
@@ -899,6 +924,7 @@ with a suggested correction (D241).
 | `type User { id int }` | Record |
 | `type Point(int, int)` | Tuple with positional fields |
 | `type Point(x int, y int)` | Tuple with named fields |
+| `(file str, line int)` | Anonymous tuple with named components (D469) |
 | `type Price int` | Distinct type with the underlying representation |
 | `type Count alias int` | Type alias |
 | `type Marker` | Unit type |
@@ -949,7 +975,7 @@ Diagnostics point to the source expression.
 In Oracle 0.1.17 the existing-binding probe printed `released 7` before
 `7`. The compiler rejected the initializer form in expression position.
 The call `make_ticket().number()` printed only `7` without cleanup
-(plan 296, finding 18, issue 1107 for the temporary).
+(plan 296, finding 18, registry entry 1107 for the temporary).
 
 ### Recursive types and `indirect`
 
@@ -1136,7 +1162,7 @@ Neither a character nor a fractional literal matches an integer type (D489).
 Alternatives separated by `|` bind the same names with the same
 types. Each name takes its value from the matching alternative.
 On Oracle 0.1.17, `Pair(a, b) | Swap(b, a)` gave `12` for `a * 10 + b`
-on `Swap(1, 2)` where `21` was expected (issue 1510).
+on `Swap(1, 2)` where `21` was expected (registry entry 1510).
 
 | Position | Restrictions |
 |---|---|
@@ -1640,7 +1666,7 @@ storage through `*mut T` (D175, D246).
 [Field rules](runtime.md).
 
 Oracle 0.1.17 allowed `o.inner.n = 4` through an `inner ro Inner` field
-despite the read-only view (issue 1495, plan 296, finding 63).
+despite the read-only view (registry entry 1495, plan 296, finding 63).
 
 ## Named arguments and default parameter values
 
@@ -1779,7 +1805,7 @@ from nested calls. The compiler can infer this effect in private functions.
 It also determines the marker effect of a closure automatically.
 Other undeclared, unhandled transitive effects produce a warning by
 default. With `--strict-effects` they are errors even in private functions.
-For function values and the operators `?`, `!!` and `??`, see
+For function values and the [operators `?`, `!!` and `??`](effects.md#returning-and-throwing-failures), see
 [Effects](effects.md).
 
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
@@ -2117,6 +2143,7 @@ of closure parameter types from the body outside its scope. For an
 unbound temporary, only explicit type arguments, an annotation if present
 and call arguments contribute. The latter include the method receiver
 as the `Self` argument.
+The literal `42` contributes `int` without narrowing (D499, item 5).
 A default applies only if no other
 source determines the type. An inferred type produces the same
 specialization as an explicit one (D88, D499).
@@ -2127,8 +2154,9 @@ an annotation such as `mut v Vec[int] = Vec.new()` or explicit type arguments
 as in `Vec[int].new()`.
 
 In an implementation without inference from use, the check for unresolved
-arguments uses explicit types, call arguments and defaults. Oracle can
-reject `Vec.new()` before taking a later `push` into account (#2055).
+arguments uses explicit types, call arguments and defaults. In the probes, Oracle
+failed to infer the type of `Vec.new()` from later uses including `push`
+(registry entry 2055).
 It can also reject that constructor with an `[]int` annotation while
 accepting it with `Vec[int]` (plan 296, finding 96).
 [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
@@ -2176,7 +2204,7 @@ A protocol with an ordinary `[T]` parameter excludes must-consume types.
 
 Oracle can accept a must-consume type for a lone `[T]` form (plan 296,
 finding 94). For `[T consume]` it can require consumption even for a
-borrowed parameter (#1344).
+borrowed parameter (registry entry 1344).
 [D84](decisions/10-overloading.md#current-d84) · [D464](decisions/10-overloading.md#current-d464).
 
 ### Type sets
@@ -2286,8 +2314,8 @@ this proof create an owned `[]T` explicitly. For local bindings, fields,
 returns, and `mut` or `consume` positions, always create an owned `[]T`
 explicitly. An exact overload match takes precedence. This rule neither
 converts elements nor applies in reverse. Use the bound `[S Contiguous[T]]`
-when any contiguous storage will do. Oracle can reject even a direct
-argument (#1983).
+when any contiguous storage will do. Oracle rejected arrays passed from a local
+binding, a field and a call result with `E7301` (registry entry 1983).
 
 [Conversion rules and executable examples](conversions.md).
 
