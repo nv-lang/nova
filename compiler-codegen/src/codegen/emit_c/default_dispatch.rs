@@ -23,7 +23,107 @@ use crate::ast::TypeRef;
 
 use super::CEmitter;
 
+/// Which protocols may answer a default-method synthesis (D186 gate table).
+pub(super) enum DefaultSource {
+    /// Bare call / interpolation: only protocols the type opted into (`#impl`).
+    ImplGate,
+    /// Vtable thunk for a coercion / cast, debug auto-derive: any protocol.
+    Any,
+    /// Registry 221.1 №2364: the receiver is `[T P]`-typed, only `P` (and the
+    /// other bounds of `T`).
+    Bounds(Vec<String>),
+}
+
 impl CEmitter {
+    /// Registry 221.1 №2364 (D183 + D186): the protocols a generic bound names
+    /// for the receiver of a method call inside a monomorphized body.
+    ///
+    /// `fn measure[T Measured](x T) => x.size()` -- the checker accepts the
+    /// call through the bound (D186: "Caller opted in через bound"), but the
+    /// call site named the receiver by its CONCRETE C type (`Box`) and asked
+    /// the default-body synthesis for it under the bare-call `#impl` gate.
+    /// The gate said no, the call fell through to a FIELD access, and Clang
+    /// reported `no member named size in struct Nova_Box`. The substitution
+    /// keeps `T → Box` only; the bound lived in the declaration, so the two
+    /// monomorphization entries carry `fn_decl.generics` along.
+    ///
+    /// The receiver's DECLARED type is read from the parameter's declared
+    /// TypeRef (`current_fn_param_typerefs`), from a local noted by
+    /// `note_bound_typed_local`, and from the checker's channel
+    /// (`resolved_types`, `TypeParam`) for anything else. Only a bare type
+    /// parameter counts -- `x T` with `[T P]`, not `x Vec[T]`.
+    pub(super) fn bound_protocols_of_receiver(&self, obj: &crate::ast::Expr) -> Vec<String> {
+        use crate::ast::ExprKind;
+        let param = match &obj.kind {
+            ExprKind::Ident(name) => {
+                match self.current_fn_param_typerefs.get(name).and_then(|t| self.declared_type_param(t)) {
+                    Some(p) => Some(p),
+                    None => self.bound_typed_locals.get(name).cloned(),
+                }
+                .or_else(|| self.bound_param_from_channel(obj))
+            }
+            _ => self.bound_param_from_channel(obj),
+        };
+        let Some(param) = param else { return Vec::new() };
+        self.bounds_of_type_param(&param)
+    }
+
+    fn bounds_of_type_param(&self, param: &str) -> Vec<String> {
+        self.current_fn_generics.iter()
+            .find(|g| g.name == param)
+            .map(|g| g.bounds.iter()
+                .filter_map(|b| match b {
+                    TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() =>
+                        Some(path[0].clone()),
+                    _ => None,
+                })
+                .collect())
+            .unwrap_or_default()
+    }
+
+    /// The type parameter a declared TypeRef names, if it is one of the
+    /// enclosing body's own generic parameters.
+    fn declared_type_param(&self, ty: &TypeRef) -> Option<String> {
+        match ty {
+            TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty()
+                && self.current_fn_generics.iter().any(|g| g.name == path[0]) =>
+                Some(path[0].clone()),
+            _ => None,
+        }
+    }
+
+    /// №2364: a plain `let` that binds a local as a type parameter -- by its
+    /// annotation (`ro y T = ...`) or by copying a parameter or an earlier
+    /// such local (`ro y = x`). Other binding sites (pattern binding, closure
+    /// parameters) do not reach here and are outside the fix.
+    pub(super) fn note_bound_typed_local(
+        &mut self,
+        binding: &str,
+        declared: Option<&TypeRef>,
+        value: &crate::ast::Expr,
+    ) {
+        if self.current_fn_generics.is_empty() { return; }
+        let param = declared.and_then(|t| self.declared_type_param(t)).or_else(|| {
+            match &value.kind {
+                crate::ast::ExprKind::Ident(v) => self.declared_type_param(
+                    self.current_fn_param_typerefs.get(v)?)
+                    .or_else(|| self.bound_typed_locals.get(v).cloned()),
+                _ => None,
+            }
+        });
+        if let Some(param) = param {
+            self.bound_typed_locals.insert(binding.to_string(), param);
+        }
+    }
+
+    fn bound_param_from_channel(&self, obj: &crate::ast::Expr) -> Option<String> {
+        if !obj.id.is_set() { return None; }
+        match self.resolved_types.get(&obj.id) {
+            Some(crate::types::ResolvedType::TypeParam(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     /// The C return type of `type_name.method(..)` when it is a protocol
     /// DEFAULT method the type opted into (`#impl(P)`, the same gate the call
     /// site's synthesis applies) and that has not been synthesized yet.
@@ -37,12 +137,33 @@ impl CEmitter {
     /// declared `NovaTuple_P1414Tv`, #1413's class). Now: only protocols the
     /// type opted into, and `Self` is the receiver's type (#1395). A return
     /// the lowering cannot answer stays `None`.
+    ///
+    /// №2364: the same lookup through a generic bound -- `protocols` is what
+    /// `bound_protocols_of_receiver` found for the receiver.
     pub(super) fn default_method_ret_c(&self, type_name: &str, method: &str) -> Option<String> {
         let opted = self.type_impl_protocols.get(type_name)?;
+        self.default_method_ret_c_in(type_name, method, |p| opted.contains(p))
+    }
+
+    pub(super) fn default_method_ret_c_bounded(
+        &self,
+        type_name: &str,
+        method: &str,
+        bound_protocols: &[String],
+    ) -> Option<String> {
+        self.default_method_ret_c_in(type_name, method, |p| bound_protocols.iter().any(|b| b == p))
+    }
+
+    fn default_method_ret_c_in(
+        &self,
+        type_name: &str,
+        method: &str,
+        from_protocol: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         let ret = self
             .protocol_method_registry
             .iter()
-            .filter(|(p, _)| opted.contains(p.as_str()))
+            .filter(|(p, _)| from_protocol(p.as_str()))
             .flat_map(|(_, (_, ms))| ms.iter())
             .find(|m| m.name == method && m.default_body.is_some())
             .map(|m| m.return_type.clone())?;

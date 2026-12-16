@@ -1,0 +1,120 @@
+// Registry 221.1 #2364: a protocol DEFAULT method called on a `[T P]`-typed
+// receiver did not build without `#impl(P)`. The checker accepts the call
+// through the bound (D186 gate table: "Generic bound [T P] -- Caller opted in
+// через bound"), but the call site named the receiver by its concrete C type
+// and asked the default-body synthesis under the bare-call `#impl` gate. The
+// gate said no, the call fell through to a FIELD access, and Clang reported
+// "no member named size in struct Nova_Box". The substitution kept `T → Box`
+// only; the bound stayed in the declaration. Now the monomorphized body
+// carries its `[T P]` bounds, and the synthesis takes exactly the protocols
+// the bound names. Not #1414: there the value receiver HAD `#impl` and the
+// type name was derived wrong; here the opt-in source is the bound itself.
+module standalone.p2364_generic_default_method
+
+// Declared first on purpose: a foreign protocol with a same-named default
+// must not answer for `[T P2364Measured]`.
+type P2364Foreign protocol {
+    @size() -> int => 100
+}
+
+type P2364Measured protocol {
+    @base() -> int
+    @size() -> int => 3
+    @doubled() -> int => @base() * 2
+}
+
+type P2364Box {
+    width int
+}
+
+fn P2364Box @base() -> int => @width
+
+#impl(P2364Measured)
+type P2364ImplBox {
+    width int
+}
+
+fn P2364ImplBox @base() -> int => @width
+
+// `@size` is explicit here: the explicit version wins over the default.
+type P2364OwnBox {
+    width int
+}
+
+fn P2364OwnBox @base() -> int => @width
+fn P2364OwnBox @size() -> int => 5
+
+type P2364Val value {
+    width int
+}
+
+fn P2364Val @base() -> int => @width
+
+fn p2364_measure[T P2364Measured](x T) -> int => x.base() + x.size()
+
+// The default body calls a REQUIRED method that nothing else calls directly
+// (sibling #1634: a callee reachable only from a default body).
+fn p2364_doubled[T P2364Measured](x T) -> int => x.doubled()
+
+fn p2364_size[T P2364Measured](x T) -> int => x.size()
+
+// A bound-typed local, not the parameter itself.
+fn p2364_via_local[T P2364Measured](x T) -> int {
+    ro y = x
+    y.base() + y.size()
+}
+
+type P2364Named protocol {
+    @name() -> str => "?"
+}
+
+fn p2364_label[T P2364Named](x T) -> str => x.name()
+
+type P2364Item {
+    n int
+}
+
+fn P2364Item @base() -> int => @n
+
+// Method-level generics: the bound travels through `emit_monomorphized_method`.
+fn P2364Box @p2364_size_of[T P2364Measured](x T) -> int => x.size()
+
+test "a default method dispatches through a generic bound without #impl (#2364)" {
+    assert(p2364_measure(P2364Box { width: 7 }) == 10)
+}
+
+test "a default method that is a constant answers through the bound (#2364)" {
+    assert(p2364_size(P2364Box { width: 7 }) == 3)
+}
+
+test "control: #impl answers the same cells (#2364)" {
+    assert(p2364_measure(P2364ImplBox { width: 7 }) == 10)
+}
+
+test "control: an explicit method wins over the bound's default (#2364)" {
+    assert(p2364_measure(P2364OwnBox { width: 7 }) == 12)
+}
+
+test "a default body may call a required method through the bound (#2364)" {
+    assert(p2364_doubled(P2364Box { width: 7 }) == 14)
+}
+
+test "a bound-typed local is a bound-typed receiver (#2364)" {
+    assert(p2364_via_local(P2364Box { width: 7 }) == 10)
+}
+
+test "a value record dispatches through the bound (#2364)" {
+    assert(p2364_measure(P2364Val { width: 7 }) == 10)
+}
+
+test "a foreign protocol's same-named default does not answer for the bound (#2364)" {
+    assert(p2364_size(P2364Box { width: 7 }) == 3)
+}
+
+test "the bound's default return type is the protocol's, not int (#2364)" {
+    assert(p2364_label(P2364Box { width: 7 }) == "?")
+}
+
+test "a method-level generic bound dispatches the default (#2364)" {
+    assert(P2364Box { width: 7 }.p2364_size_of(P2364Item { n: 9 }) == 3)
+}
