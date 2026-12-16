@@ -898,6 +898,14 @@ pub struct CEmitter {
     /// generic inference -- filling it in new contexts would change what
     /// they see. Set from the `FnDecl` at every body-emitting entry.
     current_caller_loc_param: Result<Option<String>, String>,
+    /// Plan 296 finding 34 (D468, "the message carries both places"): the
+    /// SOURCE name of the function whose body is being emitted -- the `<fn>`
+    /// of an `assert`'s `[in <fn> at <file>:<line>]` tail. Set and restored
+    /// wherever `current_caller_loc_param` is, for the same reason: the tail
+    /// is emitted only when that parameter exists, so the two travel together.
+    /// NOT `current_fn_name`: that one belongs to the monomorphized-method
+    /// self-recursion rule (Plan 186) and is `None` for ordinary functions.
+    current_body_fn_name: Option<String>,
     /// [M-property-testing-rot]: recursion guard for
     /// `infer_protocol_structural_binding` — protocol method signatures may
     /// mention OTHER protocols (or themselves: `Iter[T]`-returning methods on
@@ -3055,6 +3063,7 @@ impl CEmitter {
             current_fn_generics: Vec::new(),
             bound_typed_locals: HashMap::new(),
             current_caller_loc_param: Ok(None),
+            current_body_fn_name: None,
             proto_unify_depth: std::cell::Cell::new(0),
             consume_reuse_spans: HashSet::new(),
             ref_params: Default::default(),
@@ -3899,11 +3908,14 @@ impl CEmitter {
                     self.out.push_str(&Self::substitute_result_var_in_code(&region));
                 }
                 // Plan 280 E3 (D468): body rule -- a declared `CallerLoc`
-                // parameter replaces this clause's own location.
+                // parameter replaces this clause's own location. Plan 296
+                // finding 34: the clause's own location is not lost, it is
+                // the `[in <fn> at <file>:<line>]` tail (D468, "the message
+                // carries both places").
                 match self.caller_loc_param_for_contract(kind_c)? {
                     Some(p) => self.line(&format!(
-                        "nova_contract_violation_dyn_s({}, \"{}\", \"{}\", {}->file, (int){}->line, {});",
-                        kind_c, fn_name, esc_src, p, p, msg_var
+                        "nova_contract_violation_dyn_s({}, \"{}\", \"{}\", {}->file, (int){}->line, \"{}\", {}, {});",
+                        kind_c, fn_name, esc_src, p, p, file_lit, line, msg_var
                     )),
                     None => self.line(&format!(
                         "nova_contract_violation_dyn({}, \"{}\", \"{}\", \"{}\", {}, {});",
@@ -3916,10 +3928,12 @@ impl CEmitter {
             }
         }
         let msg_arg = Self::contract_msg_arg(message);
+        // Plan 296 finding 34: the CallerLoc door keeps the clause's own
+        // location as the `[in <fn> at <file>:<line>]` tail (D468).
         match self.caller_loc_param_for_contract(kind_c)? {
             Some(p) => self.line(&format!(
-                "if (!({})) nova_contract_violation_s({}, \"{}\", \"{}\", {}->file, (int){}->line, {});",
-                cond_c, kind_c, fn_name, esc_src, p, p, msg_arg
+                "if (!({})) nova_contract_violation_s({}, \"{}\", \"{}\", {}->file, (int){}->line, \"{}\", {}, {});",
+                cond_c, kind_c, fn_name, esc_src, p, p, file_lit, line, msg_arg
             )),
             None => self.line(&format!(
                 "if (!({})) nova_contract_violation({}, \"{}\", \"{}\", \"{}\", {}, {});",
@@ -29097,6 +29111,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             &mut self.current_caller_loc_param,
             Self::compute_caller_loc_param(fn_decl),
         );
+        let saved_body_fn_name =
+            std::mem::replace(&mut self.current_body_fn_name, Some(fn_decl.name.clone()));
         let saved_expected = std::mem::replace(
             &mut self.expected_record_type,
             fn_decl.return_type.as_ref().and_then(|t| {
@@ -29396,6 +29412,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.current_fn_generics = saved_fn_generics;
         self.bound_typed_locals = saved_bound_locals;
         self.current_caller_loc_param = saved_caller_loc_param;
+        self.current_body_fn_name = saved_body_fn_name;
         self.expected_record_type = saved_expected;
         for key in &saved_mono_array_elem_keys {
             self.array_element_types.remove(key);
@@ -30391,6 +30408,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             &mut self.current_caller_loc_param,
             Self::compute_caller_loc_param(fn_decl),
         );
+        let saved_body_fn_name =
+            std::mem::replace(&mut self.current_body_fn_name, Some(fn_decl.name.clone()));
         // Register function-typed params in fn_param_sigs with concrete types
         // Plan 70 PhaseA3: strict — mono'd fn-typed param signature.
         let mut saved_fn_sigs: Vec<(String, Option<(Vec<String>, String)>)> = Vec::new();
@@ -30576,6 +30595,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.current_fn_generics = saved_fn_generics;
         self.bound_typed_locals = saved_bound_locals;
         self.current_caller_loc_param = saved_caller_loc_param; // [M-property-testing-rot]
+        self.current_body_fn_name = saved_body_fn_name;
         self.current_emit_file_id = saved_emit_file_id_mono; // [M-sync-crossmodule…] D381
         Ok(())
     }
@@ -31137,6 +31157,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // current_fn_* state; computed here so every contract/assert emitted
         // from this body sees it.
         self.current_caller_loc_param = Self::compute_caller_loc_param(f);
+        self.current_body_fn_name = Some(f.name.clone());
         // D82: external fn — Nova body отсутствует, реализация в nova_rt/.
         // Skip emit'инг полностью: dispatch на C-функцию делается в emit_call.
         // Plan 91.10 (D163 retracted): D163 stub generation удалён.
@@ -43448,10 +43469,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // эмитится как `_tmp = nova_assert(...)` — C error "void to
                     // nova_unit". Pattern мирроring `(nv_panic(msg), 0)` ниже.
                     // Plan 280 E3 (D468): body rule -- see caller_loc_param.
+                    // Plan 296 finding 34: the assert's own location is kept
+                    // as the `[in <fn> at <file>:<line>]` tail (D468). The
+                    // enclosing name is the source name codegen already holds;
+                    // with none (no enclosing declaration) the tail still
+                    // names the file and line, which are never absent.
                     if let Some(p) = self.caller_loc_param()? {
+                        let fn_lit = Self::escape_c_str(
+                            self.current_body_fn_name.as_deref().unwrap_or("<unknown>"),
+                        );
                         return Ok(format!(
-                            "(nova_assert_loc_s({}, \"{}\", {}->file, (int){}->line, {}), NOVA_UNIT)",
-                            cond_val, escaped_text, p, p, msg_arg
+                            "(nova_assert_loc_s({}, \"{}\", {}->file, (int){}->line, \"{}\", \"{}\", {}, {}), NOVA_UNIT)",
+                            cond_val, escaped_text, p, p, fn_lit, file_lit, line, msg_arg
                         ));
                     }
                     return Ok(format!(

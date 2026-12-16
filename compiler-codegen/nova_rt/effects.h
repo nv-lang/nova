@@ -1401,6 +1401,51 @@ static inline const char* nova_loc_cstr(nova_str s, char* buf, size_t cap) {
     return buf;
 }
 
+static inline void nova_assert_fail(char* msg)
+{
+    /* №679: `buf` — стековый; fail-frame увозит сообщение через longjmp с
+     * ЭТОГО же кадра, а дальше — через слот родителя на ДРУГОЙ поток.
+     * Копия в кучу делается ОДИН раз здесь — именно то, что doc-комментарий
+     * функции утверждал и до этой правки. Цена — один nova_alloc на и без
+     * того фатальном пути. */
+    char* msg_heap;
+    {
+        size_t n = 0;
+        while (msg[n]) n++;
+        msg_heap = (char*)nova_alloc(n + 1);
+        for (size_t i = 0; i <= n; i++) msg_heap[i] = msg[i];
+    }
+    /* №679 kill-switch: hand out the STACK buffer, exactly as before the
+     * fix, so the fixtures can be shown to redden on the same binary. */
+    if (getenv("NOVA_KILL_ASSERT_MSG_HEAP")) { msg_heap = msg; }
+    /* Inside a fiber: route through the nearest NovaFailFrame so longjmp
+     * stays on the fiber's own stack — never crosses the mco boundary.
+     * Spawn-entry pushes a per-fiber fail-frame; supervised_run re-throws
+     * on main flow via nova_throw, which the test runner's _tf_fail catches.
+     * On main flow (no fiber): route to _nova_test_frame as before. */
+    NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
+    if (nova_in_fiber() && _nova_land680) {
+        nova_last_error_set(nova_str_from_cstr(msg_heap), NOVA_THROW_PANIC,
+                            NULL, NOVA_TID_NONE);  /* Ф.4 #5 */
+        _nova_land680->error_msg = nova_str_from_cstr(msg_heap);  /* №679 */
+        /* Plan 140.3 (D13 amend): assert failure is a PANIC-class failure
+         * (spec D13: "assert failure = panic"), identical to nv_panic and
+         * contract violations. Tag error_kind so ConsumeScope/supervised
+         * classify the caught error as Panic(msg), not a recoverable
+         * Failure(msg). */
+        _nova_land680->error_kind = NOVA_THROW_PANIC;
+        longjmp(_nova_land680->jmp, 1);
+    }
+    if (_nova_test_frame) {
+        /* №679: копия уже сделана выше — ОДНА на все ветки,
+         * а не только для этой одной. */
+        _nova_test_frame->fail_msg = msg_heap;
+        longjmp(_nova_test_frame->jmp, 1);
+    }
+    fprintf(stderr, "%s\n", msg);
+    abort();
+}
+
 static inline void nova_assert_loc(
     nova_bool cond,
     const char* expr_str,
@@ -1419,47 +1464,7 @@ static inline void nova_assert_loc(
                 "%s:%d: assert failed: %s",
                 file, line, expr_str);
         }
-        /* №679: `buf` — стековый; fail-frame увозит сообщение через longjmp с
-         * ЭТОГО же кадра, а дальше — через слот родителя на ДРУГОЙ поток.
-         * Копия в кучу делается ОДИН раз здесь — именно то, что doc-комментарий
-         * функции утверждал и до этой правки. Цена — один nova_alloc на и без
-         * того фатальном пути. */
-        char* msg_heap;
-        {
-            size_t n = 0;
-            while (buf[n]) n++;
-            msg_heap = (char*)nova_alloc(n + 1);
-            for (size_t i = 0; i <= n; i++) msg_heap[i] = buf[i];
-        }
-        /* №679 kill-switch: hand out the STACK buffer, exactly as before the
-         * fix, so the fixtures can be shown to redden on the same binary. */
-        if (getenv("NOVA_KILL_ASSERT_MSG_HEAP")) { msg_heap = buf; }
-        /* Inside a fiber: route through the nearest NovaFailFrame so longjmp
-         * stays on the fiber's own stack — never crosses the mco boundary.
-         * Spawn-entry pushes a per-fiber fail-frame; supervised_run re-throws
-         * on main flow via nova_throw, which the test runner's _tf_fail catches.
-         * On main flow (no fiber): route to _nova_test_frame as before. */
-        NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
-        if (nova_in_fiber() && _nova_land680) {
-            nova_last_error_set(nova_str_from_cstr(msg_heap), NOVA_THROW_PANIC,
-                                NULL, NOVA_TID_NONE);  /* Ф.4 #5 */
-            _nova_land680->error_msg = nova_str_from_cstr(msg_heap);  /* №679 */
-            /* Plan 140.3 (D13 amend): assert failure is a PANIC-class failure
-             * (spec D13: "assert failure = panic"), identical to nv_panic and
-             * contract violations. Tag error_kind so ConsumeScope/supervised
-             * classify the caught error as Panic(msg), not a recoverable
-             * Failure(msg). */
-            _nova_land680->error_kind = NOVA_THROW_PANIC;
-            longjmp(_nova_land680->jmp, 1);
-        }
-        if (_nova_test_frame) {
-            /* №679: копия уже сделана выше — ОДНА на все ветки,
-             * а не только для этой одной. */
-            _nova_test_frame->fail_msg = msg_heap;
-            longjmp(_nova_test_frame->jmp, 1);
-        }
-        fprintf(stderr, "%s\n", buf);
-        abort();
+        nova_assert_fail(buf);
     }
 }
 
@@ -1470,21 +1475,43 @@ static inline void nova_assert(nova_bool cond, const char* expr_str) {
     nova_assert_loc(cond, expr_str, "<unknown>", 0, NULL);
 }
 
-/* Plan 280 E3: `assert` inside a function that declares a `CallerLoc`
- * parameter reports the CALLER's location. Thin wrapper -- the body stays in
- * nova_assert_loc, which copies the name into its own message buffer before
- * returning, so `fbuf` living on this frame is safe. */
+/* Plan 280 E3 (D468), "the message carries both places" (Plan 296 finding 34):
+ * `assert` inside a function that declares a `CallerLoc` parameter reports
+ * the CALLER's location first; the assert's own physical check point is the
+ * tail, exactly as for a contract:
+ *   "<caller file>:<line>: assert failed: [<msg> (]<expr>[)] [in <fn> at <file>:<line>]"
+ * Without the tail the second place was lost. `fn_name` is the enclosing
+ * function's source name as codegen holds it. The buffer is 1024, not the
+ * 512 of the location-less door: truncation cuts the END, which is where the
+ * second place lives. `file` is a `nova_str` (not NUL-terminated), rendered
+ * into a stack buffer inside the snprintf call -- nothing outlives this frame.
+ * The condition is NOT re-evaluated: the branch is on the `cond` value the
+ * caller already computed. */
 static inline void nova_assert_loc_s(
     nova_bool cond,
     const char* expr_str,
     nova_str file,
     int line,
+    const char* fn_name,
+    const char* site_file,
+    int site_line,
     const char* user_msg)
 {
     if (!cond) {
         char fbuf[260];
-        nova_assert_loc(cond, expr_str, nova_loc_cstr(file, fbuf, sizeof(fbuf)),
-                        line, user_msg);
+        char buf[1024];
+        if (user_msg) {
+            snprintf(buf, sizeof(buf),
+                "%s:%d: assert failed: %s (%s) [in %s at %s:%d]",
+                nova_loc_cstr(file, fbuf, sizeof(fbuf)), line, user_msg, expr_str,
+                fn_name, site_file, site_line);
+        } else {
+            snprintf(buf, sizeof(buf),
+                "%s:%d: assert failed: %s [in %s at %s:%d]",
+                nova_loc_cstr(file, fbuf, sizeof(fbuf)), line, expr_str,
+                fn_name, site_file, site_line);
+        }
+        nova_assert_fail(buf);
     }
 }
 

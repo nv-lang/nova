@@ -1,0 +1,8 @@
+module d468_two_places_requires_plain.callee
+
+// Line 5 is the check point.
+fn plain(n int, loc CallerLoc = caller_loc()) -> int
+    requires n > 0
+{
+    n / 2
+}
