@@ -1,0 +1,8 @@
+module d468_two_places_requires_msg.callee
+
+// Line 5 is the check point: the clause itself, not the signature above it.
+fn half(n int, loc CallerLoc = caller_loc()) -> int
+    requires n > 0, "half wants a positive"
+{
+    n / 2
+}

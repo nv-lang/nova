@@ -1,0 +1,7 @@
+module d468_two_places_assert_plain.callee
+
+// Line 5 is the check point.
+fn checked(n int, loc CallerLoc = caller_loc()) -> int {
+    assert(n < 100)
+    n
+}

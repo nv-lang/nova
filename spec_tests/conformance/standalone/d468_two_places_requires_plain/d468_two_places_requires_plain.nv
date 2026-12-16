@@ -1,0 +1,26 @@
+// EXPECT_RUNTIME_PANIC d468_two_places_requires_plain.nv:25: requires failed: n > 0 [in plain at callee.nv:5]
+// EXPECT_STDERR d468_two_places_requires_plain.nv:25:
+// EXPECT_STDERR requires failed: n > 0
+// EXPECT_STDERR [in plain at
+// EXPECT_STDERR callee.nv:5]
+//
+// Plan 296 finding 34 -- D468, "the message carries both places"
+// (spec/decisions/08-runtime.md): a refusal handed a `CallerLoc` prints the
+// caller's place FIRST and the physical check point as the tail
+// `[in <fn> at <file>:<line>]`. Oracle printed the first and dropped the
+// second; the whole check point was lost.
+//
+// Declaration and call sit in DIFFERENT files on purpose: `callee.nv` is the
+// check point, `{entry}.nv` is the caller, so a file coordinate cannot pass
+// by naming the one file both would share in a single-file fixture. Every
+// coordinate is pinned by its OWN marker: break one, and exactly its marker
+// reddens.
+//
+// No clause message (format A): the tail follows the condition directly.
+module standalone.d468_two_places_requires_plain
+
+import ./callee.{plain}
+
+fn main() Io -> () {
+    println(plain(-1))
+}
