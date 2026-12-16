@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INTERRUPT_WITH_TYPE
+//
+// Registry 221.1 №2357 (D61 §6/§10, D87): the value of `interrupt` is the
+// result of the whole `with` block, so it must be compatible with the block's
+// type -- never with the operation's return type. Oracle 0.1.17 `4010542fe`
+// checked and built `interrupt 7` under a `str` block (the run died with 139),
+// and a factory `Effect[Counter, int]` that interrupts with `str`.
+module neg.r2357_interrupt_type_neg
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn inline() -> str {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- the literal is written in the `with`
+    with Counter = effect Counter { read() -> int => interrupt 7 } {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+}
+
+fn bound() -> str {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- the same literal behind a name
+    ro h = effect Counter { read() -> int => interrupt 7 }
+    with Counter = h {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+}
+
+fn factory() -> Effect[Counter, int] => effect Counter {
+    read() -> int {
+        if true {
+            // nova:expect E_INTERRUPT_WITH_TYPE -- a factory names its interrupt type
+            interrupt "done"
+        }
+        0
+    }
+}
+
+fn declared() -> str {
+    ro h = factory()
+    // nova:expect E_INTERRUPT_WITH_TYPE -- `Effect[Counter, int]` under a `str` block
+    with Counter = h {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+}
+
+fn main() Io -> () {}

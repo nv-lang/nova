@@ -1,0 +1,71 @@
+// EXPECT_STDOUT done
+// EXPECT_STDOUT count: 42
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 1
+//
+// Registry 221.1 №2357/№2358 controls (D61 §6/§7/§10, D87): an `interrupt`
+// whose value has the type of the `with` block, an operation returning
+// normally, a factory that declares its interrupt type, and nested handlers.
+module standalone.r2357_interrupt_type
+
+type Counter effect {
+    fn read() -> int
+    fn peek() -> int
+}
+
+fn str_factory() -> Effect[Counter, str] => effect Counter {
+    read() -> int {
+        if true {
+            interrupt "done"
+        }
+        0
+    }
+}
+
+fn int_factory() -> Effect[Counter, int] => effect Counter {
+    read() -> int {
+        if false {
+            interrupt 5
+        } else {
+            interrupt 7
+        }
+    }
+    peek() -> int => 9
+}
+
+fn nested() -> int {
+    with Counter = effect Counter {
+        read() -> int {
+            // The inner `with` returns normally: its own handler does not interrupt.
+            ro inner = with Counter = effect Counter { read() -> int => 1 } { Counter.read() }
+            if inner > 0 { interrupt 11 }
+            inner
+        }
+    } {
+        Counter.read()
+    }
+}
+
+fn main() Io -> () {
+    // The value of `interrupt` has the block's type (`str`), not the op's (`int`).
+    ro s = with Counter = effect Counter { read() -> int => interrupt "done" } {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(s)
+
+    // The operation returns normally: the value is the op's `int`.
+    ro h = effect Counter { read() -> int => 42 }
+    ro count = with Counter = h {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(count)
+
+    // A factory declares its interrupt type: the literal behind a name.
+    ro ints = with Counter = int_factory() { Counter.read() }
+    println(ints)
+
+    // The inner `with` returns normally; the outer handler interrupts with its own type.
+    println(nested())
+}

@@ -23,6 +23,7 @@ mod fiber_transfer;
 /// module doc for the full design/rationale.
 mod fail_reach;
 mod fail_handler;
+mod interrupt_handler; // №2357/№2358: `interrupt` type vs `with` type, code after an exit
 
 /// Registry 221.1 #895: a static type-set blanket called on a primitive — see
 /// `static_blanket.rs`'s module doc.
@@ -4691,6 +4692,10 @@ struct TypeCheckCtx<'a> {
     /// `infer_expr_c_type` `_=>nova_int` fallback bugs (§0/§1; e.g. a `bool` var legacy typed
     /// as `nova_int`). Verified by full regress (the divergence set is bounded — U.4.4-prep.b audit).
     resolved_types_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
+    /// №2357 (D87): a handler literal's `interrupt` sites by the literal's id,
+    /// and the names `let`-bound to such literals, innermost last (cut on block exit).
+    handler_lit_sites: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(ResolvedType, crate::diag::Span)>>>,
+    handler_lit_bindings: std::cell::RefCell<Vec<(String, crate::ast::ExprId)>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Registry #1384: one flag per loop the walk is inside, innermost last --
     /// "a `break` targeting this loop was seen". A `break` has no label, so it
@@ -5707,6 +5712,8 @@ impl<'a> TypeCheckCtx<'a> {
             cleanup_sources: Default::default(),
             transfer_types: Default::default(),
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
+            handler_lit_sites: std::cell::RefCell::new(HashMap::new()),
+            handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
             // №279: empty pattern-variant resolved-sum-name channel; filled
@@ -10246,6 +10253,8 @@ impl<'a> TypeCheckCtx<'a> {
         // inference hints for bare `Channel.new` bindings in THIS block
         // BEFORE walking its statements — see `seed_channel_bare_send_hints`.
         self.seed_channel_bare_send_hints(b, scope);
+        // №2357: handler-literal bindings of this block end with it, like its names.
+        let handler_bindings_mark = self.handler_lit_bindings.borrow().len();
         for s in &b.stmts {
             self.f1_stmt(s, gs, scope, errors);
         }
@@ -10253,6 +10262,7 @@ impl<'a> TypeCheckCtx<'a> {
             self.f1_expr(t, gs, scope, errors);
             self.f4_check_value(t, scope, errors);
         }
+        self.handler_lit_bindings.borrow_mut().truncate(handler_bindings_mark);
         for (n, prev) in snapshot {
             match prev {
                 Some(t) => { scope.insert(n, t); }
@@ -10601,6 +10611,8 @@ impl<'a> TypeCheckCtx<'a> {
             Stmt::Let(d) => {
                 self.f1_expr(&d.value, gs, scope, errors);
                 self.f4_check_value(&d.value, scope, errors);
+                // №2357 (D87): the name a handler literal is bound to.
+                self.note_handler_binding(d, scope, errors);
                 // Registry 221.1 #2057 (D489): no annotation -- the binding and
                 // each element of a bare `[...]` take the default `int` (D44).
                 if d.ty.is_none() {
@@ -15366,7 +15378,11 @@ impl<'a> TypeCheckCtx<'a> {
                     self.f1_expr(&b.handler, gs, scope, errors);
                     fail_handler::check(b, &self.resolved_types_buf.borrow(), errors);
                 }
-                self.f1_block(body, gs, scope, errors)
+                self.f1_block(body, gs, scope, errors);
+                // №2357 (D61 §6/§10, D87): the body's type is known only after its walk.
+                for b in bindings {
+                    self.check_with_interrupt(b, body, scope, errors);
+                }
             }
             ExprKind::Forall { range, body, .. }
             | ExprKind::Exists { range, body, .. } => {
@@ -15438,6 +15454,8 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                 }
+                // №2357: the literal's interrupt sites, for a `with` that names it.
+                self.note_handler_literal(e, scope, errors);
             }
             ExprKind::ProtocolLit { proto_name, methods } => {
                 let protocol = proto_name.last()
@@ -24301,6 +24319,8 @@ impl<'a> TypeCheckCtx<'a> {
         if return_compat_disabled() {
             return;
         }
+        // №2357 (D87): a handler literal returned as `Effect[E]` / `Effect[E, IRT]`.
+        self.check_handler_factory(value, ret, scope, errors);
         // `-> ()` — значение тела не возвращается; о лишнем значении говорит
         // `f4_check_value`, и говорить о нём вторым голосом незачем.
         if matches!(ret, TypeRef::Unit(_)) {

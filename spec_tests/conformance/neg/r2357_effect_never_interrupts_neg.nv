@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_NEVER_INTERRUPTS
+//
+// Registry 221.1 №2357 (D87): `Effect[E]` is `Effect[E, never]` -- a handler
+// that interrupts must declare its interrupt type in the factory's return.
+// Oracle 0.1.17 `4010542fe` checked and built this factory, with and without
+// `export`.
+module neg.r2357_effect_never_interrupts_neg
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn make() -> Effect[Counter] => effect Counter {
+    // nova:expect E_EFFECT_NEVER_INTERRUPTS -- `Effect[Counter]` forbids `interrupt`
+    read() -> int => interrupt "done"
+}
+
+export type Gauge effect {
+    fn read() -> int
+}
+
+export fn make_gauge() -> Effect[Gauge] => effect Gauge {
+    read() -> int {
+        if true {
+            // nova:expect E_EFFECT_NEVER_INTERRUPTS -- the same, exported
+            interrupt 1
+        }
+        0
+    }
+}
+
+fn annotated() {
+    // nova:expect E_EFFECT_NEVER_INTERRUPTS -- a binding typed `Effect[Gauge]`
+    ro g Effect[Gauge] = effect Gauge { read() -> int => interrupt 1 }
+    ro _g = g
+}
+
+fn main() Io -> () {}

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INTERRUPT_INCOMPATIBLE_TYPES
+//
+// Registry 221.1 №2357 (D87): every `interrupt` of one handler literal is the
+// result of the same `with` block, so they share one interrupt type. Oracle
+// 0.1.17 `4010542fe` checked and built a handler that interrupts with `int`
+// in one branch and with `str` in another.
+module neg.r2357_interrupt_join_neg
+
+type Counter effect {
+    fn read() -> int
+    fn peek() -> int
+}
+
+fn main() Io -> () {
+    // nova:expect E_INTERRUPT_INCOMPATIBLE_TYPES -- `int` and `str` share no type
+    ro h = effect Counter {
+        read() -> int {
+            if true { interrupt 1 }
+            interrupt "one"
+        }
+        peek() -> int => 0
+    }
+    ro _h = h
+}
