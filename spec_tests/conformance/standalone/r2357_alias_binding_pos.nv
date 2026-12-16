@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT done
+// EXPECT_STDOUT count: 7
+// EXPECT_STDOUT 7
+//
+// Registry 221.1 №2357: a handler that interrupts behind an alias, and a
+// shadowing literal whose interrupt does not outlive its block.
+module standalone.r2357_alias_binding_pos
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    ro a = effect Counter { read() -> int => interrupt "done" }
+    ro h = a
+    ro s = with Counter = h {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(s)
+
+    ro b = effect Counter { read() -> int => 7 }
+    if true {
+        ro b = effect Counter { read() -> int => interrupt "x" }
+        ro _inner = b
+    }
+    ro c = b
+    ro t = with Counter = c {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(t)
+
+    ro i = with Counter = c { Counter.read() }
+    println(i)
+}

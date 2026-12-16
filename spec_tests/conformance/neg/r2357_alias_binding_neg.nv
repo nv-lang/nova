@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INTERRUPT_WITH_TYPE
+//
+// Registry 221.1 №2357, acceptance of 85894f897: the literal's interrupt
+// type must survive `ro a = effect E { ... }; ro h = a`, and a shadowing
+// binding must end with its block. The candidate followed a direct binding
+// of a literal only.
+module neg.r2357_alias_binding_neg
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn through_alias() -> str {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- the literal reaches `h` through `a`
+    ro a = effect Counter { read() -> int => interrupt 7 }
+    ro h = a
+    with Counter = h {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+}
+
+fn after_shadow() -> str {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- the outer `a` is in force again
+    ro a = effect Counter { read() -> int => interrupt 1 }
+    if true {
+        ro a = effect Counter { read() -> int => 2 }
+        ro _inner = a
+    }
+    with Counter = a {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+}
+
+fn main() Io -> () {
+    println(through_alias())
+    println(after_shadow())
+}

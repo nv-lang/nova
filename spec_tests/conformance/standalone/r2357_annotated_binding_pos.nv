@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT done
+// EXPECT_STDOUT 5
+//
+// Registry 221.1 №2357: a binding annotated `Effect[E, T]` accepts an
+// `interrupt` whose value has type `T`.
+module standalone.r2357_annotated_binding_pos
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    ro h Effect[Counter, str] = effect Counter { read() -> int => interrupt "done" }
+    ro s = with Counter = h {
+        ro n = Counter.read()
+        "count: ${n}"
+    }
+    println(s)
+
+    ro g Effect[Counter, int] = effect Counter {
+        read() -> int {
+            if true { interrupt 5 }
+            0
+        }
+    }
+    ro i = with Counter = g { Counter.read() }
+    println(i)
+}
