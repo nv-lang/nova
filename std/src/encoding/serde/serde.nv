@@ -30,7 +30,7 @@ module encoding.serde
 export type SerErrorKind enum
     | NonFiniteFloat                 // NaN/Inf в JSON (RFC 8259)
     | SerDepthLimit                  // serialize-сторона depth-guard
-    | SerLossyInteger(str)           // |v| > 2^53 — не lossless в f64-wire; симметрично DeError.LossyInteger (уник. имя — избегает коллизии вариантов)
+    | SerLossyInteger(str)  // Outside the opt-in binary64 safe integer range.
     | SerCustom(str)
     | SerOther(str)
 
@@ -48,7 +48,7 @@ export fn SerError @to_str() -> str {
     ro base = match @kind {
         NonFiniteFloat  => "non-finite float not representable in JSON"
         SerDepthLimit   => "serialize recursion depth limit exceeded"
-        SerLossyInteger(v) => "integer ${v} is not losslessly representable in a JSON number"
+        SerLossyInteger(v) => "integer ${v} is outside the safe JSON integer range"
         SerCustom(m)    => m
         SerOther(m)     => m
     }
@@ -360,4 +360,32 @@ fn HashMap[str, V Deserialize].deserialize[D Deserializer](mut d D) -> Result[Ha
         out.insert(k, V.deserialize(sub)?)
     }
     Ok(out)
+}
+
+/// A schema field encoded as a canonical decimal string.
+#unstable
+export type IntString value { ro value int }
+
+fn IntString @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
+
+fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] {
+    ro text = d.deser_str()?
+    if Ok(n) = text.to_int() {
+        if n.to_str() == text { return Ok(IntString{ value: n }) }
+    }
+    Err(DeError.new(OutOfRange(text)))
+}
+
+/// A schema field encoded as a canonical decimal string.
+#unstable
+export type U64String value { ro value u64 }
+
+fn U64String @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
+
+fn U64String.deserialize[D Deserializer](mut d D) -> Result[U64String, DeError] {
+    ro text = d.deser_str()?
+    if Ok(n) = text.to_u64() {
+        if n.to_str() == text { return Ok(U64String{ value: n }) }
+    }
+    Err(DeError.new(OutOfRange(text)))
 }

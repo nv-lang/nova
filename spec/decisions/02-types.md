@@ -18056,11 +18056,22 @@ Format-agnostic typed serialization. Protocols `Serialize` / `Deserialize` (cont
 
 ## D342 — data-model ↔ synthesis mapping (Plan 180)
 
-record→struct, `Vec`→seq, `HashMap[str,_]`→map, `Option`→option (None→null default; absent accepted on deser, Q7), scalars→prim (`int` i64-wide widen / exact-integer range-check, Q2/Q15), `[]u8`→bytes. **numeric-fidelity (Q15)**: on deser, `int`/`uint` require an f64 that is an exact integer in `[-2^53, 2^53]` — else `LossyInteger`; negative→uint → `OutOfRange`. `Option[Option[T]]` ambiguity documented (Some(None)==None on wire). `[]u8`→base64 and Timestamp/Duration mappings are followups ([M-180-bytes-base64], Plan 175 coordination).
+**JSON amendment (Oracle 0.1.18).** The signed and unsigned serializer
+operations preserve the full ranges of `int` and `u64`. The ordinary JSON
+backend writes decimal integer tokens directly. Reading those tokens into
+the original type must recover the exact value, including in nested data.
+A schema can opt into a decimal string with `IntString` or `U64String`.
+These wrappers accept only canonical decimal strings in range. No raw
+value operation is added to Serializer.
+
+record→struct, `Vec`→seq, `HashMap[str,_]`→map, `Option`→option (None→null default; absent accepted on deser, Q7), scalars→prim (`int` i64-wide widen / exact-integer range-check, Q2/Q15), `[]u8`→bytes. **numeric-fidelity (Q15)**: integer tokens are checked against the target range directly. For floating-point tokens, conversion to an integer requires a finite integral value in `(-2^53, 2^53)`, otherwise `LossyInteger`. Negative values for unsigned targets yield `OutOfRange`. `Option[Option[T]]` ambiguity documented (Some(None)==None on wire). `[]u8`→base64 and Timestamp/Duration mappings are followups ([M-180-bytes-base64], Plan 175 coordination).
 
 ## D344 — JSON backend over std/encoding/json (Plan 180)
 
-`JsonSerializer` (stack-machine building `JsonValue` → `@into()`) / `JsonDeserializer` (cursor over `JsonValue`) layered on the existing `JsonValue`/`Json.parse` (Q11, reuse — not a new parser). Public API = **free functions** `json_encode[T]` / `json_decode[T]` / `json_encode_pretty` / `json_to_value` / `json_from_value` / `json_decode_bytes` / `json_decode_with` (NOT `Json.encode` namespace-static: turbofish on a namespace/type-static generic method does not monomorphize — Ф.0-verify empirics; free-fn turbofish does. Followup [M-180-namespace-static-generic-mono]). depth-guard (Q14 default 128 → `DepthLimitExceeded`). `ParseJsonError` → `DeError{Syntax(msg)}` with line/col preserved in the message. Map encode sorts keys (determinism). **Contract for Plan 178 record-DTO** (`json_decode[T]` / `json_encode`).
+See the [integer and digest examples](../../docs/guide/json-integers.md)
+([Russian](../../docs/guide/json-integers.ru.md)).
+
+`JsonSerializer` (stack-machine building `JsonValue` → `@into()`) / `JsonDeserializer` (cursor over `JsonValue`) layered on the existing `JsonValue`/`Json.parse` (Q11, reuse — not a new parser). Public API = **free functions** `json_encode[T]` / `json_canonical[T]` / `json_decode[T]` / `json_encode_pretty` / `json_to_value` / `json_from_value` / `json_decode_bytes` / `json_decode_with` (NOT `Json.encode` namespace-static: turbofish on a namespace/type-static generic method does not monomorphize — Ф.0-verify empirics; free-fn turbofish does. Followup [M-180-namespace-static-generic-mono]). depth-guard (Q14 default 128 → `DepthLimitExceeded`). `ParseJsonError` → `DeError{Syntax(msg)}` with line/col preserved in the message. Map encode sorts keys (determinism). **Contract for Plan 178 record-DTO** (`json_decode[T]` / `json_encode`).
 
 ## D345 — sum auto-derive + tagging (Plan 180)
 
@@ -18150,6 +18161,15 @@ independent; genuine `Result[int, E]` matches unchanged. Zero-regression verifie
 needs a further, distinct mono-ordering fix (the json.nv corruption above).
 
 ## D346 — serde soundness invariants (Plan 180)
+
+**Q15 amendment (Oracle 0.1.18).** The JSON safe-integer policy is opt-in.
+With `safe_integers: true`, encoding an integer outside
+[-9007199254740991, 9007199254740991] fails with `SerLossyInteger`.
+Floating-point inputs retain the existing checks for integer conversion.
+The separate Nova digest profile v1 uses compact UTF-8 JSON with recursively
+sorted object keys (Nova string order), unchanged array order and exact
+integers. It rejects floating-point values. It does not claim RFC 8785
+compatibility. The ordinary writer preserves its existing field order.
 
 Q14 depth-guard (both sides, default 128); Q15 exact-integer-check (no silent-lossy); Q16 `str`-only map keys; Q18 dup-field reconciled with `Json.parse`'s strict `DuplicateKey`.
 

@@ -1,0 +1,20 @@
+module standalone.d346_json_integer_policy
+
+import std.encoding.serde.{Serialize, Deserialize, json_encode, json_decode, json_canonical, IntString, U64String}
+
+#impl(Serialize + Deserialize)
+type WireNumbers value { ro id U64String, ro delta IntString, ro count u64 }
+
+test "D346: an imported schema combines numeric and decimal string fields" {
+    ro dto = WireNumbers{ id: U64String{ value: u64.MAX }, delta: IntString{ value: int.MIN }, count: u64.MAX }
+    ro wire = json_encode(dto)!!
+    ro back = json_decode[WireNumbers](wire)!!
+    assert(back.id.value == u64.MAX)
+    assert(back.delta.value == int.MIN)
+    assert(back.count == u64.MAX)
+    assert(json_canonical(dto)!! == "{\"count\":18446744073709551615,\"delta\":\"-9223372036854775808\",\"id\":\"18446744073709551615\"}")
+    match json_encode(dto, safe_integers: true) {
+        Ok(_) => assert(false)
+        Err(_) => assert(true)
+    }
+}

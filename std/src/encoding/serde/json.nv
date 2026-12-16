@@ -48,6 +48,8 @@ fn SerFrame.arr_frame() -> SerFrame =>
 export type JsonSerializer {
     root JsonValue
     has_root bool
+    safe_integers bool
+    canonical bool
     stack []SerFrame
     depth int
     max_depth int
@@ -55,7 +57,7 @@ export type JsonSerializer {
 
 #unstable
 export fn JsonSerializer.new() -> JsonSerializer =>
-    { root: JsonValue.null(), has_root: false, stack: [], depth: 0, max_depth: 128 }
+    { root: JsonValue.null(), has_root: false, safe_integers: false, canonical: false, stack: [], depth: 0, max_depth: 128 }
 
 /// Attach a finished value to the current context (top frame / root).
 fn JsonSerializer mut @put(v JsonValue) -> Result[(), SerError] {
@@ -96,7 +98,16 @@ fn JsonSerializer mut @finish_obj() -> Result[(), SerError] {
         // Прямая конструкция варианта из УЖЕ упорядоченного `fr.obj` (JsonObject)
         // — НЕ `JsonValue.object(HashMap)` (та перегонка сортирует ключи, что
         // потеряло бы порядок объявления полей записи).
-        Some(fr) => @put(JsonValue.Object(fr.obj))
+        Some(fr) => {
+            if !@canonical { return @put(JsonValue.Object(fr.obj)) }
+            mut keys = fr.obj.keys().collect()
+            keys.sort()
+            mut sorted = JsonObject.new()
+            for k in keys {
+                if Some(v) = fr.obj.get(k) { sorted.insert(k, v) }
+            }
+            @put(JsonValue.Object(sorted))
+        }
     }
 }
 
@@ -105,29 +116,26 @@ fn JsonSerializer mut @finish_obj() -> Result[(), SerError] {
 fn JsonSerializer mut @serialize_bool(v bool) -> Result[(), SerError] => @put(JsonValue.bool(v))
 
 fn JsonSerializer mut @serialize_int(v int) -> Result[(), SerError] {
-    // Reject integers that would silently lose precision in the f64
-    // JSON number — SYMMETRIC with `is_exact_int` on the deser side (`|n| <
-    // 2^53`, strict), so a value this encodes is one deser_int accepts back.
-    // `json_encode(9007199254740993)` is `Err(SerLossyInteger)`, never ...992.
-    if v >= 9007199254740992 || v <= -9007199254740992 {
+    if @safe_integers && (v >= 9007199254740992 || v <= -9007199254740992) {
         return Err(SerError.new(SerLossyInteger(v.to_str())))
     }
-    // #1638: an integer is written as an integer (`Int`), so `3` prints `3`,
-    // not `3.0`, and equals the `Int(3)` the reader makes of the same text.
     @put(JsonValue.Int(v))
 }
 
 fn JsonSerializer mut @serialize_uint(v u64) -> Result[(), SerError] {
-    if v >= 9007199254740992 {
+    if @safe_integers && v >= 9007199254740992 {
         return Err(SerError.new(SerLossyInteger(v.to_str())))
     }
-    // Below 2^53 a `u64` always fits `int`: the same `Int` the reader makes.
+    if v > (int.MAX as u64) { return @put(JsonValue.U64(v)) }
     @put(JsonValue.Int(v as int))
 }
 
 fn JsonSerializer mut @serialize_float(v f64) -> Result[(), SerError] {
     if v.is_nan() || v.is_infinite() {
         return Err(SerError.new(NonFiniteFloat))
+    }
+    if @canonical {
+        return Err(SerError.new(SerCustom("Nova canonical JSON v1 excludes floating-point values")))
     }
     @put(JsonValue.num(v))
 }
@@ -190,7 +198,7 @@ fn JsonSerializer mut @end_seq() -> Result[(), SerError] {
 /// `HashMap[str, JsonValue]` as fields of a `#impl(Serialize)` record.
 ///
 /// Numbers keep the scalar contract of the `Serializer` they are pushed to:
-/// the JSON backend rejects `Int`/`U64` with magnitude >= 2^53 (`SerLossyInteger`) and a
+/// safe-integer mode rejects magnitudes >= 2^53. All JSON modes reject a
 /// non-finite `F64` (`NonFiniteFloat`) instead of writing lossy bytes.
 #unstable
 fn JsonValue @serialize[S Serializer](mut s S) -> Result[(), SerError] {
@@ -237,7 +245,7 @@ fn json_kind(v JsonValue) -> str {
     else { "object" }
 }
 
-/// Is `f64` an exact integer in the safe range [-2^53, 2^53]? (Q15)
+/// Is `f64` an exact integer in the safe range (-2^53, 2^53)? (Q15)
 fn is_exact_int(n f64) -> bool =>
     n.is_finite() && n == n.floor() && n.abs() < 9007199254740992.0
 
@@ -424,10 +432,21 @@ export fn json_to_value[T Serialize](v T) -> Result[JsonValue, SerError] {
     if s.has_root { Ok(s.root) } else { Ok(JsonValue.null()) }
 }
 
-/// T → compact JSON. Result (R1/D325).
+/// Compact JSON with exact integers. Set safe_integers for binary64 consumers.
 #unstable
-export fn json_encode[T Serialize](v T) -> Result[str, SerError] {
+export fn json_encode[T Serialize](v T, safe_integers bool = false) -> Result[str, SerError] {
     mut s = JsonSerializer.new()
+    s.safe_integers = safe_integers
+    v.serialize(s)?
+    if s.has_root { Ok(s.root.to_str()) } else { Ok(JsonValue.null().to_str()) }
+}
+
+/// Nova digest profile v1. Sort all object keys, retain array order and
+/// exact integers, reject floats. This profile is distinct from RFC 8785.
+#unstable
+export fn json_canonical[T Serialize](v T) -> Result[str, SerError] {
+    mut s = JsonSerializer.new()
+    s.canonical = true
     v.serialize(s)?
     if s.has_root { Ok(s.root.to_str()) } else { Ok(JsonValue.null().to_str()) }
 }

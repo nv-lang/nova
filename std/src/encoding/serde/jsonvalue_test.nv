@@ -6,7 +6,7 @@
 module encoding.serde
 
 import std.encoding.json.{JsonValue, JsonObject}
-import std.encoding.serde.{json_encode, json_to_value, SerErrorKind}
+import std.encoding.serde.{json_encode, json_to_value, json_decode, json_encode_pretty, json_canonical, IntString, U64String, SerErrorKind}
 
 // Canopus 456: the shape that used to be rejected with
 // E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL (`ro files []JsonValue`).
@@ -142,28 +142,30 @@ test "JsonValue serialize: a HashMap[str, JsonValue] field (keys sorted, D344)" 
     assert(enc == "{\"m\":{\"a\":{\"id\":1},\"b\":{\"id\":2}}}")
 }
 
-test "JsonValue serialize: Int/U64 beyond 2^53 are a typed error, never lossy bytes" {
-    // The direct writer prints every integer exactly.
+test "JsonValue serialize: unsafe integers in safe mode are a typed error, never lossy bytes" {
+    // The ordinary writer prints every integer exactly.
     ro u = JsonValue.try_from("18446744073709551615")!!
     assert(u.to_str() == "18446744073709551615")
-    match json_encode(JsonValue.U64(9007199254740992)) {
+    assert(json_encode(u)!! == u.to_str())
+    assert(json_encode(JsonValue.Int(-9007199254740993))!! == "-9007199254740993")
+    match json_encode(JsonValue.U64(9007199254740992), safe_integers: true) {
         Err(e) => assert(e.kind == SerLossyInteger("9007199254740992"))
         Ok(_s) => assert(false)
     }
-    match json_encode(JsonValue.U64(18446744073709551615)) {
+    match json_encode(JsonValue.U64(18446744073709551615), safe_integers: true) {
         Err(e) => assert(e.kind == SerLossyInteger("18446744073709551615"))
         Ok(_s) => assert(false)
     }
-    match json_encode(JsonValue.Int(9007199254740992)) {
+    match json_encode(JsonValue.Int(9007199254740992), safe_integers: true) {
         Err(e) => assert(e.kind == SerLossyInteger("9007199254740992"))
         Ok(_s) => assert(false)
     }
-    match json_encode(JsonValue.Int(-9007199254740992)) {
+    match json_encode(JsonValue.Int(-9007199254740992), safe_integers: true) {
         Err(e) => assert(e.kind == SerLossyInteger("-9007199254740992"))
         Ok(_s) => assert(false)
     }
     // Inside a record's array: the same error, nothing is half-written.
-    match json_encode(Manifest{ files: [id_obj(1), JsonValue.Int(9007199254740992)] }) {
+    match json_encode(Manifest{ files: [id_obj(1), JsonValue.Int(9007199254740992)] }, safe_integers: true) {
         Err(e) => assert(e.kind == SerLossyInteger("9007199254740992"))
         Ok(_s) => assert(false)
     }
@@ -213,5 +215,48 @@ test "JsonValue serialize: the Serializer depth guard applies to a nested DOM" {
     match json_encode(nested(128, JsonValue.array([]))) {
         Err(e) => assert(e.kind == SerDepthLimit)
         Ok(_s) => assert(false)
+    }
+}
+
+#impl(Serialize + Deserialize)
+type DecimalFields value { ro id U64String, ro delta IntString }
+
+test "exact integer endpoints and safe limits" {
+    ro max = JsonValue.try_from("18446744073709551615")!!
+    assert(json_encode_pretty(max)!! == "18446744073709551615")
+    assert(json_to_value(max)!!.to_str() == "18446744073709551615")
+    assert(json_decode[u64](json_encode(max)!!)!! == u64.MAX)
+    assert(json_decode[int](json_encode(int.MIN)!!)!! == int.MIN)
+    assert(json_decode[int](json_encode(int.MAX)!!)!! == int.MAX)
+    assert(json_encode(9007199254740991, safe_integers: true)!! == "9007199254740991")
+    assert(json_encode(-9007199254740991, safe_integers: true)!! == "-9007199254740991")
+    assert(json_encode(Manifest{ files: [max] })!! == "{\"files\":[18446744073709551615]}")
+}
+
+test "decimal field wrappers round trip and reject invalid strings" {
+    ro box = DecimalFields{ id: U64String{ value: u64.MAX }, delta: IntString{ value: int.MIN } }
+    ro wire = json_encode(box, safe_integers: true)!!
+    assert(wire == "{\"id\":\"18446744073709551615\",\"delta\":\"-9223372036854775808\"}")
+    ro back = json_decode[DecimalFields](wire)!!
+    assert(back.id.value == u64.MAX)
+    assert(back.delta.value == int.MIN)
+    for bad in ["\"001\"", "\"-1\"", "\"18446744073709551616\"", "1", "\"\""] {
+        match json_decode[U64String](bad) {
+            Ok(_) => assert(false)
+            Err(_) => assert(true)
+        }
+    }
+}
+
+test "Nova canonical JSON v1 sorts nested keys only and rejects floats" {
+    ro wire = "{\"z\":[2,1],\"a\":{\"y\":18446744073709551615,\"b\":0}}"
+    ro expected = "{\"a\":{\"b\":0,\"y\":18446744073709551615},\"z\":[2,1]}"
+    ro doc = JsonValue.try_from(wire)!!
+    assert(json_canonical(doc)!! == expected)
+    assert(json_canonical(JsonValue.try_from(expected)!!)!! == expected)
+    assert(json_encode(doc)!! == wire)
+    match json_canonical(JsonValue.num(1.5)) {
+        Err(_) => assert(true)
+        Ok(_) => assert(false)
     }
 }

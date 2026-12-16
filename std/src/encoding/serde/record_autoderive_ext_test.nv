@@ -81,9 +81,11 @@ test "Option[Option[int]] Some(None) collapses to None on the wire (D342)" {
 #impl(Serialize + Deserialize)
 type IntBox value { ro v int }
 
-test "encode int >= 2^53 -> Err(SerLossyInteger), not silent-lossy (D346/Q15)" {
+test "safe mode: encode int >= 2^53 -> Err(SerLossyInteger), not silent-lossy (D346/Q15)" {
     ro big = IntBox{ v: 9007199254740993 }   // 2^53 + 1
-    match json_encode(big) {
+    ro exact = json_encode(big)!!
+    assert(json_decode[IntBox](exact)!!.v == big.v)
+    match json_encode(big, safe_integers: true) {
         Ok(_)  => assert(false)
         Err(e) => match e.kind {
             SerLossyInteger(_) => assert(true)
