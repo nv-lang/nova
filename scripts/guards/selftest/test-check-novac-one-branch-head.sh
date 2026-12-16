@@ -32,7 +32,7 @@ ok()  { echo "  ok: $1"; cases=$((cases+1)); }
 bad() { echo "  FAIL: $1" >&2; fails=$((fails+1)); }
 
 mk() {
-    # mk <корень> — здоровое дерево: восемь дверей, каждая печатает свою голову
+    # mk <корень> — здоровое дерево: десять дверей, каждая печатает свою голову
     rm -rf "$1"; mkdir -p "$1/novac/src/emit_c"
     cat > "$1/novac/src/emit_c/emit_flow.nv" <<'EOF'
 module novac.emit_c
@@ -76,13 +76,19 @@ fn Emitter mut @emit_sup_end_ok() -> () {
 fn Emitter mut @emit_sup_outer_fail() -> () {
     @body.append("    if (_novac_sup_timeout) {")
 }
+fn Emitter mut @emit_cancel_value(u int) -> () {
+    @body.append("        if (${@sup_cancelled(u)}) {")
+}
+fn Emitter mut @lower_sup_value_body(u int) -> () {
+    @body.append("        if (${@sup_cancelled(u)}) goto _novac_supok${u};")
+}
 EOF
 }
 
 # ── 1. здоровое дерево — зелено ───────────────────────────────────────────
 mk "$T/healthy"
 if python "$G" "$T/healthy" >/dev/null 2>&1; then
-    ok "здоровое дерево: восемь дверей, голов девять — зелено"
+    ok "здоровое дерево: десять дверей, голов одиннадцать — зелено"
 else
     bad "здоровое дерево сочтено больным: [$(python "$G" "$T/healthy" 2>&1 | tail -1)]"
 fi
