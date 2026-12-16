@@ -29,6 +29,7 @@ mod opt_eq_split; // #1405: `nova_opt_eq` body late, see its doc
 mod decl_module_symbol; // #1097: free-fn symbol by declaring module (D134), see its doc
 mod generic_overload_mono; // #1343: generic free-fn monomorph by declaration, see its doc
 mod method_key; mod default_dispatch; mod consume_disarm_resolved; // #1413 method key; #1414 value default method; #1100 disarm by resolved callee
+use default_dispatch::DefaultSource; // №2364: which protocols may answer a default-body synthesis
 mod type_repr_early; mod generic_sum_schema; // #761: newtype/alias representation before any consumer; #1338: generic sum payload layout from the channel
 mod c_name; // #1440/#1446: the one door "Nova name -> C identifier", see its doc
 mod type_by_role; // #1545/#1527: a bare type name read by the kind its position admits, see its doc
@@ -877,6 +878,17 @@ pub struct CEmitter {
     /// declared param TypeRefs against these caller-declared TypeRefs, lowering
     /// leaves through `current_type_subst`.
     current_fn_param_typerefs: HashMap<String, crate::ast::TypeRef>,
+    /// Registry 221.1 №2364 (D183 + D186): the generic parameters (with their
+    /// bounds) of the monomorphized body being emitted. The substitution
+    /// `current_type_subst` keeps only `T → concrete`; a `[T P]` bound is the
+    /// use-site opt-in that lets a default method of `P` be synthesized for the
+    /// receiver (`bound_protocols_of_receiver`). Set/restored by the two
+    /// monomorphization entries only; empty everywhere else.
+    current_fn_generics: Vec<crate::ast::GenericParam>,
+    /// №2364: locals of the monomorphized body that are bound as a type
+    /// parameter (`ro y = x`, `ro y T = ...`) -- local name → parameter.
+    /// Filled by the plain `let` binding only; see `note_bound_typed_local`.
+    bound_typed_locals: HashMap<String, String>,
     /// Plan 280 E3 (D468): the C name of the enclosing function's single
     /// `CallerLoc` parameter, or `Err` if it declares more than one.
     /// Deliberately a SEPARATE field rather than a wider fill of
@@ -1535,6 +1547,15 @@ pub struct CEmitter {
     /// duplicate emission, (b) detect synthesis cycles (active set tested
     /// during recursive resolution).
     synthesized_default_methods: HashSet<(String, String)>,
+    /// №2364: `(type, method)` that `all_methods` holds ONLY because the
+    /// legacy-name synthesis registered it -- such a pair does not shadow a
+    /// default the way an explicit `fn T @method` does.
+    legacy_synthesized_default_pairs: HashSet<(String, String)>,
+    /// №2364: default bodies synthesized through a generic bound, keyed by the
+    /// protocol the bound named: `(type, method, protocol) -> C name`. One type
+    /// may carry `First.@size` and `Second.@size` at once; they are different
+    /// functions with different names, and neither answers for the other.
+    bound_synthesized_defaults: HashMap<(String, String, String), String>,
     /// Plan 91.8a.2 [M-91.8a.2-default-body-general] — active synthesis
     /// in-progress. Used for cycle detection (E_SYNTH_CYCLE) when a
     /// default body itself triggers further synthesis on the same
@@ -3029,6 +3050,8 @@ impl CEmitter {
             current_spawn_capture_by_value: None,
             var_types: Default::default(),
             current_fn_param_typerefs: HashMap::new(),
+            current_fn_generics: Vec::new(),
+            bound_typed_locals: HashMap::new(),
             current_caller_loc_param: Ok(None),
             proto_unify_depth: std::cell::Cell::new(0),
             consume_reuse_spans: HashSet::new(),
@@ -3145,6 +3168,8 @@ impl CEmitter {
             current_array_elem_hint: None,
             current_array_protocol_box: None,
             synthesized_default_methods: HashSet::new(),
+            legacy_synthesized_default_pairs: HashSet::new(),
+            bound_synthesized_defaults: HashMap::new(),
             synthesizing_default_methods: HashSet::new(),
             type_impl_protocols: HashMap::new(),
             type_set_members: HashMap::new(),
@@ -12965,6 +12990,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.try_synthesize_default_method_with_gate(t_name, t_c_ty, method_name, true)
     }
 
+    /// Registry 221.1 №2364 (D186 gate table, row `Generic bound [T P]`): the
+    /// caller opted in through the bound, so the candidates are exactly the
+    /// protocols the bound names -- neither `#impl` nor "any protocol with a
+    /// method of that name" (a foreign protocol's same-named default must not
+    /// answer for `[T Measured]`).
+    fn try_synthesize_default_method_bounded(
+        &mut self,
+        t_name: &str,
+        t_c_ty: &str,
+        method_name: &str,
+        bound_protocols: &[String],
+    ) -> Option<String> {
+        self.try_synthesize_default_method_from(
+            t_name, t_c_ty, method_name, DefaultSource::Bounds(bound_protocols.to_vec()))
+    }
+
     fn try_synthesize_default_method_with_gate(
         &mut self,
         t_name: &str,
@@ -12972,45 +13013,88 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         method_name: &str,
         gate_on_impl: bool,
     ) -> Option<String> {
+        self.try_synthesize_default_method_from(
+            t_name, t_c_ty, method_name,
+            if gate_on_impl { DefaultSource::ImplGate } else { DefaultSource::Any })
+    }
+
+    fn try_synthesize_default_method_from(
+        &mut self,
+        t_name: &str,
+        t_c_ty: &str,
+        method_name: &str,
+        source: DefaultSource,
+    ) -> Option<String> {
         let key = (t_name.to_string(), method_name.to_string());
         let t_san = Self::sanitize_c_for_ident(t_name);
         let canonical_c_name = format!("Nova_{}_method_{}", t_san, method_name);
+        let bound_protocols = match &source {
+            DefaultSource::Bounds(ps) => ps.clone(),
+            _ => Vec::new(),
+        };
+        let is_bound = !bound_protocols.is_empty();
 
+        // №2364: a body synthesized through a bound is cached per protocol.
+        if is_bound {
+            for p in &bound_protocols {
+                if let Some(c) = self.bound_synthesized_defaults
+                    .get(&(t_name.to_string(), method_name.to_string(), p.clone()))
+                {
+                    return Some(c.clone());
+                }
+            }
+        }
         // Cache hit — already synthesized.
-        if self.synthesized_default_methods.contains(&key) {
+        if !is_bound && self.synthesized_default_methods.contains(&key) {
             return Some(canonical_c_name);
         }
         // T already declares this method explicitly → caller should not
-        // synthesize; use the existing dispatch path.
-        if self.all_methods.contains(&key) {
+        // synthesize; use the existing dispatch path. A pair that is there only
+        // because a default was synthesized under the legacy name is not an
+        // explicit declaration (№2364).
+        if self.all_methods.contains(&key)
+            && !self.legacy_synthesized_default_pairs.contains(&key)
+        {
             return None;
         }
         // Cycle guard — synthesis of (t, m) triggered recursively.
-        if self.synthesizing_default_methods.contains(&key) {
+        let cycle_key = if is_bound {
+            (t_name.to_string(), format!("{}@{}", method_name, bound_protocols[0]))
+        } else {
+            key.clone()
+        };
+        if self.synthesizing_default_methods.contains(&cycle_key) {
             return None;
         }
 
         // Snapshot protocol method registry для stable iteration (mutable
         // borrow of `self.out` happens during emission).
-        // Plan 91.9 (D186) gate: when `gate_on_impl=true` (bare-call /
-        // interpolation), restrict candidates to protocols that T has
-        // explicitly opted into via `#impl(P)`. When `gate_on_impl=false`
-        // (vtable thunk for coercion, generic bound mono — user already
-        // opted in explicitly), allow any matching protocol.
-        let opted_in_protocols: Option<&HashSet<String>> = if gate_on_impl {
-            self.type_impl_protocols.get(t_name)
-        } else {
-            None
+        // Plan 91.9 (D186) gate: `ImplGate` (bare-call / interpolation) keeps
+        // only the protocols T opted into via `#impl(P)`; `Any` (vtable thunk
+        // for coercion, debug) allows every matching protocol; `Bounds` (№2364)
+        // only the protocols a generic bound named, in the order the bound
+        // names them (the registry itself is a hash map).
+        let opted_in_protocols: Option<&HashSet<String>> = match &source {
+            DefaultSource::ImplGate => self.type_impl_protocols.get(t_name),
+            DefaultSource::Any => None,
+            DefaultSource::Bounds(_) => None,
         };
-        let candidates: Vec<(String, EffectMethod)> = self
+        let bound_pos = |p: &str| bound_protocols.iter().position(|b| b == p).unwrap_or(0);
+        let mut candidates: Vec<(String, EffectMethod)> = self
             .protocol_method_registry
             .iter()
-            .filter(|(proto_name, _)| {
-                if !gate_on_impl { return true; }
-                match opted_in_protocols {
+            .filter(|(proto_name, _)| match &source {
+                DefaultSource::Any => true,
+                DefaultSource::Bounds(ps) => ps.iter().any(|p| p == proto_name.as_str()),
+                DefaultSource::ImplGate => match opted_in_protocols {
                     Some(set) => set.contains(proto_name.as_str()),
                     None => false,
-                }
+                },
+            })
+            .filter(|(proto_name, _)| {
+                // a body already synthesized for this (type, method, protocol)
+                !self.bound_synthesized_defaults.contains_key(
+                    &(t_name.to_string(), method_name.to_string(), proto_name.as_str().to_string()))
             })
             .flat_map(|(proto_name, (_type_params, methods))| {
                 methods.iter()
@@ -13018,18 +13102,40 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     .map(move |m| (proto_name.clone(), m.clone()))
             })
             .collect();
+        if is_bound {
+            candidates.sort_by_key(|(p, _)| bound_pos(p));
+        }
         if candidates.is_empty() {
             return None;
         }
+        // №2364: a bound-synthesized body gets a name of its own, so that
+        // `First.@size` and `Second.@size` on one type are two functions.
+        let c_names: Vec<String> = candidates.iter()
+            .map(|(p, _)| if is_bound {
+                format!("{}_of_{}", canonical_c_name, Self::sanitize_c_for_ident(p))
+            } else {
+                canonical_c_name.clone()
+            })
+            .collect();
 
-        self.synthesizing_default_methods.insert(key.clone());
+        self.synthesizing_default_methods.insert(cycle_key.clone());
         let result = self.try_emit_default_body_candidates(
-            t_name, t_c_ty, method_name, &candidates, &canonical_c_name,
+            t_name, t_c_ty, method_name, &candidates, &c_names, is_bound,
         );
-        self.synthesizing_default_methods.remove(&key);
+        self.synthesizing_default_methods.remove(&cycle_key);
 
-        if result.is_some() {
-            self.synthesized_default_methods.insert(key);
+        if let Some(c) = &result {
+            let idx = c_names.iter().position(|n| n == c);
+            match (idx.map(|i| candidates[i].0.clone()), is_bound) {
+                (Some(p), true) => {
+                    self.bound_synthesized_defaults.insert(
+                        (t_name.to_string(), method_name.to_string(), p), c.clone());
+                }
+                _ => {
+                    self.synthesized_default_methods.insert(key.clone());
+                    self.legacy_synthesized_default_pairs.insert(key);
+                }
+            }
         }
         result
     }
@@ -13043,14 +13149,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         t_c_ty: &str,
         method_name: &str,
         candidates: &[(String, EffectMethod)],
-        canonical_c_name: &str,
+        c_names: &[String],
+        bound_mode: bool,
     ) -> Option<String> {
         // [race-198 class-closure]: см. override_maps_scope_enter doc. Этот
         // синтез вызывается ЛЕНИВО из середины эмиссии чужого тела — scoping
         // обязателен в обе стороны (не утечь наружу, не унаследовать чужое).
         let ovr_saved = self.override_maps_scope_enter();
         let r = self.try_emit_default_body_candidates_scoped_inner(
-            t_name, t_c_ty, method_name, candidates, canonical_c_name);
+            t_name, t_c_ty, method_name, candidates, c_names, bound_mode);
         self.override_maps_scope_exit(ovr_saved, r.is_some());
         r
     }
@@ -13061,9 +13168,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         t_c_ty: &str,
         method_name: &str,
         candidates: &[(String, EffectMethod)],
-        canonical_c_name: &str,
+        c_names: &[String],
+        bound_mode: bool,
     ) -> Option<String> {
-        for (_proto_name, m) in candidates {
+        for (idx, (_proto_name, m)) in candidates.iter().enumerate() {
+            let canonical_c_name = c_names[idx].as_str();
             // Snapshot mutable state. Если emission fails — rollback'аем
             // полностью, чтобы partial state не утёк в callers.
             let saved_out = std::mem::take(&mut self.out);
@@ -13195,6 +13304,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // так чтобы `infer_expr_c_type(obj.method(...))` находил
                     // return type, callers получали правильный c-type
                     // вместо default nova_int.
+                    // №2364: a bound-synthesized body stays out of the
+                    // name-keyed `(type, method)` registries -- they hold ONE
+                    // answer per pair, and the bound path answers per protocol.
+                    if !bound_mode {
                     let sig = MethodSig {
                         param_c_types: param_c_tys.clone(),
                         return_c_type: ret_c.clone(),
@@ -13223,6 +13336,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.method_receivers.insert(
                         method_name.to_string(),
                         (t_name.to_string(), true));
+                    }
                     return Some(canonical_c_name.to_string());
                 }
                 Err(_) => {
@@ -28948,6 +29062,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .map(|p| (p.name.clone(), p.ty.clone()))
                 .collect(),
         );
+        // №2364: the `[T P]` bounds travel with the substitution.
+        let saved_fn_generics = std::mem::replace(
+            &mut self.current_fn_generics, fn_decl.generics.clone());
+        let saved_bound_locals = std::mem::take(&mut self.bound_typed_locals);
         // Plan 280 E3 (D468): the body rule's parameter for THIS instantiation.
         // Set AND restored here: the mono paths have their own entry, so without
         // this they would inherit whatever the last ordinary function left --
@@ -29251,6 +29369,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.current_fn_return_ty = saved_ret_ty;
         self.current_fn_name = saved_fn_name;
         self.current_fn_param_typerefs = saved_param_typerefs;
+        self.current_fn_generics = saved_fn_generics;
+        self.bound_typed_locals = saved_bound_locals;
         self.current_caller_loc_param = saved_caller_loc_param;
         self.expected_record_type = saved_expected;
         for key in &saved_mono_array_elem_keys {
@@ -30234,6 +30354,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .map(|p| (p.name.clone(), p.ty.clone()))
                 .collect(),
         );
+        // №2364: the `[T P]` bounds travel with the substitution.
+        let saved_fn_generics = std::mem::replace(
+            &mut self.current_fn_generics, fn_decl.generics.clone());
+        let saved_bound_locals = std::mem::take(&mut self.bound_typed_locals);
         // Plan 280 E3 (D468): the body rule's parameter for THIS instantiation.
         // Set AND restored here: the mono paths have their own entry, so without
         // this they would inherit whatever the last ordinary function left --
@@ -30424,6 +30548,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.guard_decl_fn_id = saved_guard_fn_id;
         self.current_type_subst = saved_subst;
         self.current_fn_param_typerefs = saved_param_typerefs;
+        self.current_fn_generics = saved_fn_generics;
+        self.bound_typed_locals = saved_bound_locals;
         self.current_caller_loc_param = saved_caller_loc_param; // [M-property-testing-rot]
         self.current_emit_file_id = saved_emit_file_id_mono; // [M-sync-crossmodule…] D381
         Ok(())
@@ -35663,6 +35789,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 // Infer type BEFORE emitting so record literals get the right type
                 let binding = self.pattern_binding(&decl.pattern)?;
+                self.note_bound_typed_local(&binding, decl.ty.as_ref(), &decl.value); // №2364
                 // Plan 173.1 Ф.1 [M-codegen-let-locals-overlay-supervised]: when the
                 // RHS is a body-bearing construct whose trailing may reference the
                 // body's OWN top-level `let`s (e.g. `ro v = supervised { ro inner =
@@ -47774,6 +47901,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let want_instance = !matches!(&obj.kind, ExprKind::Ident(n)
                             if self.current_type_subst.contains_key(n)
                                || self.method_overload_types.contains(n));
+                        // №2364: a receiver that is a generic type parameter is answered
+                        // by its bound FIRST -- the `(type, method)` overload table
+                        // below holds one body per pair, and a `#impl` the type's
+                        // author declared for ANOTHER protocol must not answer for
+                        // `[T P]`. An explicit method makes this return None.
+                        if let Some(call) = self.emit_bound_default_call(obj, method, args)? {
+                            return Ok(call);
+                        }
                         let key = (rt.clone(), method.clone());
                         // Plan 138.2 Ф.0-final: under the universal `[]T` ≡
                         // `Vec[T]` flip, an array-extension method call
@@ -49208,10 +49343,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 {
                     let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
                     let (obj_type_name, recv_c_ty, by_addr) = self.default_method_recv(&obj_ty); // #1414
+                    // №2364: a `[T P]`-typed receiver opted in through the bound.
+                    let bound_protocols = self.bound_protocols_of_receiver(obj);
                     if !obj_type_name.is_empty() && !obj_ty.is_empty() {
-                        if let Some(c_fn) = self.try_synthesize_default_method(
-                            &obj_type_name, &recv_c_ty, method,
-                        ) {
+                        // №2364: the bound decides first -- it is the caller's own
+                        // opt-in, before any `#impl` the type's author declared.
+                        let synthesized = if bound_protocols.is_empty() { None } else {
+                            self.try_synthesize_default_method_bounded(
+                                &obj_type_name, &recv_c_ty, method, &bound_protocols)
+                        }.or_else(|| {
+                            self.try_synthesize_default_method(
+                                &obj_type_name, &recv_c_ty, method)
+                        });
+                        if let Some(c_fn) = synthesized {
                             let obj_c = self.emit_expr(obj)?; let obj_c = if by_addr { self.prepare_method_recv(&obj_c, &obj_ty, false, Some(obj)) } else { obj_c };
                             let mut call_args = vec![obj_c];
                             for a in args {
@@ -64502,7 +64646,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             && !self.all_methods.contains(
                                 &(obj_type_name_for_synth.clone(), method_name.to_string()))
                         {
-                            if let Some(c) = self.default_method_ret_c(&obj_type_name_for_synth, method_name) {
+                            // №2364: the bound decides first (see the call site).
+                            let bound_protocols = self.bound_protocols_of_receiver(obj);
+                            let c = if bound_protocols.is_empty() { None } else {
+                                self.default_method_ret_c_bounded(
+                                    &obj_type_name_for_synth, method_name, &bound_protocols)
+                            }.or_else(|| self.default_method_ret_c(&obj_type_name_for_synth, method_name));
+                            if let Some(c) = c {
                                 self.icr_trace("B03_protocol_default_body_synth");
                                 return c;
                             }
