@@ -2368,9 +2368,22 @@ if body_runs; then
             [ -d "$_ppath" ] || { echo "пакеты :: нет рядом $_pname ($_ppath) — пропуск"; PKG_ABSENT=$((PKG_ABSENT + 1)); continue; }
             PKG_N=$((PKG_N + 1))
             _plog="${TMPDIR:-/tmp}/gate_pkg_$$.log"
-            ( cd "$_ppath" \
-              && NOVA_STD_PATH="$PKG_ENV_STD" NOVA_RT_DIR="$PKG_ENV_RT" NOVA_CG_INCLUDE="$PKG_ENV_CG" \
-                 "$NOVA" test src ) >"$_plog" 2>&1
+            (
+                cd "$_ppath" || exit 1
+                export NOVA_STD_PATH="$PKG_ENV_STD" NOVA_RT_DIR="$PKG_ENV_RT" NOVA_CG_INCLUDE="$PKG_ENV_CG"
+                if [ "$_pname" = nova-compress ] && [ -f src/worker/main.nv ]; then
+                    # The worker requires framed stdin. Run it through the package tests.
+                    "$NOVA" build src/worker/main.nv --mode release -o target/decode-worker || exit 1
+                    COMPRESS_WORKER_EXE="$PWD/target/decode-worker"
+                    if [ ! -f "$COMPRESS_WORKER_EXE" ]; then COMPRESS_WORKER_EXE="$COMPRESS_WORKER_EXE.exe"; fi
+                    export COMPRESS_WORKER_EXE
+                    chmod 755 "$COMPRESS_WORKER_EXE" || exit 1
+                    "$NOVA" test src/*_test.nv --jobs 1 --timeout 300 || exit 1
+                    "$NOVA" test src/neg --full --jobs 1 --timeout 300
+                else
+                    "$NOVA" test src
+                fi
+            ) >"$_plog" 2>&1
             if [ $? -eq 0 ]; then
                 echo "пакеты ok :: $_pname"
             else
