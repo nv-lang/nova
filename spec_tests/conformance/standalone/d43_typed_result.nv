@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d43 typed ok
+module standalone.d43_typed_result
+
+fn apply43(x int, f fn(int) -> int) -> int => f(x)
+fn join43(x int, y int, f fn(int, int) -> int) -> int => f(x, y)
+fn test43(x int, f fn(int) -> bool) -> bool => f(x)
+fn text43(x int, f fn(int) -> str) -> str => f(x)
+fn main() Io -> () {
+    assert(join43(3, 4, fn(a int, b int) { a + b }) == 7)
+    assert(apply43(2, fn(x int) => x * 2) == 4)
+    assert(test43(3, fn(x int) => x > 2))
+    assert(!test43(1, fn(x int) => x > 2))
+    assert(text43(1, fn(x int) => "ok") == "ok")
+    assert(apply43(2, fn(x int) -> int => x * 3) == 6)
+    println("d43 typed ok")
+}

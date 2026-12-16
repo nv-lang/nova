@@ -12627,6 +12627,21 @@ impl<'a> TypeCheckCtx<'a> {
                     } else {
                         self.f1_expr(a.expr(), gs, scope, errors);
                     }
+                    // D43, #2392. A full closure passed as an argument can omit
+                    // its result. The standalone default Unit is not evidence of
+                    // a void callback. Allow the same body inference as trailing
+                    // fn until the call supplies a concrete signature.
+                    let arg = a.expr();
+                    if let ExprKind::ClosureFull(sb) = &arg.kind {
+                        if arg.id.is_set() && sb.return_type.is_none() {
+                            let mut types = self.resolved_types_buf.borrow_mut();
+                            if matches!(types.get(&arg.id), Some(ResolvedType::Func { ret, .. })
+                                if matches!(ret.as_ref(), ResolvedType::Unit))
+                            {
+                                types.remove(&arg.id);
+                            }
+                        }
+                    }
                     self.f4_check_value(a.expr(), scope, errors);
                 }
                 if let Some(t) = trailing {
