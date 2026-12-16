@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/oracle-macos.yml
       - nova-driver-support/src/native_runtime.rs
+      - nova-driver-support/src/native_build.rs
+      - compiler-codegen/src/test_runner.rs
       - compiler-codegen/nova_rt/**
       - nova-cli/src/main.rs
       - spec_tests/conformance/standalone/cancel_child_io_fs_waits_leave_body.nv

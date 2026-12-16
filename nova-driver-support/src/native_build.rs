@@ -16,6 +16,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+/// Linker dead-code elimination for the host object format.
+pub const LINK_DEAD_CODE_FLAG: &str = if cfg!(target_os = "macos") {
+    "-Wl,-dead_strip"
+} else {
+    "-Wl,--gc-sections"
+};
+
 pub fn ffi_have_defines(ffi: &ResolvedFfiConfig) -> Vec<String> {
     if ffi.lib_dirs.is_empty() || !ffi.libs.is_empty() && first_missing_ffi_lib(ffi).is_some() {
         return Vec::new();
@@ -296,7 +303,7 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
             // -fdata-sections кладут каждую функцию/данные в отдельную
             // секцию; линкер затем удаляет неиспользуемые. Отсечение
             // делает линкер (как в Go) — без анализа в компиляторе,
-            // near-zero риск. На Linux/macOS активируется -Wl,--gc-sections
+            // near-zero риск. Linux uses --gc-sections, macOS uses -dead_strip
             // (ниже, cfg-блок); на Windows lld-link folding включён по
             // умолчанию (/OPT:REF) — секции дают линкеру гранулярность.
             flags.push("-ffunction-sections".to_string());
@@ -336,7 +343,7 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
                 // Plan 81 Ф.7.1: GNU ld / lld удаляют неиспользуемые
                 // секции (function/data sections выше). На Windows
                 // lld-link делает то же по умолчанию (/OPT:REF).
-                flags.push("-Wl,--gc-sections".to_string());
+                flags.push(LINK_DEAD_CODE_FLAG.to_string());
             }
             // Plan 44.5: NOVA_GC_BOEHM activates GC root registration in fibers.h.
             // GC_THREADS — Boehm compiled with -DGC_THREADS (vcpkg build.ninja confirms);
@@ -795,7 +802,7 @@ pub fn build_command(tc: &Toolchain, opts: &BuildOpts) -> Command {
             // неиспользуемые секции).
             c.arg("-ffunction-sections");
             c.arg("-fdata-sections");
-            c.arg("-Wl,--gc-sections");
+            c.arg(LINK_DEAD_CODE_FLAG);
             // Plan 44.5: NOVA_GC_BOEHM + GC_THREADS for M:N worker thread registration.
             if opts.gc_kind == GcKind::Boehm {
                 c.arg("-DNOVA_GC_BOEHM");

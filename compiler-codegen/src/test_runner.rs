@@ -607,7 +607,7 @@ fn compile_translation_units(
     {
         flags.push("-fstack-clash-protection".into());
         flags.push("-fstack-protector-strong".into());
-        flags.push("-Wl,--gc-sections".into());
+        flags.push(LINK_DEAD_CODE_FLAG.into());
     }
     if opts.gc_kind == GcKind::Boehm {
         flags.push("-DNOVA_GC_BOEHM".into());
@@ -850,7 +850,8 @@ fn compile_translation_units(
             link.arg(f);
         }
     }
-    if lto == MultiTuLto::Thin && !is_gcc {
+    if lto == MultiTuLto::Thin && !is_gcc && !cfg!(target_os = "macos") {
+        // Apple ld handles ThinLTO without the ELF lld driver flags.
         // ThinLTO's backend runs inside the linker: `lld --threads=N` is
         // what spreads it over cores (GNU ld runs it single-threaded).
         link.arg("-fuse-ld=lld");
