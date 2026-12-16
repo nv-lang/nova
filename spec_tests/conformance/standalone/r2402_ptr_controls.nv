@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 1 9
+module standalone.r2402_ptr_controls
+
+fn main() Io -> () {
+    ro a [2]int = [1, 2]
+    ro read_only *int = a.ptr()
+    mut b [2]int = [1, 2]
+    ro writable *mut int = b.ptr()
+    unsafe { writable.write(9) }
+    println("${read_only.read()} ${b[0]}")
+}

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_POINTER_MUT_FROM_RO_SOURCE
+module neg.r2402_ptr_field
+
+type Holder { p *mut int }
+fn main() -> () {
+    ro a [2]int = [1, 2]
+    // nova:expect E_POINTER_MUT_FROM_RO_SOURCE
+    ro h = Holder { p: a.ptr() }
+}

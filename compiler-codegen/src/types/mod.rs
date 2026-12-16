@@ -11103,7 +11103,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // №375 (window p375-ptr2): `return &ro_x` from a fn
                     // declared `-> *mut T`.
                     if let Some(ret_ty) = self.current_fn_return_ty.borrow().clone() {
-                        self.check_addrof_mut_from_ro_source(v, &ret_ty, errors);
+                        self.check_addrof_mut_from_ro_source(v, &ret_ty, scope, errors);
                         // №658: explicit `return <expr>` — the scope-bearing
                         // sibling of the arrow-body / tail-trailing fill sites
                         // (`materialize_returns_in_*` walks without a scope).
@@ -11405,7 +11405,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f1_expr(v, gs, scope, errors);
                 self.f4_check_value(v, scope, errors);
                 if let Some(rt) = self.current_fn_return_ty.borrow().clone() {
-                    self.check_addrof_mut_from_ro_source(v, &rt, errors);
+                    self.check_addrof_mut_from_ro_source(v, &rt, scope, errors);
                     self.record_bare_variant_ctor(v, &rt, scope);
                 }
             }
@@ -15031,7 +15031,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 .and_then(|fs| fs.iter().find(|rf| rf.name == f.name))
                                 .map(|rf| rf.ty.clone())
                             {
-                                self.check_addrof_mut_from_ro_source(v, &field_ty, errors);
+                                self.check_addrof_mut_from_ro_source(v, &field_ty, scope, errors);
                                 // #1451: a field value is a typed position for the
                                 // `#coerce` door (its value is not otherwise judged
                                 // against the field type here).
@@ -15949,7 +15949,7 @@ impl<'a> TypeCheckCtx<'a> {
         // №375 (window p375-ptr2): `ro q *mut T = &b` over a readonly `b` —
         // checked at the annotation, independent of `assignable`'s structural
         // Ptr-category compat (which cannot see the mut/readonly pointee split).
-        self.check_addrof_mut_from_ro_source(value, ann, errors);
+        self.check_addrof_mut_from_ro_source(value, ann, scope, errors);
         match self.assignable(value, ann, gs, gs, scope) {
             Compat::Bad { found } => {
                 errors.push(
@@ -20099,7 +20099,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // `Compat::CoerceConflict` surfacing below is gated to
                         // `generic_param`-only — the source-check must NOT
                         // depend on that gate).
-                        self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, errors);
+                        self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, scope, errors);
                         let compat = self.assignable(arg.expr(), &exp_ty, gs, &callee_gs, scope);
                         // #1452: see `f1_check_call`.
                         self.check_coerce_view_into_mut(
@@ -20257,7 +20257,7 @@ impl<'a> TypeCheckCtx<'a> {
         for (arg, param_ty) in args.iter().zip(params.iter()) {
             let arg_expr = arg.expr();
             // №375 (window p375-ptr2): same source-check, fn-value call path.
-            self.check_addrof_mut_from_ro_source(arg_expr, param_ty, errors);
+            self.check_addrof_mut_from_ro_source(arg_expr, param_ty, scope, errors);
             match self.assignable(arg_expr, param_ty, gs, gs, scope) {
                 Compat::Bad { found } => {
                     errors.push(Diagnostic::new(
@@ -21541,7 +21541,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // №375 (window p375-ptr2): `&ro_x` passed where a `*mut T` param
             // is declared — same source-check as the let-annotation site.
-            self.check_addrof_mut_from_ro_source(arg.expr(), &param.ty, errors);
+            self.check_addrof_mut_from_ro_source(arg.expr(), &param.ty, scope, errors);
             // №1014 (hunt 2026-09-07, probe p39, fixed 2026-11-14): an explicit
             // turbofish (`pass[u8](n)`) binds the callee generics for THIS call;
             // the argument door must judge the BOUND type, not the bare typevar
@@ -32200,9 +32200,23 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         value: &Expr,
         expected: &TypeRef,
+        scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
         if pointee_is_writable(expected) != Some(true) {
+            return;
+        }
+        // D440 / #2402: compare the pointer capability before category
+        // erasure. This also covers a read-only pointer stored in a local.
+        // Direct address expressions infer *T even for mut sources (D246),
+        // so their source binding remains authoritative below.
+        if !matches!(&value.kind, ExprKind::Unary { op: UnOp::AddrOf | UnOp::RawAddrOf, .. })
+            && self.infer_expr_type(value, scope).as_ref().and_then(pointee_is_writable) == Some(false)
+        {
+            errors.push(Diagnostic::new(
+                "[E_POINTER_MUT_FROM_RO_SOURCE] cannot use a read-only pointer as `*mut T`. Use `*T` or obtain a writable pointer from a mutable source.",
+                value.span,
+            ));
             return;
         }
         if let Some(root) = self.addrof_mut_ro_source_root(value) {

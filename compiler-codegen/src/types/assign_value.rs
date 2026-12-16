@@ -32,6 +32,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some(target_ty) = self.infer_expr_type(target, scope) else { return };
+        self.check_addrof_mut_from_ro_source(value, &target_ty, scope, errors);
         let what = match &target.kind {
             ExprKind::Ident(n) => format!("`{n}`"),
             _ => "the assignment target".to_string(),
