@@ -2109,6 +2109,11 @@ int  _nova_loc_pool_next = 0;
 NOVA_THREAD_LOCAL struct NovaIdleDumpState* _nova_idledump_active = NULL;
 NOVA_THREAD_LOCAL uv_timer_t _nova_idledump_timer;
 NOVA_THREAD_LOCAL nova_bool _nova_idledump_timer_started = 0;
+
+/* [221.1 №2375] the ONE definition of the timer observability counters
+ * (channels.h): written by Nova_Time_after / the after-callbacks, read by
+ * TimerMetrics.timer_* from any module. */
+NovaTimerStats _nova_timer_stats = {0};
 /* mco_current_co (minicoro.h) is NOT here on purpose: it lives inside
  * minicoro's MINICORO_IMPL section, and exactly one TU (fibers.c) defines
  * MINICORO_IMPL — it was never a per-part copy. */

@@ -1535,7 +1535,14 @@ typedef struct {
     int64_t longest_pending_ms;
 } NovaTimerStats;
 
-static NovaTimerStats _nova_timer_stats = {0};
+/* [221.1 №2375, class "mutable static in a header-only runtime"] defined in
+ * runtime.c, extern here: the counters are read and written by static inline
+ * functions of this header, so under the multi-TU build (Plans 209/297) every
+ * module that inlines one of them would own a private copy -- a timer armed
+ * in one module incremented its own copy and TimerMetrics in another module
+ * kept reading zero. The accesses stay __atomic RELAXED: nothing arbitrates
+ * on these values, and the single definition is now shared by every unit. */
+extern NovaTimerStats _nova_timer_stats;
 
 /* ── Time.after — D94 timeout channel (Plan 31 Ф.5) ───────────── */
 
