@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_RECORD_SPREAD_DUPLICATE
+module neg.r2398_spread_named
+
+type Pixel { y int }
+
+fn main() Io -> () {
+    ro a Pixel = { y: 2 }
+    ro b Pixel = { y: 5 }
+    // nova:expect E_RECORD_SPREAD_DUPLICATE
+    ro c = Pixel { ...a, y: 3, ...b }
+    println(c.y)
+    println(b.y)
+}

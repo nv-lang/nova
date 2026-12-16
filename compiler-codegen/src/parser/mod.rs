@@ -11054,9 +11054,17 @@ impl Parser {
     ) -> Result<Expr, Diagnostic> {
         self.expect(&TokenKind::LBrace)?;
         let mut fields = Vec::new();
+        let mut saw_spread = false;
         self.skip_newlines();
         while !matches!(self.peek().kind, TokenKind::RBrace) {
-            if self.eat(&TokenKind::DotDotDot).is_some() {
+            if let Some(spread) = self.eat(&TokenKind::DotDotDot) {
+                if saw_spread {
+                    return Err(Diagnostic::new(
+                        "[E_RECORD_SPREAD_DUPLICATE] a record literal accepts only one spread. Use explicit fields to override values.",
+                        spread.span,
+                    ));
+                }
+                saw_spread = true;
                 let v = self.parse_expr()?;
                 fields.push(RecordLitField {
                     name: String::new(),
