@@ -1097,8 +1097,11 @@ For pointer operations see [parameter passing](#parameter-passing).
 The caller must ensure
 that the pointer is used only while the array is alive. The compiler does not
 check this pointer lifetime.
-Oracle can accept a `*mut int` annotation for a pointer obtained from
-a read-only array (plan 296, finding 93).
+
+Oracle can allow a write to a read-only `[2]int` through an explicitly
+typed `ro p *mut int = a.ptr()`. In the same example, a direct write
+through `a.ptr()` or a write through `p` with its type inferred raises
+`E_POINTER_RO_ASSIGN` (plan 296, finding 93).
 
 ## Pattern matching
 
