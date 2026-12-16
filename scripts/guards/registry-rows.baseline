@@ -2692,8 +2692,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2347: ambiguous unqualified sum variants without an expected type.
 # 2348: transitive native dependency omitted from the application link.
 # 2349-2351: mut callback ABI, nested handler captures and Darwin arena headers.
-rows=2297
-max=2389
+rows=2298
+max=2390
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
