@@ -91,8 +91,8 @@
     "path": "scripts/guards/check-novac-differential.sh",
     "pattern": "oracle-cli-call",
     "count": 2,
-    "lines_sha256": "31877c76b23d78aa4ef1af5ef1f862875dfddfe35587fa7a5120413b8eef4d95",
-    "reason": "Current REQUIRED Oracle-backed F1/fixture/module-test path; retained as explicit debt until the pinned-B1 external driver preserves its build/test/runtime assertions.",
+    "lines_sha256": "f53422b93594ec13f23bd49f639ccac6e4b5f9c40031f5aecb5f919d3d11d28f",
+    "reason": "Current REQUIRED Oracle-backed F1/fixture/module-test path; retained as explicit debt until the pinned-B1 external driver preserves its build/test/runtime assertions. Commit 07d0570bd records stdout, stderr and status for the first check. Both check commands and their inputs are unchanged.",
     "due": "Replace before switching REQUIRED F1/fixture paths and before promoting this guard to required CI."
   },
   {
