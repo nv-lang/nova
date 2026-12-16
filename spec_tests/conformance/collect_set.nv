@@ -13,13 +13,13 @@ test "collect_set dedups elements" {
 
 test "collect_set after map" {
     ro v = Vec[int].of(1, 2, 3, 4, 5, 6)
-    ro s = v.iter().map(|x| x % 3).collect_set()
+    ro s = v.iter().map{|x| x % 3}.collect_set()
     assert(s.len() == 3)   // 0, 1, 2
 }
 
 test "collect_set after filter" {
     ro v = Vec[int].of(1, 2, 3, 4, 5, 6, 7, 8)
-    ro s = v.iter().filter(|x| x % 2 == 0).collect_set()
+    ro s = v.iter().filter{|x| x % 2 == 0}.collect_set()
     assert(s.len() == 4)   // 2, 4, 6, 8
 }
 

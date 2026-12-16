@@ -11,13 +11,13 @@ test "sort ascending + larger" {
 
 test "sort_by descending" {
     mut v = Vec[int].of(1, 3, 2, 5, 4)
-    v.sort_by(|a, b| b - a)
+    v.sort_by{|a, b| b - a}
     assert(v.equal(Vec[int].of(5, 4, 3, 2, 1)))
 }
 
 test "sort_by_key abs" {
     mut v = Vec[int].of(-3, 1, -2)
-    v.sort_by_key(|x| if x < 0 { 0 - x } else { x })
+    v.sort_by_key{|x| if x < 0 { 0 - x } else { x }}
     assert(v.equal(Vec[int].of(1, -2, -3)))
 }
 
@@ -38,6 +38,6 @@ test "sort_unstable variants" {
     a.sort_unstable()
     assert(a.equal(Vec[int].of(1, 2, 3)))
     mut b = Vec[int].of(1, 3, 2)
-    b.sort_unstable_by(|x, y| y - x)
+    b.sort_unstable_by{|x, y| y - x}
     assert(b.equal(Vec[int].of(3, 2, 1)))
 }

@@ -73,7 +73,7 @@ test "generic []T array-ext method receiver — composite record element (D239 e
     assert(scores[0].x == 10)
     assert(scores[1].x == 20)
     assert(scores[2].x == 30)
-    assert(scores.position_of(|p| p.x == 20) == Some(1))
+    assert(scores.position_of{|p| p.x == 20} == Some(1))
     match scores.find_of(|p| p.x == 20) {
         Some(p) => assert(p.x == 20)
         None => assert(false)

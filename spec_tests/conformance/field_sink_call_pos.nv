@@ -74,7 +74,7 @@ test "field-sink call, #share-захват (AtomicInt) во всех форма�
 test "локальная лямбда с mut-захватом, никогда не уходящая в файбер — легально (map, не escaping)" {
     mut sum = 0
     ro nums = [1, 2, 3, 4]
-    ro doubled = nums.iter().map(|x| { sum = sum + x; x * 2 }).collect()
+    ro doubled = nums.iter().map{|x| { sum = sum + x; x * 2 }}.collect()
     assert(sum == 10)
     assert(doubled.len() == 4)
 }

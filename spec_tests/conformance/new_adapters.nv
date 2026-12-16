@@ -11,7 +11,7 @@ test "take limits VecIter" {
 
 test "take after map" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
-    ro got = v.iter().map(|x| x * 10).take(2).collect()
+    ro got = v.iter().map{|x| x * 10}.take(2).collect()
     assert(got == [10, 20])
 }
 
@@ -37,7 +37,7 @@ test "skip skips first n" {
 
 test "skip after filter" {
     ro v = Vec[int].of(1, 2, 3, 4, 5, 6)
-    ro got = v.iter().filter(|x| x % 2 == 0).skip(1).collect()
+    ro got = v.iter().filter{|x| x % 2 == 0}.skip(1).collect()
     assert(got == [4, 6])
 }
 
@@ -59,18 +59,18 @@ test "skip then take — sliding window" {
 
 test "reduce sums via fold" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
-    ro r = v.iter().reduce(|a, b| a + b)
+    ro r = v.iter().reduce{|a, b| a + b}
     assert(r == Some(15))
 }
 
 test "reduce on single element" {
     ro v = Vec[int].of(42)
-    assert(v.iter().reduce(|a, b| a + b) == Some(42))
+    assert(v.iter().reduce{|a, b| a + b} == Some(42))
 }
 
 test "reduce on empty is None" {
     ro v = Vec[int].new()
-    assert(v.iter().reduce(|a, b| a + b) == None)
+    assert(v.iter().reduce{|a, b| a + b} == None)
 }
 
 // ── min / max ─────────────────────────────────────────────────────────────────
@@ -105,7 +105,7 @@ test "skip(n).next() out of bounds is None" {
 
 test "skip(n).next() after map" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
-    assert(v.iter().map(|x| x * 100).skip(3).next() == Some(400))
+    assert(v.iter().map{|x| x * 100}.skip(3).next() == Some(400))
 }
 
 // ── last ──────────────────────────────────────────────────────────────────────
@@ -122,5 +122,5 @@ test "last on empty is None" {
 
 test "last after filter" {
     ro v = Vec[int].of(1, 2, 3, 4, 5, 6)
-    assert(v.iter().filter(|x| x % 2 == 0).last() == Some(6))
+    assert(v.iter().filter{|x| x % 2 == 0}.last() == Some(6))
 }

@@ -26,12 +26,12 @@ fn[I Next[T]] I mut @ball(pred fn(T) -> bool) -> bool {
 
 test "blanket bany on FilterIter" {
     ro v = Vec[int].of(1, 2, 3, 4, 5)
-    assert(v.iter().filter(|x| x > 2).bany(|x| x == 4))
-    assert(!v.iter().filter(|x| x > 2).bany(|x| x == 1))
+    assert(v.iter().filter{|x| x > 2}.bany{|x| x == 4})
+    assert(!v.iter().filter{|x| x > 2}.bany{|x| x == 1})
 }
 
 test "blanket ball on FilterIter" {
     ro v = Vec[int].of(2, 4, 6, 8)
-    assert(v.iter().filter(|x| x > 0).ball(|x| x % 2 == 0))
-    assert(!v.iter().filter(|x| x > 0).ball(|x| x > 5))
+    assert(v.iter().filter{|x| x > 0}.ball{|x| x % 2 == 0})
+    assert(!v.iter().filter{|x| x > 0}.ball{|x| x > 5})
 }

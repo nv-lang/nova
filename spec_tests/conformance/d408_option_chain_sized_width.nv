@@ -31,7 +31,7 @@ test "control: Some(uint).unwrap_or keeps unsigned 2^63 (no adapter) (D408)" {
 // signed read → 2^63 negative → assert false (RUN-FAIL).
 test "map(|x| x) identity adapter must preserve uint width before unwrap_or (D408)" {
     ro big uint = 0x8000000000000000
-    ro got = Some(big).map(|x| x) ?? 0   // UNANNOTATED; adapter chain must keep nova_uint
+    ro got = Some(big).map{|x| x} ?? 0   // UNANNOTATED; adapter chain must keep nova_uint
     assert(got > 100)                            // collapse → negative/typed-mismatch → FAIL
 }
 
@@ -53,7 +53,7 @@ test "or(Some(_)) fallback adapter must preserve uint width before unwrap_or (D4
 // → CC-FAIL). Distinct width (nova_byte ≠ nova_int) is the named-priority point.
 test "map(|x| x) preserves u8 identity through the adapter, not collapsed (D408)" {
     ro b u8 = 200                                // fits u8 (nova_byte), exceeds i8 max 127
-    ro got = Some(b).map(|x| x) ?? 0     // UNANNOTATED; must stay nova_byte through map
+    ro got = Some(b).map{|x| x} ?? 0     // UNANNOTATED; must stay nova_byte through map
     assert(got == 200)
     assert(got > 100)
 }

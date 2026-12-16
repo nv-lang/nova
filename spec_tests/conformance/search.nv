@@ -9,9 +9,9 @@ test "index_of / position / rposition" {
     ro v = Vec[int].of(10, 20, 30, 20)
     assert(v.index_of(20) == Some(1))
     assert(v.index_of(99) == None)
-    assert(v.position(|x| x > 25) == Some(2))
-    assert(v.rposition(|x| x == 20) == Some(3))
-    assert(v.position(|x| x > 100) == None)
+    assert(v.position{|x| x > 25} == Some(2))
+    assert(v.rposition{|x| x == 20} == Some(3))
+    assert(v.position{|x| x > 100} == None)
 }
 
 test "is_sorted / is_sorted_by" {
@@ -20,7 +20,7 @@ test "is_sorted / is_sorted_by" {
     assert(Vec[int].new().is_sorted())
     assert(Vec[int].of(5).is_sorted())
     ro d = Vec[int].of(3, 2, 1)
-    assert(d.is_sorted_by(|a, b| b - a))
+    assert(d.is_sorted_by{|a, b| b - a})
 }
 
 test "binary_search found / insertion point" {
@@ -35,7 +35,7 @@ test "binary_search found / insertion point" {
 
 test "binary_search_by / by_key" {
     ro v = Vec[int].of(1, 3, 5, 7)
-    assert(v.binary_search_by(|e| e - 5) == Ok(2))
-    assert(v.binary_search_by(|e| e - 4) == Err(2))
+    assert(v.binary_search_by{|e| e - 5} == Ok(2))
+    assert(v.binary_search_by{|e| e - 4} == Err(2))
     assert(v.binary_search_by_key(|e| e, 5) == Ok(2))
 }

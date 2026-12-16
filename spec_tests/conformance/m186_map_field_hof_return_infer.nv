@@ -76,7 +76,7 @@ test "map() on a []T from a field-held fn call — checker annotates the return 
 
     // Gap 2 + 3: `.map()` on the resulting `[]M186Widget` — vec_seq.nv's
     // prefix-generic `[]T @map[U]`, U inferred from the closure's return.
-    ro qtys = widgets.map(|w| w.qty)
+    ro qtys = widgets.map{|w| w.qty}
     assert(qtys.len() == 2)
     assert(qtys[0] == 5)
     assert(qtys[1] == 10)
@@ -84,14 +84,14 @@ test "map() on a []T from a field-held fn call — checker annotates the return 
     // A second, independently-shaped `.map()` call on the SAME receiver
     // (different closure) — orm_demo.nv's real usage calls `.map()` more
     // than once per `[]T`; this reproduces that without the str gap above.
-    ro doubled = widgets.map(|w| w.qty * 2)
+    ro doubled = widgets.map{|w| w.qty * 2}
     assert(doubled[0] == 10)
     assert(doubled[1] == 20)
 
     // Stage-B3 fix: U=str (a non-int closure return on this exact
     // field-call-produced `[]T` receiver) used to SEGFAULT at runtime —
     // see the header comment's `[M-196.5-b3-closure-param-bind]` writeup.
-    ro names = widgets.map(|w| w.name)
+    ro names = widgets.map{|w| w.name}
     assert(names.len() == 2)
     assert(names[0] == "a")
     assert(names[1] == "b")

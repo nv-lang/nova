@@ -37,7 +37,7 @@ fn by_local(xs []int) -> []int {
 
 fn in_generic[K](xs []int, k K, f fn(int) -> int) -> []int => xs.map(f)
 
-fn csv(xs []int) -> str => xs.map(|v| "${v}").join(",")
+fn csv(xs []int) -> str => xs.map{|v| "${v}"}.join(",")
 
 fn ext_param(xs []int, f fn(int) -> str) -> []str => xs.transform(f)
 

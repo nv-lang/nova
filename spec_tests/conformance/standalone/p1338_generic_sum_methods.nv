@@ -86,7 +86,7 @@ fn mk(n int) -> Opt[int] => Som(n)
 
 fn ret15() -> Opt[int] {
     ro a = Som(15)
-    a.mapx(|x| x)
+    a.mapx{|x| x}
 }
 
 type Eith[L, R = str] enum Lft(L) | Rgt(R)
@@ -101,7 +101,7 @@ fn mkr() -> Option[Result[int, str]] => Some(Ok(23))
 // match on own-param result, int, unannotated ctor receiver
 fn c01() Io -> () {
     ro a = Som(3)
-    ro b = a.mapx(|x| x + 1)
+    ro b = a.mapx{|x| x + 1}
     ro r = match b {
         Som(v) => v
         Non => 0
@@ -112,7 +112,7 @@ fn c01() Io -> () {
 // match on own-param result, int, annotated receiver, annotated result
 fn c02() Io -> () {
     ro a Opt[int] = Som(3)
-    ro b Opt[int] = a.mapx(|x| x + 2)
+    ro b Opt[int] = a.mapx{|x| x + 2}
     ro r = match b {
         Som(v) => v
         Non => 0
@@ -123,7 +123,7 @@ fn c02() Io -> () {
 // no-own-param method, int, match
 fn c03() Io -> () {
     ro a Opt[int] = Som(3)
-    ro b = a.same(|x| x * 10)
+    ro b = a.same{|x| x * 10}
     ro r = match b {
         Som(v) => v
         Non => 0
@@ -134,7 +134,7 @@ fn c03() Io -> () {
 // no-own-param method, unannotated receiver
 fn c04() Io -> () {
     ro a = Som(4)
-    ro b = a.same(|x| x * 10)
+    ro b = a.same{|x| x * 10}
     println("c04=${b.or(0)}")
 }
 
@@ -148,25 +148,25 @@ fn c05() Io -> () {
 
 // temporary receiver
 fn c06() Io -> () {
-    ro r = Som(6).mapx(|x| x + 1).or(0)
+    ro r = Som(6).mapx{|x| x + 1}.or(0)
     println("c06=${r}")
 }
 
 // receiver is another call result
 fn c07() Io -> () {
-    ro r = mk(7).mapx(|x| x * 2).or(0)
+    ro r = mk(7).mapx{|x| x * 2}.or(0)
     println("c07=${r}")
 }
 
 // result as argument
 fn c08() Io -> () {
-    println("c08=${unw(Som(8).mapx(|x| x + 1))}")
+    println("c08=${unw(Som(8).mapx{|x| x + 1})}")
 }
 
 // str payload, match
 fn c09() Io -> () {
     ro a = Som("ab")
-    ro b = a.mapx(|s| "${s}cd")
+    ro b = a.mapx{|s| "${s}cd"}
     ro r = match b {
         Som(v) => v
         Non => "-"
@@ -177,7 +177,7 @@ fn c09() Io -> () {
 // record payload
 fn c10() Io -> () {
     ro a = Som(Pt { x: 1, y: 2 })
-    ro b = a.mapx(|p| Pt { x: p.x + 10, y: p.y })
+    ro b = a.mapx{|p| Pt { x: p.x + 10, y: p.y }}
     ro r = match b {
         Som(p) => p.x + p.y
         Non => 0
@@ -188,7 +188,7 @@ fn c10() Io -> () {
 // value-record payload
 fn c11() Io -> () {
     ro a = Som(PtV { x: 3, y: 4 })
-    ro b = a.same(|p| PtV { x: p.x * 2, y: p.y })
+    ro b = a.same{|p| PtV { x: p.x * 2, y: p.y }}
     ro r = match b {
         Som(p) => p.x + p.y
         Non => 0
@@ -199,7 +199,7 @@ fn c11() Io -> () {
 // int -> record via own param, annotated result
 fn c12() Io -> () {
     ro a = Som(5)
-    ro b Opt[Pt] = a.mapx(|x| Pt { x, y: x })
+    ro b Opt[Pt] = a.mapx{|x| Pt { x, y: x }}
     if Som(p) = b {
         println("c12=${p.x + p.y}")
     }
@@ -244,7 +244,7 @@ fn c18() Io -> () {
 
 // int -> str own param, match
 fn c19() Io -> () {
-    ro b = Som(19).mapx(|x| "s${x}")
+    ro b = Som(19).mapx{|x| "s${x}"}
     ro r = match b {
         Som(v) => v
         Non => "-"
@@ -254,7 +254,7 @@ fn c19() Io -> () {
 
 // nested generic sum ctor, unannotated temporary receiver
 fn c20() Io -> () {
-    ro r = Som(Som(20)).mapx(|o| o.or(0)).or(-1)
+    ro r = Som(Som(20)).mapx{|o| o.or(0)}.or(-1)
     println("c20=${r}")
 }
 
@@ -270,7 +270,7 @@ fn c21() Io -> () {
 
 // builtin Option temporaries with determinable types (control)
 fn c22() Io -> () {
-    ro b = Some(4).map(|x| x + 18)
+    ro b = Some(4).map{|x| x + 18}
     println("c22=${b ?? 0}")
 }
 

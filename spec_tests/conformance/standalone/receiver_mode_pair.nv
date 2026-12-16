@@ -133,13 +133,13 @@ fn main() Io -> () {
 
     // generic sum, int payload
     ro a Opt[int] = Som(3)
-    ro a1 = a.mapx(|v| v + 1)
-    ro a2 = a.mapx(|v| v * 2)
+    ro a1 = a.mapx{|v| v + 1}
+    ro a2 = a.mapx{|v| v * 2}
     mut m Opt[int] = Som(5)
-    ro m1 = m.mapx(|v| v)
-    ro m2 = m.mapx(|v| v)
-    ro c1 = Som(7).mapx(|v| v + 100)
-    ro c2 = mk_opt(8).mapx(|v| v + 100)
+    ro m1 = m.mapx{|v| v}
+    ro m2 = m.mapx{|v| v}
+    ro c1 = Som(7).mapx{|v| v + 100}
+    ro c2 = mk_opt(8).mapx{|v| v + 100}
     print(" | opt: ro=${show(a1)},${show(a2)} mut=${show(m1)},${show(m2)} ctor=${show(c1)} call=${show(c2)}")
 
     // generic sum, must-consume payload: only the consuming form applies

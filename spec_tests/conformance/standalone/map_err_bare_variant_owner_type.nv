@@ -32,7 +32,7 @@ type MyErr enum
     | Bad { code int }
 
 fn parse_it(s str) -> Result[int, MyErr] {
-    ro n = s.to_int().map_err(|_| Bad { code: 7 })?
+    ro n = s.to_int().map_err{|_| Bad { code: 7 }}?
     Ok(n)
 }
 

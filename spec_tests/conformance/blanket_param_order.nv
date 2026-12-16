@@ -41,16 +41,16 @@ test "min / max after filter adapter (multi-bound blanket)" {
     ro v = Vec[int].of(10, 3, 7, 1, 8, 2)
     // filter changes the receiver type to FilterIter — codegen must still
     // resolve the two-bound blanket fn[I Next[T], T Compare] correctly.
-    ro lo = v.iter().filter(|x| x > 3).min()
-    ro hi = v.iter().filter(|x| x < 8).max()
+    ro lo = v.iter().filter{|x| x > 3}.min()
+    ro hi = v.iter().filter{|x| x < 8}.max()
     assert(lo ?? -1 == 7)
     assert(hi ?? -1 == 7)
 }
 
 test "min / max after map adapter (chained, two-bound blanket)" {
     ro v = Vec[int].of(5, 2, 8, 1, 9, 3)
-    ro lo = v.iter().map(|x| x * 2).min()
-    ro hi = v.iter().map(|x| x * 2).max()
+    ro lo = v.iter().map{|x| x * 2}.min()
+    ro hi = v.iter().map{|x| x * 2}.max()
     assert(lo ?? -1 == 2)
     assert(hi ?? -1 == 18)
 }
