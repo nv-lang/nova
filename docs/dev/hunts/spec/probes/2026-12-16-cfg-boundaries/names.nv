@@ -1,0 +1,6 @@
+module cfgprobe.names
+#cfg(feature."http-2")
+fn pick() -> int => 1
+#cfg(feature.http_2)
+fn pick() -> int => 2
+fn main() Io -> () { println(pick()) }

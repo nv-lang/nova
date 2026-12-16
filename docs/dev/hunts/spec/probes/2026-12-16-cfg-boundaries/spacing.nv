@@ -1,0 +1,3 @@
+module cfgprobe.spacing
+#cfg(!feature. disabled)
+fn main() -> () {}

@@ -1,0 +1,6 @@
+module cfgprobe.precedence
+#cfg(os.windows || os.unix && !feature.disabled)
+fn pick() -> int => 1
+#cfg(!(os.windows || os.unix && !feature.disabled))
+fn pick() -> int => 2
+fn main() Io -> () { println(pick()) }

@@ -1,0 +1,4 @@
+module cfgprobe.syntax
+#cfg(os.windows && !os.windows)
+fn inactive( -> int => 42
+fn main() -> () {}
