@@ -13,7 +13,7 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
-## [0.1.18] - 2026-12-16
+## [0.1.18] - 2026-12-17
 
 ### Added
 
