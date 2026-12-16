@@ -1,3 +1,4 @@
+// no-marker: the test blocks assert the results directly
 module standalone.d346_json_integer_policy
 
 import std.encoding.serde.{Serialize, Deserialize, json_encode, json_decode, json_canonical, IntString, U64String}

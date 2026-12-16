@@ -35,28 +35,29 @@ fn plain(n int) -> bool {
 }
 
 fn main() Io -> () {
-    mut log = ""
+    consume log = StringBuilder.new()
     ro none Option[int] = None
     if Some(x) = none && miss(x) == "m" {
-        log += "-B1"
+        log.append("-B1")
     }
-    log += "N"
+    log.append("N")
     ro some Option[int] = Some(7)
     if Some(x) = some && tick(x) == "t7" {
-        log += "-I"
+        log.append("-I")
     }
     mut n = 0
     while Some(y) = next(n) && tick(y) == "t${n}" {
-        log += "-W"
+        log.append("-W")
         n += 1
     }
     if Some(z) = Some(9) && stop(z) == "x" {
-        log += "-B2"
+        log.append("-B2")
     } else {
-        log += "-E"
+        log.append("-E")
     }
     if plain(1) {
-        log += "-P"
+        log.append("-P")
     }
-    println("${log} ${n}")
+    ro trace = log.into_str()
+    println("${trace} ${n}")
 }

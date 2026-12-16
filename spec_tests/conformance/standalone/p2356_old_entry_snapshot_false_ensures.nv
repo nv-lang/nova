@@ -1,3 +1,4 @@
+// no-marker: the test blocks assert the results directly
 // Registry 221.1 №2356 (D24): a FALSE `ensures` over `old(mut-param)` must
 // fail at runtime. Plan 33.1 evaluated `old(n)` as `n` at exit, so after
 // `n = n + 1` the postcondition `result == old(n)` compared the new value with
@@ -8,7 +9,7 @@ module standalone.p2356_old_entry_snapshot_false_ensures
 fn increment(mut n int) -> int
     ensures result == old(n)
 {
-    n = n + 1
+    n += 1
     n
 }
 
@@ -16,7 +17,7 @@ fn bump_capped(mut n int, cap int) -> int
     ensures result == old(n)
 {
     if n >= cap {
-        n = n + 1
+        n += 1
         return n
     }
     n

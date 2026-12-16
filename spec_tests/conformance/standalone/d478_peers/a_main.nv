@@ -1,3 +1,4 @@
+// no-marker: the test blocks assert the results directly
 // Registry 221.1 №2347 (D478 rules 1-2) in a real folder-module: the files
 // of this folder declare one module and share its namespace with no import
 // (07-modules.md, "Folder-module = Go-style peers"). Two peers declare the

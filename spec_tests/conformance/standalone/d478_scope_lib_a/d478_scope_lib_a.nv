@@ -1,3 +1,4 @@
+// no-marker: support module used by the importing fixture, no standalone entry point
 // The IMPORTED half of the №2347 scope pair: its `Red` is what the reading
 // file may use bare.
 module standalone.d478_scope_lib_a

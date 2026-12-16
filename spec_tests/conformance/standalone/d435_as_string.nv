@@ -1,3 +1,4 @@
+// no-marker: the test blocks assert the results directly
 module standalone.d435_as_string
 
 import std.encoding.serde.{Serialize, Deserialize, json_encode, json_decode, json_canonical}

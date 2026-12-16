@@ -20,7 +20,7 @@ module standalone.p2356_old_entry_snapshot
 fn increment(mut n int) -> int
     ensures result == old(n) + 1
 {
-    n = n + 1
+    n += 1
     n
 }
 
@@ -34,10 +34,10 @@ fn bump_capped(mut n int, cap int) -> int
     ensures result == old(n) + 1
 {
     if n >= cap {
-        n = n + 1
+        n += 1
         return n
     }
-    n = n + 1
+    n += 1
     n
 }
 
@@ -58,7 +58,7 @@ fn repeat(mut n int) -> int
     ensures result == old(n * 2) + 1
 {
     ro r = n + n + 1
-    n = n - 100
+    n -= 100
     r
 }
 

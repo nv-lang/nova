@@ -61,10 +61,7 @@ fn take(r Result[int, int]) -> int {
 }
 
 fn opt(o Option[int]) -> int {
-    match o {
-        Some(x) => x
-        None => 0
-    }
+    o ?? 0
 }
 
 fn mine() -> Verdict => Ok(7)
