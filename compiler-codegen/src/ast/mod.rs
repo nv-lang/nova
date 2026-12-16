@@ -21,6 +21,9 @@ pub struct Module {
     pub name: Vec<String>, // module a.b.c → ["a", "b", "c"]
     pub imports: Vec<Import>,
     pub items: ModuleItems,
+    /// D495: preserve source identity without exposing inactive declarations
+    /// to candidate lookup, checking or emission. Shared with the file snapshot.
+    pub inactive_functions: std::sync::Arc<[(CfgPredicate, FnDecl)]>,
     /// Plan 42 Sub-plan 42.A: module-level attributes (`#forbid X, Y`).
     /// `#requires` отвергнут — нарушает AI-first explicit principle.
     pub attrs: Vec<ModuleAttr>,
@@ -245,6 +248,9 @@ pub struct PeerFile {
     /// resolve). Type-checker использует для построения per-peer
     /// declarations namespace (shared между peers одного module).
     pub items_here: Vec<Item>,
+    /// D495: preserve source identity without exposing inactive declarations
+    /// to candidate lookup, checking or emission. Shared with the file snapshot.
+    pub inactive_functions: std::sync::Arc<[(CfgPredicate, FnDecl)]>,
     /// Plan 42.15: имена items, ставших видимыми в этом peer'е через
     /// его **прямые** `import` statements (после rename + selective
     /// filter). Транзитивные imports (import чужого import'а) сюда НЕ

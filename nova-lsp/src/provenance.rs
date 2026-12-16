@@ -260,6 +260,7 @@ fn empty_module() -> Module {
         attrs: Vec::new(),
         doc_attrs: Vec::new(),
         span: Span::default(),
+        inactive_functions: Default::default(),
         peer_files: Vec::new(),
         doc: None,
         // Plan 181 (D347): empty until `alpha_rename` runs — no rebind here.

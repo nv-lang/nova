@@ -876,6 +876,7 @@ pub fn resolve_imports_inline_ex(
         path: entry_canon_for_peer,
         file_id: MAIN_FILE_ID,
         imports: module.imports.clone(),
+        inactive_functions: module.inactive_functions.clone(),
         items_here: module.items.to_vec(),
         // Plan 42.15: заполнится после resolve entry's imports.
         imported_item_names: HashSet::new(),
@@ -1082,6 +1083,7 @@ pub fn resolve_imports_inline_ex(
             path: sib.path.clone(),
             file_id: sib.file_id,
             imports: sib.module.imports.clone(),
+            inactive_functions: sib.module.inactive_functions.clone(),
             items_here: sib.module.items.to_vec(),
             imported_item_names: HashSet::new(),
             is_entry_module: true,
@@ -2257,6 +2259,7 @@ fn resolve_one(
                 path: peer_canon,
                 file_id: peer_file_id,
                 imports: peer_module.imports.clone(),
+                inactive_functions: peer_module.inactive_functions.clone(),
                 items_here: peer_module.items.to_vec(),
                 imported_item_names: HashSet::new(),
                 is_entry_module: false,

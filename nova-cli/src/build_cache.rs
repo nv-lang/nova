@@ -374,6 +374,7 @@ mod tests {
             path,
             file_id: 0,
             imports: Vec::new(),
+            inactive_functions: Default::default(),
             items_here: Vec::new(),
             imported_item_names: std::collections::HashSet::new(),
             is_entry_module: true,

@@ -1,0 +1,4 @@
+module r2352_identity.provider
+#cfg(os.windows && !os.windows)
+export fn pick() -> int => missing()
+export fn pick() -> int => 42

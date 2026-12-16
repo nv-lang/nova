@@ -709,8 +709,10 @@ impl Parser {
         let mut items = Vec::new();
         // D99: retain the header so the loader can distinguish an excluded
         // peer from an explicitly requested entry. Do not parse its body.
+        let mut inactive_functions = Vec::new();
         let active_file = crate::imports::cfg_attrs_active(&module_attrs);
-        while active_file {
+        loop {
+            if !active_file { break; }
             self.skip_newlines();
             // Plan 45 Ф.2 / D104: на каждой итерации loop'а проверяем,
             // не появился ли Inner doc-comment (`//!`) — допустимо
@@ -819,10 +821,8 @@ impl Parser {
             // parse_item will re-read them from source — but we've consumed them here.
             // This is fine: if #doc_inline is before a non-import, it's an error in parse_doc_attrs
             // (unknown attr). Drop them silently (parse_item will re-encounter the next token).
-            // Plan 42.14 Ф.2: parse_item возвращает Option — None если
-            // item gated `#cfg(...)` predicate'ом который inactive для
-            // current target/features → item дропается на parse-этапе.
-            if let Some(item) = self.parse_item()? {
+            // Only active declarations participate in lookup.
+            if let Some(item) = self.parse_item(&mut inactive_functions)? {
                 items.push(item);
             }
         }
@@ -850,6 +850,7 @@ impl Parser {
             attrs: all_attrs,
             doc_attrs: module_doc_attrs,
             span,
+            inactive_functions: inactive_functions.into(),
             peer_files: Vec::new(),
             doc: module_doc,
             rebind_shadows: std::collections::HashMap::new(),
@@ -1739,7 +1740,7 @@ impl Parser {
 
     // ─── top-level items ─────────────────────────────────────────────────
 
-    fn parse_item(&mut self) -> Result<Option<Item>, Diagnostic> {
+    fn parse_item(&mut self, inactive: &mut Vec<(CfgPredicate, FnDecl)>) -> Result<Option<Item>, Diagnostic> {
         // Plan 45 Ф.2 / D104: outer doc-comment (`///`) перед декларацией
         // — собираем; передаём дальше через `pending_doc`. Если за doc'ом
         // следует `let` / `test` (которые doc-поля не имеют) — doc
@@ -2397,14 +2398,14 @@ impl Parser {
             }
         };
 
-        // Plan 42.14 Ф.2: item-level `#cfg` — eval predicate. Если inactive
-        // для current target/features, item полностью parsed но дропается
-        // (return None). Eval использует те же env-источники что imports.rs
-        // (NOVA_TARGET_OS / NOVA_FEATURES) — consistency между фазами.
+        // D495 keeps inactive functions with their predicate and file identity.
         if let Some(pred) = item_cfg {
             let target = crate::imports::current_target_os();
             let features = crate::imports::enabled_features();
             if !crate::imports::eval_cfg_predicate(&pred, target, &features) {
+                if let Item::Fn(f) = parsed {
+                    inactive.push((pred, f));
+                }
                 return Ok(None);
             }
         }

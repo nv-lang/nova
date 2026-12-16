@@ -4787,6 +4787,7 @@ mod tests {
             attrs: vec![],
             doc_attrs: vec![],
             span: Span::dummy(),
+            inactive_functions: Default::default(),
             peer_files: vec![],
             doc: None,
             rebind_shadows: std::collections::HashMap::new(),
