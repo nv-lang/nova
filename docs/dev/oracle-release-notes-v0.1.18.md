@@ -12,7 +12,7 @@ the migration steps before upgrading from 0.1.17, even within the 0.1 series.
   and mark the field with `#serde(as_string)`.
 - Method results retain their `ro` qualifier. Prefer a read-only parameter
   for readers. When an API requires mutable bytes, pass `text.bytes().clone()`.
-  The Alula 0.34.0 migration needed this change in two places.
+  The [Alula 0.34.0 migration](https://github.com/nv-lang/nova/blob/77b94e3f2f1b8f5a323e022faac38f551873716d/docs/plans/295-oracle-release-v0-1.md#L72-L82) needed this change in two places.
 - A cancelled process or PTY wait can now leave the scope immediately.
   Move essential cleanup out of statements following the wait and into
   the scope's cleanup path.
