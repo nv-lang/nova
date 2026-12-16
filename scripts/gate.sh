@@ -2352,6 +2352,24 @@ if body_runs; then
         . "$ROOT/scripts/guards/lib/family.sh"
         PKG_ROOT="$(nova_family_root "$ROOT")"
         tr -d "$(printf '\r')" < "$PKG_LIST" > "${TMPDIR:-/tmp}/gate_pkg_list_$$.txt"
+        # Both the codec and its consumers need the same worker, regardless of list order.
+        _worker_dir=$(awk '$1 == "nova-compress" { print ($2 == "" ? $1 : $2); exit }' "${TMPDIR:-/tmp}/gate_pkg_list_$$.txt")
+        case "$_worker_dir" in
+            ""|/*|?:*) : ;;
+            *) _worker_dir="$PKG_ROOT/$_worker_dir" ;;
+        esac
+        _pkg_worker="${COMPRESS_WORKER_EXE:-}"
+        if [ -n "$_worker_dir" ] && [ -f "$_worker_dir/src/worker/main.nv" ]; then
+            _pkg_worker=""
+            if ( cd "$_worker_dir" && umask 022 &&
+                NOVA_STD_PATH="$PKG_ENV_STD" NOVA_RT_DIR="$PKG_ENV_RT" NOVA_CG_INCLUDE="$PKG_ENV_CG" \
+                "$NOVA" build src/worker/main.nv --mode release -o target/decode-worker ); then
+                _pkg_worker="$_worker_dir/target/decode-worker"
+                [ -f "$_pkg_worker" ] || _pkg_worker="$_pkg_worker.exe"
+                chmod 755 "$_pkg_worker" || _pkg_worker=""
+            fi
+            [ -n "$_pkg_worker" ] || fail "nova-compress: decode worker build failed"
+        fi
         while read -r _pname _ppath _pcmd; do
             case "$_pname" in ''|\#*) continue ;; esac
             PKG_TOTAL=$((PKG_TOTAL + 1))
@@ -2371,13 +2389,9 @@ if body_runs; then
             (
                 cd "$_ppath" || exit 1
                 export NOVA_STD_PATH="$PKG_ENV_STD" NOVA_RT_DIR="$PKG_ENV_RT" NOVA_CG_INCLUDE="$PKG_ENV_CG"
+                export COMPRESS_WORKER_EXE="$_pkg_worker"
                 if [ "$_pname" = nova-compress ] && [ -f src/worker/main.nv ]; then
                     # The worker requires framed stdin. Run it through the package tests.
-                    "$NOVA" build src/worker/main.nv --mode release -o target/decode-worker || exit 1
-                    COMPRESS_WORKER_EXE="$PWD/target/decode-worker"
-                    if [ ! -f "$COMPRESS_WORKER_EXE" ]; then COMPRESS_WORKER_EXE="$COMPRESS_WORKER_EXE.exe"; fi
-                    export COMPRESS_WORKER_EXE
-                    chmod 755 "$COMPRESS_WORKER_EXE" || exit 1
                     "$NOVA" test src/*_test.nv --jobs 1 --timeout 300 || exit 1
                     "$NOVA" test src/neg --full --jobs 1 --timeout 300
                 else
