@@ -14,8 +14,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn march_flag_for(native: bool) -> &'static str {
+    march_for_arch(native, std::env::consts::ARCH)
+}
+
+fn march_for_arch(native: bool, arch: &str) -> &'static str {
     if native {
         "native"
+    } else if arch == "aarch64" {
+        "armv8-a"
     } else {
         "x86-64-v3"
     }
@@ -1966,7 +1972,9 @@ mod tests {
 
     #[test]
     fn archive_march_key_uses_native_flag_only_when_requested() {
-        assert_eq!(march_flag_for(false), "x86-64-v3");
+        assert_eq!(super::march_for_arch(false, "x86_64"), "x86-64-v3");
+        assert_eq!(super::march_for_arch(false, "aarch64"), "armv8-a");
+        assert_eq!(super::march_for_arch(true, "aarch64"), "native");
         assert_eq!(march_flag_for(true), "native");
     }
 

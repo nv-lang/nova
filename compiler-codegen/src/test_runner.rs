@@ -6248,7 +6248,7 @@ mod tests {
     // потому не могут мешать ни друг другу, ни соседям по процессу.
     #[test]
     fn march_flag_default() {
-        assert_eq!(march_flag_for(false), "x86-64-v3");
+        assert_eq!(march_flag_for(false), if cfg!(target_arch = "aarch64") { "armv8-a" } else { "x86-64-v3" });
     }
 
     #[test]
@@ -6263,7 +6263,7 @@ mod tests {
         std::env::set_var("NOVA_MARCH_NATIVE", "1");
         assert_eq!(march_flag(), "native");
         std::env::remove_var("NOVA_MARCH_NATIVE");
-        assert_eq!(march_flag(), "x86-64-v3");
+        assert_eq!(march_flag(), if cfg!(target_arch = "aarch64") { "armv8-a" } else { "x86-64-v3" });
     }
 
     #[test]
