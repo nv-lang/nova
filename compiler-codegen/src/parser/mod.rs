@@ -13781,12 +13781,29 @@ impl Parser {
                 }
                 let mut sub = self.sub_parser(tokens, expr_src.to_string());
                 sub.src_base = shift;
+                if self.method_edits.is_some() {
+                    sub.method_edits = Some(Vec::new());
+                }
                 let inner = sub.parse_expr().map_err(|e| {
                     Diagnostic::new(
                         format!("invalid expression in `${{...}}`: {}", e.message),
                         span,
                     )
                 })?;
+                if let (Some(parent), Some(edits)) = (&mut self.method_edits, sub.method_edits.take()) {
+                    // Tokens already carry absolute spans. Never apply decoded-string
+                    // offsets to different source bytes (escapes or synthetic literals).
+                    if !edits.is_empty() {
+                        let original = shift.checked_sub(self.src_base)
+                            .and_then(|i| self.src.get(i..))
+                            .is_some_and(|tail| tail.starts_with(expr_src));
+                        if body_offsets.is_none() || !original {
+                            return Err(Diagnostic::new(
+                                "cannot safely migrate this interpolation: source offsets differ", span));
+                        }
+                        parent.extend(edits);
+                    }
+                }
                 // **Plan 91.14 Ф.2 (D229) + Plan 152.7-B (D258):** after expr,
                 // peek for a `:` token. If present, the REMAINDER of the raw
                 // `${...}` body (everything after the colon) is the format spec.

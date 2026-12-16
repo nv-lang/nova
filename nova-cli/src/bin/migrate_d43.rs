@@ -127,3 +127,13 @@ fn migrate_d43_preserves_closure_signatures_and_call_boundaries() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn migrate_interpolation_calls_at_file_offsets() {
+    let source = r#"fn f() -> str => "π\n\${a.map(|x| x)} ${b.map(|x| x)} ${c.filter(|x| x > 0).count()}""#;
+    let expected = r#"fn f() -> str => "π\n\${a.map(|x| x)} ${b.map{|x| x}} ${c.filter{|x| x > 0}.count()}""#;
+    assert_eq!(migrate_d43_calls(source, false).unwrap(), source);
+    let out = migrate_d43_calls(source, true).unwrap();
+    assert_eq!(out, expected);
+    assert_eq!(migrate_d43_calls(&out, true).unwrap(), out);
+}
