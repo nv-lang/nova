@@ -13,6 +13,27 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-16
+
+### Added
+
+- Method calls accept trailing closures such as `people.filter{|p| p.active}`.
+- JSON supports decimal string fields and the Nova v1 digest profile.
+
+### Changed
+
+- **Breaking in this alpha.** JSON writes exact 64-bit integers by default.
+  Use `safe_integers: true` for binary64 readers. Method results preserve
+  read-only types. Cancelled process waits can exit the scope immediately.
+  See [Upgrading](docs/dev/oracle-release-notes-v0.1.18.md#upgrading).
+
+### Fixed
+
+- Fixed mutable pointer inference on read-only arrays, tuple loop shadowing,
+  default protocol method selection and selective imports of sum variants.
+- Corrected entry snapshots in postconditions, cross-module timer metrics,
+  first-run counts and transitive FFI linking.
+
 ## [0.1.17] - 2026-12-15
 
 ### Added
@@ -1103,7 +1124,8 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.17...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.18...HEAD
+[0.1.18]: https://github.com/nv-lang/nova/compare/oracle-v0.1.17...oracle-v0.1.18
 [0.1.17]: https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17
 [0.1.16]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...oracle-v0.1.16
 [0.1.15]: https://github.com/nv-lang/nova/compare/oracle-v0.1.14...oracle-v0.1.15
