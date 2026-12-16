@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_AMBIGUOUS_VARIANT
+//
+// Registry 221.1 №2347 (D478 rule 3), the importer's half of
+// neg/d478_dep_lib: a small main calls the library's `pick`, and the refusal
+// for the bare `Shared` inside it is reported from here too.
+module neg.d478_peers_dep
+
+import ../d478_dep_lib.{pick}
+
+fn main() -> () {
+    println(pick())
+}

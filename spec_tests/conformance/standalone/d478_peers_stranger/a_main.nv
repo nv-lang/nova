@@ -1,0 +1,16 @@
+// EXPECT_STDOUT stranger-shared
+//
+// The NEIGHBOUR of standalone/d478_peers: another module, never imported by
+// it, that also declares a variant `Shared`. A file of it reads its own sum
+// alone; for d478_peers this module adds no owner.
+module standalone.d478_peers_stranger
+
+type Stranger enum Shared | S2
+
+fn main() Io -> () {
+    ro s = Shared
+    match s {
+        Shared => println("stranger-shared")
+        S2 => println("s2")
+    }
+}

@@ -5,9 +5,10 @@
 //              modules this file does not import);
 //   `Other` -- std's `ErrorKind.Other(int)` (a real file, not imported);
 //   `Done`  -- the embedded `OnceState.Done` (no file of its own);
-//   `Ok`    -- the language's `Result.Ok` (embedded, no file of its own).
-// Each name below is declared by ONE sum in scope, so an untyped binding
-// reads it without a qualification: the refusal in
+// (`Ok` beside the prelude's `Result` is NOT such a case: the prelude is in
+// scope everywhere, so that binding declares its type.)
+// Each of Empty / Other / Done is declared by ONE sum in scope, so an untyped
+// binding reads it without a qualification: the refusal in
 // neg/d478_shared_variant_untyped_binding_neg is for a name two sums IN
 // SCOPE declare, not for any name the unit declares twice.
 //
@@ -47,7 +48,7 @@ fn main() Io -> () {
         Off => println("off")
     }
 
-    ro r = Ok(1)
+    ro r Res = Ok(1)
     match r {
         Ok(v) => println("ok ${v}")
         Fail => println("fail")

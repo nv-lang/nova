@@ -24,6 +24,11 @@ type SpA enum
 type SpB enum
     | Kb | Other(int)
 
+// Pair 4: the file's own sums beside the PRELUDE's `Option` / `Result`
+// (D26: in scope in every file without an `import`).
+type D478Opt[T] enum Some(T) | None
+type D478Res enum Ok(int) | Fail
+
 fn main() -> () {
     // nova:expect E_AMBIGUOUS_VARIANT -- two sums declare `Red`, no declared type
     ro c = Red
@@ -34,4 +39,10 @@ fn main() -> () {
     // nova:expect E_AMBIGUOUS_VARIANT -- a statement expression: its value is dropped, no type anywhere
     Red
     ro end = 0
+    // nova:expect E_AMBIGUOUS_VARIANT -- `Some` beside the prelude's `Option`
+    ro x = Some(42)
+    // nova:expect E_AMBIGUOUS_VARIANT -- `None` beside the prelude's `Option`
+    ro n = None
+    // nova:expect E_AMBIGUOUS_VARIANT -- `Ok` beside the prelude's `Result`
+    ro r = Ok(1)
 }

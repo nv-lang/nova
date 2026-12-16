@@ -1,0 +1,7 @@
+module standalone.d478_peers
+
+// A peer of the compiled module: in scope with no import.
+export type PeersA enum Shared | OnlyA
+
+// D307: file-private -- this file's alone, so NOT a third owner of `Shared`.
+priv(file) type PeersHidden enum Shared | Hidden

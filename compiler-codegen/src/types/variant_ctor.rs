@@ -66,6 +66,13 @@ fn arity_message(sum: &str, variant: &str, want: usize, got: usize) -> String {
     )
 }
 
+/// The prelude's own sums (D26, registry 221.1 №2347): in scope in every file
+/// without an `import`, so they share `Some` / `None` / `Ok` / `Err` with a
+/// file's own sum of the same variant names.
+fn is_prelude_sum(td: &TypeDecl) -> bool {
+    matches!(td.name.as_str(), "Option" | "Result")
+}
+
 impl<'a> TypeCheckCtx<'a> {
     /// The constructor `expr` names, if any: `V`, `V(..)`, `Sum.V`, `Sum.V(..)`.
     /// A bare name counts only when it is not a local, module value, free fn or type, and
@@ -467,29 +474,49 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// Registry 221.1 №2347 (D478 rule 3): is `td` a sum the file `file` reads
-    /// in scope? Declared in that file or in a file it imports. Nothing else
-    /// counts: `variant_owners` is unit-wide, and a name is shared by what the
-    /// SOURCE imports, not by what happens to sit in the same compile unit --
-    /// a private `Empty` of some std module must not make a file's own `Empty`
-    /// look shared (№1030), and a file of another module that merely shares
-    /// the unit (or a module NAME: the test runner merges independent files
-    /// under one) is no neighbour of this one. A sum of an embedded source
-    /// with no file of its own (`OnceState` of the builtin signatures, the
-    /// language's `Option` / `Result`) does not count either: the checker has
-    /// no visibility model for those and reads their names file-locally, as
-    /// before this door.
+    /// in scope? By what the resolver made visible to THAT file, never by a
+    /// name two files happen to share:
+    /// * declared in the reading file;
+    /// * made visible by the reading file's own direct imports
+    ///   (`PeerFile::imported_item_names`: a whole-module import, a selective
+    ///   list or a re-export names it -- a sum the import does not name stays
+    ///   out, whatever folder it lives in);
+    /// * declared in a peer of the module the reading file belongs to: a
+    ///   folder-module is the files of ONE directory declaring ONE `module`
+    ///   (07-modules.md "Folder-module = Go-style peers"; the resolver's own
+    ///   predicate, imports.rs "entry-folder-module peer collection"), loaded
+    ///   as the root or imported. A peer whose `#cfg` is inactive is never
+    ///   loaded, so it is not in the tables.
+    /// A `priv(file)` sum is its own file's alone (D307). Nothing else counts:
+    /// `variant_owners` is unit-wide, and a private `Empty` of some std module
+    /// must not make a file's own `Empty` look shared (№1030). The prelude's
+    /// sums are in scope everywhere and are added by `shared_variant_sums`
+    /// (`is_prelude_sum`); a sum of another embedded source with no file of
+    /// its own (`OnceState` of the builtin signatures) does not count: the
+    /// checker has no visibility model for it and reads its name
+    /// file-locally, as before this door.
     fn sum_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
-        let own = td.span.file_id == file;
-        let imported = !own
-            && self
-                .file_paths
-                .get(&td.span.file_id)
-                .is_some_and(|path| {
-                    self.file_imports
-                        .get(&file)
-                        .is_some_and(|imports| imports.iter().any(|import| Self::path_matches_import(path, import)))
-                });
-        own || imported
+        if td.span.file_id == file {
+            return true;
+        }
+        if td.file_private {
+            return false;
+        }
+        if self
+            .file_imported_names
+            .get(&file)
+            .is_some_and(|names| names.contains(&td.name))
+        {
+            return true;
+        }
+        let same_module = |a: &crate::diag::FileId, b: &crate::diag::FileId| {
+            self.module_value_files.get(a).is_some_and(|name| self.module_value_files.get(b) == Some(name))
+                && match (self.file_paths.get(a), self.file_paths.get(b)) {
+                    (Some(a), Some(b)) => a.parent() == b.parent(),
+                    _ => false,
+                }
+        };
+        same_module(&td.span.file_id, &file)
     }
 
     /// Registry 221.1 №2347 (D478 rule 3): the sums the file reads in scope
@@ -506,7 +533,9 @@ impl<'a> TypeCheckCtx<'a> {
         let mut sums: Vec<&'a TypeDecl> = self
             .variant_owners_here(name)?
             .into_iter()
-            .filter(|td| self.sum_in_scope_of(td, file))
+            // D26 prelude (07-modules.md "Prelude — без `import`"): `Option`,
+            // `Result`, `Some`, `None`, `Ok`, `Err` are in scope in every file.
+            .filter(|td| self.sum_in_scope_of(td, file) || is_prelude_sum(td))
             .filter(|td| match &td.kind {
                 TypeDeclKind::Sum(variants) => variants.iter().any(|v| match (&v.kind, args) {
                     (SumVariantKind::Unit, None) => v.name == name,
@@ -521,6 +550,9 @@ impl<'a> TypeCheckCtx<'a> {
             })
             .collect();
         sums.sort_by(|a, b| a.name.cmp(&b.name));
+        // One sum once: the same name may be declared by a file and again by an
+        // embedded registry source (the prelude's `Option` and the builtin one).
+        sums.dedup_by(|a, b| a.name == b.name);
         (sums.len() > 1).then_some(sums)
     }
 

@@ -1,0 +1,31 @@
+// Registry 221.1 №2347 (D478 rules 1-2) in a real folder-module: the files
+// of this folder declare one module and share its namespace with no import
+// (07-modules.md, "Folder-module = Go-style peers"). Two peers declare the
+// variant `Shared`; a declared type or a qualification names the sum, and
+// each value reads back as the variant of ITS sum. A `priv(file)` sum of a
+// peer (b_peer.nv) and the neighbour module d478_peers_stranger (never
+// imported) add no owner.
+module standalone.d478_peers
+
+fn show_a(x PeersA) -> str {
+    match x {
+        Shared => "a-shared"
+        OnlyA => "a"
+    }
+}
+
+fn show_b(x PeersB) -> str {
+    match x {
+        Shared => "b-shared"
+        OnlyB => "b"
+    }
+}
+
+test "a shared variant of two peers reads as the sum the type names" {
+    ro a PeersA = Shared
+    assert(show_a(a) == "a-shared")
+    ro b = PeersB.Shared
+    assert(show_b(b) == "b-shared")
+    assert(show_a(OnlyA) == "a")
+    assert(show_b(PeersB.OnlyB) == "b")
+}

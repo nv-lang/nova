@@ -4753,6 +4753,11 @@ struct TypeCheckCtx<'a> {
     /// file, and the recursion bound of `const A = B` (`const_names.rs`).
     module_values: HashMap<String, Vec<const_names::ModuleValue<'a>>>,
     module_value_files: HashMap<crate::diag::FileId, &'a [String]>,
+    /// Registry 221.1 №2347: per READING file, the item names its own direct
+    /// imports make visible (`PeerFile::imported_item_names`, selective lists
+    /// and re-exports applied) -- what NameResCtx reads too; never merged
+    /// across readers (types/variant_ctor.rs).
+    file_imported_names: HashMap<crate::diag::FileId, std::collections::HashSet<String>>,
     module_value_depth: std::cell::Cell<u32>,
     /// Registry 221.1 #1480: view-lane sites recorded at a position whose type is
     /// NOT `ro O` -- owned unless a read-only-by-mode position (a `ro` parameter,
@@ -5723,6 +5728,7 @@ impl<'a> TypeCheckCtx<'a> {
             untyped_static_ctor_calls: std::cell::RefCell::new(HashSet::new()),
             module_values: const_names::collect_module_values(module),
             module_value_files: module.peer_files.iter().map(|p| (p.file_id, p.module_name.as_slice())).collect(),
+            file_imported_names: module.peer_files.iter().map(|p| (p.file_id, p.imported_item_names.clone())).collect(),
             module_value_depth: std::cell::Cell::new(0),
             coerce_owned_candidates: std::cell::RefCell::new(HashMap::new()),
             coerce_judged: std::cell::RefCell::new(HashSet::new()),

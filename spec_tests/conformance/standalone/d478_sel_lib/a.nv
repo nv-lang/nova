@@ -1,0 +1,11 @@
+module standalone.d478_sel_lib
+
+// The one sum the selective import of d478_selective names.
+export type SelA enum Shared | OnlyA
+
+export fn show_a(x SelA) -> str {
+    match x {
+        Shared => "shared-a"
+        OnlyA => "a"
+    }
+}

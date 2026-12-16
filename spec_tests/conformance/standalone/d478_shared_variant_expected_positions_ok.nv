@@ -9,6 +9,9 @@
 // EXPECT_STDOUT 0
 // EXPECT_STDOUT 7
 // EXPECT_STDOUT -1
+// EXPECT_STDOUT 6
+// EXPECT_STDOUT -7
+// EXPECT_STDOUT 0
 //
 // Registry 221.1 №2347 (D478 rule 3): the NEIGHBOUR CONTROL of
 // neg/d478_shared_variant_untyped_binding_neg. A shared variant name is
@@ -105,4 +108,12 @@ fn main() Io -> () {
     println(opt(None))
     println(verdict(mine()))
     println(verdict(Verdict.None))
+    // The prelude's `Option` / `Result` beside the file's own `Verdict`: a
+    // declared type or a qualification names the sum (D478 rule 2).
+    ro v Verdict = Ok(6)
+    println(verdict(v))
+    ro w = Verdict.Err(7)
+    println(verdict(w))
+    ro p Option[int] = None
+    println(opt(p))
 }

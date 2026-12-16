@@ -1,0 +1,36 @@
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT empty
+// EXPECT_STDOUT s
+//
+// Registry 221.1 №2347 (D478 rule 2): the expected type of a binding reads a
+// bare variant constructor of the file's own GENERIC sum -- kept apart from
+// d406_enum_kind_token, whose `Some` / `None` collide with the prelude's
+// (D26) in every file and so are qualified there. Here no other sum declares
+// `Fill` or `Empty` in scope: the declared instance alone names the sum, and
+// each value reads back as the variant it was written as.
+module standalone.d478_generic_sum_expected_type_ok
+
+type D478Box[T] enum Fill(T) | Empty
+
+fn read(b D478Box[int]) -> str {
+    match b {
+        Fill(v) => "${v}"
+        Empty => "empty"
+    }
+}
+
+fn text(b D478Box[str]) -> str {
+    match b {
+        Fill(s) => s
+        Empty => ""
+    }
+}
+
+fn main() Io -> () {
+    ro a D478Box[int] = Fill(7)
+    println(read(a))
+    ro b D478Box[int] = Empty
+    println(read(b))
+    ro c D478Box[str] = Fill("s")
+    println(text(c))
+}

@@ -1,0 +1,4 @@
+module neg.d478_peers_untyped
+
+// A peer of the compiled module: in scope without an import.
+export type Zeta enum Shared | OnlyZeta

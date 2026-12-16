@@ -1,0 +1,13 @@
+// Registry 221.1 №2347 (D478 rule 3): a selective import naming BOTH sums of
+// one folder-module. Both are visible to this file, both declare `Shared`,
+// and the binding declares no type: the name must be qualified. The twin
+// positive standalone/d478_selective.nv imports one sum only.
+// EXPECT_COMPILE_ERROR E_AMBIGUOUS_VARIANT
+module neg.d478_selective_both_neg
+
+import ./d478_sel_both_lib.{BothA, BothB}
+
+fn main() -> () {
+    // nova:expect E_AMBIGUOUS_VARIANT -- both owners are named by the import
+    ro x = Shared
+}
