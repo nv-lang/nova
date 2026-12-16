@@ -108,6 +108,7 @@ nova.local.toml
 *.c
 !compiler-codegen/nova_rt/**/*.c
 !scripts/tools/**/*.c
+!scripts/guards/selftest/**/*.c
 
 # Plan 156 (rev-3): full Unicode conformance corpora are regenerated on-demand
 # from pinned UCD into the slow-lane, NOT committed (only the fast *_conformance.nv
