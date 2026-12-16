@@ -112,6 +112,7 @@ pub struct Parser {
     /// чтобы `match foo() { Some(i) => ... }` не рассматривался как
     /// `foo()` с trailing-block'ом.
     no_trailing_block: bool,
+    method_edits: Option<Vec<(usize, usize)>>,
     /// Оригинальный текст для обратной выборки (используется в
     /// `.n.m`-positional-tuple-access, где Float-токен нужно
     /// расщепить обратно в две части).
@@ -428,6 +429,7 @@ impl Parser {
             no_struct_lit: false,
             no_struct_lit_since: 0,
             no_trailing_block: false,
+            method_edits: None,
             src,
             src_base: 0,
             warnings: Vec::new(),
@@ -9689,6 +9691,24 @@ impl Parser {
                         },
                         span,
                     );
+                    if !self.no_trailing_block
+                        && matches!(self.tokens[self.pos - 1].kind, TokenKind::Ident(_))
+                        && matches!(self.peek().kind, TokenKind::LBrace)
+                        && matches!(self.tokens[self.pos + 1..].iter()
+                            .find(|t| !matches!(t.kind, TokenKind::Newline))
+                            .map(|t| &t.kind), Some(TokenKind::Pipe))
+                    {
+                        self.depth_enter(self.peek().span)?;
+                        let parsed = self.parse_method_closure();
+                        self.depth_leave();
+                        let closure = parsed?;
+                        let span = expr.span.merge(closure.span);
+                        expr = Expr::new(ExprKind::Call {
+                            func: Box::new(expr),
+                            args: vec![CallArg::Item(closure)],
+                            trailing: None,
+                        }, span);
+                    }
                 }
                 TokenKind::LBracket => {
                     // D38 turbofish: `Type[T1, T2].method(...)` или `func[T](args)`.
@@ -9744,9 +9764,15 @@ impl Parser {
                     }
                 }
                 TokenKind::LParen => {
-                    self.bump();
+                    let direct = self.method_edits.is_some() && self.pos >= 2
+                        && matches!(expr.kind, ExprKind::Member { .. })
+                        && matches!(self.tokens[self.pos - 2].kind, TokenKind::Dot)
+                        && matches!(self.tokens[self.pos - 1].kind, TokenKind::Ident(_));
+                    let open = self.bump().span;
                     let mut args: Vec<CallArg> = Vec::new();
                     self.skip_newlines();
+                    let migrate = direct && !self.no_trailing_block
+                        && matches!(self.peek().kind, TokenKind::Pipe);
                     while !matches!(self.peek().kind, TokenKind::RParen) {
                         // Plan 14 Ф.6 (D69): `...expr` в call-args — spread.
                         // Mirroring parse_array_lit pattern: check DotDotDot
@@ -9818,6 +9844,16 @@ impl Parser {
                     } else {
                         None
                     };
+                    if migrate && trailing.is_none() && matches!(args.as_slice(),
+                        [CallArg::Item(Expr { kind: ExprKind::ClosureLight { params, .. }, span, .. })]
+                        if !params.is_empty() && !self.tokens[..self.pos - 1].iter().rev()
+                            .take_while(|t| t.span.start >= span.end)
+                            .any(|t| matches!(t.kind, TokenKind::Comma)))
+                    {
+                        if let Some(edits) = &mut self.method_edits {
+                            edits.push((open.start, end.start));
+                        }
+                    }
                     let span = expr.span.merge(end);
                     expr = Expr::new(
                         ExprKind::Call {
@@ -10474,6 +10510,39 @@ impl Parser {
     /// Если нужны типы — программист использует closure-full
     /// (`fn(x int) ...`, см. parse_closure_full).
     fn parse_closure_light_with_params(&mut self, start: Span) -> Result<Expr, Diagnostic> {
+        let params = self.parse_closure_light_params()?;
+        self.parse_closure_light_body(start, params)
+    }
+
+    // D43: normalize to a single positional closure, never a zero-arity trailing block.
+    fn parse_method_closure(&mut self) -> Result<Expr, Diagnostic> {
+        use crate::ast::ClosureBody;
+        let start = self.expect(&TokenKind::LBrace)?.span;
+        self.skip_newlines();
+        let params = self.parse_closure_light_params()?;
+        if params.is_empty() {
+            return Err(Diagnostic::new("expected a method closure parameter", start));
+        }
+        if matches!(self.peek().kind, TokenKind::LBrace) {
+            let mut closure = self.parse_closure_light_body(start, params)?;
+            self.skip_newlines();
+            closure.span = start.merge(self.expect(&TokenKind::RBrace)?.span);
+            return Ok(closure);
+        }
+        let mut block = self.parse_block_contents(start)?;
+        let span = block.span;
+        let body = match block.trailing.take() {
+            Some(expr) if block.stmts.is_empty() => ClosureBody::Expr(expr),
+            Some(expr) => {
+                block.trailing = Some(expr);
+                ClosureBody::Block(block)
+            }
+            None => return Err(Diagnostic::new("expected a final expression in method closure", span)),
+        };
+        Ok(Expr::new(ExprKind::ClosureLight { params, body }, span))
+    }
+
+    fn parse_closure_light_params(&mut self) -> Result<Vec<crate::ast::ClosureLightParam>, Diagnostic> {
         // Съедаем открывающий `|`
         let open = self.expect(&TokenKind::Pipe)?.span;
         self.skip_newlines();
@@ -10505,7 +10574,7 @@ impl Parser {
             d
         })?;
         let _ = open;
-        self.parse_closure_light_body(start, params)
+        Ok(params)
     }
 
     /// Plan 19, C2: парсит closure-light без параметров (`|| body`).
@@ -12828,6 +12897,10 @@ impl Parser {
 
     fn parse_block_inner(&mut self) -> Result<Block, Diagnostic> {
         let start = self.expect(&TokenKind::LBrace)?.span;
+        self.parse_block_contents(start)
+    }
+
+    fn parse_block_contents(&mut self, start: Span) -> Result<Block, Diagnostic> {
         let mut stmts = Vec::new();
         let mut trailing: Option<Box<Expr>> = None;
         self.skip_newlines();
@@ -13817,6 +13890,23 @@ pub fn parse_with_file_id(src: &str, file_id: crate::diag::FileId) -> Result<Mod
     let mut p = Parser::with_src(tokens, src.to_string());
     p.parse_module()
 }
+
+/// D43 migration. Rewrite only delimiters of calls recognized by the parser.
+pub fn migrate_method_closures(src: &str) -> Result<String, Diagnostic> {
+    let tokens = crate::lexer::lex_with_file_id(src, crate::diag::MAIN_FILE_ID)?;
+    let mut parser = Parser::with_src(tokens, src.to_owned());
+    parser.method_edits = Some(Vec::new());
+    parser.parse_module()?;
+    let mut bytes = src.as_bytes().to_vec();
+    for (open, close) in parser.method_edits.unwrap() {
+        bytes[open] = b'{';
+        bytes[close] = b'}';
+    }
+    let output = String::from_utf8(bytes).expect("only ASCII delimiters changed");
+    parse(&output)?;
+    Ok(output)
+}
+
 
 /// **Plan 118.5 / D216 V2 §V2.6 (2026-06-04):** parse and return both module
 /// and parser-emitted warnings (Plan 118.5 deprecation warnings, etc.).

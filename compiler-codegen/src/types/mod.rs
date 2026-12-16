@@ -37496,7 +37496,21 @@ impl<'a> BoundCtx<'a> {
             // имя метода через все типы. Для остальных случаев codegen
             // резолвит через type-info.
             ExprKind::Member { obj, name: method_name } => {
-                let resolved = self.resolve_instance_method(obj, method_name, scope, args.len());
+                // A slice predicate is declared on []T. Do not select unrelated
+                // methods with the same name when checking its trailing block.
+                let resolved = if matches!(trailing, Some(crate::ast::Trailing::Block(_)))
+                    && matches!(Self::infer_arg_ty(obj, scope), Some(TypeRef::Array(..)))
+                {
+                    let mut candidates = self.sig.method_table.iter()
+                        .filter_map(|(key, methods)| Some((key.strip_prefix("[]")?, methods.get(method_name)?)))
+                        .flat_map(|(var, methods)| methods.iter().copied().filter(move |f|
+                            f.generics.iter().any(|g| g.name == var)
+                            && f.params.len() == args.len() + 1));
+                    let first = candidates.next();
+                    if candidates.next().is_none() { first } else { None }
+                } else {
+                    self.resolve_instance_method(obj, method_name, scope, args.len())
+                };
                 match resolved {
                     Some(f) => (&f.params, method_name.as_str()),
                     None => return,
@@ -37512,6 +37526,17 @@ impl<'a> BoundCtx<'a> {
         let effective_params: &[Param] = if trailing_present && !callee_params.is_empty() {
             // Проверка: named-arg для trailing-bound параметра — error.
             let last = &callee_params[callee_params.len() - 1];
+            if let (Some(crate::ast::Trailing::Block(block)), TypeRef::Func { params, .. }) =
+                (trailing, &last.ty)
+            {
+                if !params.is_empty() {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_TRAILING_BLOCK_ARITY] a block after ')' takes no parameters, but '{}' expects {}. Pass a closure as an argument or use a typed trailing fn.",
+                        last.name, params.len()
+                    ), block.span));
+                    return;
+                }
+            }
             for a in args.iter() {
                 if a.arg_name() == Some(last.name.as_str()) {
                     errors.push(Diagnostic::new(

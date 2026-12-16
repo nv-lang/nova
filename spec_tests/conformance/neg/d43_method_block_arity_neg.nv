@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_BLOCK_ARITY
+module neg.d43_method_block_arity_neg
+import std.collections.vec_seq
+type Person43 { active bool }
+fn probe43(items []Person43) -> int {
+    // nova:expect E_TRAILING_BLOCK_ARITY
+    ro result = items.filter() { |p| p.active }
+    result.len()
+}
+type Receiver43 { value int }
+fn Receiver43 @apply43(f fn(int) -> int) -> int => f(@value)
+fn use43(f fn(int) -> int) -> int => f(2)
+fn main() -> () {
+    ro r Receiver43 = { value: 1 }
+    // nova:expect E_TRAILING_BLOCK_ARITY
+    ro a = r.apply43() { |x| x }
+    // nova:expect E_TRAILING_BLOCK_ARITY
+    ro b = use43() { |x| x }
+}
