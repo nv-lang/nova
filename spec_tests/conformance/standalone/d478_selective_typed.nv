@@ -1,0 +1,13 @@
+// EXPECT_STDOUT shared-a
+//
+// Registry 221.1 №2391, the expected-type control: the binding DECLARES the
+// imported sum, so the bare name is read by the position's type (D478 rule 2)
+// whatever else the unit declares.
+module standalone.d478_selective_typed
+
+import ./d478_sel_lib.{SelA, show_a}
+
+fn main() Io -> () {
+    ro x SelA = Shared
+    println(show_a(x))
+}

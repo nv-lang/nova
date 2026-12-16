@@ -28138,6 +28138,26 @@ impl<'a> TypeCheckCtx<'a> {
                         .filter(|td| matches!(td.kind, TypeDeclKind::Sum(_)))
                         .map(|td| (&td.name, td.span.file_id, !td.generics.is_empty()))
                         .collect();
+                // Registry 221.1 №2391 (D478 rule 1): ONE sum IN SCOPE declares
+                // the name -- the file's own, one its imports name, a peer's,
+                // the prelude's (`visible_variant_sums`) -- and it is the
+                // answer before any narrowing below. Asked over the WHOLE
+                // owner set first: a same-named module in another directory
+                // must not push an import out. With no visible owner or
+                // several, nothing changes here.
+                {
+                    let visible = self.visible_variant_sums(name, None, expr.span.file_id);
+                    if let [one] = visible.as_slice() {
+                        // #1610: a generic owner keeps the bare name untyped
+                        // (the instance is not known from the name).
+                        let generic = owners.iter().any(|(n, _, g)| n.as_str() == one.name.as_str() && *g);
+                        return (!generic).then_some(TypeRef::Named {
+                            path: vec![one.name.clone()],
+                            generics: Vec::new(),
+                            span: expr.span,
+                        });
+                    }
+                }
                 // №1030: ONE sum of the reading file declares the name -- it is
                 // that file's answer before any tie-break over the merged CU
                 // (a second one in the same file leaves the tie-break below).

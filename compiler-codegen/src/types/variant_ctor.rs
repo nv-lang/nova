@@ -519,19 +519,18 @@ impl<'a> TypeCheckCtx<'a> {
         same_module(&td.span.file_id, &file)
     }
 
-    /// Registry 221.1 №2347 (D478 rule 3): the sums the file reads in scope
-    /// that declare `name` as a variant of the written form -- a unit variant
-    /// for a bare name, a tuple variant of `args.len()` fields for a call --
-    /// sorted by name, so the diagnostic does not depend on the order the sums
-    /// are declared in.
-    fn shared_variant_sums(
-        &self,
-        name: &str,
-        args: Option<&[CallArg]>,
-        file: crate::diag::FileId,
-    ) -> Option<Vec<&'a TypeDecl>> {
+    /// The sums IN SCOPE for `file` that declare `name` as a variant of the
+    /// written form -- a unit variant for a bare name, a tuple variant of
+    /// `args.len()` fields for a call -- sorted by name and one per name: the
+    /// file's own, the ones its imports name, its module's peers' and the
+    /// prelude's (`sum_in_scope_of`). Empty when the name is no variant or no
+    /// owner is in scope. One filter for the D478 rule 3 door
+    /// (`shared_variant_sums`) and for the rule 1 reading of a bare name
+    /// (`infer_expr_type`, №2391).
+    pub(super) fn visible_variant_sums(&self, name: &str, args: Option<&[CallArg]>, file: crate::diag::FileId) -> Vec<&'a TypeDecl> {
         let mut sums: Vec<&'a TypeDecl> = self
-            .variant_owners_here(name)?
+            .variant_owners_here(name)
+            .unwrap_or_default()
             .into_iter()
             // D26 prelude (07-modules.md "Prelude — без `import`"): `Option`,
             // `Result`, `Some`, `None`, `Ok`, `Err` are in scope in every file.
@@ -553,6 +552,15 @@ impl<'a> TypeCheckCtx<'a> {
         // One sum once: the same name may be declared by a file and again by an
         // embedded registry source (the prelude's `Option` and the builtin one).
         sums.dedup_by(|a, b| a.name == b.name);
+        sums
+    }
+
+    /// Registry 221.1 №2347 (D478 rule 3): the in-scope owners of a bare
+    /// variant name when MORE THAN ONE sum declares it; `None` otherwise. The
+    /// names are sorted, so the diagnostic does not depend on the order the
+    /// sums are declared in.
+    fn shared_variant_sums(&self, name: &str, args: Option<&[CallArg]>, file: crate::diag::FileId) -> Option<Vec<&'a TypeDecl>> {
+        let sums = self.visible_variant_sums(name, args, file);
         (sums.len() > 1).then_some(sums)
     }
 

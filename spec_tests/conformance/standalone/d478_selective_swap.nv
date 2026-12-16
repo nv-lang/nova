@@ -1,0 +1,15 @@
+// EXPECT_STDOUT shared-b
+//
+// Registry 221.1 №2391, the permutation control: the same two sums as in
+// d478_sel_lib, declared by the OTHER files (`SelB` in a.nv, `SelA` in z.nv
+// of d478_sel_lib_swap). The import names `SelB` only; the reading must follow
+// the import, whichever file and whichever alphabetical position the sums
+// have.
+module standalone.d478_selective_swap
+
+import ./d478_sel_lib_swap.{SelB, show_b}
+
+fn main() Io -> () {
+    ro x = Shared
+    println(show_b(x))
+}
