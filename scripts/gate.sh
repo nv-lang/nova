@@ -2375,7 +2375,11 @@ if body_runs; then
                 echo "пакеты ok :: $_pname"
             else
                 echo "пакеты FAIL :: $_pname"
-                grep -m2 -E "PASS:|error" "$_plog" | sed 's/^/    /'
+                # The first matches may be SKIP (compile-error lane) and PASS.
+                # Preserve the failing case, its context and the final summary.
+                { grep -aE -m 5 -A 6 '^[[:space:]]*([^[:space:]]*-)?FAIL([:[:space:]]|$)|[Ee]rror(:|\[)' "$_plog" || true
+                  tail -n 8 "$_plog"
+                } | cut -c1-500 | sed 's/^/    /'
                 PKG_FAILED="$PKG_FAILED $_pname"
             fi
             rm -f "$_plog"
