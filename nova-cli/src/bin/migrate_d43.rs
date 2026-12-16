@@ -23,7 +23,7 @@ fn main() -> Result<ExitCode, String> {
     std::thread::Builder::new()
         .stack_size(128 * 1024 * 1024)
         .spawn(move || migrate(opts))
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{:#}", e))?
         .join()
         .map_err(|_| "migration worker failed".to_string())?
 }
@@ -31,7 +31,7 @@ fn main() -> Result<ExitCode, String> {
 fn migrate(opts: Options) -> Result<ExitCode, String> {
     let mut changes = Vec::new();
     for path in opts.files {
-        let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let src = fs::read_to_string(&path).map_err(|e| format!("{}: {:#}", path.display(), e))?;
         let out = migrate_d43_calls(&src, !opts.trailing_fn_only)
             .map_err(|e| format!("{}: {}", path.display(), e.message))?;
         if out != src {
@@ -61,7 +61,7 @@ fn migrate(opts: Options) -> Result<ExitCode, String> {
             println!("{}", path.display());
         }
         if opts.write {
-            fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+            fs::write(path, out).map_err(|e| format!("{}: {:#}", path.display(), e))?;
         }
     }
     Ok(if opts.write || changes.is_empty() {
