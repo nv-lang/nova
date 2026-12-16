@@ -4,6 +4,7 @@
 // Init body must run exactly once total; throughput must be acceptable.
 // Cross-ref: Plan 103.8 M:N(4) scheduler.
 //
+// ENV NOVA_MAXPROCS=4
 // EXPECT_TIMEOUT_MS 150000
 
 module standalone.once_stress_mn_4workers_slow
