@@ -53838,6 +53838,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 118 Ф.5: NPO-aware is-none check для for-in iterator.
                 let none_check = self.option_is_none_check(&opt_tmp, &elem_c_ty);
                 self.line(&format!("if ({}) break;", none_check));
+                let saved_part_types = Self::tuple_pattern_part_types(&self.var_types, pattern);
                 if let Pattern::Tuple(parts, _) = pattern {
                     let arity = parts.len();
                     // Plan 56 followup: register mono'd tuple element types для
@@ -54003,6 +54004,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 20 Ф.4/Ф.8: for-in-iter (Iter[T] protocol) body
                 // defer/errdefer integration на каждой итерации.
                 self.emit_loop_body_inline(body)?;
+                Self::restore_tuple_pattern_part_types(&mut self.var_types, saved_part_types);
 
                 self.indent -= 1;
                 self.line("}");
@@ -54063,11 +54065,41 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     "{} {} = {}->data[{}];",
                     binding_c_ty, Self::mangle_field_name(&binding), vec_tmp, idx_tmp
                 ));
-                let prev_ty = self.var_types.insert(binding.clone(), binding_c_ty);
+                let prev_ty = self.var_types.insert(binding.clone(), binding_c_ty.clone());
+                // Registry 221.1 #1501 (residual of #1950): a TUPLE pattern
+                // (`for (a, b) in [(1, 2), (3, 4)]`) — `pattern_binding` hands
+                // back a fresh tmp that receives the whole mono'd tuple value,
+                // but the pattern parts were never bound, so `a` / `b` reached
+                // the body with no C type (E_CODEGEN_TYPE_UNKNOWN). Same
+                // destructure as the iter-protocol path above: element types
+                // come from the mono tuple name parsed off the iterator's own
+                // element type — never defaulted.
+                let is_tuple_pattern = matches!(pattern, Pattern::Tuple(_, _));
+                let saved_part_types = Self::tuple_pattern_part_types(&self.var_types, pattern);
+                let prev_elem_tys = if is_tuple_pattern {
+                    // A tuple pattern whose element types cannot be read off
+                    // the iterator must stop here: the destructure helper
+                    // defaults an unknown element to `nova_int`.
+                    let elems = Self::parse_mono_tuple_elements(&binding_c_ty).ok_or_else(|| format!(
+                        "for-in over array literal: tuple pattern, but the element C-type \
+                         '{}' is not a mono'd tuple — element types unknown (221.1 #1501)",
+                        binding_c_ty))?;
+                    let prev = self.tuple_element_types.insert(binding.clone(), elems);
+                    self.pattern_destructure_tuple(pattern, &binding, false)?;
+                    prev
+                } else {
+                    None
+                };
                 self.emit_loop_body_inline(body)?;
+                Self::restore_tuple_pattern_part_types(&mut self.var_types, saved_part_types);
                 match prev_ty {
                     Some(t) => { self.var_types.insert(binding.clone(), t); }
                     None => { self.var_types.remove(&binding); }
+                }
+                match prev_elem_tys {
+                    Some(t) => { self.tuple_element_types.insert(binding.clone(), t); }
+                    None if is_tuple_pattern => { self.tuple_element_types.remove(&binding); }
+                    None => {}
                 }
                 self.indent -= 1;
                 self.line("}");
@@ -57730,6 +57762,39 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Plan 06 Ф.2: для tuple-pattern `(a, b)` в for-in эмитит локальные
     /// биндинги `T0 a = tmp.f0; T1 b = tmp.f1;`. Caller обеспечивает
     /// что `tmp` это `_NovaTuple{N}*` или `_NovaTuple{N}` value.
+    /// The `var_types` entries of the Ident parts of a for-in TUPLE pattern,
+    /// as they are BEFORE the loop binds them (`None` = no outer binding).
+    /// A loop part lives only inside the loop body; an outer variable of the
+    /// same name must keep its own C type once the loop is over.
+    fn tuple_pattern_part_types(
+        var_types: &scoped_bindings::ScopedBindings<String>,
+        pat: &Pattern,
+    ) -> Vec<(String, Option<String>)> {
+        match pat {
+            Pattern::Tuple(parts, _) => parts
+                .iter()
+                .filter_map(|p| match p {
+                    Pattern::Ident { name, .. } => Some((name.clone(), var_types.get(name.as_str()).cloned())),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Puts back what `tuple_pattern_part_types` captured.
+    fn restore_tuple_pattern_part_types(
+        var_types: &mut scoped_bindings::ScopedBindings<String>,
+        saved: Vec<(String, Option<String>)>,
+    ) {
+        for (name, ty) in saved {
+            match ty {
+                Some(t) => { var_types.insert(name, t); }
+                None => { var_types.remove(&name); }
+            }
+        }
+    }
+
     fn pattern_destructure_tuple(
         &mut self,
         pat: &Pattern,

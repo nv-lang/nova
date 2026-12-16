@@ -1,0 +1,37 @@
+// EXPECT_STDOUT mk 1 mk 2 tuple-literal-forin lit=3,7, var=3,7, pairs=1,2 pairs=2,4 rec=11 rec=33 val=3 val=7
+// Pin (registry 221.1 #1501, residual of #1950): a for over a BARE array
+// literal under a TUPLE pattern — `for (a, b) in [(1, 2), (3, 4)]`. The
+// simple-binding form was fixed in [M-for-in-array-literal-vec] (#1950),
+// but that path declared only the fresh tmp that receives the whole tuple
+// value and never bound the pattern parts, so `a` / `b` reached the body
+// with no C type (CODEGEN-FAIL E_CODEGEN_TYPE_UNKNOWN). `nova check`
+// passed. The bound-variable form (`ro pairs = […]`) always worked and is
+// the oracle: the literal must print what its bound twin prints.
+module for_in_tuple_list_literal_pin.main
+
+type Pair value { ro x int, ro y int }
+
+type Cell { mut n int, ro tag int }
+
+fn mk(n int) Io -> Pair {
+    print("mk ${n} ")
+    Pair { x: n, y: n * 2 }
+}
+
+fn main() Io -> () {
+    // Tuple elements — the carrier, then its bound-variable oracle.
+    mut out = "tuple-literal-forin lit="
+    for (a, b) in [(1, 2), (3, 4)] { out = "${out}${a + b}," }
+    out = "${out} var="
+    ro pairs = [(1, 2), (3, 4)]
+    for (a, b) in pairs { out = "${out}${a + b}," }
+
+    // Elements evaluated once, in order, before the first iteration.
+    out = "${out} "
+    for p in [mk(1), mk(2)] { out = "${out}pairs=${p.x},${p.y} " }
+
+    // Reference records and value records as elements.
+    for c in [Cell { n: 1, tag: 10 }, Cell { n: 3, tag: 30 }] { out = "${out}rec=${c.n + c.tag} " }
+    for p in [Pair { x: 1, y: 2 }, Pair { x: 3, y: 4 }] { out = "${out}val=${p.x + p.y} " }
+    println(out)
+}
