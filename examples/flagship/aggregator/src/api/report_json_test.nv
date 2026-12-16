@@ -31,7 +31,7 @@ fn handlers_demo() -> HandlersDto => { net: "mock(seed=42)", time: "real" }
 // `cancelled_result` above, so `build_snapshot`'s id-lookup (`source_by_id`)
 // finds `kind`/`probes` for each.
 fn srcs_for(ids []str) -> []Source =>
-    ids.map(|id| Source.new(id, "unit-${id}", 3, 0, false))
+    ids.map{|id| Source.new(id, "unit-${id}", 3, 0, false)}
 
 // ── POS: full shape shows up in the serialized JSON ────────────────────────
 

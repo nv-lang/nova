@@ -160,9 +160,9 @@ export fn Repo[T] @insert(value T) Db Fail[RepoError] -> u64 {
 
     // Собираем имена и значения отдельно. Имена — статические идентификаторы
     // (не пользовательский ввод), значения — параметры.
-    ro names_csv = cols.map(|c| c.name).join(", ")
-    ro placeholders = cols.map(|_| "?").join(", ")
-    ro args []SqlValue = cols.map(|c| c.value)
+    ro names_csv = cols.map{|c| c.name}.join(", ")
+    ro placeholders = cols.map{|_| "?"}.join(", ")
+    ro args []SqlValue = cols.map{|c| c.value}
 
     ro q Sql = {
         template: "INSERT INTO ${@table} (${names_csv}) VALUES (${placeholders}) RETURNING id",
@@ -181,8 +181,8 @@ export fn Repo[T] @update(value T) Db Fail[RepoError] -> bool {
     ro cols = @to_columns(value)
     if cols.len() == 0 { throw Inconsistent("empty UPDATE") }
 
-    ro assigns = cols.map(|c| "${c.name} = ?").join(", ")
-    mut args []SqlValue = cols.map(|c| c.value)
+    ro assigns = cols.map{|c| "${c.name} = ?"}.join(", ")
+    mut args []SqlValue = cols.map{|c| c.value}
     args.push(I64(@id_of(value) as i64))
 
     ro q Sql = {
@@ -199,8 +199,8 @@ export fn Repo[T] @update(value T) Db Fail[RepoError] -> bool {
 // ловит Conflict через handler-лямбду и решает retry/abort.
 export fn Repo[T] @update_versioned(value T, expected_version i64) Db Fail[RepoError] -> () {
     ro cols = @to_columns(value)
-    ro assigns = cols.map(|c| "${c.name} = ?").join(", ")
-    mut args []SqlValue = cols.map(|c| c.value)
+    ro assigns = cols.map{|c| "${c.name} = ?"}.join(", ")
+    mut args []SqlValue = cols.map{|c| c.value}
     args.push(I64(@id_of(value) as i64))
     args.push(I64(expected_version))
 
@@ -465,10 +465,10 @@ fn in_memory_db_handler(mut storage HashMap[u64, DbRow]) -> Effect[Db] => effect
             }
         } else if q.template.contains("WHERE id IN") {
             // SELECT WHERE id IN (?, ?, ...) — bulk_load
-            ro ids []u64 = q.args.map(|a| match a {
+            ro ids []u64 = q.args.map{|a| match a {
                 I64(n) => n as u64
                 _    => 0
-            })
+            }}
             mut out []DbRow = []
             for id in ids {
                 match storage.get(id) {
