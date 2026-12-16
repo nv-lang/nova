@@ -65,6 +65,21 @@ the resource or still accesses it.
 Actions run in reverse registration order when control leaves the
 scope, including on return, failure, panic or interruption.
 Process exit through `exit` bypasses scope cleanup.
+
+If one action throws, the remaining actions still run (D161). For example,
+if a scope registers A, B and C in that order and B throws, A still runs
+after C and B. If the body succeeded, the first cleanup failure becomes
+primary. If the body threw, its failure stays primary. After catching the
+primary failure, call `suppressed()` to read the other failures in the order
+they occurred. With only one failure the list is empty. A panic during
+cleanup takes precedence over a thrown body failure (D314).
+In the two-error probe, Oracle 0.1.17 printed the suppressed failures
+in reverse order in both text and JSON reports (plan 296, finding 102).
+
+D189 removed `okdefer`, `errdefer` and `defer |result|`. Use
+`defer(o ScopeOutcome) { … }` and match `Success`, `Failure(_)` and
+`Panic(_)` inside the action. A resource can match the same outcome
+in `@cleanup`.
 [D314](decisions/03-syntax.md#current-d314)
 
 In `consume x = expr { … }`, the result type of `expr` must implement
@@ -91,6 +106,14 @@ suspension point after the threshold is exceeded, the runtime warns
 once on stderr and continues cleanup. The
 [exit event](effects.md#observing-cleanup) reports the duration and
 whether cleanup exceeded the threshold.
+
+In Oracle 0.1.17 the resource method is `exit_timeout_ms()` and the
+application operation is `default_exit_timeout_ms()`. The innermost
+active handler supplies the application setting. Exceeding the threshold
+does not throw `CleanupTimeoutError` or stop cleanup. D188 R4 retains
+the threshold selection from D192 and removes forced interruption.
+In Oracle 0.1.17 an implicit call to the resource method can fail to
+link when there is no explicit call (plan 296, finding 103).
 
 In `#realtime` the runtime skips threshold selection. The cleanup
 method must be `#realtime` and cannot suspend.

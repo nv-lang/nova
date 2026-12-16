@@ -3248,3 +3248,96 @@ Oracle 0.1.17 принял `t44cleanyes`. В контроле `t44cleanno` вы�
 `println("closed")` стоит прямо в теле метода. В обоих случаях проверка,
 сборка и запуск завершились с кодом 0, вывод по строкам — `1`, `closed`.
 Запрет `spawn` в `defer` проверяется отдельно (№408).
+
+## 102. Порядок подавленных ошибок в отчёте
+
+Oracle 0.1.17, Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+[D158](../../spec/decisions/03-syntax.md#L7647) задаёт порядок «первая-упавшая первой»
+для `suppressed()`. [D462](../../spec/decisions/08-runtime.md#L9198) называет
+поле отчёта «цепочка подавленных ошибок D158». Отдельный порядок печати
+там не задан. Находка касается различия двух представлений одной цепочки.
+Она не касается форматирования вручную созданного MultiError (№2417).
+
+```nova
+module functions.t46double
+fn problem() Fail -> () { throw "cleanup" }
+fn main() Io Fail -> () {
+    defer { println("A"); throw "last" }
+    defer { println("B"); problem() }
+    defer { println("C") }
+    println("body")
+    throw "body"
+}
+```
+
+Проверка и сборка прошли. При запуске `t46double` в режимах `text` и `json`
+тело и действия напечатали `body C B A`. Основной отказ — `body`, выход 101.
+В обоих отчётах первым стоит `last`, затем `cleanup`, хотя B завершилось
+отказом раньше A. В `v46flip` переставлены только регистрации A и B
+и изменено имя модуля. Вывод — `body C A B`, в отчётах — `cleanup`, `last`.
+При одном отказе очистки (`t46fail`, в A оставлена только печать)
+в отчёте ровно одна запись `cleanup`.
+
+Контроль `v46order` переносит тело `main` в `run_case() Io Fail -> ()`
+и перехватывает отказ. После тех же `body C B A` он выводит `2 cleanup last`
+и завершается с кодом 0. Проверка и сборка прошли.
+
+```nova
+fn main() Io -> () {
+    with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+        run_case()
+    }
+    ro sup = suppressed()
+    println(sup.len())
+    match sup.get(0)!!.try_as[str]() {
+        Some(m) => { println(m) }
+        None => { assert(false) }
+    }
+    match sup.get(1)!!.try_as[str]() {
+        Some(m) => { println(m) }
+        None => { assert(false) }
+    }
+}
+```
+
+В [реализации отчёта](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/compiler-codegen/nova_rt/effects.h#L704-L715)
+обход начинается с головы списка, куда [добавляется новый узел](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/compiler-codegen/nova_rt/effects.h#L916-L923).
+Команды повторения — в [волне 46](296-runtime-coverage.md#волна-46-порядок-очистки-и-порог-предупреждения).
+
+## 103. Неявный вызов exit_timeout_ms не разрешается при компоновке
+
+Oracle 0.1.17, Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
+[D188 R4](../../spec/decisions/03-syntax.md#L10100) ставит метод ресурса
+первым в порядке выбора порога. Минимальный носитель `w46tiny.nv`:
+
+```nova
+module functions.w46tiny
+type Sample { id int }
+fn Sample @exit_timeout_ms() -> int => 1
+fn Sample consume @cleanup(_outcome ScopeOutcome) -> () {
+}
+fn main() Io -> () {
+    consume item = Sample { id: 1 } { println(item.id) }
+    println("after")
+}
+```
+
+`nova check w46tiny.nv` дал 0. Команда
+`nova build --toolchain clang w46tiny.nv -o w46tiny` дала 1 на этапе
+компоновки. Диагностика — `ld.lld: error: undefined symbol: Nova_Sample_method_exit_timeout_ms`.
+В `module-functions.w46tiny.c:116` есть вызов
+`Nova_Sample_method_exit_timeout_ms(item)`, определения в этом файле нет.
+Варианты в отдельных файлах с соответствующими именами модулей:
+
+- `w46base` без объявления метода порога прошёл проверку, сборку и запуск.
+  Вывод по строкам — `1 after`.
+- `w46direct` добавляет после `println(item.id)` в блоке `consume`
+  вызов `println(item.exit_timeout_ms())`. Все три кода равны 0, вывод —
+  `1 1 after`. В файле C есть и определение, и неявный вызов метода.
+- С приостановками в очистке та же ошибка у `u46slow`, `u46fast`,
+  `u46prefer`. Контроли с явным вызовом приведены в
+  [волне 46](296-runtime-coverage.md#волна-46-порядок-очистки-и-порог-предупреждения).
+
+Сбой воспроизводится без обработчика Application, сна и предупреждений.
+Причина отсутствия определения не локализована. Успех режима `nova test`
+для ресурса с собственным порогом не закрывает отказ отдельной сборки.
