@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+//
+// Registry 221.1 №2357: the operation's parameter keeps the declared type
+// inside the handler; an outer name of the same sign is not seen.
+module standalone.r2357_op_param_interrupt_pos
+
+type Counter effect {
+    fn read(v int) -> int
+}
+
+fn main() Io -> () {
+    ro v = "outer"
+    ro h = effect Counter { read(v) -> int => interrupt v }
+    ro i = with Counter = h { Counter.read(7) }
+    println(i)
+}

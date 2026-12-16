@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INTERRUPT_WITH_TYPE
+//
+// Registry 221.1 №2357, acceptance of 85894f897: a handler operation's
+// parameter has the type of the effect declaration (D61 §11), so
+// `interrupt v` interrupts with that type. The candidate saw no type for
+// `v` and judged nothing.
+module neg.r2357_op_param_interrupt_neg
+
+type Counter effect {
+    fn read(v int) -> int
+}
+
+fn main() Io -> () {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- `v` is the operation's `int` parameter
+    ro h = effect Counter { read(v) -> int => interrupt v }
+    ro s = with Counter = h {
+        ro n = Counter.read(7)
+        "count: ${n}"
+    }
+    println(s)
+}

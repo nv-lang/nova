@@ -9,6 +9,7 @@ type Sites = Vec<(ResolvedType, crate::diag::Span)>;
 
 const WITH: &str = "the `with` block yields";
 const FACTORY: &str = "the function declares the interrupt type";
+const BINDING: &str = "the binding declares the interrupt type";
 
 /// `interrupt` sites of a handler-method body. A nested handler literal is
 /// another `with`'s business; a closure has its own exit, so neither is entered.
@@ -92,14 +93,29 @@ fn sites_block(
     }
 }
 
-/// The op's own parameters are typed by the effect declaration; they are not
-/// in the outer scope, and an outer name of the same sign must not be seen.
-fn op_scope(scope: &HashMap<String, TypeRef>, params: &[crate::ast::HandlerMethodParam]) -> HashMap<String, TypeRef> {
+/// The op's own parameters are typed by the effect declaration (D61 §11);
+/// they are not in the outer scope, and an outer name of the same sign must
+/// not be seen. A parameter the declaration does not type stays unknown.
+fn op_scope(
+    scope: &HashMap<String, TypeRef>,
+    env: &TypeCheckCtx,
+    effect: &str,
+    m: &crate::ast::HandlerMethod,
+) -> HashMap<String, TypeRef> {
     let mut s = scope.clone();
-    for p in params {
+    for (i, p) in m.params.iter().enumerate() {
         s.remove(&p.name);
+        if let Some(ty) = declared_param_type(env, effect, &m.name, i) {
+            s.insert(p.name.clone(), ty);
+        }
     }
     s
+}
+
+fn declared_param_type(env: &TypeCheckCtx, effect: &str, op: &str, i: usize) -> Option<TypeRef> {
+    let td = env.types_get_here(effect)?;
+    let crate::ast::TypeDeclKind::Effect(methods) = &td.kind else { return None };
+    methods.iter().find(|m| m.name == op)?.params.get(i).map(|p| p.ty.clone())
 }
 
 /// `Effect[E, IRT]` -> `IRT`; a bare `Effect[E]` is `Effect[E, never]` (D87).
@@ -148,12 +164,14 @@ impl<'a> TypeCheckCtx<'a> {
     /// Every `interrupt v` of a handler literal. Empty = the literal never interrupts.
     fn interrupt_sites(
         &self,
+        effect_name: &[String],
         methods: &[crate::ast::HandlerMethod],
         scope: &HashMap<String, TypeRef>,
     ) -> Sites {
         let mut out = Vec::new();
+        let effect = effect_name.last().map(String::as_str).unwrap_or("");
         for m in methods {
-            let s = op_scope(scope, &m.params);
+            let s = op_scope(scope, self, effect, m);
             match &m.body {
                 HandlerMethodBody::Expr(e) => sites(self, e, &s, &mut out),
                 HandlerMethodBody::Block(b) => sites_block(self, b, &s, &mut out),
@@ -225,8 +243,8 @@ impl<'a> TypeCheckCtx<'a> {
         let Some(w) = self.with_body_type(body, scope) else { return };
         match &binding.handler.kind {
             // A literal: its own interrupt sites.
-            ExprKind::HandlerLit { methods, .. } => {
-                let sites = self.interrupt_sites(methods, scope);
+            ExprKind::HandlerLit { effect_name, methods } => {
+                let sites = self.interrupt_sites(effect_name, methods, scope);
                 self.check_interrupt_with_type(&sites, &w, WITH, errors);
             }
             // A lambda handler: its body is the one handler method.
@@ -276,10 +294,10 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let ExprKind::HandlerLit { methods, .. } = &value.kind else { return };
+        let ExprKind::HandlerLit { effect_name, methods } = &value.kind else { return };
         let TypeRef::Named { generics, .. } = ret else { return };
         let Some(irt) = declared_irt(ret) else { return };
-        let sites: Sites = self.interrupt_sites(methods, scope)
+        let sites: Sites = self.interrupt_sites(effect_name, methods, scope)
             .into_iter()
             .filter(|(t, _)| !absorbs(t))
             .collect();
@@ -309,8 +327,8 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let ExprKind::HandlerLit { methods, .. } = &e.kind else { return };
-        let sites = self.interrupt_sites(methods, scope);
+        let ExprKind::HandlerLit { effect_name, methods } = &e.kind else { return };
+        let sites = self.interrupt_sites(effect_name, methods, scope);
         if e.id.is_set() {
             self.handler_lit_sites.borrow_mut().insert(e.id, sites.clone());
         }
@@ -327,11 +345,20 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some(name) = pattern_simple_name(&decl.pattern) else { return };
-        let ExprKind::HandlerLit { methods, .. } = &decl.value.kind else { return };
-        // `ro h Effect[E] = effect E { ... interrupt v ... }`: the same refusal as a factory.
+        // `ro h = a`: the name refers to what `a` refers to.
+        if let ExprKind::Ident(from) = &decl.value.kind {
+            let lit = self.handler_lit_bindings.borrow().iter().rev()
+                .find(|(n, _)| n == from).map(|(_, id)| *id);
+            if let Some(lit) = lit {
+                self.handler_lit_bindings.borrow_mut().push((name, lit));
+            }
+            return;
+        }
+        let ExprKind::HandlerLit { effect_name, methods } = &decl.value.kind else { return };
+        // `ro h Effect[E, T] = effect E { ... interrupt v ... }`: judged as a factory is.
         if let Some(irt) = decl.ty.as_ref().and_then(declared_irt) {
             if matches!(irt.peel_view(), ResolvedType::Never) {
-                if let Some((ty, span)) = self.interrupt_sites(methods, scope).into_iter().find(|(t, _)| !absorbs(t)) {
+                if let Some((ty, span)) = self.interrupt_sites(effect_name, methods, scope).into_iter().find(|(t, _)| !absorbs(t)) {
                     errors.push(Diagnostic::new(
                         format!(
                             "[E_EFFECT_NEVER_INTERRUPTS] handler interrupts with `{}`, but the \
@@ -343,6 +370,14 @@ impl<'a> TypeCheckCtx<'a> {
                         span,
                     ));
                 }
+            } else if !absorbs(&irt) {
+                let TypeRef::Named { generics, .. } = decl.ty.as_ref().unwrap() else { return };
+                let Some(irt_ref) = generics.get(1) else { return };
+                let sites: Sites = self.interrupt_sites(effect_name, methods, scope)
+                    .into_iter()
+                    .filter(|(t, _)| !absorbs(t))
+                    .collect();
+                self.check_interrupt_with_type(&sites, irt_ref, BINDING, errors);
             }
         }
         if decl.value.id.is_set() {

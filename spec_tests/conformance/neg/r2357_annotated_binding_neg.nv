@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INTERRUPT_WITH_TYPE
+//
+// Registry 221.1 №2357, acceptance of 85894f897: a binding annotated
+// `Effect[E, T]` is a declaration of the interrupt type, like a factory's
+// return. The candidate refused `Effect[E]` only, so `interrupt 7` under an
+// annotated `Effect[Counter, str]` passed the check.
+module neg.r2357_annotated_binding_neg
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- `str` declared, `int` interrupted
+    ro h Effect[Counter, str] = effect Counter { read() -> int => interrupt 7 }
+    println(h.read())
+}
