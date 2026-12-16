@@ -18,6 +18,7 @@ ffi-cookbook
 field-cache-optimization
 field-visibility-guide
 io-fs
+json-integers
 language-tour
 linux-build
 nova-cli
