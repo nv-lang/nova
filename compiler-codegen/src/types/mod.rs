@@ -26910,6 +26910,18 @@ impl<'a> TypeCheckCtx<'a> {
                 to: typeref_display(expected),
             };
         }
+        // D496: a bare type parameter is not itself a sum. Treating T as
+        // Any here skips the unique-payload check and emits T as Sum[T].
+        // Let assignable decide whether a single conversion is permitted.
+        if let TypeRef::Named { path, generics, .. } = found_tr.strip_modifiers() {
+            if path.len() == 1 && generics.is_empty() && expr_gs.contains_key(&path[0]) {
+                if let ResolvedType::Named { name, .. } = &exp_rt {
+                    if self.types_get_here(name).is_some_and(|td| matches!(td.kind, TypeDeclKind::Sum(_))) {
+                        return Compat::Bad { found: typeref_display(&found_tr) };
+                    }
+                }
+            }
+        }
         if cat_compatible_rt(&found_rt, &exp_rt) {
             Compat::Ok
         } else {
@@ -29552,7 +29564,13 @@ impl<'a> TypeCheckCtx<'a> {
                         // win the name-only global `self.types` slot.
                         let decl_span = self.call_return_decl_span.borrow()
                             .get(&expr.id).copied();
-                        return Self::resolved_to_typeref(rt, decl_span.unwrap_or(expr.span));
+                        let span = decl_span.unwrap_or(expr.span);
+                        // D496 (#2368): retain the qualifier and any type parameter
+                        // inside a readonly call result until compatibility is checked.
+                        if matches!(rt, ResolvedType::Readonly(_)) {
+                            return Self::resolved_to_typeref_tp(rt, span);
+                        }
+                        return Self::resolved_to_typeref(rt, span);
                     }
                 }
                 None

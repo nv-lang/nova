@@ -1,0 +1,35 @@
+// EXPECT_STDOUT 7 7 7 14 7
+module standalone.r2368_readonly_method
+
+type Holder { data int }
+fn Holder @read() -> ro int => @data
+fn int @twice() -> ro int => @ * 2
+
+#coerce
+type Boxed enum
+    | Number(int)
+    | Other(str)
+
+fn tail(b Holder) -> ro Boxed { b.read() }
+fn early(b Holder) -> ro Boxed { return b.read() }
+fn chain(b Holder) -> ro Boxed => b.read().twice()
+fn unpack(x Boxed) -> int => match x { Number(v) => v, _ => -1 }
+
+type Cell[T] { item T }
+fn Cell[T] @get() -> ro T => @item
+#coerce
+type Choice[T] enum
+    | Value(T)
+    | Missing
+fn lift[T](b Cell[T]) -> ro Choice[T] => b.get()
+
+fn main() Io -> () {
+    ro b Holder = { data: 7 }
+    ro c Cell[int] = { item: 7 }
+    ro a = unpack(tail(b))
+    ro d = unpack(early(b))
+    ro e = unpack(b.read())
+    ro f = unpack(chain(b))
+    ro g = match lift(c) { Value(v) => v, _ => -1 }
+    println("${a} ${d} ${e} ${f} ${g}")
+}

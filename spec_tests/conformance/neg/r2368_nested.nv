@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.r2368_nested
+
+type Holder { data int }
+fn Holder @read() -> ro int => @data
+#coerce
+type Inner enum
+    | Number(int)
+    | Other(str)
+#coerce
+type Target enum
+    | Wrapped(Inner)
+    | Empty
+
+// nova:expect E7301
+fn wrap(b Holder) -> ro Target => b.read()
