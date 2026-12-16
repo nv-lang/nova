@@ -13908,7 +13908,7 @@ pub fn migrate_method_closures(src: &str) -> Result<String, Diagnostic> {
     migrate_d43_calls(src, true)
 }
 
-/// Set shorten_methods to false for consumers that still target pre-D43 compilers.
+/// Set shorten_methods to false to migrate trailing fn independently of method syntax.
 pub fn migrate_d43_calls(src: &str, shorten_methods: bool) -> Result<String, Diagnostic> {
     let tokens = crate::lexer::lex_with_file_id(src, crate::diag::MAIN_FILE_ID)?;
     let mut parser = Parser::with_src(tokens, src.to_owned());

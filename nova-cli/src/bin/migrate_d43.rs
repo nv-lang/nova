@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 struct Options {
     #[arg(long)]
     write: bool,
-    /// Only move trailing fn closures. Keep method calls compatible with Oracle 0.1.17.
+    /// Only move trailing fn closures. Use an Oracle build with the #2392 fix.
     #[arg(long)]
     trailing_fn_only: bool,
     /// Print the first replacement in each affected file and fail without writing.
@@ -52,6 +52,9 @@ fn migrate(opts: Options) -> Result<ExitCode, String> {
             }
             changes.push((path, out));
         }
+    }
+    if opts.write && !changes.is_empty() {
+        eprintln!("D43: use Oracle with the #2392 fix. Older compilers can lose the result of an inline fn without an explicit return type.");
     }
     for (path, out) in &changes {
         if !opts.check {

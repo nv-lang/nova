@@ -116,6 +116,10 @@ if (-not $SkipBuild) {
 }
 
 $NovaOracleExe = Join-Path $RepoRoot "nova-cli\target\release\nova.exe"
+$D43Exe = Join-Path $RepoRoot "nova-cli\target\release\migrate_d43.exe"
+if (-not (Test-Path -LiteralPath $D43Exe -PathType Leaf)) {
+    throw "Missing migrate_d43.exe. Build all nova-cli binaries before packaging."
+}
 $NovaLspExe = Join-Path $RepoRoot "target\release\nova-lsp.exe"
 
 if (-not (Test-Path $NovaOracleExe)) {
@@ -138,6 +142,7 @@ New-Item -ItemType Directory -Force -Path $OutDirFull | Out-Null
 
 Write-Host "=== Копирую бинари ==="
 Copy-Item $NovaOracleExe (Join-Path $StageDir "nova.exe")
+Copy-Item $D43Exe (Join-Path $StageDir "migrate_d43.exe")
 Copy-Item $NovaLspExe (Join-Path $StageDir "nova-lsp.exe")
 
 Write-Host "=== Копирую std/ (стандартная библиотека, исходники) ==="
@@ -322,6 +327,13 @@ $ReadmeContent = @"
 
 3. Проверь: nova --version должен вывести nova $Version.
 
+## Миграция D43
+
+Проверка без записи: migrate_d43 --check src/main.nv
+Применение замен: migrate_d43 --write src/main.nv
+Чтобы перенести только хвостовые fn, добавь --trailing-fn-only.
+Для изменённых файлов нужен Oracle с исправлением №2392. Проверь изменения и тесты проекта перед фиксацией.
+
 ## Требования
 
 Nova компилирует программы в C, поэтому на машине нужен C-компилятор:
@@ -441,6 +453,12 @@ if ($SmokeTest) {
         if (-not (Test-Path (Join-Path $InstallDir "nova.exe"))) {
             throw "SmokeTest FAIL: nova.exe не найден в распакованном архиве ($InstallDir)"
         }
+        $InstalledD43 = Join-Path $InstallDir "migrate_d43.exe"
+        if ((Get-FileHash $InstalledD43).Hash -ne (Get-FileHash $D43Exe).Hash) {
+            throw "SmokeTest FAIL: packaged D43 migrator differs from the build"
+        }
+        & $InstalledD43 --help | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "SmokeTest FAIL: D43 migrator does not start" }
         if ((Get-FileHash (Join-Path $InstallDir "nova.exe")).Hash -ne (Get-FileHash $NovaOracleExe).Hash) {
             throw "SmokeTest FAIL: packaged nova.exe differs from the Rust Oracle CLI"
         }
