@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR unknown #cfg OS
+module neg.r2355_not
+// nova:expect unknown #cfg OS
+#cfg(!target_os = "linxu")
+fn main() -> () {}

@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR unknown #cfg OS
+module neg.r2355_short
+// nova:expect unknown #cfg OS
+#cfg((os.windows || os.unix) || os.linxu)
+fn main() -> () {}

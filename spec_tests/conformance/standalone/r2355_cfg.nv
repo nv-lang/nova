@@ -1,0 +1,5 @@
+// EXPECT_STDOUT cfg-ok
+module standalone.r2355_cfg
+#cfg((os.windows || os.posix) &&
+    !feature."r2355-disabled" && !feature.r2355_disabled)
+fn main() Io -> () { println("cfg-ok") }

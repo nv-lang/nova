@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR unknown #cfg OS
+// nova:expect unknown #cfg OS
+#cfg(!(os.linux || os.linxu))
+module neg.r2355_group
+fn main() -> () {}

@@ -1533,10 +1533,12 @@ impl Parser {
     /// `cfg_and := cfg_not ('&&' cfg_not)*`
     fn parse_cfg_and(&mut self) -> Result<CfgPredicate, Diagnostic> {
         let first = self.parse_cfg_not()?;
+        self.skip_plain_newlines();
         let mut parts = vec![first];
         while matches!(self.peek().kind, TokenKind::AmpAmp) {
             self.bump(); // &&
             parts.push(self.parse_cfg_not()?);
+            self.skip_plain_newlines();
         }
         if parts.len() == 1 {
             Ok(parts.into_iter().next().unwrap())
@@ -1547,6 +1549,7 @@ impl Parser {
 
     /// `cfg_not := '!' cfg_not | cfg_atom`
     fn parse_cfg_not(&mut self) -> Result<CfgPredicate, Diagnostic> {
+        self.skip_plain_newlines();
         if matches!(self.peek().kind, TokenKind::Bang) {
             self.bump(); // !
             let inner = self.parse_cfg_not()?;
@@ -1557,6 +1560,13 @@ impl Parser {
     }
 
     /// `cfg_atom := '(' cfg_expr ')' | key '=' string`
+    fn cfg_os(name: String, span: Span) -> Result<CfgPredicate, Diagnostic> {
+        match name.as_str() {
+            "windows" | "linux" | "macos" | "unix" | "posix" => Ok(CfgPredicate::TargetOs(name)),
+            _ => Err(Diagnostic::new(format!("unknown #cfg OS `{name}`, expected windows, linux, macos, unix or posix"), span)),
+        }
+    }
+
     fn parse_cfg_atom(&mut self) -> Result<CfgPredicate, Diagnostic> {
         // Скобочная группа.
         if matches!(self.peek().kind, TokenKind::LParen) {
@@ -1569,9 +1579,28 @@ impl Parser {
             self.bump(); // )
             return Ok(inner);
         }
-        // Атом: key '=' string.
-        let start = self.peek().span;
-        let (key, _) = self.parse_ident()?;
+        let (key, start) = self.parse_ident()?;
+        // D99: validate every atom before boolean evaluation, even in a
+        // short-circuited branch. Keep legacy input during migration.
+        if matches!(self.peek().kind, TokenKind::Dot) {
+            let dot = self.peek().span;
+            self.bump();
+            let span = self.peek().span;
+            if start.end != dot.start || dot.end != span.start {
+                return Err(Diagnostic::new("unexpected space inside #cfg atom", dot));
+            }
+            let name = match &self.peek().kind {
+                TokenKind::Ident(s) => s.clone(),
+                TokenKind::Str(s) if key == "feature" && !s.is_empty() => s.clone(),
+                _ => return Err(Diagnostic::new("expected a nonempty #cfg name", span)),
+            };
+            self.bump();
+            return match key.as_str() {
+                "os" => Self::cfg_os(name, span),
+                "feature" => Ok(CfgPredicate::Feature(name)),
+                _ => Err(Diagnostic::new("unknown #cfg key, expected os or feature", start)),
+            };
+        }
         if !matches!(self.peek().kind, TokenKind::Eq) {
             return Err(Diagnostic::new(
                 format!("expected `=` after `{}` in #cfg predicate", key),
@@ -1589,7 +1618,7 @@ impl Parser {
         };
         match key.as_str() {
             "feature" => Ok(CfgPredicate::Feature(value)),
-            "target_os" => Ok(CfgPredicate::TargetOs(value)),
+            "target_os" => Self::cfg_os(value, value_span),
             other => Err(Diagnostic::new(
                 format!("unknown #cfg key `{}` — expected `feature` or `target_os` \
                          (composition via `||` `&&` `!`)", other),
