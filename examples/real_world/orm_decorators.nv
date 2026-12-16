@@ -314,7 +314,7 @@ test "audit: каждый exec пишется в detach-задачу" {
         Db.query(sql`SELECT * FROM users`)             // audit на SELECT не пишется
     }
 
-    ro exec_count = log.filter(|e| !e.template.starts_with("SELECT")).len()
+    ro exec_count = log.filter{|e| !e.template.starts_with("SELECT")}.len()
     assert(exec_count == 2)                            // только два exec'а
 }
 

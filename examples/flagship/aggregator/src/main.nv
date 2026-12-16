@@ -56,7 +56,7 @@ fn frontend_html() -> []u8 => embed("../frontend/index.html")
 // all the way to `SocketAddr.loopback`'s `requires` contract below, which
 // panics loudly instead of the old silent truncate-and-bind-wrong-port.
 fn resolve_port() Os -> int =>
-    env("AGGREGATOR_PORT").flat_map(|s| s.to_int().ok()) ?? DEFAULT_PORT
+    env("AGGREGATOR_PORT").flat_map{|s| s.to_int().ok()} ?? DEFAULT_PORT
 
 // Bind address: env override (`AGGREGATOR_BIND`, e.g. "0.0.0.0" for Docker —
 // `-p host:container` can't reach a loopback-bound listener) or the local
@@ -64,7 +64,7 @@ fn resolve_port() Os -> int =>
 // for the container-side override, `ENV AGGREGATOR_BIND=0.0.0.0`). A
 // malformed value falls back to loopback too (honest default over a crash).
 fn resolve_addr(port int) Os -> SocketAddr =>
-    env("AGGREGATOR_BIND").flat_map(|host| "${host}:${port}".to_socket_addr().ok()) ?? SocketAddr.loopback(port)
+    env("AGGREGATOR_BIND").flat_map{|host| "${host}:${port}".to_socket_addr().ok()} ?? SocketAddr.loopback(port)
 
 // ── fn main: accept-loop (the only part that needs manual handling —
 //    `http.servernet` has no reusable accept-loop function) ───────────
@@ -133,7 +133,7 @@ fn legend_of(req ServerRequest) -> str => req.query_param("legend") ?? "weather"
 fn mode_of(req ServerRequest) -> str => req.query_param("mode") ?? "demo"
 
 fn seed_of(req ServerRequest) -> int =>
-    req.query_param("seed").flat_map(|s| s.to_int().ok()) ?? 42
+    req.query_param("seed").flat_map{|s| s.to_int().ok()} ?? 42
 
 // ── Run dispatch (legend x mode -> Report + context) ────────────────────────
 
@@ -267,7 +267,7 @@ fn events_body(legend str, mode str, seed int) Time -> ServerResponse {
 
     mut chunks [][]u8 = []
     chunks.push(sse_event("replay_info", dto_json(ReplayInfo { total_ms, time_scale: 1 })))
-    chunks.extend(records.map(|r| sse_event(r.kind, dto_json(r))))
+    chunks.extend(records.map{|r| sse_event(r.kind, dto_json(r))})
     chunks.push(sse_event("run_summary", dto_json(dto)))
     ServerResponse.sse(StreamBody.from_chunks(chunks))
 }
