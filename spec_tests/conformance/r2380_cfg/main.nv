@@ -1,0 +1,4 @@
+// EXPECT_STDOUT 42
+module r2380_cfg.main
+import ./provider.{pick}
+fn main() Io -> () { println(pick()) }

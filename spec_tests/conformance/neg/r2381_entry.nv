@@ -1,0 +1,4 @@
+// EXPECT_COMPILE_ERROR entry file disabled by #cfg
+#cfg(feature.r2381_entry)
+module neg.r2381_entry
+fn main() Io -> () { println("disabled entry ran") }

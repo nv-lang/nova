@@ -1,0 +1,2 @@
+module r2380_cfg.provider
+export fn pick() -> int => 42

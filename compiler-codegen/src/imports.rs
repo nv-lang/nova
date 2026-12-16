@@ -841,6 +841,9 @@ pub fn resolve_imports_inline_ex(
     include_test_peers: bool,
 ) -> Result<()> {
     crate::imports_stats::note_resolve_call();
+    if !cfg_active(module) {
+        return Err(anyhow!("entry file disabled by #cfg: {}", entry_path.display()));
+    }
     // Registry 822: признак, а не отказ. Установка поля не меняет поток
     // управления, поэтому не может сломать вызывающих, которые НАМЕРЕННО
     // резолвят без стандартной библиотеки (шесть тестов ниже в этом файле).
@@ -2898,9 +2901,16 @@ pub fn eval_cfg_predicate(
 /// Проверяет все `#cfg` атрибуты — если хоть один inactive → peer inactive.
 /// (AND semantic между разными `#cfg` атрибутами; внутри одного — `any/all/not`.)
 fn cfg_active(module: &Module) -> bool {
+    cfg_attrs_active(&module.attrs)
+}
+
+pub(crate) fn cfg_attrs_active(attrs: &[crate::ast::ModuleAttr]) -> bool {
+    if !attrs.iter().any(|a| matches!(a.kind, crate::ast::ModuleAttrKind::Cfg(_))) {
+        return true;
+    }
     let target = current_target_os();
     let features = enabled_features();
-    for attr in &module.attrs {
+    for attr in attrs {
         if let crate::ast::ModuleAttrKind::Cfg(pred) = &attr.kind {
             if !eval_cfg_predicate(pred, target, &features) {
                 return false;

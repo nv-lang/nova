@@ -1,0 +1,3 @@
+#cfg(feature.r2380_bad)
+module r2380_cfg.provider
+export fn broken( -> int => 8

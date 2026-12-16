@@ -707,7 +707,10 @@ impl Parser {
 
         let mut imports = Vec::new();
         let mut items = Vec::new();
-        loop {
+        // D99: retain the header so the loader can distinguish an excluded
+        // peer from an explicitly requested entry. Do not parse its body.
+        let active_file = crate::imports::cfg_attrs_active(&module_attrs);
+        while active_file {
             self.skip_newlines();
             // Plan 45 Ф.2 / D104: на каждой итерации loop'а проверяем,
             // не появился ли Inner doc-comment (`//!`) — допустимо
