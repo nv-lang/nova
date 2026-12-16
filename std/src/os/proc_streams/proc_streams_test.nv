@@ -19,6 +19,7 @@ module proc_streams.proc_streams_test
 import std.os.{Command, Child, ChildStdin, ChildStdout, ChildStderr, Stdio, Os, real_os, temp_dir}
 import std.io.{IoError, ErrorKind, read_to_end, write_all}
 import std.fs.{Path}
+import std.runtime.sync.{AtomicIntCell}
 import std.time.duration
 
 // A 64-byte block: 63 visible characters + '\n'. `emit_cmd(n)` prints n of them.
@@ -384,20 +385,115 @@ test "p294 F4: write to a child that already exited -> Err(BrokenPipe), no panic
 
 // ─── Cancellation ──
 
-test "p294 C1: supervised(timeout:) around wait() kills the child and reports Interrupted" {
+// No.2361 (D442): the wait does not answer a cancellation with a value. The body ends AT the
+// wait with the scope's CANCEL, nothing after it runs, the block is the timeout's own outcome.
+test "p294 C1: supervised(timeout:) around wait() cuts the body at the wait and kills the child" {
     ro t0 = Timestamp.now().unix_millis()
+    mut after = 0
     ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
         supervised(timeout: 200.to_millis()) {
             consume child = must_child(sleep_cmd(10).start(), "start")
             match child.wait() {
-                Ok(st) => panic("expected the wait to be interrupted, got exit ${st.code()}")
-                Err(e) => assert(e.kind == ErrorKind.Interrupted)
+                Ok(st) => { after += 1; println("exit ${st.code()}") }
+                Err(e) => { after += 10; println("${e}") }
             }
+            after += 100
         }
         1
     }
     ro elapsed = Timestamp.now().unix_millis() - t0
+    assert(r == 0)                                   // TimeoutError was the block's outcome
+    assert(after == 0)
     assert(elapsed < 3000)                           // killed, not outlasted (the child sleeps 10 s)
+}
+
+// ─── No.2361 (D442): Command.run() cut by a structural cancellation ───
+// D453's one-call run is a wait like Child.wait(): a structural cancellation ends the caller's
+// body with the scope's CANCEL - nothing after the call runs - and the process is killed.
+
+fn cut_run(after AtomicIntCell) Os -> () {
+    match sleep_cmd(30).run() {
+        Ok(_st) => { ro _ = after.fetch_add(1) }
+        Err(_e) => { ro _ = after.fetch_add(10) }    // a cut run returns no value, not even an Err
+    }
+    ro _ = after.fetch_add(100)
+}
+
+test "p294 N6: a timeout cuts a DIRECT Command.run() - nothing after it runs, the child is killed" {
+    with Os = real_os() {
+        ro after = AtomicIntCell.new(0)
+        ro t0 = Timestamp.now().unix_millis()
+        ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
+            supervised(timeout: 300.to_millis()) {
+                cut_run(after)
+            }
+            1
+        }
+        assert(r == 0)
+        assert(after.load() == 0)
+        assert(Timestamp.now().unix_millis() - t0 < 8000)
+    }
+}
+
+test "p294 N7: a timeout cuts Command.run() in a SPAWNED fiber - the fiber ends at the run" {
+    ro after = AtomicIntCell.new(0)
+    mut outer = 0
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
+        supervised(timeout: 300.to_millis()) {
+            spawn {
+                with Os = real_os() {
+                    cut_run(after)
+                }
+            }
+        }
+        1
+    }
+    outer += 1
+    assert(r == 0)
+    assert(after.load() == 0)
+    assert(outer == 1)
+}
+
+test "p294 N8: a cancel token cuts a DIRECT Command.run() - the block is the cancel's own outcome" {
+    with Os = real_os() {
+        ro after = AtomicIntCell.new(0)
+        mut outer = 0
+        ro t0 = Timestamp.now().unix_millis()
+        ro tok = CancelToken.new()
+        supervised(cancel: tok) {
+            spawn {
+                300.to_millis().sleep()
+                tok.cancel("p294 N8")
+            }
+            cut_run(after)
+        }
+        outer += 1
+        assert(tok.is_cancelled())
+        assert(after.load() == 0)
+        assert(outer == 1)
+        assert(Timestamp.now().unix_millis() - t0 < 8000)
+    }
+}
+
+test "p294 N9: a cancel token cuts Command.run() in a SPAWNED fiber - the fiber ends at the run" {
+    ro after = AtomicIntCell.new(0)
+    mut outer = 0
+    ro tok = CancelToken.new()
+    supervised(cancel: tok) {
+        spawn {
+            300.to_millis().sleep()
+            tok.cancel("p294 N9")
+        }
+        spawn {
+            with Os = real_os() {
+                cut_run(after)
+            }
+        }
+    }
+    outer += 1
+    assert(tok.is_cancelled())
+    assert(after.load() == 0)
+    assert(outer == 1)
 }
 
 test "p294 C2: releasing the handle without wait() kills the child (no orphan outlives its owner)" {

@@ -154,13 +154,22 @@ fn main() Proc Io -> () {
 
 ## Cancellation
 
-* **`supervised(timeout: …)` around `wait()` kills the child** (the whole tree with `Tree.Group`)
-  and the wait answers `Err(Interrupted)`; on POSIX the child dies by `Kill` (`signal() == Some(9)`).
+* **A cancelled scope ends the wait itself.** When `supervised(timeout: …)` / `(cancel: …)` is
+  cancelled while it covers `wait()`, `Command.run()` or a PTY `wait()`, the runtime kills the
+  child (the whole tree with `Tree.Group`), finishes the wait's own cleanup and stops the body
+  **at the wait** with the scope's cancellation: the code after the wait does not run, in the
+  block's own body and in a `spawn`ed fiber alike. The block then ends with its own outcome —
+  `TimeoutError` for `timeout:` (D442).
+* **Inside a cleanup the wait keeps its value.** Under the cancel mask a cut wait answers
+  `Err(Interrupted)` and the cleanup runs to its end; the cancellation is delivered after it.
+* **A child that exited before the cancellation** reports its status as usual — `Ok(status)`,
+  and the code after the wait runs.
 * **A cancelled read or write closes that stream.** Every later call on it answers
   `Err(NotConnected)`, so the `std.io` helpers return instead of retrying for ever.
 
-What a cancelled scope does with the code after the wait is governed by structured concurrency
-([D442](../../spec/decisions/06-concurrency.md#current-d442)), not by this page.
+What a cancelled scope does with the code around the wait is governed by
+[structured concurrency](structured-concurrency.md) (D442); this page only lists what it means
+for a child process.
 
 ## Pseudo terminal (PTY)
 

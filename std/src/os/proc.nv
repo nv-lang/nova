@@ -82,8 +82,9 @@ export type Proc effect {
     fn take_stdout(child Child) -> Option[ChildPipe]
     fn take_stderr(child Child) -> Option[ChildPipe]
     fn child_pid(child Child) -> int
-    // Cancelled by the enclosing `supervised(timeout:)` / `(cancel:)`: the child is killed,
-    // `Err(Interrupted)`.
+    // Cancelled by the enclosing `supervised(timeout:)` / `(cancel:)`: the child is killed and
+    // the wait ends with the scope's CANCEL, not a value (D442, No.2361); `Err(Interrupted)`
+    // only under the cancel mask.
     fn child_wait(child Child) -> Result[ExitStatus, IoError]
     fn child_try_wait(child Child) -> Result[Option[ExitStatus], IoError]
     fn child_release(child Child) -> ()
@@ -200,8 +201,9 @@ export fn Child mut @take_stderr() Proc -> Option[ChildStderr] {
 
 /// Wait for the child to exit. Parks the calling fiber, not the OS thread. Output the
 /// child has produced stays readable from the pipes you hold. If the enclosing
-/// `supervised(timeout:)` / `(cancel:)` fires first, the child is killed and the result is
-/// `Err(Interrupted)` (D453, same choice).
+/// `supervised(timeout:)` / `(cancel:)` fires first, the child is killed and a structural
+/// cancellation ends the caller's wait with the scope's CANCEL before anything after it runs
+/// (D442, No.2361); under the cancel mask (a cleanup) it is `Err(Interrupted)`.
 #stable(since = "0.1")
 export fn Child mut @wait() Proc -> Result[ExitStatus, IoError] => Proc.child_wait(@)
 
