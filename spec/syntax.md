@@ -1192,17 +1192,27 @@ probe. Binding the array to `pairs` first worked (plan 296, findings 15 and 58).
 
 `break` exits the loop and `continue` starts the next iteration.
 Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
-`break` targets the nearest loop. Only `loop` accepts a result on
-the same line as `break`. Both `for` and `while` reject it.
-A `while` loop has no `else`.
+`break` targets the nearest loop. A line ending with `break` supplies
+no value. Only `loop` allows an expression on the same line after
+`break`. In `for` and `while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR`
+even inside an enclosing `loop`. A `while` loop has no `else`.
+The `continue` statement never takes a value.
+
+Use a value-producing loop wherever an `if` expression can appear,
+including an initializer, an argument, an operand or a function’s
+final expression. The expected type applies to the values of the exits.
+For example, in `ro a u8 = loop { break 1 }` the literal has type `u8`.
+Transferring a value from a `consume` binding through `break` transfers
+ownership out of the loop under the same rules as returning it from a function.
 
 A `loop` with no `break` targeting it has type `never`. With only bare
 exits it has type `()`. With value exits it has the common type of
 their expressions, as for `match` arms. Mixing bare and value exits
 raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
-`E_LOOP_BREAK_TYPE_MISMATCH`. Oracle 0.1.17
-rejects `loop { break 42 }` (plan 296, finding 16).
-The tested Carina build also rejected a value after `break`.
+`E_LOOP_BREAK_TYPE_MISMATCH`. D485 specifies these diagnostics. In the
+tested examples Oracle reports `E_STMT_SEP_MISSING` at the first
+value after `break`, including in `for` and `while`. These examples
+do not establish exit typing or ownership transfer (plan 296, finding 16).
 
 ### Matching in a condition
 
@@ -1579,8 +1589,7 @@ despite the read-only view (issue 1495, plan 296, finding 63).
 ## Named arguments and default parameter values
 
 In functions, methods and named tuples, declare required parameters or
-fields before those with defaults. A variadic parameter comes last.
-It cannot have a default and receives an empty pack if given no arguments.
+fields before those with defaults.
 
 At a call, supply required arguments only by position, from left to right.
 Then override defaults by parameter name in any order, as in `by: 3`.
@@ -1592,7 +1601,7 @@ parentheses even if it has a default. In that case, omit its named argument.
 
 Each time a call omits an argument, the default expression is evaluated
 at the call site. It can refer to earlier parameters and module constants.
-A call to a `const fn` with constant arguments is evaluated at compile time.
+A default can call a compile-time function with constant arguments.
 
 Oracle accepts `x: 1` for a required parameter `x`. A default referring
 to a later parameter can pass checking but fail to build when used
@@ -1619,6 +1628,87 @@ fn main() Io -> () {
 ```
 
 [Executable example](../spec_tests/conformance/standalone/spec_default_argument_example.nv).
+
+### Variadic parameters
+
+Declare the final parameter as `...items []T`. Inside the function,
+`items` is an ordinary array of type `[]T`. Only one parameter can be
+variadic. Earlier parameters can have defaults. The variadic parameter
+cannot have one and receives an empty array when given no arguments
+(D69, D102).
+
+After the ordinary arguments, supply individual elements of type `T`,
+spread an array of type `[]T` with `...xs`, or combine both forms.
+For example, if `xs` contains `2` and `3`, the call `pack(1, ...xs, 4)`
+supplies four elements in source order. Inside another variadic function,
+forward the pack with `pack(...items)`. In a generic call, the compiler
+infers `T` from the elements or the spread array. For an ordinary parameter
+`items []T`, pass the whole array without `...`. Variadic elements cannot
+be supplied by name.
+
+When building a generic call, Oracle can fail to infer the type from
+individual elements or reject an array spread. Even with explicit `[int]`,
+Clang can reject the argument count in the generated C (plan 296, finding 87).
+
+### Compile-time function evaluation
+
+In `fn scale(const x int) -> const int { x * 3 }`, all parameters and
+the result carry `const`. A direct call requires arguments that can be
+evaluated at compile time. The compiler substitutes the result for
+the call. For example, `scale(7)` yields `21`, including in a default
+expression. A runtime argument raises `E_CONST_FN_NON_CONST_ARG` (D199).
+
+The body can use literals, arithmetic, primitive casts with `as`, local
+constants and calls to other compile-time functions. It can update
+a local accumulator, use `if`, destructure tuples, records and variants
+in `match`, iterate with `for` over a range and use `while` and `loop`
+with `break` and `continue`. The final expression supplies the result.
+The function cannot declare effects, call runtime operations or allocate
+on the heap. During evaluation, a `match` with no matching arm raises
+`E_CONST_FN_MATCH_EXHAUSTIVE`. An unsupported pattern raises
+`E_CONST_FN_PATTERN_NOT_SUPPORTED`.
+
+Direct and mutual recursion are allowed. The default depth limit is 256.
+The attribute `#fn_eval_max_depth(N)` before a function accepts an integer
+literal from 1 through 65535. The loop limit is 10,000 iterations.
+Exceeding these limits raises `E_CONST_FN_EVAL_DEPTH_EXCEEDED` and
+`E_CONST_FN_EVAL_ITERATIONS_EXCEEDED`, respectively. Overflow and division
+by zero during evaluation raise `E_CONST_FN_EVAL_OVERFLOW` and
+`E_CONST_FN_DIV_ZERO`.
+
+When only some of the parameters and result carry `const`, the function
+executes at runtime and may have effects. For example, in
+`fn scale_by(const factor int, x int) -> int => x * factor`, the factor
+must be known at compile time and `x` can come from runtime input.
+Calls to the same function with identical constant arguments share a
+specialization.
+
+Use `const TRIPLE = scale` for a constant alias. When passed as a value,
+as in `ro f = scale`, the function can be called at runtime through `f`.
+When a generic function is an argument, the expected function type can
+supply its type parameters. This inference does not apply when assigning
+or returning the generic function name. A result such as `-> const fn(int) -> int`
+allows a function to return a closure with constant arguments and
+local constants substituted into its body. Call such a closure-producing
+function directly. Using its name as a value raises
+`E_CONST_FN_CLOSURE_FIRST_CLASS`.
+For a generic function that returns a closure, supply one simple named
+type per type parameter at the call site, as in `make_id[int]()`.
+The expected function type does not supply these arguments.
+
+Oracle can defer evaluation until runtime, even in a default expression.
+A call through a constant alias or a local binding can fail to build.
+The binding can also fail for an ordinary function. Oracle can accept
+runtime input for a `const` parameter and pass both arguments to a mixed
+function without specialization (plan 296, findings 83–86 and 88).
+
+The expression `size_of[T]()` gives the size of a type in bytes and
+`align_of[T]()` gives its alignment. An array `[N]T` occupies `N` times
+the element size and has the alignment of the element.
+For a reference representation these queries measure the reference (D280).
+Inline records and tuples include padding between fields and at the end.
+A sum represented by value includes a tag and space for its largest variant. Opaque types, effects and protocols
+have no specified concrete layout.
 
 ## Effects in the signature
 
