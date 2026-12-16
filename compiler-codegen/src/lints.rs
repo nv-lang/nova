@@ -474,6 +474,29 @@ fn walk_expr_for_cancel_unsafe(
             walk_expr_for_cancel_unsafe(cond, external_fns, warnings);
             walk_block_for_cancel_unsafe(body, external_fns, warnings);
         }
+        // Plan 106: `if`/`while <pattern> = e [&& guard]` -- the guard, the
+        // body and the else branch all run inside the cleanup scope, like the
+        // plain `If`/`While` arms above.
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
+            walk_expr_for_cancel_unsafe(scrutinee, external_fns, warnings);
+            if let Some(g) = guard {
+                walk_expr_for_cancel_unsafe(g, external_fns, warnings);
+            }
+            walk_block_for_cancel_unsafe(then, external_fns, warnings);
+            if let Some(eb) = else_ {
+                match eb {
+                    ElseBranch::Block(b) => walk_block_for_cancel_unsafe(b, external_fns, warnings),
+                    ElseBranch::If(ie) => walk_expr_for_cancel_unsafe(ie, external_fns, warnings),
+                }
+            }
+        }
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
+            walk_expr_for_cancel_unsafe(scrutinee, external_fns, warnings);
+            if let Some(g) = guard {
+                walk_expr_for_cancel_unsafe(g, external_fns, warnings);
+            }
+            walk_block_for_cancel_unsafe(body, external_fns, warnings);
+        }
         ExprKind::Loop { body, .. } => walk_block_for_cancel_unsafe(body, external_fns, warnings),
         ExprKind::Block(b) => walk_block_for_cancel_unsafe(b, external_fns, warnings),
         ExprKind::TupleLit(items) => for x in items { walk_expr_for_cancel_unsafe(x, external_fns, warnings); },
@@ -11858,6 +11881,36 @@ mod cancel_unsafe_tests {
             "expected W_FFI_CANCEL_UNSAFE warning, got: {:?}",
             ws.iter().map(|w| w.rule).collect::<Vec<_>>()
         );
+    }
+
+    // Plan 106: the guard, the body and the else branch of `if Pat = e` (and
+    // the body of `while Pat = e`) run inside the cleanup scope. The walk had
+    // no arm for them, so an external call there was silently accepted.
+    #[test]
+    fn warns_on_external_fn_without_cancel_safe_in_if_let_and_while_let() {
+        for body in [
+            "if Some(x) = @opt { ro _r = native_close(x) }\n",
+            "if Some(x) = @opt && native_close(x) > 0 { return () }\n",
+            "if Some(x) = @opt { return () } else { ro _r = native_close(@h) }\n",
+            "while Some(x) = @opt && native_close(x) > 0 { return () }\n",
+            "while Some(x) = @opt { ro _r = native_close(x) }\n",
+        ] {
+            let m = parse(&format!(
+                "module foo\n\
+                 extern \"nova\" fn native_close(h int) -> int\n\
+                 type Conn {{ ro h int, ro opt Option[int] }}\n\
+                 fn Conn consume @cleanup(_outcome ScopeOutcome) -> () {{\n\
+                     {body}\
+                     return ()\n\
+                 }}\n"
+            ));
+            let ws = lint_module(&m);
+            assert!(
+                ws.iter().any(|w| w.rule == "W_FFI_CANCEL_UNSAFE"),
+                "expected W_FFI_CANCEL_UNSAFE for `{body}`, got: {:?}",
+                ws.iter().map(|w| w.rule).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
