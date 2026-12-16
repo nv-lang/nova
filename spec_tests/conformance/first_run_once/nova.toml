@@ -1,0 +1,15 @@
+[package]
+name = "first_run_once"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Registry 221.1 №2376: the №656 first-start counter counts once, for scoped children only"
+
+[lib]
+src = "."
+
+[dependencies]
+
+[ffi]
+c_shims      = ["first_run_once_shim.h"]
+include_dirs = []
+libs         = []

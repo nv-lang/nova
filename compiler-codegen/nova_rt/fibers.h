@@ -2938,19 +2938,17 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
         return out;
     }
 
-    /* №656, дискриминатор вилки «ребёнок не исполнялся vs декремент потерян»:
-     * счёт ПЕРВЫХ запусков в единственной воронке резюма. Первый запуск
-     * распознаётся по _nova_worker_slot < 0 — преамбула файбера выставит его
-     * при этом же (первом) резюме. Сам декремент считать здесь нельзя — он
-     * эмитится кодогеном в эпилоге (emit_spawn); но inc==first_run при
-     * зависании уже отвечает: все дети бегали → потеря ниже по течению.
-     * Счётчик безусловный (атомарный inc — копейки), печать — только в
-     * дампе состояния (сторож). */
-    {
-        NovaSpawnCtxBase* _d656 = (NovaSpawnCtxBase*)mco_get_user_data(co);
-        if (_d656 && _d656->_nova_worker_slot < 0) {
-            nova_diag656_count_first_run();
-        }
+    /* №656: the first start of a fiber dispatched by nova_runtime_spawn_into,
+     * counted once. The spawner sets co->nova_first_run_pending before the
+     * fiber is published; only the winner of the CAS above gets here, and it
+     * clears the mark, so no later resume counts again. The mark lives on
+     * the coroutine, not in the spawn context: _nova_worker_slot returns
+     * below zero for fibers without a parent scope, for a displaced fiber
+     * (-2) and at the epilogue, none of which is a first start. Counted =
+     * passed this gate; the body running is not what the counter proves. */
+    if (co->nova_first_run_pending) {
+        co->nova_first_run_pending = 0;
+        nova_diag656_count_first_run();
     }
 
     /* Save the caller's ("outer") TLS, install the fiber's own. */
