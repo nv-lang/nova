@@ -47,6 +47,13 @@
 #include <sys/mman.h>
 #include <pthread.h>
 #include <signal.h>     /* P41-6 SIGSEGV handler */
+#if defined(__APPLE__)
+#include <mach/mach.h>         /* mach_task_self, mach_port_deallocate (as libuv darwin.c / core.c) */
+#include <mach/mach_vm.h>      /* mach_vm_region -- the VM map entry at an address */
+#include <mach/vm_region.h>    /* vm_region_basic_info_data_64_t, VM_REGION_BASIC_INFO_64 */
+#include <stdbool.h>
+#include <stdint.h>
+#endif
 
 #ifdef NOVA_GC_BOEHM
 #include <gc.h>
@@ -434,25 +441,199 @@ static char* volatile _nova_main_stack_probe = NULL;
 /* (б) native-стеки потоков рантайма (воркеры, драйвер, sysmon): NPTL
  * маппит стек потока целиком → пуш полного диапазона безопасен (guard
  * NPTL исключён самим pthread_getattr_np). Append-only список. */
+#if defined(__APPLE__)
+/* An address inside the owning thread's stack, fixed when the thread
+ * registered: the region read at collection time is the one that holds it.
+ * A number, not a pointer: the local it came from is gone by then. Only
+ * Darwin has the field; the Linux node is the one it was. */
+struct NovaNativeStackRange {
+    char* volatile lo;
+    char* volatile hi;
+    uintptr_t volatile probe;
+    struct NovaNativeStackRange* next;
+};
+static struct NovaNativeStackRange* volatile _nova_native_stacks = NULL;
+
+/* ── Darwin: the GC roots the Linux code reads out of /proc and glibc.
+
+ * The kernel's own map replaces /proc/self/maps. mach_vm_region answers
+ * with the VM map entry at or above an address: its bounds and its
+ * protection are what the kernel has now, not what a page-size guess says
+ * (Apple Silicon pages are 16 KiB).
+ *
+ * Bounds of the proof -- nothing of this ran on macOS before its first CI
+ * pass; that pass is the proof, this text says what it has to show:
+ *  - an entry that reads never covers a guard page: protection belongs to
+ *    the entry, and a guard page is PROT_NONE, an entry of its own;
+ *  - a stack split into several entries (an mprotect inside it) is not cut
+ *    to one of them: the span grows over the readable entries that touch
+ *    it exactly and stay inside the thread's bounds. The walk is bounded
+ *    (NOVA_DARWIN_REGION_WALK_MAX) and stops at the first hole or
+ *    unreadable entry;
+ *  - not known here: whether XNU ever merges a thread's stack with an
+ *    unrelated readable mapping. If it does, the intersection with the
+ *    pthread bounds keeps a thread's scan inside its stack; the main
+ *    thread has no bounds but the map, so a merged neighbour would be
+ *    scanned too -- retention, the over-approximation a merged VMA gives
+ *    on Linux, never a loss. */
+
+/* The entry at or above `addr`: [lo, hi), and whether it reads. False:
+ * the kernel did not answer, or the end wraps. No containment and no
+ * protection test -- the callers make those. */
+static bool _nova_darwin_region_at(uintptr_t addr, uintptr_t* lo,
+                                   uintptr_t* hi, bool* readable) {
+    mach_vm_address_t r_start = (mach_vm_address_t)addr;
+    mach_vm_size_t r_size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    kern_return_t kr = mach_vm_region(mach_task_self(), &r_start, &r_size,
+                                      VM_REGION_BASIC_INFO_64,
+                                      (vm_region_info_t)&info, &count,
+                                      &object);
+    if (kr == KERN_SUCCESS && object != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), object);
+    }
+    if (kr != KERN_SUCCESS || r_size == 0) return false;
+    if ((uintptr_t)r_size > UINTPTR_MAX - (uintptr_t)r_start) return false;
+    *lo = (uintptr_t)r_start;
+    *hi = (uintptr_t)r_start + (uintptr_t)r_size;
+    *readable = (info.protection & VM_PROT_READ) != 0;
+    return true;
+}
+
+/* The readable entry that holds `addr`. */
+static bool _nova_darwin_readable_region(uintptr_t addr, uintptr_t* lo,
+                                         uintptr_t* hi) {
+    uintptr_t l, h;
+    bool rd;
+    if (!_nova_darwin_region_at(addr, &l, &h, &rd)) return false;
+    if (addr < l || addr >= h) return false;   /* a hole: the next entry was answered */
+    if (!rd) return false;
+    *lo = l;
+    *hi = h;
+    return true;
+}
+
+#define NOVA_DARWIN_REGION_WALK_MAX 32
+
+/* The readable span of the stack that holds `probe`, inside
+ * [bound_lo, bound_hi): the entry of the probe, then every readable entry
+ * that touches the span exactly and lies inside the bounds. */
+static bool _nova_darwin_stack_span(uintptr_t bound_lo, uintptr_t bound_hi,
+                                    uintptr_t probe, uintptr_t* lo,
+                                    uintptr_t* hi) {
+    uintptr_t l, h;
+    if (bound_lo >= bound_hi) return false;
+    if (!_nova_darwin_readable_region(probe, &l, &h)) return false;
+    if (l < bound_lo) l = bound_lo;
+    if (h > bound_hi) h = bound_hi;
+    if (l >= h) return false;
+    for (int i = 0; i < NOVA_DARWIN_REGION_WALK_MAX; i++) {
+        int moved = 0;
+        if (l > bound_lo) {
+            uintptr_t nl, nh;
+            bool nrd;
+            /* the entry at or above l - 1 extends the span only if it ends exactly at l */
+            if (_nova_darwin_region_at(l - 1, &nl, &nh, &nrd) && nrd && nh == l && nl < l) {
+                l = nl < bound_lo ? bound_lo : nl;
+                moved = 1;
+            }
+        }
+        if (h < bound_hi) {
+            uintptr_t nl, nh;
+            bool nrd;
+            /* the entry at or above h extends the span only if it starts exactly at h */
+            if (_nova_darwin_region_at(h, &nl, &nh, &nrd) && nrd && nl == h && nh > h) {
+                h = nh > bound_hi ? bound_hi : nh;
+                moved = 1;
+            }
+        }
+        if (!moved) break;
+    }
+    *lo = l;
+    *hi = h;
+    return true;
+}
+
+/* The roots of a stack were not found: the process stops, with the
+ * reason. No stdio and no malloc on this path -- the collector calls it
+ * with every thread stopped, and one of them may hold stderr's lock. */
+static void _nova_darwin_roots_fail(const char* what) {
+    static const char pre[] = "nova: GC roots lost: ";
+    static const char post[] = " -- abort\n";
+    const char* parts[3];
+    size_t lens[3];
+    parts[0] = pre;  lens[0] = sizeof pre - 1;
+    parts[1] = what; lens[1] = 0;
+    parts[2] = post; lens[2] = sizeof post - 1;
+    while (what[lens[1]]) lens[1]++;
+    for (int k = 0; k < 3; k++) {
+        size_t off = 0;
+        while (off < lens[k]) {
+            ssize_t n = write(STDERR_FILENO, parts[k] + off, lens[k] - off);
+            if (n <= 0) break;
+            off += (size_t)n;
+        }
+    }
+    abort();
+}
+#else
 struct NovaNativeStackRange {
     char* volatile lo;
     char* volatile hi;
     struct NovaNativeStackRange* next;
 };
 static struct NovaNativeStackRange* volatile _nova_native_stacks = NULL;
+#endif
 
 void nova_fiber_arena_register_native_stack(void) {
+    struct NovaNativeStackRange* nd;
+#if defined(__APPLE__)
+    /* Darwin has no pthread_getattr_np; the public pair is the stack's
+     * top and its size. The main thread is category (a) below (its stack
+     * is the growing map entry of the process, and the size reported for
+     * it is the rlimit, not what is mapped) -- as on Linux, only runtime
+     * threads register here. Every failure is loud: a thread without its
+     * node is not scanned. */
+    char probe_local;
+    uintptr_t p = (uintptr_t)&probe_local;
+    if (pthread_main_np()) return;
+    uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    uintptr_t size = (uintptr_t)pthread_get_stacksize_np(pthread_self());
+    /* The bottom must not wrap, and the thread's own frame must be inside. */
+    if (top == 0 || size == 0 || top < size) {
+        _nova_darwin_roots_fail("thread stack bounds unreadable (registration)");
+    }
+    uintptr_t bottom = top - size;
+    if (p < bottom || p >= top) {
+        _nova_darwin_roots_fail("thread stack bounds do not hold this frame (registration)");
+    }
+    nd = (struct NovaNativeStackRange*)malloc(sizeof *nd);
+    if (!nd) {
+        _nova_darwin_roots_fail("out of memory at thread stack registration");
+    }
+    nd->lo = (char*)bottom;
+    nd->hi = (char*)top;
+    nd->probe = p;
+#elif defined(__linux__)
     pthread_attr_t attr;
     if (pthread_getattr_np(pthread_self(), &attr) != 0) return;
     void* addr = NULL; size_t size = 0;
     int rc = pthread_attr_getstack(&attr, &addr, &size);
     pthread_attr_destroy(&attr);
     if (rc != 0 || !addr || !size) return;
-    struct NovaNativeStackRange* nd =
-        (struct NovaNativeStackRange*)malloc(sizeof *nd);
+    nd = (struct NovaNativeStackRange*)malloc(sizeof *nd);
     if (!nd) return;
     nd->lo = (char*)addr;
     nd->hi = (char*)addr + size;
+#else
+    /* Neither Darwin nor glibc: stack bounds were never read here (the
+     * calls above do not exist), and the file did not build on such a
+     * system before -- `nd` was undeclared past this arm. */
+    (void)nd;
+    return;
+#endif
     struct NovaNativeStackRange* h;
     do {
         h = __atomic_load_n(&_nova_native_stacks, __ATOMIC_ACQUIRE);
@@ -519,6 +700,21 @@ static inline void _nova_gc_clamp_top(char** lo, char* hi) {
 static void _nova_push_main_stack_vma(void) {
     char* probe = (char*)__atomic_load_n(&_nova_main_stack_probe, __ATOMIC_ACQUIRE);
     if (!probe) return;
+#if defined(__APPLE__)
+    /* Darwin has no /proc. The same thing from the kernel's map: the
+     * readable span that holds the probe, read at every collection (the
+     * world is stopped, the bounds hold). The bounds are the whole map:
+     * no pthread bounds of the main thread mean anything. A lost main
+     * stack is not survived quietly. */
+    uintptr_t span_lo = 0, span_hi = 0;
+    if (!_nova_darwin_stack_span(0, UINTPTR_MAX, (uintptr_t)probe,
+                                 &span_lo, &span_hi)) {
+        _nova_darwin_roots_fail("main stack: no readable VM entry holds the probe");
+    }
+    char* vma_lo = (char*)span_lo;
+    _nova_gc_clamp_top(&vma_lo, (char*)span_hi);   /* NOVA_GC_STACK_SCAN_KB */
+    GC_push_all(vma_lo, (char*)span_hi);
+#else
     int fd = open("/proc/self/maps", O_RDONLY);
     if (fd < 0) return;
     static char buf[8192 + 256];
@@ -553,6 +749,7 @@ static void _nova_push_main_stack_vma(void) {
         }
     }
     close(fd);
+#endif
 }
 
 /* 221.1 №1857: effects.c -- the handler TLS slots of every thread (effects.h,
@@ -582,6 +779,29 @@ static void _nova_gc_push_other_roots(void) {
         char* lo = __atomic_load_n(&nd->lo, __ATOMIC_ACQUIRE);
         char* hi = __atomic_load_n(&nd->hi, __ATOMIC_ACQUIRE);
         if (lo && hi > lo) {
+#if defined(__APPLE__)
+            /* Whole numbers: the thread's bounds, the probe, the readable
+             * span and their intersection. */
+            uintptr_t span_lo = 0, span_hi = 0;
+            uintptr_t probe = __atomic_load_n(&nd->probe, __ATOMIC_ACQUIRE);
+            if (_nova_darwin_stack_span((uintptr_t)lo, (uintptr_t)hi, probe,
+                                        &span_lo, &span_hi)) {
+                lo = (char*)span_lo;
+                hi = (char*)span_hi;
+            } else {
+                uintptr_t el = 0, eh = 0;
+                bool erd = 0;
+                if (_nova_darwin_region_at(probe, &el, &eh, &erd) &&
+                    probe >= el && probe < eh) {
+                    /* mapped, and still no readable span inside the bounds */
+                    _nova_darwin_roots_fail("thread stack: bounds hold no readable span");
+                }
+                /* A hole: the stack is unmapped, its thread is gone -- a
+                 * node left by a thread that did not unregister. Nothing
+                 * to lose; the list keeps it. */
+                continue;
+            }
+#endif
             _nova_gc_clamp_top(&lo, hi);   /* NOVA_GC_STACK_SCAN_KB */
             GC_push_all(lo, hi);
         }
@@ -785,7 +1005,12 @@ void nova_fiber_arena_init(void) {
      * mco_create главного потока. Без probe main-стек выпал бы из скана.
      * Ставим probe сами, если мы — главный поток процесса. */
     if (!__atomic_load_n(&_nova_main_stack_probe, __ATOMIC_ACQUIRE)
+#if defined(__APPLE__)
+        /* Darwin has no SYS_gettid; the public answer is this call. */
+        && pthread_main_np()) {
+#else
         && getpid() == (pid_t)syscall(SYS_gettid)) {
+#endif
         nova_fiber_arena_set_main_stack();
     }
 #endif
