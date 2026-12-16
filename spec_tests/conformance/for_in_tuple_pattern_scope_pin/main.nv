@@ -1,0 +1,38 @@
+// EXPECT_STDOUT s1:37|after:xy|in:pq|in:rt|after:xy|ij:pq|ij:rt|ij-after:300|n-in:pq|n-mid:3|n-in:pq|n-mid:7|n-after:xy
+// Pin (221.1 #1501 follow-up): the parts of a for-in TUPLE pattern live only
+// inside the loop body. `pattern_destructure_tuple` registers each part in
+// the codegen's `var_types` and nothing removed it after the body, so an
+// outer variable of the same name kept the PART's C type once the loop was
+// over — e.g. an outer `str a` was emitted as an int (CC-FAIL), and an
+// outer int took a str type. Both for-in paths (bare array literal and
+// `.iter()` over a bound variable), nested loops, int/str shadowing in both
+// directions. Every `after:` / `mid:` segment is read AFTER the loop that
+// shadowed the name and must show the OUTER value.
+module for_in_tuple_pattern_scope_pin.main
+
+fn main() Io -> () {
+    mut out = "s1:"
+    // Outer str, parts int — bare literal, then the bound-variable oracle.
+    ro a = "x"
+    ro b = "y"
+    for (a, b) in [(1, 2), (3, 4)] { out = "${out}${a + b}" }
+    out = "${out}|after:${a}${b}"
+    ro pairs = [("p", "q"), ("r", "t")]
+    for (a, b) in pairs { out = "${out}|in:${a}${b}" }
+    out = "${out}|after:${a}${b}"
+
+    // Outer int, parts str — bound variable.
+    ro i = 100
+    ro j = 200
+    for (i, j) in pairs { out = "${out}|ij:${i}${j}" }
+    out = "${out}|ij-after:${i + j}"
+
+    // Nested: outer literal (int parts), inner literal (str parts), the name
+    // is int again between the inner loop and the end of the outer body.
+    for (a, b) in [(1, 2), (3, 4)] {
+        for (a, b) in [("p", "q")] { out = "${out}|n-in:${a}${b}" }
+        out = "${out}|n-mid:${a + b}"
+    }
+    out = "${out}|n-after:${a}${b}"
+    println(out)
+}
