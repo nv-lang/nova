@@ -1970,7 +1970,7 @@ static void _worker_main(void* arg) {
 /* Plan 52 Ф.22: per-process random seed для SipHash.
  * Lazy-init на первом hash-вызове через atomic flag (idempotent,
  * thread-safe). Cryptographically secure: BCryptGenRandom на Windows,
- * getrandom() на Linux/macOS. Если RNG fails — abort (без random seed
+ * getrandom() на Linux, getentropy() на macOS. Если RNG fails — abort (без random seed
  * мы не лучше чем без SipHash; падать лучше чем silent vulnerability).
  *
  * Decl extern в nova_rt.h, definition здесь — ровно одна копия. */
@@ -2161,12 +2161,19 @@ static void _nova_hash_seed_init(void) {
 #  include <errno.h>
 static void _nova_hash_seed_init(void) {
     uint64_t buf[2];
+#if defined(__APPLE__)
+    if (getentropy(buf, sizeof(buf)) != 0) {
+        perror("nova: getentropy failed during hash seed initialization");
+        abort();
+    }
+#else
     ssize_t n = getrandom(buf, sizeof(buf), 0);
     if (n != (ssize_t)sizeof(buf)) {
         fprintf(stderr, "nova: getrandom failed для hash-seed init: %s\n",
                 strerror(errno));
         abort();
     }
+#endif
     nova_hash_seed_k0 = buf[0];
     nova_hash_seed_k1 = buf[1];
 }
@@ -2236,6 +2243,13 @@ uint64_t random_secure_u64(void) {
 #elif defined(__linux__) || defined(__APPLE__)
 uint64_t random_secure_u64(void) {
     uint64_t v;
+#if defined(__APPLE__)
+    if (getentropy(&v, sizeof(v)) != 0) {
+        perror("nova: getentropy failed for Random.real_random()");
+        nv_panic(nova_str_of("secure random: getentropy failed",
+                             sizeof("secure random: getentropy failed") - 1));
+    }
+#else
     ssize_t n = getrandom(&v, sizeof(v), 0);
     if (n != (ssize_t)sizeof(v)) {
         fprintf(stderr, "nova: getrandom failed для Random.real_random(): %s\n",
@@ -2243,6 +2257,7 @@ uint64_t random_secure_u64(void) {
         nv_panic(nova_str_of(  "secure random: getrandom failed (OS CSPRNG unavailable)",
                                sizeof("secure random: getrandom failed (OS CSPRNG unavailable)") - 1 ));
     }
+#endif
     return v;
 }
 #else
