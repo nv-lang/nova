@@ -68,6 +68,42 @@ impl CEmitter {
         self.bounds_of_type_param(&param)
     }
 
+    /// №2364: lower `obj.method(args)` through the receiver's bound when the
+    /// receiver is a `[T P]`-typed value and `P` has a default body for the
+    /// method. `None` when nothing applies (no bound, no default, or the type
+    /// declares the method explicitly) -- the ordinary dispatch continues.
+    pub(super) fn emit_bound_default_call(
+        &mut self,
+        obj: &crate::ast::Expr,
+        method: &str,
+        args: &[crate::ast::CallArg],
+    ) -> Result<Option<String>, String> {
+        let bound_protocols = self.bound_protocols_of_receiver(obj);
+        if bound_protocols.is_empty() {
+            return Ok(None);
+        }
+        let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
+        let (type_name, recv_c_ty, by_addr) = self.default_method_recv(&obj_ty);
+        if type_name.is_empty() || obj_ty.is_empty() {
+            return Ok(None);
+        }
+        let Some(c_fn) = self.try_synthesize_default_method_bounded(
+            &type_name, &recv_c_ty, method, &bound_protocols) else {
+            return Ok(None);
+        };
+        let obj_c = self.emit_expr(obj)?;
+        let obj_c = if by_addr {
+            self.prepare_method_recv(&obj_c, &obj_ty, false, Some(obj))
+        } else {
+            obj_c
+        };
+        let mut call_args = vec![obj_c];
+        for a in args {
+            call_args.push(self.emit_expr(a.expr())?);
+        }
+        Ok(Some(format!("{}({})", c_fn, call_args.join(", "))))
+    }
+
     fn bounds_of_type_param(&self, param: &str) -> Vec<String> {
         self.current_fn_generics.iter()
             .find(|g| g.name == param)
@@ -151,7 +187,11 @@ impl CEmitter {
         method: &str,
         bound_protocols: &[String],
     ) -> Option<String> {
-        self.default_method_ret_c_in(type_name, method, |p| bound_protocols.iter().any(|b| b == p))
+        // In the order the bound names them -- the registry is a hash map, and
+        // two bounds may carry a default of the same name with different types.
+        bound_protocols.iter().find_map(|p| {
+            self.default_method_ret_c_in(type_name, method, |q| q == p.as_str())
+        })
     }
 
     fn default_method_ret_c_in(
