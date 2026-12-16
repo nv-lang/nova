@@ -685,8 +685,9 @@ fn ie_mark_all(e: &Expr, out: &mut HashSet<String>) {
                 }
             }
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             ie_mark_all(scrutinee, out);
+            if let Some(g) = guard { ie_mark_all(g, out); }
             ie_mark_all_block(then, out);
             if let Some(eb) = else_ {
                 match eb {
@@ -709,8 +710,9 @@ fn ie_mark_all(e: &Expr, out: &mut HashSet<String>) {
             ie_mark_all(cond, out);
             ie_mark_all_block(body, out);
         }
-        ExprKind::WhileLet { scrutinee, body, .. } => {
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
             ie_mark_all(scrutinee, out);
+            if let Some(g) = guard { ie_mark_all(g, out); }
             ie_mark_all_block(body, out);
         }
         ExprKind::Loop { body, .. } => ie_mark_all_block(body, out),
@@ -859,8 +861,12 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>, sink: ArgSink) {
                 }
             }
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             ie_expr(scrutinee, false, out, sink);
+            // Plan 106: `if Pat = e && guard` -- the guard is evaluated with
+            // the pattern bindings in scope and may take an address like any
+            // other condition (same position as a match arm's guard below).
+            if let Some(g) = guard { ie_expr(g, false, out, sink); }
             ie_block(then, esc, out, sink);
             if let Some(eb) = else_ {
                 match eb {
@@ -883,8 +889,10 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>, sink: ArgSink) {
             ie_expr(cond, false, out, sink);
             ie_block(body, false, out, sink);
         }
-        ExprKind::WhileLet { scrutinee, body, .. } => {
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
             ie_expr(scrutinee, false, out, sink);
+            // Plan 106: same guard position as in `IfLet` above.
+            if let Some(g) = guard { ie_expr(g, false, out, sink); }
             ie_block(body, false, out, sink);
         }
         ExprKind::Loop { body, .. } => ie_block(body, false, out, sink),
@@ -1310,8 +1318,9 @@ impl<'a> EscapeCtx<'a> {
                 self.walk_block(then, /*is_fn_body=*/ false);
                 if let Some(e) = else_ { self.walk_else_branch(e); }
             }
-            ExprKind::IfLet { scrutinee, then, else_, .. } => {
+            ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
                 self.walk_expr(scrutinee);
+                if let Some(g) = guard { self.walk_expr(g); }
                 self.walk_block(then, /*is_fn_body=*/ false);
                 if let Some(e) = else_ { self.walk_else_branch(e); }
             }
@@ -1326,8 +1335,9 @@ impl<'a> EscapeCtx<'a> {
                 self.walk_expr(cond);
                 self.walk_block(body, /*is_fn_body=*/ false);
             }
-            ExprKind::WhileLet { scrutinee, body, .. } => {
+            ExprKind::WhileLet { scrutinee, guard, body, .. } => {
                 self.walk_expr(scrutinee);
+                if let Some(g) = guard { self.walk_expr(g); }
                 self.walk_block(body, /*is_fn_body=*/ false);
             }
             ExprKind::Loop { body, .. } => self.walk_block(body, /*is_fn_body=*/ false),
@@ -1490,8 +1500,11 @@ impl<'a> EscapeCtx<'a> {
                     }
                 }
             }
-            ExprKind::IfLet { scrutinee, then, else_, .. } => {
+            // Plan 106: the `&& guard` is a condition, walked like `cond` of
+            // the `If` arm above -- `&v` taken there escapes the same way.
+            ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
                 self.walk_expr(scrutinee);
+                if let Some(g) = guard { self.walk_expr(g); }
                 self.walk_block_escape_tail(then);
                 if let Some(eb) = else_ {
                     match eb {
@@ -1681,8 +1694,9 @@ fn sret_expr_builds(e: &Expr) -> bool {
                 || sret_block_builds(then)
                 || else_.as_ref().map_or(false, sret_else_builds)
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             sret_expr_builds(scrutinee)
+                || guard.as_ref().map_or(false, |g| sret_expr_builds(g))
                 || sret_block_builds(then)
                 || else_.as_ref().map_or(false, sret_else_builds)
         }
@@ -1699,8 +1713,10 @@ fn sret_expr_builds(e: &Expr) -> bool {
         ExprKind::While { cond, body, .. } => {
             sret_expr_builds(cond) || sret_block_builds(body)
         }
-        ExprKind::WhileLet { scrutinee, body, .. } => {
-            sret_expr_builds(scrutinee) || sret_block_builds(body)
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
+            sret_expr_builds(scrutinee)
+                || guard.as_ref().map_or(false, |g| sret_expr_builds(g))
+                || sret_block_builds(body)
         }
         ExprKind::Loop { body, .. } => sret_block_builds(body),
         ExprKind::For { iter, body, .. } | ExprKind::ParallelFor { iter, body, .. } => {
@@ -1766,6 +1782,43 @@ mod tests {
     fn empty_module_no_promotions() {
         let r = analyze("module plan127_test.empty");
         assert!(!r.has_any_promoted());
+    }
+
+    // Plan 106: the `&& guard` of `if`/`while Pat = e` is a condition like
+    // any other -- an address taken there escapes like one taken in the
+    // then-block or in a plain `if` condition (the controls below). The
+    // walk skipped the field, so the record stayed on the stack.
+    #[test]
+    fn address_taken_in_if_let_guard_promotes_like_in_then_block() {
+        for src in [
+            "module esc.iflet_then\n\
+             type Cell value { mut n int }\n\
+             fn Cell.new(v int) -> Cell => { n: v }\n\
+             fn opt() -> Option[int] => Some(1)\n\
+             fn keep(p *mut Cell) -> bool => true\n\
+             fn g() -> bool {\n    mut c = Cell.new(1)\n    \
+             if Some(y) = opt() { keep(&c) } else { false }\n}\n",
+            "module esc.iflet_guard\n\
+             type Cell value { mut n int }\n\
+             fn Cell.new(v int) -> Cell => { n: v }\n\
+             fn opt() -> Option[int] => Some(1)\n\
+             fn keep(p *mut Cell) -> bool => true\n\
+             fn g() -> bool {\n    mut c = Cell.new(1)\n    \
+             if Some(y) = opt() && keep(&c) { true } else { false }\n}\n",
+            "module esc.whilelet_guard\n\
+             type Cell value { mut n int }\n\
+             fn Cell.new(v int) -> Cell => { n: v }\n\
+             fn opt() -> Option[int] => Some(1)\n\
+             fn keep(p *mut Cell) -> bool => true\n\
+             fn g() -> () {\n    mut c = Cell.new(1)\n    \
+             while Some(y) = opt() && keep(&c) { }\n}\n",
+        ] {
+            let r = analyze(src);
+            assert!(
+                r.is_promoted("g", "c"),
+                "`c` whose address is taken in a guard must be promoted: {src}"
+            );
+        }
     }
 
     #[test]
