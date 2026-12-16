@@ -3304,6 +3304,13 @@ fn main() Io -> () {
 обход начинается с головы списка, куда [добавляется новый узел](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/compiler-codegen/nova_rt/effects.h#L916-L923).
 Команды повторения — в [волне 46](296-runtime-coverage.md#волна-46-порядок-очистки-и-порог-предупреждения).
 
+**Повтор на [кандидате 0.1.18](296-runtime-coverage.md#волна-47-кандидат-oracle-0118).**
+На `24f0ed6d3` расхождение сохранилось. В `t46double` после B и A оба
+отчёта показывают `last`, `cleanup`, а `v46order` после перехвата
+возвращает `cleanup`, `last`. Перестановка регистраций в `v46flip`
+меняет порядок в обоих отчётах на `cleanup`, `last`. Основной отказ
+во всех трёх неперехваченных вариантах, включая `t46fail`, — `body`.
+
 ## 103. Неявный вызов exit_timeout_ms не разрешается при компоновке
 
 Oracle 0.1.17, Linux x86_64, `4010542fe1c2bfb200e45002a720f641009c6d34`.
@@ -3341,3 +3348,40 @@ fn main() Io -> () {
 Сбой воспроизводится без обработчика Application, сна и предупреждений.
 Причина отсутствия определения не локализована. Успех режима `nova test`
 для ресурса с собственным порогом не закрывает отказ отдельной сборки.
+
+**Повтор на [кандидате 0.1.18](296-runtime-coverage.md#волна-47-кандидат-oracle-0118).**
+На `24f0ed6d3` у `w46tiny` обе сборки, обычная и с `NOVA_MULTI_TU=0`,
+падают при компоновке на `Nova_Sample_method_exit_timeout_ms`. В обоих
+режимах `w46base` и `w46direct` собираются и выполняются.
+
+Дополнительный контроль `r47same` не вызывает метод `Sample` явно.
+Он вызывает одноимённый метод у другого типа.
+
+```nova
+module functions.r47same
+type Sample { id int }
+fn Sample @exit_timeout_ms() -> int => 1
+fn Sample consume @cleanup(_outcome ScopeOutcome) -> () {
+}
+type Timer { id int }
+fn Timer @exit_timeout_ms() -> int => @id
+fn main() Io -> () {
+    ro clock = Timer { id: 7 }
+    println(clock.exit_timeout_ms())
+    consume item = Sample { id: 1 } { println(item.id) }
+    println("after")
+}
+```
+
+В `r47other` имя метода `Timer` в объявлении и вызове заменено на
+`delay_ms`, имя модуля — на `functions.r47other`. Проверка обеих
+программ успешна. Первая собирается и выводит `7 1 after` по строкам,
+вторая падает при компоновке. В `module-functions.r47same.c` есть
+определение метода **Sample** (строка 104) и вызов (143). В
+`module-functions.r47other.c` остался только вызов (136).
+
+Гипотеза для проверки в компиляторе — удаление метода при анализе
+достижимости. [Генератор](https://github.com/nv-lang/nova/blob/24f0ed6d3bc88a801b9f497b14ef4a74513f265a/compiler-codegen/src/codegen/emit_c/emit_detach.rs#L795-L808)
+вставляет вызов при наличии метода. В [обходе ConsumeScope](https://github.com/nv-lang/nova/blob/24f0ed6d3bc88a801b9f497b14ef4a74513f265a/compiler-codegen/src/lints.rs#L1110-L1135)
+явно добавлено имя `cleanup`, но нет аналогичной записи для
+`exit_timeout_ms`. Причина не подтверждена правкой компилятора.
