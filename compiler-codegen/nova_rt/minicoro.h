@@ -309,6 +309,13 @@ struct mco_coro {
    * an OS-thread TLS pointer may refer to another coroutine's returned frame.
    * mco_init clears this field, including when an arena slot is reused. */
   struct NovaIdleDumpState* nova_idle_dump_active;
+  /* Nova: set to 1 only for a fiber dispatched by nova_runtime_spawn_into,
+   * after mco_create and before it is published to a worker. The first
+   * resume gate (nova_resume_fiber) consumes it and counts the first start
+   * (№656). Zero for every other fiber; zeroed by mco_init's memset, also
+   * when an arena slot is reused. Written only by the spawner before
+   * publication and by the single CAS winner of that first resume. */
+  unsigned char nova_first_run_pending;
 };
 
 /* Structure used to initialize a coroutine. */

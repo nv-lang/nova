@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2376 — diagnostic №656: the first-start counter grows
+// exactly once for each fiber nova_runtime_spawn_into dispatches, and for
+// nothing else. The two counters are read around each scenario; a scenario
+// passes when both deltas are the expected pair.
+//
+// On bff8984e0 the first start was recognised by `_nova_worker_slot < 0`:
+// a detached fiber, the main fiber and a fiber marked -2 all sit below
+// zero, so every resume of theirs counted again.
+// EXPECT_STDOUT first_run_once ok
+module first_run_once.first_run_once
+
+import std.time.duration
+
+extern "C" fn nova_fn_first_run_once_first_run() -> int
+extern "C" fn nova_fn_first_run_once_spawn_dispatched() -> int
+extern "C" fn nova_fn_first_run_once_reuse() -> int
+extern "C" fn nova_fn_first_run_once_displaced_controlled() -> ()
+extern "C" fn nova_fn_first_run_once_displaced_spawn() -> int
+extern "C" fn nova_fn_first_run_once_displaced_first() -> int
+extern "C" fn nova_fn_first_run_once_displaced_slots() -> int
+extern "C" fn nova_fn_first_run_once_displaced_shape_ok() -> int
+
+type Pair value { dispatched int, first int }
+
+// Two loads, two statements: first_run, then spawn_dispatched.
+fn read() -> Pair {
+    ro first = nova_fn_first_run_once_first_run()
+    ro dispatched = nova_fn_first_run_once_spawn_dispatched()
+    return Pair { dispatched, first }
+}
+
+fn delta(before Pair, after Pair) -> Pair {
+    return Pair { dispatched: after.dispatched - before.dispatched, first: after.first - before.first }
+}
+
+fn same(p Pair, dispatched int, first int) -> bool => p.dispatched == dispatched && p.first == first
+
+fn park_three_times() Time {
+    for i in 0..3 {
+        1.to_millis().sleep()
+    }
+}
+
+// A scoped child that parks three times: its first start counts once.
+fn repeat_once() Time -> Pair {
+    ro before = read()
+    supervised {
+        spawn { park_three_times() }
+    }
+    delta(before, read())
+}
+
+// A detached fiber that parks three times: not in the population.
+fn detach_repeats() Time Detach -> Pair {
+    ro before = read()
+    detach { park_three_times() }
+    runtime.drain_orphans()
+    delta(before, read())
+}
+
+// The main fiber parks three times before any spawn: not in the population.
+fn main_repeats() Time -> Pair {
+    ro before = read()
+    park_three_times()
+    delta(before, read())
+}
+
+fn report(name str, p Pair, dispatched int, first int, mut ok AtomicBool) {
+    ro pass = same(p, dispatched, first)
+    ro verdict = if pass { "PASS" } else { "FAIL" }
+    println("${name}: spawn=${p.dispatched} first=${p.first} expected=${dispatched}/${first} ${verdict}")
+    if !pass { ok.store(false) }
+}
+
+fn main() Time Detach {
+    mut ok = AtomicBool.new(true)
+    // The main fiber's own parks come first: no spawn has happened yet.
+    report("main parks", main_repeats(), 0, 0, ok)
+    report("scoped child parks", repeat_once(), 1, 1, ok)
+    report("detached fiber parks", detach_repeats(), 0, 0, ok)
+    // Twenty scoped scopes in a row: a reused coroutine block is a fresh one.
+    mut total = Pair { dispatched: 0, first: 0 }
+    for i in 0..20 {
+        ro p = repeat_once()
+        total = Pair { dispatched: total.dispatched + p.dispatched, first: total.first + p.first }
+    }
+    report("twenty scopes", total, 20, 20, ok)
+    ro reuse = nova_fn_first_run_once_reuse()
+    println("reuse: ${reuse}")
+    if reuse != 1 { ok.store(false) }
+    // The -2 sentinel on a controlled context, off every queue.
+    nova_fn_first_run_once_displaced_controlled()
+    ro displaced = Pair { dispatched: nova_fn_first_run_once_displaced_spawn(), first: nova_fn_first_run_once_displaced_first() }
+    report("sentinel -2 between resumes", displaced, 1, 1, ok)
+    ro shape = nova_fn_first_run_once_displaced_shape_ok()
+    ro seen = nova_fn_first_run_once_displaced_slots()
+    println("resume shape: ${shape}; slots seen at the gate: ${seen}")
+    if shape != 1 || seen != 7 { ok.store(false) }
+    if ok.load() { println("first_run_once ok") } else { panic("first_run_once FAIL") }
+}

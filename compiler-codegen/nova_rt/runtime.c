@@ -18,6 +18,7 @@
 /* Include umbrella для правильного ordering (fibers.h → nova_sched.h → ...). */
 #include "nova_rt.h"
 #include "runtime.h"
+#include "diag656.h"
 #include "driver.h"  /* Plan 83.11 Ф.2: centralized I/O driver */
 
 #include <stdio.h>
@@ -392,18 +393,29 @@ static struct NovaFiberQueue* _watchdog_active_scope = NULL;
 void nova_runtime_set_watchdog_scope(struct NovaFiberQueue* q) {
     _watchdog_active_scope = q;
 }
-/* №656: дискриминатор вилки «ребёнок не исполнялся vs декремент потерян».
- * Пара глобальных атомарных счётчиков: диспетчеризации spawn'ов на воркеры
- * (inc pending_remote) против ПЕРВЫХ запусков в единственной воронке резюма
- * (nova_resume_fiber, fibers.h). Декремент здесь не считается — он эмитится
- * кодогеном в эпилоге (emit_spawn); но соотношение при зависании уже
- * отвечает: spawn==first_run → все дети бегали, потеря ниже по течению;
- * spawn>first_run → ребёнок исчез до первого запуска. Счёт безусловный
- * (атомарный inc), печать — в дампе состояния. */
+/* №656: two global counters over ONE population -- the fibers that
+ * nova_runtime_spawn_into hands to a worker. spawn_dispatched grows when
+ * such a fiber is pushed; first_run grows when such a fiber first passes
+ * the resume gate (nova_resume_fiber, fibers.h). Both are unconditional
+ * atomic increments; the two numbers are read by nova_diag656_read for the
+ * state dump and by the runtime's own probe.
+ *
+ * What they do NOT say: the decrement of pending_remote is emitted by
+ * codegen and is not counted; the counters are cumulative over the process,
+ * not per scope; and the two reads are two loads, not one snapshot. */
 static nova_atomic_int _g656_spawn_disp;
 static nova_atomic_int _g656_first_run;
 void nova_diag656_count_spawn(void)     { nova_aint_inc(&_g656_spawn_disp); }
 void nova_diag656_count_first_run(void) { nova_aint_inc(&_g656_first_run); }
+
+/* Two acquire loads, in two statements: first_run, then spawn_dispatched.
+ * While workers run, either may change between the two or right after; the
+ * pair is what the reader saw, not a consistent instant, and no relation
+ * between the two numbers follows from the read itself. */
+void nova_diag656_read(long long* first_run, long long* spawn_dispatched) {
+    *first_run = (long long)nova_aint_load(&_g656_first_run);
+    *spawn_dispatched = (long long)nova_aint_load(&_g656_spawn_disp);
+}
 
 /* [221.1 #862] Tentative declarations for the dump: the orphan scope is
  * defined far below (it lives next to the orphan spawn/drain code), and C
@@ -511,9 +523,12 @@ static void _nova_dbg_fiber_frames(mco_coro* co) { (void)co; }
 void nova_runtime_dump_state(const char* reason) {
     fprintf(stderr, "=== NOVA_RUNTIME_DUMP === reason=%s\n",
             reason ? reason : "unspecified");
-    fprintf(stderr, "[656] spawn_dispatched=%d first_run=%d (равенство = потеря ниже воронки резюма)\n",
-            (int)nova_aint_load(&_g656_spawn_disp),
-            (int)nova_aint_load(&_g656_first_run));
+    /* Raw counters only; what they mean is the reader's call (№656). */
+    long long first_run_656;
+    long long spawn_dispatched_656;
+    nova_diag656_read(&first_run_656, &spawn_dispatched_656);
+    fprintf(stderr, "[656] spawn_dispatched=%lld first_run=%lld\n",
+            spawn_dispatched_656, first_run_656);
     fprintf(stderr, "[globals] n_workers=%d driver_started=%d armed=%d materialized=%d\n",
             _n_workers,
             (int)nova_abool_load(&_nova_driver.started),
@@ -2830,7 +2845,11 @@ static void _pool_refuse_spawn(int from_worker) {
     nv_panic(nova_str_of((const uint8_t*)msg, (int64_t)strlen(msg)));
 }
 
-void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
+/* The one worker-dispatch path. `counted` is 1 only for the caller that
+ * owns a scope (nova_runtime_spawn_into): such a fiber joins the №656
+ * population -- marked and counted here, after mco_create and before the
+ * push that publishes it to a worker. */
+static void spawn_global_impl(void (*entry)(mco_coro*), void* user, int counted) {
     /* Rule V8: a spawn after the stop began is refused — before the
      * auto-arm below, which would otherwise arm a fresh pool over a
      * stopped one. STOPPED is final until an explicit runtime.init(). */
@@ -2870,6 +2889,7 @@ void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
         abort();
     }
     nova_fiber_post_create(co);  /* Plan 82 Ф.1: patch ctx.stack_limit (Windows) */
+    if (counted) co->nova_first_run_pending = 1;
     /* Plan 83.11 Phase B (2026-05-28): route via wake_pending (mutex) instead
      * of direct deque push.
      *
@@ -2902,11 +2922,18 @@ void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
         if (!target->wake_pending) abort();
         target->wake_pending_cap = new_cap;
     }
+    /* Counted with the push that dispatches it -- after every refusal,
+     * before publication: the same fibers the mark above names. */
+    if (counted) nova_diag656_count_spawn();
     target->wake_pending[target->wake_pending_count++] = co;
     nova_aint_inc(&target->pending_count);
     _worker_wake_send(target);
     _sleep_door_note_publish(target);
     nova_mutex_unlock(&target->wake_mu);
+}
+
+void nova_runtime_spawn_global(void (*entry)(mco_coro*), void* user) {
+    spawn_global_impl(entry, user, 0);
 }
 
 /* Plan 44.5 Layer 5: structured M:N spawn — distribute fiber на worker
@@ -2959,11 +2986,9 @@ void nova_runtime_spawn_into(struct NovaFiberQueue* scope,
      * pending_remote > 0 даже если worker сразу подхватит fiber и завершит
      * его до того как main опросит counter. */
     nova_aint_inc(&((NovaFiberQueue*)scope)->pending_remote);
-    /* №656: дискриминатор вилки — счёт диспетчеризаций против первых
-     * запусков (пара к nova_diag656_count_first_run в nova_resume_fiber). */
-    nova_diag656_count_spawn();
-    /* Реальный push идёт через spawn_global. */
-    nova_runtime_spawn_global(entry, user);
+    /* The push goes through the worker-dispatch path; it marks and counts
+     * this fiber for №656 once it is created. */
+    spawn_global_impl(entry, user, 1);
 }
 
 /* Plan 44.5 Layer 5: signal main thread из worker context'а.
