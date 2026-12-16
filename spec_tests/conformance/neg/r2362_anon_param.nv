@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_ANON_PROTOCOL_PARAM
+module neg.r2362_anon_param
+
+type Box { width int }
+fn Box @size() -> int => @width
+
+// nova:expect E_ANON_PROTOCOL_PARAM
+fn dynamic_size(x protocol { @size() -> int }) -> int => x.size()
+
+fn main() Io -> () {
+    ro box = Box { width: 7 }
+    println(dynamic_size(box))
+}

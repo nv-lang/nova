@@ -4468,6 +4468,13 @@ impl Parser {
         }
         let ty = {
             let inner = self.parse_type()?;
+            // D53 retires inline value parameters. D72 bounds use a separate parser.
+            if let TypeRef::Protocol { span, .. } = &inner {
+                return Err(Diagnostic::new(
+                    format!("[E_ANON_PROTOCOL_PARAM] declare a named protocol with `type Name protocol {{ ... }}` and use `{name} Name` for this parameter"),
+                    *span,
+                ));
+            }
             // [M-redundant-param-ro-diagnostic] (Plan 172.13 batch 4, D246
             // amendment): explicit `ro` in param position is redundant —
             // params are ro by default. Both spellings rejected here:
