@@ -19,10 +19,10 @@ fn show(value int) Io {
 
 fn main() Io -> () {
     ro first = run() { double(21) }
-    ro second = apply(20) fn(x int) -> int {
+    ro second = apply(20, fn(x int) -> int {
         ro increment = 2
         x + increment
-    }
+    })
     show(first)
     show(second)
 }

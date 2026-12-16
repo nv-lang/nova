@@ -243,12 +243,12 @@ With an inferred result, write `=> Point { x, y }`.
 
 ## Function arguments after call parentheses
 
-If the last parameter has a function type, the argument can follow
-the call parentheses under [D43](decisions/03-syntax.md#current-d43).
-The form `run() { … }` passes a parameterless block.
-The form `apply(20) fn(x int) -> int { … }` passes a function
-with a parameter under D22. Keep the call parentheses. The block
-or `fn` starts on the same line as the closing parenthesis.
+Under [D43](decisions/03-syntax.md#current-d43), a parameterless
+block can follow the call parentheses, as in `run() { … }`. Start the
+block on the same line as the closing parenthesis. Pass a full closure
+as the final argument, for example `apply(20, fn(x int) -> int { x + 2 })`.
+A trailing `fn` after the call remains accepted during migration for
+both block and `=>` bodies.
 
 For one positional short closure with parameters, write
 `people.filter{|p| p.active}.map{|p| p.name}`. Statements may precede the
@@ -278,10 +278,10 @@ fn show(value int) Io {
 
 fn main() Io -> () {
     ro first = run() { double(21) }
-    ro second = apply(20) fn(x int) -> int {
+    ro second = apply(20, fn(x int) -> int {
         ro increment = 2
         x + increment
-    }
+    })
     show(first)
     show(second)
 }
