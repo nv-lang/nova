@@ -155,7 +155,8 @@ emit_for() {
         inmain { next }
         /^static void nova_consts_init\(void\) \{/ { inconst = 1; print; next }
         inconst && /^\}/ { inconst = 0; print "/*__NOVAC_INIT__*/"; print; next }
-        { print }
+        # Normalize padding after a statement, never a continuation line.
+        { sub(/;[ \t]+$/, ";"); print }
     ' "$KEY" > "$T/shell.$_os.c"
 }
 
