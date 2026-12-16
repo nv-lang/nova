@@ -112,7 +112,7 @@ pub struct Parser {
     /// чтобы `match foo() { Some(i) => ... }` не рассматривался как
     /// `foo()` с trailing-block'ом.
     no_trailing_block: bool,
-    method_edits: Option<Vec<(usize, usize)>>,
+    method_edits: Option<Vec<(usize, usize, &'static str)>>,
     /// Оригинальный текст для обратной выборки (используется в
     /// `.n.m`-positional-tuple-access, где Float-токен нужно
     /// расщепить обратно в две части).
@@ -9805,6 +9805,10 @@ impl Parser {
                             break;
                         }
                     }
+                    let needs_comma = self.method_edits.is_some() && !args.is_empty()
+                        && !matches!(self.tokens[..self.pos].iter().rev()
+                            .find(|t| !matches!(t.kind, TokenKind::Newline))
+                            .map(|t| &t.kind), Some(TokenKind::Comma));
                     let end = self.expect(&TokenKind::RParen)?.span;
                     // Trailing-конструкция после `)`. Plan 19 D43-rev:
                     // - `{` → trailing-block (без params), либо legacy
@@ -9837,6 +9841,13 @@ impl Parser {
                                         "parse_closure_full must produce ExprKind::ClosureFull"
                                     );
                                 };
+                                // Move the closing delimiter past the complete closure.
+                                // Preserve comments, effects, parameter and result types.
+                                if let Some(edits) = &mut self.method_edits {
+                                    edits.push((end.start, end.end, if needs_comma { "," } else { "" }));
+                                    let after = self.tokens[self.pos - 1].span.end;
+                                    edits.push((after, after, ")"));
+                                }
                                 Some(crate::ast::Trailing::Fn(sb))
                             }
                             _ => None,
@@ -9851,7 +9862,8 @@ impl Parser {
                             .any(|t| matches!(t.kind, TokenKind::Comma)))
                     {
                         if let Some(edits) = &mut self.method_edits {
-                            edits.push((open.start, end.start));
+                            edits.push((open.start, open.end, "{"));
+                            edits.push((end.start, end.end, "}"));
                         }
                     }
                     let span = expr.span.merge(end);
@@ -13891,18 +13903,40 @@ pub fn parse_with_file_id(src: &str, file_id: crate::diag::FileId) -> Result<Mod
     p.parse_module()
 }
 
-/// D43 migration. Rewrite only delimiters of calls recognized by the parser.
+/// D43 migration. Move trailing functions into calls and shorten single method closures.
 pub fn migrate_method_closures(src: &str) -> Result<String, Diagnostic> {
+    migrate_d43_calls(src, true)
+}
+
+/// Set shorten_methods to false for consumers that still target pre-D43 compilers.
+pub fn migrate_d43_calls(src: &str, shorten_methods: bool) -> Result<String, Diagnostic> {
     let tokens = crate::lexer::lex_with_file_id(src, crate::diag::MAIN_FILE_ID)?;
     let mut parser = Parser::with_src(tokens, src.to_owned());
     parser.method_edits = Some(Vec::new());
     parser.parse_module()?;
-    let mut bytes = src.as_bytes().to_vec();
-    for (open, close) in parser.method_edits.unwrap() {
-        bytes[open] = b'{';
-        bytes[close] = b'}';
+    let edits = parser.method_edits.unwrap();
+    // Speculative parses can visit a call twice. Distinct closures may
+    // also end at the same offset, so deduplicate pairs, not insertions.
+    let mut seen = std::collections::HashSet::new();
+    let mut changes = Vec::new();
+    for pair in edits.chunks_exact(2) {
+        if !shorten_methods && pair[0].2 == "{" {
+            continue;
+        }
+        if seen.insert(pair[0].0) {
+            changes.extend_from_slice(pair);
+        }
     }
-    let output = String::from_utf8(bytes).expect("only ASCII delimiters changed");
+    changes.sort_by_key(|&(start, end, _)| (start, end));
+    let mut output = src.to_owned();
+    for (start, end, text) in changes.into_iter().rev() {
+        let end = if text.is_empty() && src[..start].ends_with('(') && src[end..].starts_with(" fn(") {
+            end + 1
+        } else {
+            end
+        };
+        output.replace_range(start..end, text);
+    }
     parse(&output)?;
     Ok(output)
 }

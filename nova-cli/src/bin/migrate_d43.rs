@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use clap::Parser;
-use nova_codegen::parser::migrate_method_closures;
+use nova_codegen::parser::migrate_d43_calls;
 use std::{fs, path::PathBuf, process::ExitCode};
 
-/// Preview method closure migrations, or apply them with --write.
+/// Preview D43 call migrations, or apply them with --write.
 #[derive(Parser)]
 struct Options {
     #[arg(long)]
     write: bool,
+    /// Only move trailing fn closures. Keep method calls compatible with Oracle 0.1.17.
+    #[arg(long)]
+    trailing_fn_only: bool,
+    /// Print the first replacement in each affected file and fail without writing.
+    #[arg(long, conflicts_with = "write")]
+    check: bool,
     #[arg(required = true)]
     files: Vec<PathBuf>,
 }
@@ -26,14 +32,31 @@ fn migrate(opts: Options) -> Result<ExitCode, String> {
     let mut changes = Vec::new();
     for path in opts.files {
         let src = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let out = migrate_method_closures(&src)
+        let out = migrate_d43_calls(&src, !opts.trailing_fn_only)
             .map_err(|e| format!("{}: {}", path.display(), e.message))?;
         if out != src {
+            if opts.check {
+                if let Some((line, (_, after))) = src
+                    .lines()
+                    .zip(out.lines())
+                    .enumerate()
+                    .find(|(_, (a, b))| a != b)
+                {
+                    eprintln!(
+                        "{}:{}: D43: replace with {}",
+                        path.display(),
+                        line + 1,
+                        after.trim()
+                    );
+                }
+            }
             changes.push((path, out));
         }
     }
     for (path, out) in &changes {
-        println!("{}", path.display());
+        if !opts.check {
+            println!("{}", path.display());
+        }
         if opts.write {
             fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
         }
@@ -46,8 +69,14 @@ fn migrate(opts: Options) -> Result<ExitCode, String> {
 }
 
 #[test]
-fn migrate_only_single_method_closures() {
+fn migrate_d43_preserves_closure_signatures_and_call_boundaries() {
+    use nova_codegen::parser::migrate_method_closures;
     let source = r#"fn f() -> () {
+    ro u = apply(7) fn(x int) => x * 3
+    ro v = xs.map() fn(s str) Fail -> int { parse(s)? }
+    ro w = f(1,) fn(a int) { a }
+    ro n = f() fn(a int) => g(a) fn(b int) => b
+    ro q = f(1) fn(a int) => a // note
     ro a = items.filter(|p| p.active).map(|p| p.name)
     ro b = items.fold(0, |a, b| a + b)
     ro c = items.run(|| 3)
@@ -59,6 +88,23 @@ fn migrate_only_single_method_closures() {
 }"#;
     let expected = source
         .replace(
+            "apply(7) fn(x int) => x * 3",
+            "apply(7, fn(x int) => x * 3)",
+        )
+        .replace(
+            "xs.map() fn(s str) Fail -> int { parse(s)? }",
+            "xs.map(fn(s str) Fail -> int { parse(s)? })",
+        )
+        .replace("f(1,) fn(a int) { a }", "f(1, fn(a int) { a })")
+        .replace(
+            "f() fn(a int) => g(a) fn(b int) => b",
+            "f(fn(a int) => g(a, fn(b int) => b))",
+        )
+        .replace(
+            "f(1) fn(a int) => a // note",
+            "f(1, fn(a int) => a) // note",
+        )
+        .replace(
             "filter(|p| p.active).map(|p| p.name)",
             "filter{|p| p.active}.map{|p| p.name}",
         )
@@ -66,6 +112,10 @@ fn migrate_only_single_method_closures() {
     std::thread::Builder::new()
         .stack_size(128 * 1024 * 1024)
         .spawn(move || {
+            let compat = migrate_d43_calls(source, false).unwrap();
+            assert!(compat.contains("items.filter(|p| p.active).map(|p| p.name)"));
+            assert!(compat.contains("apply(7, fn(x int) => x * 3)"));
+            assert_eq!(migrate_d43_calls(&compat, false).unwrap(), compat);
             let out = migrate_method_closures(source).unwrap();
             assert_eq!(out, expected);
             assert_eq!(migrate_method_closures(&out).unwrap(), out);
