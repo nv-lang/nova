@@ -621,6 +621,37 @@ The slice `s[a..b]` shares storage. It panics if a bound is out of range
 or splits a Unicode scalar. For `"aé"`, the range `1..3` selects `"é"`.
 Both `find` and `rfind` report byte offsets.
 
+Use `s.get(a..b)` for a checked byte range. It returns `None` if a bound
+is out of range or splits a scalar. Trimming, stripping and splitting
+return views into the string (D251).
+
+Under D178 V3, `trim_ascii()` removes ASCII whitespace at both ends.
+Use `trim_ascii_start()` or `trim_ascii_end()` for one end. For Unicode
+whitespace, import `std.unicode` and use `trim()`. Use `trim_matches(c)`
+to remove repeated copies of a character at both ends. In contrast,
+`strip_prefix(p)` and `strip_suffix(p)` remove one matching substring
+and return `None` if it is absent.
+
+`split(sep)` yields parts lazily. Use `collect()` for an array.
+`rsplit(sep)` starts at the right. With `splitn(n, sep)` or
+`rsplitn(n, sep)`, at most `n` parts are produced and the last keeps
+the remainder. `split_terminator(sep)` omits a final empty part.
+`split_ascii_whitespace()` skips runs of ASCII whitespace and yields
+only nonempty words. `lines()` returns an array without line endings.
+
+`split_once(sep)` and `rsplit_once(sep)` return an optional pair
+at the first or last match. If there is no match, both return `None`.
+Use `until(sep)` for the text before the first match and `after(sep)`
+for the text after it. Without a match they return the whole string
+and `""`, respectively.
+
+Use `is_char_boundary(i)` to check a byte offset. `match_indices(needle)`
+returns byte offsets and `matches(needle)` returns matching views.
+`replace` changes all matches, `replacen` only the first `n`.
+`repeat(n)` repeats the string. Under D178 V3, `pad_start`, `pad_end`
+and `pad_center` measure width in scalars. For example,
+`"é".pad_start(3, '·')` gives `"··é"`.
+
 Iterate over Unicode scalar values of type `char` with `for c in s`.
 On the iterator returned by `s.chars()`, `next()` advances and returns
 `Option[char]`. Use `is_empty()` to test for exhaustion and `count()`
@@ -1092,6 +1123,20 @@ through `MutIndex` (D238, D240). Out-of-bounds access panics. A slice
 `a[lo..hi]` shares the elements from `lo` up to but excluding `hi`
 (D144, D470). Its length and capacity are both `hi - lo`. Writes through
 the view affect the original until growth detaches the view.
+
+The named views in D262 also have type
+`[]T` and capacity equal to their length. Use `v.slice()` for the whole
+array (D410). A mutable receiver allows writes through the view.
+`split_at(i)` returns the two views on either side of the cut and panics
+unless `0 <= i <= v.len()`. In contrast, `first_n(n)` and `last_n(n)`
+clamp the count to that range. `split_first()` and `split_last()` return
+the selected element paired with the remaining view, or `None` if empty.
+
+Import `std.collections.vec_lazy` for lazy iterators over views.
+A nonpositive width `n` causes a panic. `chunks(n)` yields disjoint groups,
+including a short final group. `chunks_exact(n)` drops that group.
+`rchunks(n)` groups from the right, preserving order within each group.
+`windows(n)` advances one element at a time and yields only full windows.
 
 In `[2][3]int` the dimensions follow indexing order. In `a[i][j]`,
 the first index selects one of two rows and the second selects one
