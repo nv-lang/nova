@@ -262,6 +262,43 @@ fn main() Io -> () {
 
 ---
 
+### Character classification and Unicode
+
+Use `is_ascii_digit()` and `is_ascii_alphabetic()` for ASCII.
+`to_ascii_uppercase()` and `to_ascii_lowercase()` return a single
+`char`. The method `to_digit(radix)` returns `Some(n)` for a valid
+ASCII digit or letter with value below the radix. It returns `None`
+for other characters and for bases outside 2 through 36 (D252).
+
+Unicode methods such as `is_alphabetic()`, `is_numeric()`,
+`is_whitespace()` and `general_category()` are available on a `char`
+without an explicit import. Import `std.unicode` for free functions
+(D308). Full `to_uppercase()` and `to_lowercase()` return strings
+because one scalar can map to several. Use `c.len_utf8()` for the
+byte count and `c.to_str()` for text. D252 gives `encode_utf8()` the result type `str`.
+Oracle returns `([4]u8, int)`, the bytes and their used length (plan 296, finding 99).
+
+Import `std.unicode` for the following string methods.
+Use `to_nfd()` for canonical decomposition and `to_nfc()` for
+decomposition followed by canonical composition. The corresponding
+compatibility forms are `to_nfkd()` and `to_nfkc()`. Use `fold_case()`
+for locale-independent caseless matching. `graphemes()` groups scalars
+into grapheme clusters. `words()` includes whitespace and punctuation
+segments. `sentences()` yields sentence segments (D253, D410).
+
+### UTF-16 and code points
+
+Import `std.encoding.utf16` for `s.encode_utf16()` and
+`str.from_utf16(units)` (D255). Each scalar in the basic multilingual
+plane takes one `u16`. A supplementary scalar takes a surrogate pair.
+Decoding returns `Result[str, Utf16Error]`. An isolated surrogate or
+a truncated pair gives `Err`. The error carries the offending unit.
+A high surrogate followed by a non-low unit gives `LoneHighSurrogate`,
+an unmatched low surrogate gives `LoneLowSurrogate`, and a final high
+surrogate gives `TruncatedSurrogatePair`. Encoding and then decoding
+a string preserves it. To obtain scalar values as integers,
+use `s.to_code_points()`, which returns `[]int` (D178).
+
 ## Boolean conversions
 
 Casting `bool` to `int`, `u8` or `f64` yields 1 for `true` and 0 for `false`. The method `b.to_str()` returns `"true"` or `"false"`. Use `str.to_bool()` to parse a boolean from a string. To test whether a number is zero, compare it with zero explicitly.

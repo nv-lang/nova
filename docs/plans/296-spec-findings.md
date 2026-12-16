@@ -3166,3 +3166,85 @@ fn main() Io -> () { println(42) }
 `braces`, `round`, `named`, `position`) остановились при разборе.
 После реализации повторить сравнение имён, конструирование, доступ и разбор.
 №145 и №248 касаются иной формы кортежа. Отдельный дефект не зарегистрирован.
+
+## 98. Представление и форматирование MultiError
+
+[Правила D193](../../spec/decisions/03-syntax.md#L10635) задают
+`primary() -> any`, `suppressed() -> []any`, `walk() -> Iter[any]`.
+Пример формата содержит «primary: X» и по строке «suppressed: Y»
+для последующих ошибок. В [прелюдии Oracle 0.1.17](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/std/src/prelude/errors.nv#L177-L220)
+сигнатуры дают `str`, `[]str` и `[]str`. Тело метода
+`fn MultiError @fmt_chain() -> str => @primary` не читает список.
+
+```nova
+module functions.t44many
+fn sample() -> MultiError => { primary: "root", suppressed: ["red","blue"] }
+fn main() Io -> () { ro e = sample(); println(e.suppressed().len()); println(e.walk().len()); println(e.fmt_chain()) }
+```
+
+Контроль `t44empty` использует `suppressed: []`. Длины отличают
+отсутствие подавленных ошибок от их пропуска при форматировании.
+Ручное построение значения не воспроизводит раскрутку области.
+
+**№2417.** В обеих пробах проверка, сборка и запуск завершились с кодом 0.
+В `t44many` вывод по строкам — `2`, `3`, `root`, в `t44empty` — `0`, `1`, `root`.
+При двух подавленных ошибках форматирование потеряло обе. Команды и версия
+для находок 98–101 приведены в [итоге волны 44](296-spec-consolidation.md#волна-44).
+
+Отдельная граница по чтению кода. D193 требует `MultiErrorTruncated`
+при усечении. В [nv_compose_suppressed](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/compiler-codegen/nova_rt/effects.h#L901-L922)
+ветка `if (depth >= 256)` сразу возвращает управление. В этой ветке
+метка не добавляется. Переполнение при реальной раскрутке не проверено.
+Причинная связь с форматированием не установлена.
+
+## 99. Тип результата char.encode_utf8
+
+**Коллизия источников.** [D252](../../spec/decisions/03-syntax.md#L12101)
+указывает «@encode_utf8() -> str». В [плане 200](200-std-improvements.md#L610)
+записано решение владельца «export fn char @encode_utf8() -> ([4]u8, int)».
+[Объявление релиза](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/std/src/runtime/defaults.nv#L114)
+совпадает с планом. Требуется сверка D-блока. За дефект компилятора
+расхождение не принято.
+
+В `fn main() Io -> ()` сравниваются три тела. Каждое находится
+в отдельном файле с именем модуля `functions.<имя файла без расширения>`.
+
+- `t44str` — `ro s str = 'é'.encode_utf8(); println(s)`.
+- `t44enc` — `ro (bytes, n) = 'é'.encode_utf8()` с выводом
+  `bytes[0]`, `bytes[1]`, `n` по одному значению на строку.
+- `t44text` — `ro s str = 'é'.to_str(); println(s)`.
+
+**№2418.** Отдельно от коллизии источников `check` принял `t44str` (0),
+а сборка завершилась с кодом 1. Clang отклонил инициализацию `nova_str`
+значением кортежа. Контроли `t44enc` и `t44text` прошли проверку,
+сборку и запуск (0). Первый вывел по строкам `195`, `169`, `2`, второй — `é`.
+
+## 100. Причина структурной отмены в ScopeOutcome
+
+**Коллизия в D314.** [Таблица исходов](../../spec/decisions/03-syntax.md#L12489)
+задаёт `Failure("cancel: " + reason)`. В [уточнении о типизированной
+причине](../../spec/decisions/03-syntax.md#L12591) указано
+`Failure(CancelError{reason})`. [Прелюдия 0.1.17](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/std/src/prelude/core.nv#L54-L64)
+описывает типизированный вариант. Общий исход — `Failure`.
+Проверка типизированного броска в `f4_typed_scope_outcome` не доказывает
+тип полезной нагрузки при структурной отмене. Вопрос передан интегратору.
+
+## 101. supervised в методе очистки
+
+**№2419, P1.** [D191](../../spec/decisions/03-syntax.md#L10452) запрещает
+`supervised` в методе очистки и задаёт `E_CLEANUP_FORBIDDEN_OPERATION`.
+[Аудит 231.1](231.1-enforce-audit-table.md#L160) указывает на пробел проверки.
+
+```nova
+module functions.t44cleanyes
+type Sample { id int }
+fn Sample consume @cleanup(_outcome ScopeOutcome) Io -> () { supervised { println("closed") } }
+fn main() Io -> () {
+    consume item = Sample { id: 1 } { println(item.id) }
+}
+```
+
+Oracle 0.1.17 принял `t44cleanyes`. В контроле `t44cleanno` вызов
+`println("closed")` стоит прямо в теле метода. В обоих случаях проверка,
+сборка и запуск завершились с кодом 0, вывод по строкам — `1`, `closed`.
+Запрет `spawn` в `defer` проверяется отдельно (№408).

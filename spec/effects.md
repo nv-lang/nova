@@ -375,6 +375,28 @@ access to the failure kind and `cause()` for the preceding failure. These two
 functions are pending implementation in the checked Oracle version.
 [D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
 
+### Multiple failures
+
+When cleanup fails during propagation, `MultiError` keeps the first
+failure as `primary()`. Inspect later failures with `suppressed()`.
+D193 specifies `any` for the primary failure, `[]any` for suppressed
+failures and `Iter[any]` for `walk()`.
+The `walk()` order is primary first, then suppressed failures from
+most recent to oldest. `find_first_panic()` returns the first panic
+message as an option. `fmt_chain()` must include the suppressed failures
+in the formatted chain (D193).
+
+Composition skips a new entry if it is identical to the primary
+failure or an existing suppressed failure. Do not append directly to the suppressed list.
+It holds at most 256 entries. On truncation, `MultiErrorTruncated`
+records the depth and subsequent additions are ignored.
+
+The Oracle prelude represents these failures as strings and returns
+an array from `walk()`. Its `fmt_chain()` returns only the primary
+message (plan 296, finding 98). At the limit the release code stops
+adding entries without a truncation marker. See also
+[panic precedence during cleanup](runtime.md#exit-outcomes-and-suspended-cleanup).
+
 ## Roles — `throw` / `Fail[E]` / handler
 
 Use `throw err` to raise a failure. The expression has type

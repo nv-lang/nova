@@ -96,6 +96,59 @@ In `#realtime` the runtime skips threshold selection. The cleanup
 method must be `#realtime` and cannot suspend.
 [D188](decisions/03-syntax.md#current-d188) · [D198](decisions/03-syntax.md#current-d198)
 
+### Exit outcomes and suspended cleanup
+
+Use `defer(o ScopeOutcome) { … }` when an action depends on how the scope
+ends. The action runs on every exit that unwinds the scope (D162, D314).
+
+| Exit | Outcome |
+| --- | --- |
+| Normal completion, `return`, `break`, `continue` or `?` returning `None` | `Success` |
+| A throw, `interrupt` or `?` propagating `Err(e)` | `Failure` carrying the reason |
+| Structural cancellation | `Failure` |
+| Panic | `Panic` carrying the message |
+
+A process exit through `exit` skips these actions. The Oracle prelude
+describes typed cancellation. In `Failure(err)`, test for that payload
+with `if err is CancelError`. The payload representation remains under
+review (plan 296, finding 100). The exit that started
+unwinding determines the outcome. A cleanup failure after a successful
+body becomes the primary failure. If both throw, the body failure is
+primary and the cleanup failure is suppressed. A panic takes precedence
+over a throw. If both panic, the body panic takes precedence (D314).
+
+A `defer` action may suspend. Cancellation waits for cleanup to finish.
+The action forbids `spawn`, `detach`, `supervised`, `parallel for` and
+`interrupt`. A `return` can exit only a nested function. A `break` or
+`continue` can target only a nested loop. Escaping failures require a
+matching `Fail` effect. On a `Panic` outcome the resource must not throw
+(D90, D158).
+
+A `cleanup` method may also suspend, except under `#realtime`. It cannot
+launch children, run parallel work or open a `supervised` scope
+(D159, D191). D191 specifies `E_CLEANUP_FORBIDDEN_OPERATION`.
+Oracle 0.1.17 accepted `supervised` inside `@cleanup` (plan 296, finding 101).
+
+A `Cleanup[Never]` binding adds no `Fail` requirement to the caller
+(D194). Other operations in the caller keep their own effects.
+
+A cleanup method may open a nested `consume` scope for another resource
+(D197). Keep the outer cancellation mask in force. The inner cleanup uses
+its own warning threshold. Restore the outer state on every exit, including
+failure and panic. Nested cleanup failures join the failure chain.
+Reentering cleanup for the same resource is forbidden. Exceeding 256
+levels adds a depth error and unwinding continues.
+
+Use `#cancel_safe` on a foreign function only if it can finish in bounded
+time without external cancellation, tolerates repeated cleanup and makes
+no assumptions about Nova's failure frames (D201). The attribute records
+the author's guarantee. Calling an unmarked foreign function from cleanup
+warrants `W_FFI_CANCEL_UNSAFE`. Ordinary Nova helpers need no such mark.
+Oracle checks direct calls by simple name in the current module.
+Imported foreign functions are outside this lint check.
+
+### Cleanup order
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_cleanup_order_example.nv -->
 
 ```nova
