@@ -54,6 +54,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
 NAME = "check-rt-wait-portability"
 RT = Path("compiler-codegen/nova_rt")
 SYNC = RT / "sync.h"

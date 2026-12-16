@@ -40,6 +40,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
 NAME = "check-rt-darwin-api"
 RT = Path("compiler-codegen/nova_rt")
 FIBER_ARENA = RT / "fiber_arena.c"
