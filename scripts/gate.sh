@@ -20,8 +20,7 @@
 # Путь к машине владельца в скрипте не пишется никогда: он и был предметом
 # №698.
 #   2) мега-CU spec_tests/conformance ОДНИМ CU: exit=0 И строка "PASS: N  FAIL: 0" присутствует
-#   3) nova check std/src (БЕЗ NOVA_STD_PATH): канон "PASS: 147  FAIL: 26  WARN: 1078"
-#      (ассертится ТОЛЬКО FAIL — см. ~:212; PASS/WARN растут от новых файлов законно)
+#   3) nova check std/src — ровно 27 отказов на файлах с EXPECT_COMPILE_ERROR.
 #   4) nova lint --deny std/src: канон 0 находок
 #   5) nova lint --deny spec_tests: канон 0 находок (221.1 №416 хвост)
 #   6) флагман examples/flagship/aggregator --strict-effects: строка "built:"
@@ -2034,17 +2033,20 @@ fi
 
 step push "check std/src (byte-canon)" "std corpus"
 if body_runs; then
-    STD_LINE=$("$NOVA" check "$ROOT/std/src" 2>&1 | sed -e "s/${ESC}\[[0-9;]*m//g" | grep -E "^PASS" | tail -1)
+    # Canopus 456 added serde_neg/jsonvalue_foreign_type.nv. Check identities
+    # too: a missing rejection must never compensate for a new std error.
+    STD_REPORT=$("$NOVA" check "$ROOT/std/src" 2>&1 | sed -e "s/${ESC}\\[[0-9;]*m//g")
+    STD_LINE=$(printf '%s\n' "$STD_REPORT" | grep -E '^PASS:' | tail -1)
     echo "std :: $STD_LINE"
-    # Канон 2026-07-29: PASS 147 / FAIL 26 / WARN 1078. Прежний «144/27/1057» устарел
-    # и делал гейт красным на чистом main (факт до этого слияния — 146/27/1071: PASS/WARN
-    # росли от новых файлов, это законно). FAIL опустился 27→26 в этом слиянии:
-    # `testing/handlers/core.nv` получил недостающий `import std.time.duration`
-    # ([M-inline-cast-receiver-method-resolution]). Оставшиеся 26 — ВСЕ neg-фикстуры
-    # (проверено списком: ни одна не перестала падать). Ассертим ТОЛЬКО FAIL —
-    # рост FAIL = регресс; сдвиг PASS/WARN от новых файлов законен и гейт ронять не должен.
-    echo "$STD_LINE" | grep -qE "FAIL: 26\b" \
-        || fail "check std: FAIL отклонился от канона 26 (все 26 — neg-фикстуры): '$STD_LINE'"
+    STD_EXPECTED=$(git -C "$ROOT" grep -l '^[/][/] EXPECT_COMPILE_ERROR' -- std/src | LC_ALL=C sort)
+    STD_FAILED=$(printf '%s\n' "$STD_REPORT" | tr '\\' '/' | sed -n 's|^FAIL: .*/std/src/|std/src/|p' | LC_ALL=C sort)
+    if ! echo "$STD_LINE" | grep -qE 'FAIL: 27\b' ||
+       [ "$(printf '%s\n' "$STD_EXPECTED" | wc -l)" -ne 27 ] ||
+       [ "$STD_FAILED" != "$STD_EXPECTED" ]; then
+        printf 'expected std failures:\n%s\nactual std failures:\n%s\n' "$STD_EXPECTED" "$STD_FAILED" >&2
+        fail "check std: expected exactly the 27 negative fixtures, got '$STD_LINE'"
+    fi
+    unset STD_REPORT
 fi
 
 # Реестр 221.1 №416 (2026-08-07): `.github/workflows/nova-lint.yml`
