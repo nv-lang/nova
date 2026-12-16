@@ -985,6 +985,15 @@ declared record result, omit the type name before the braces. Keep
 the variant name when constructing a sum variant.
 [D55](decisions/02-types.md#current-d55)
 
+To construct a record from another record, put a single spread first,
+as in `ro q Pixel = { ...p, y: 3 }` (D60). The source must have the
+same type as the result (D60, rule 5). Matching field names alone do not suffice.
+The literal creates a new record. Explicit fields after the spread
+replace the copied values. For a variable with the field's name, use
+the shorthand `{ ...p, y }`. Supply all required fields.
+Oracle can accept two spreads or a spread after an explicit field.
+A valid update of a `value` record can fail to build (plan 296, findings 90–91).
+
 For the tuple `type Point(int, int)`, call `Point(2, 3)`. Positional
 fields start at zero, as in `p.0`. On records and named tuples use
 the field name, as in `p.x`. In Oracle 0.1.17 the positional form
@@ -1046,6 +1055,50 @@ fn main() Io -> () {
     println(items[0])
 }
 ```
+
+### Dynamic and fixed-length arrays
+
+The type `[]T` denotes `Vec[T]` (D239). In `[](int, int).new()` the
+element type is a tuple. Rows in `[][]T` can have different lengths.
+
+For a dynamic array, `a[i]` reads through `Index` and `a[i] = v` writes
+through `MutIndex` (D238, D240). Out-of-bounds access panics. A slice
+`a[lo..hi]` shares the elements from `lo` up to but excluding `hi`
+(D144, D470). Its length and capacity are both `hi - lo`. Writes through
+the view affect the original until growth detaches the view.
+
+In `[2][3]int` the dimensions follow indexing order. In `a[i][j]`,
+the first index selects one of two rows and the second selects one
+of three elements in that row. Storage is row-major (D27).
+
+In `[N]T` the length is known at compile time. Supply exactly `N`
+elements or repeat a value, as in `ro a [3]int = [7; 3]`. A spread
+is invalid in this literal. Reading or writing an index outside
+`0 <= i < N` causes a panic.
+
+Elements occupy consecutive positions in the variable or field itself
+without a separate length or capacity header. Assignment such as
+`mut b = a` and return from a function copy the array. For elements
+containing references, the references themselves are copied. An ordinary
+parameter of type `[N]T` provides read access. Changes through a `mut`
+parameter are visible to the caller. For the temporary view passed
+directly to a read-only `[]T` parameter, see [type conversions](#type-conversions)
+(D500). An exact overload match takes precedence. There is no implicit
+conversion from `[]T` to `[N]T`.
+Oracle rejects the repetition form in the example. Its initial check
+can miss a wrong element count or spread in a fixed array literal.
+The code generator rejects both. An incompatible
+array assignment can pass checking and fail in Clang (plan 296, findings 89 and 92).
+
+The method `a.len()` returns the `int` constant `N`. The method `a.ptr()`
+returns the address of the first element as `*T` for a `ro` binding or
+`*mut T` for a `mut` binding (D440). Obtaining the pointer is safe.
+For pointer operations see [parameter passing](#parameter-passing).
+The caller must ensure
+that the pointer is used only while the array is alive. The compiler does not
+check this pointer lifetime.
+Oracle can accept a `*mut int` annotation for a pointer obtained from
+a read-only array (plan 296, finding 93).
 
 ## Pattern matching
 
@@ -2259,8 +2312,14 @@ Inside square brackets list elements `[a, b]` or pairs
 a list of pairs. Do not mix pairs with individual elements. A trailing
 comma is allowed after the last pair. The expected type determines the
 collection kind for `[]`. Write `[]` for an empty map. An empty
-block `{}` has type `()`. An array can interleave elements with several
-`...xs` spreads of the same element type (D60).
+block `{}` has type `()`.
+
+In a dynamic array literal, interleave elements and spreads, as in
+`[0, ...xs, 2, ...ys]` (D60). Each source must have type `[]T` with
+the same element type. Elements appear in source order. In an array literal,
+`[...xs]` copies the array. Construction takes linear time in the total
+length of the result.
+An invalid spread can pass Oracle checking and fail in Clang (plan 296, finding 92).
 
 A key inside square brackets is an expression. The default result type
 is `HashMap[K, V]`. Keys must share a type `K` and values a type `V`.
