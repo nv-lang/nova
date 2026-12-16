@@ -2102,13 +2102,35 @@ parameter. Oracle can accept such a declaration (plan 296, finding 75).
 
 Explicit type arguments, the binding annotation, the receiver, call
 arguments and uses of the value in the same function must agree.
-Branches, loops and nested blocks contribute to inference.
-Another function's body cannot determine type arguments in the caller.
-Function signatures remain explicit. A default
-applies only if no other source determines the type. Conflicting or
-unresolved arguments are errors. Supply the type in square brackets or
-in the annotation. The compiler specializes the generic for each inferred
-type. Full inference from use depends on compiler support (D88, D499).
+All branches, loops and nested blocks contribute regardless of execution
+order. For example, after `mut v = Vec.new()`, the call `v.push(42)`
+determines the element type as `int`. Adding `v.push("x")` even in another
+branch creates a conflict. The diagnostic must identify both sites.
+
+Passing the value to a parameter of known type, assigning it to a typed
+destination, comparing it with a typed value or returning it from a
+function with a declared result type can also determine the type.
+Signatures remain explicit. Another function's body, parameters and
+declared result do not provide inference sources for the caller.
+D499 leaves inference across modules, record field types and inference
+of closure parameter types from the body outside its scope. For an
+unbound temporary, only explicit type arguments, an annotation if present
+and call arguments contribute. The latter include the method receiver
+as the `Self` argument.
+A default applies only if no other
+source determines the type. An inferred type produces the same
+specialization as an explicit one (D88, D499).
+
+If a type remains unknown, the compiler must stop before code generation,
+identify the expression and unresolved argument, and suggest either
+an annotation such as `mut v Vec[int] = Vec.new()` or explicit type arguments
+as in `Vec[int].new()`.
+
+In an implementation without inference from use, the check for unresolved
+arguments uses explicit types, call arguments and defaults. Oracle can
+reject `Vec.new()` before taking a later `push` into account (#2055).
+It can also reject that constructor with an `[]int` annotation while
+accepting it with `Vec[int]` (plan 296, finding 96).
 [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
 [D27](decisions/03-syntax.md#current-d27).
 
@@ -2250,13 +2272,22 @@ When implicitly wrapping a method result of type `ro int` in a returned
 calling `Boxed.Number(b.read())` explicitly produced the expected result
 (see [finding 76](../docs/plans/296-spec-findings.md#76-упаковка-результата-метода-в-сумму)).
 
-A fixed array `[N]T` passed directly to a read-only `[]T` parameter
-can supply a length-`N` view without copying or heap allocation (D500).
-The argument is evaluated once. The compiler must prove that storage
-stays valid throughout the call and that neither the view nor anything
-derived from it outlives the call. Otherwise create an owned `[]T`
-explicitly. This also applies to local bindings, fields, returns,
-`mut` and `consume`. Oracle can reject even a direct argument (#1983).
+A direct argument to a read-only `[]T` parameter can be a fixed array
+`[N]T` with the same element type, including a record field or a call
+result. The call receives a length-`N` view without copying or heap
+allocation (D500). The argument is evaluated once. The caller keeps a
+temporary array alive throughout the call.
+
+The compiler must prove that storage remains valid while evaluating
+the other arguments and during the call, including when aliases can
+modify it. Neither the view nor its slices or element addresses may
+outlive the call, even when passed on or captured by a closure. Without
+this proof create an owned `[]T` explicitly. For local bindings, fields,
+returns, and `mut` or `consume` positions, always create an owned `[]T`
+explicitly. An exact overload match takes precedence. This rule neither
+converts elements nor applies in reverse. Use the bound `[S Contiguous[T]]`
+when any contiguous storage will do. Oracle can reject even a direct
+argument (#1983).
 
 [Conversion rules and executable examples](conversions.md).
 
