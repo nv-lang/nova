@@ -16984,6 +16984,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let guard_var = if need_body_guard {
             let g = format!("_nova_sup_guard_{}", id);
             self.line(&format!("int {g}_outer_cancel = 0;"));
+            self.line(&format!("const int {g}_prior_note = nova_sched_note_snapshot();"));
             self.line(&format!("int {g}_body_failed = 0;"));
             self.line(&format!("NovaFailFrame {};", g));
             self.line(&format!("nova_fail_push(&{});", g));
@@ -17095,6 +17096,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "    nova_scope_cancel_request(&{queue_var}, {g}.error_reason_ptr, NOVA_CANCEL_CAUSE_ANCESTOR);"
             ));
             self.line("}");
+            // The scope consumes its own cancellation. A masked cleanup
+            // inside it must not deliver the same cancellation a second time.
+            self.line(&format!(
+                "if ({g}.error_kind == NOVA_THROW_CANCEL && !{g}_outer_cancel) nova_sched_note_restore({g}_prior_note);"
+            ));
             self.line(&format!(
                 "if ({g}.error_kind != NOVA_THROW_CANCEL) {{",
                 g = g

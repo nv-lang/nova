@@ -1333,6 +1333,19 @@ static inline void nova_sched_interrupt_count_next(void) {
     if (count) *count = *count + 1;
 }
 
+/* D442 (#2393): a masked wait during unwinding may re-arm the note
+ * for the very cancellation already caught by the owner. Preserve any
+ * note predating the guard. Never rewind the wait counter or the latch. */
+static inline int nova_sched_note_snapshot(void) {
+    const int* note = _nova_interrupt_note_slot();
+    return note ? *note : 0;
+}
+
+static inline void nova_sched_note_restore(int saved) {
+    int* note = _nova_interrupt_note_slot();
+    if (note) *note = saved;
+}
+
 /* Takes the note of the fiber that runs now: 1 when there was one. */
 static inline int nova_sched_note_take(void) {
     int* note = _nova_interrupt_note_slot();

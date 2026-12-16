@@ -1,0 +1,47 @@
+// EXPECT_STDOUT answered=1 done=1 next=1
+module standalone.r2393_masked_accept
+
+import std.net.{SocketAddr, TcpListener, real_net}
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+type Acceptor consume value priv { consume lst TcpListener, answered AtomicIntCell, done AtomicIntCell }
+
+fn Acceptor consume @cleanup(_outcome ScopeOutcome) Net -> () {
+    with Net = real_net() {
+        match @lst.accept() {
+            Ok(consume s) => s.close()
+            Err(_e) => { ro _ = @answered.fetch_add(1) }
+        }
+    }
+    ro _ = @done.fetch_add(1)
+}
+
+fn main() Net Io -> () {
+    with Fail = |e| { panic("escaped: ${e}") } {
+        with Net = real_net() {
+            ro tok = CancelToken.new()
+            ro answered = AtomicIntCell.new(0)
+            ro done = AtomicIntCell.new(0)
+            ro next = AtomicIntCell.new(0)
+            consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
+                Ok(consume l) => l
+                Err(_e) => panic("bind")
+            }
+            supervised(cancel: tok) {
+                spawn {
+                    200.to_millis().sleep()
+                    tok.cancel("stop")
+                }
+                consume acceptor = Acceptor { lst, answered, done } {
+                    2.to_seconds().sleep()
+                }
+            }
+            supervised(timeout: 2.to_seconds()) {
+                5.to_millis().sleep()
+                ro _ = next.fetch_add(1)
+            }
+            println("answered=${answered.load()} done=${done.load()} next=${next.load()}")
+        }
+    }
+}
