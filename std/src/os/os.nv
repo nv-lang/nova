@@ -192,7 +192,9 @@ export fn hostname() Os -> Result[str, IoError] {
 // leak, nothing to must-consume.
 
 /// Sentinel `Os.process_run` rc meaning "the enclosing `supervised(timeout:)`/
-/// `(cancel:)` interrupted the wait" (D453). MUST match `nova_rt/process.h`'s
+/// `(cancel:)` cut the wait" (D453). Unmasked, the runtime throws the scope's CANCEL at the
+/// safe exit of the wait and this value is not returned (D442, No.2361); under the cancel mask it
+/// is, as `Err(Interrupted)`. MUST match `nova_rt/process.h`'s
 /// `NOVA_PROCESS_CANCELLED` — kept in sync by convention (out of any real
 /// errno's range on either side), not by a shared constant across the FFI.
 const PROCESS_CANCELLED = 0 - 100000
@@ -318,8 +320,7 @@ export fn Command mut @dir(path Path) -> @ { @dir = Some(path) }
 /// Launch the child, wait for it to finish, and report its [`ExitStatus`].
 ///
 /// `Err` means the process never RAN at all (bad `program`, permission
-/// denied, or the call was interrupted by an enclosing
-/// `supervised(timeout:)`/`(cancel:)` — `ErrorKind.Interrupted`) — distinct
+/// denied) — distinct
 /// from a successfully-run process that exited with a non-zero code, which
 /// is `Ok(ExitStatus{ code: n })`, `n != 0`. Both are typed, not string-
 /// distinguished (D453).

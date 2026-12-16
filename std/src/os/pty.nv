@@ -77,8 +77,9 @@ export fn PtyChild mut @resize(size PtySize) Proc -> Result[(), IoError] => Proc
 #stable(since = "0.1")
 export fn PtyChild @pid() Proc -> int => Proc.pty_pid(@)
 
-/// Wait for the child to exit; parks the fiber. A cancelled scope kills the tree and gives
-/// `Err(Interrupted)`, as `Child.wait`. Windows: `signal()` is always `None`; a child ended by
+/// Wait for the child to exit; parks the fiber. A cancelled scope kills the tree and a structural
+/// cancellation ends the caller's wait with the scope's CANCEL before anything after it runs
+/// (D442, No.2361), as `Child.wait`. Windows: `signal()` is always `None`; a child ended by
 /// Ctrl-C reports its code (usually 0xC000013A).
 #stable(since = "0.1")
 export fn PtyChild mut @wait() Proc -> Result[ExitStatus, IoError] => Proc.pty_wait(@)

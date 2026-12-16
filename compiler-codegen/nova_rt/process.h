@@ -38,7 +38,11 @@ extern "C" {
 #endif
 
 /* Reserved sentinel `rc` value meaning "interrupted by scope
- * cancellation/timeout, not a real spawn error" (D453). Chosen far outside
+ * cancellation/timeout, not a real spawn error" (D453). Since No.2361 (D442) a structural
+ * cancellation ends the caller with the scope's CANCEL at the wait's safe exit, and this value
+ * is returned only under the cancel mask (a cleanup): an unmasked wait cut in its PARK and one
+ * ENTERED with the scope already cancelled throw at the wait's safe exit
+ * (`nova_sched_note_set` / `_proc_cancel_at_entry`). Chosen far outside
  * any real POSIX/Windows errno range (at most a few hundred) so it can never
  * collide with a genuine `-errno` returned by a failed spawn. Mirrored on the
  * Nova side (`std/os/os.nv`, `PROCESS_CANCELLED`) — keep the two in sync. */
@@ -53,7 +57,8 @@ extern "C" {
  *                          is its exit code (0.., or 128+signal if it died
  *                          from a signal we did NOT send via cancellation).
  *   NOVA_PROCESS_CANCELLED — the enclosing supervised(timeout:)/(cancel:)
- *                          interrupted the wait; the child was killed
+ *                          cut the wait (returned under the cancel mask only, see
+ *                          NOVA_PROCESS_CANCELLED above); the child was killed
  *                          best-effort. `*out_exit_code` is meaningless.
  *   <0 (other)           — failed to SPAWN (PATH lookup / ENOENT / EACCES /
  *                          …), `-errno`-compatible (same convention as
@@ -108,7 +113,7 @@ void*    proc_spawn(const uint8_t* program, nova_int program_len,
 void*    proc_child_pipe(void* child, nova_int which);
 nova_int proc_child_pid(void* child);
 /* Park until the child exits. 0 = exited (*out_code / *out_signal valid);
- * NOVA_PROCESS_CANCELLED = enclosing scope cancelled (child was killed). */
+ * NOVA_PROCESS_CANCELLED = enclosing scope cancelled (child was killed; see the sentinel). */
 nova_int proc_child_wait(void* child, nova_int* out_code, nova_int* out_signal);
 /* 0 = exited (out valid), 1 = still running. Never parks. */
 nova_int proc_child_try_wait(void* child, nova_int* out_code, nova_int* out_signal);

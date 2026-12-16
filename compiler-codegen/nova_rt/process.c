@@ -198,6 +198,17 @@ static void _proc_free_str_elems(char** arr, nova_int n) {
     for (nova_int i = 0; i < n; i++) free(arr[i]);
 }
 
+/* No.2361 (D442): the scope is ALREADY cancelled when a wait enters it - nothing is parked
+ * yet. Unmasked, the wait ends here with the scope's CANCEL, the form `nova_fiber_yield` gives
+ * a direct sleep of an already cancelled scope. Under the cancel mask (a cleanup) nothing is
+ * noted: no wait was interrupted, and the cancellation that runs the cleanup is already on its
+ * way - a note here would be delivered a second time, after the block (measured: fixture N5). */
+static void _proc_cancel_at_entry(NovaFiberQueue* cancel_sc) {
+    if (nova_cancel_mask_active()) return;
+    nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"),
+                             nova_sched_wait_reason(cancel_sc));
+}
+
 /* ─── os_process_run — spawn, park until exit, report (rc, exit_code) ───────── */
 
 nova_int os_process_run(const uint8_t* program, nova_int program_len,
@@ -214,7 +225,11 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
     if (!scope) { fprintf(stderr, "nova/os: process run outside scope\n"); abort(); }
 
     NovaFiberQueue* cancel_sc = _proc_cancel_scope(scope);
-    if (nova_abool_load(&cancel_sc->cancel_requested)) return NOVA_PROCESS_CANCELLED;
+    if (nova_abool_load(&cancel_sc->cancel_requested)) {
+        /* Nothing is started yet, so this is the safe exit. */
+        _proc_cancel_at_entry(cancel_sc);
+        return NOVA_PROCESS_CANCELLED;
+    }
 
     /* Build args[] : args[0] = program, args[1..argc] = split(argv_blob),
      * args[argc+1] = NULL (uv_process_options_t.args convention). */
@@ -331,6 +346,12 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
             || nova_abool_load(&cancel_sc->cancel_requested)) {
             _proc_cancel_apply(req);
             _proc_release(req);
+            /* No.2361 (D442): the cancel was first, so this wait was cut by a structural
+             * cancellation. Reached only on that verdict (the exit that was published first
+             * reports its code above), after every release of this wait: the note is the
+             * protocol's safe exit (throws at once; a cleanup under the cancel mask is left
+             * to its value, as in proc_child_wait). */
+            if (!nova_cancel_mask_active()) nova_sched_note_set();
             return NOVA_PROCESS_CANCELLED;
         }
     }
@@ -983,7 +1004,8 @@ nova_int proc_child_try_wait(void* cv, nova_int* out_code, nova_int* out_signal)
 
 nova_int proc_child_wait(void* cv, nova_int* out_code, nova_int* out_signal) {
     NovaProcChild* c = (NovaProcChild*)cv;
-    nova_int result;
+    nova_int result = 0;
+    int entry_cancel = 0;                           /* the scope was cancelled before the park */
     _pc_acquire(c);
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
@@ -991,7 +1013,11 @@ nova_int proc_child_wait(void* cv, nova_int* out_code, nova_int* out_signal) {
     NovaFiberQueue* cancel_sc = _proc_cancel_scope(scope);
 
     if (nova_aint_load(&c->exited) == 0) {
-        if (nova_abool_load(&cancel_sc->cancel_requested)) { _pc_kill(c); result = NOVA_PROCESS_CANCELLED; goto out; }
+        if (nova_abool_load(&cancel_sc->cancel_requested)) {
+            _pc_kill(c);
+            entry_cancel = 1;
+            goto out;
+        }
         nova_wait_publish(&c->wait);
         nova_sched_register_pending(scope, slot, c, _pc_stop_cb);
         nova_sched_park_until(scope, slot, _pc_wait_settled, c);
@@ -1010,7 +1036,21 @@ nova_int proc_child_wait(void* cv, nova_int* out_code, nova_int* out_signal) {
     if (out_signal) *out_signal = (nova_int)c->term_signal;
     result = 0;
 out:
+    if (entry_cancel) {
+        /* The scope was already cancelled when the wait entered: nothing was parked. */
+        _pc_release(c);
+        _proc_cancel_at_entry(cancel_sc);
+        return NOVA_PROCESS_CANCELLED;
+    }
     _pc_release(c);
+    /* No.2361 (D442): reached only when the PARK was cut by a structural cancellation (the
+     * exit that was published first reports its code and never sets `result`). The unit is
+     * released, so `c` is not read again. The note is the protocol's safe exit of a cut wait:
+     * it throws here unless the cancel mask defers the delivery past the cleanup. */
+    /* Not under the cancel mask: a masked wait is one in a cleanup, which runs because that
+     * CANCEL is already unwinding -- a note there outlives the cleanup and is delivered a
+     * second time, after the block (measured: fixture N5). There the wait answers by value. */
+    if (result == NOVA_PROCESS_CANCELLED && !nova_cancel_mask_active()) nova_sched_note_set();
     return result;
 }
 
@@ -1044,11 +1084,15 @@ static void _pc_reap(NovaProcChild* c) {
         NovaFiberQueue* scope = _nova_active_scope;
         int64_t deadline = _proc_now_ms() + NOVA_PROC_RELEASE_GRACE_MS;
         while (nova_aint_load(&c->exited) == 0 && _proc_now_ms() < deadline) {
-            /* An unshielded, already cancelled scope cannot sleep (the sleep would throw
-             * in the middle of a cleanup): skip the grace and go straight to Kill. */
+            /* No wait on an interrupted slot (D93). Unshielded, the sleep would throw in
+             * the middle of a cleanup; under the mask it answers at once, and the loop
+             * spun the whole grace away with the child still alive, leaving a note per
+             * turn on the owner -- the last one came out as a foreign, reason-less CANCEL
+             * after the block (No.2361: the cut wait unwinds while the child is still
+             * dying). A cancelled scope or a fired deadline: skip the grace, go to Kill. */
             if (!scope || !mco_running()) break;
-            if (nova_cancel_mask_active() == 0 &&
-                nova_abool_load(&_proc_cancel_scope(scope)->cancel_requested)) break;
+            if (nova_abool_load(&_proc_cancel_scope(scope)->cancel_requested)) break;
+            if (nova_sched_pre_cancelled(scope, _nova_active_slot)) break;
             (void)time_sleep_ms(2);
         }
     }
@@ -1738,7 +1782,12 @@ nova_int proc_pty_wait(void* pv, nova_int* out_code, nova_int* out_signal) {
     if (!scope) { fprintf(stderr, "nova/os: pty wait outside scope\n"); abort(); }
     NovaFiberQueue* cancel_sc = _proc_cancel_scope(scope);
     if (nova_aint_load(&c->exited) == 0) {
-        if (nova_abool_load(&cancel_sc->cancel_requested)) { _pty_kill(c); return NOVA_PROCESS_CANCELLED; }
+        if (nova_abool_load(&cancel_sc->cancel_requested)) {
+            _pty_kill(c);
+            /* Nothing is parked yet (see _proc_cancel_at_entry). */
+            _proc_cancel_at_entry(cancel_sc);
+            return NOVA_PROCESS_CANCELLED;
+        }
         nova_wait_publish(&c->wait);
         nova_sched_register_pending(scope, slot, c, _pty_stop_cb);
         nova_sched_park_until(scope, slot, _pty_wait_settled, c);
@@ -1750,6 +1799,9 @@ nova_int proc_pty_wait(void* pv, nova_int* out_code, nova_int* out_signal) {
             && (nova_io_cancelled(&c->outcome)
                 || nova_abool_load(&cancel_sc->cancel_requested))) {
             _pty_kill(c);
+            /* No.2361 (D442): the park is unregistered and the wait retracted above; the
+             * exit that was published first reports its code instead. */
+            if (!nova_cancel_mask_active()) nova_sched_note_set();   /* as proc_child_wait */
             return NOVA_PROCESS_CANCELLED;
         }
     }
@@ -1773,9 +1825,10 @@ void proc_pty_close(void* pv) {
         NovaFiberQueue* scope = _nova_active_scope;
         int64_t deadline = _proc_now_ms() + NOVA_PROC_RELEASE_GRACE_MS;
         while (nova_aint_load(&c->exited) == 0 && _proc_now_ms() < deadline) {
-            if (!scope || !mco_running()) break;
-            if (nova_cancel_mask_active() == 0 &&
-                nova_abool_load(&_proc_cancel_scope(scope)->cancel_requested)) break;
+            if (!scope || !mco_running()) break;             /* No.2361, as _pc_reap: no wait on an
+             * interrupted slot -- under the mask it answers at once and notes the owner. */
+            if (nova_abool_load(&_proc_cancel_scope(scope)->cancel_requested)) break;
+            if (nova_sched_pre_cancelled(scope, _nova_active_slot)) break;
             (void)time_sleep_ms(2);
         }
         (void)_pty_send(c, 9);               /* still there after the grace */
@@ -2040,9 +2093,10 @@ void proc_pty_close(void* cv) {
         NovaFiberQueue* scope = _nova_active_scope;
         int64_t deadline = _proc_now_ms() + NOVA_PROC_RELEASE_GRACE_MS;
         while (nova_aint_load(&c->exited) == 0 && _proc_now_ms() < deadline) {
-            if (!scope || !mco_running()) break;
-            if (nova_cancel_mask_active() == 0 &&
-                nova_abool_load(&_proc_cancel_scope(scope)->cancel_requested)) break;
+            if (!scope || !mco_running()) break;             /* No.2361, as _pc_reap: no wait on an
+             * interrupted slot -- under the mask it answers at once and notes the owner. */
+            if (nova_abool_load(&_proc_cancel_scope(scope)->cancel_requested)) break;
+            if (nova_sched_pre_cancelled(scope, _nova_active_slot)) break;
             (void)time_sleep_ms(2);
         }
         (void)_pc_send(c, 9);

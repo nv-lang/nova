@@ -25,6 +25,7 @@ module pty.pty_test
 
 import std.os.{Command, PtyChild, PtySize, Signal, ExitStatus, kill_pid}
 import std.io.{IoError, ErrorKind}
+import std.runtime.sync.{AtomicIntCell}
 import std.time.duration
 
 const SKIP_REASON = "pseudo-terminal unavailable (Windows requires ConPTY / Windows 10 1809+; POSIX verified on Linux)"
@@ -373,6 +374,157 @@ test "p294 PTY-5: the byte 3 typed on the terminal is Ctrl-C - the child ends as
         }
         assert(Timestamp.now().unix_millis() - t0 < 10000)         // not its own ~30 s
     }
+}
+
+// ─── No.2361 (D442): a wait cut by a structural cancellation ───
+//
+// D442: a wait that a structural cancellation interrupted ends the body with the scope's CANCEL
+// before anything after it runs - the same for the owner's direct body and a spawned fiber. What
+// is left to observe: no code after the wait, the outer scope completes with its own outcome,
+// each cleanup of the cut body runs exactly once (D188), and the child is really reaped.
+
+// A `consume` value that only counts its cleanups.
+type Sweep consume { hits AtomicIntCell }
+
+fn Sweep consume @cleanup(_outcome ScopeOutcome) -> () {
+    ro _ = @hits.fetch_add(1)
+}
+
+// True once the process `pid` is gone, looked for up to `secs`. The kill is asynchronous: a pid
+// that exists right after the scope says nothing about the reap.
+#cfg(!target_os = "windows")
+fn reaped_within(pid int, secs int) -> bool {
+    for _ in 0..(secs * 20) {
+        match kill_pid(pid, Signal.Other(0), false) {      // signal 0 asks, it never kills
+            Ok(_) => 50.to_millis().sleep()
+            Err(e) => return e.kind == ErrorKind.NotFound
+        }
+    }
+    false
+}
+
+#cfg(target_os = "windows")
+fn reaped_within(pid int, _secs int) -> bool {
+    match kill_pid(pid, Signal.Kill, false) {
+        Ok(_) => false
+        Err(e) => e.kind == ErrorKind.NotFound
+    }
+}
+
+test "p294 PTY-N1: a timeout cuts a DIRECT wait() - nothing after it runs, the outer scope completes, one cleanup, the child is reaped" {
+    ro cleanups = AtomicIntCell.new(0)
+    mut after = 0
+    mut outer = 0
+    mut pid = 0
+    ro t0 = Timestamp.now().unix_millis()
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
+        supervised(timeout: 300.to_millis()) {
+            consume sweep = Sweep { hits: cleanups } {
+                consume child = must_pty(sleeper_cmd().start_pty(size(24, 80)), "start")
+                pid = child.pid()
+                match child.wait() {
+                    Ok(_st) => { after += 1 }
+                    Err(_e) => { after += 10 }
+                }
+                after += 100
+            }
+            after += 1000
+        }
+        1
+    }
+    outer += 1
+    assert(r == 0)                                    // TimeoutError was the block's outcome
+    assert(after == 0)
+    assert(outer == 1)
+    assert(cleanups.load() == 1)                          // one cleanup of the cut body: not zero, not two
+    assert(pid > 0)
+    assert(reaped_within(pid, 3))
+    assert(Timestamp.now().unix_millis() - t0 < 8000) // not the child's own 30 s
+}
+
+test "p294 PTY-N2: a timeout cuts wait() in a SPAWNED fiber - the fiber ends at the wait" {
+    ro cleanups = AtomicIntCell.new(0)
+    ro after = AtomicIntCell.new(0)
+    mut outer = 0
+    ro r = with Fail[TimeoutError] = |_e| { interrupt 0 } {
+        supervised(timeout: 300.to_millis()) {
+            consume child = must_pty(sleeper_cmd().start_pty(size(24, 80)), "start")
+            spawn consume c = child {
+                consume sweep = Sweep { hits: cleanups } {
+                    match c.wait() {
+                        Ok(_st) => { ro _ = after.fetch_add(1) }
+                        Err(_e) => { ro _ = after.fetch_add(10) }   // a cut wait returns no value, not even an Err
+                    }
+                    ro _ = after.fetch_add(100)
+                }
+            }
+        }
+        1
+    }
+    outer += 1
+    assert(r == 0)
+    assert(after.load() == 0)
+    assert(outer == 1)
+    assert(cleanups.load() == 1)
+}
+
+test "p294 PTY-N3: a cancel token cuts a DIRECT wait() - the block is the cancel's own outcome" {
+    ro cleanups = AtomicIntCell.new(0)
+    mut after = 0
+    mut outer = 0
+    mut pid = 0
+    ro tok = CancelToken.new()
+    supervised(cancel: tok) {
+        spawn {
+            300.to_millis().sleep()
+            tok.cancel("p294 PTY-N3")
+        }
+        consume sweep = Sweep { hits: cleanups } {
+            consume child = must_pty(sleeper_cmd().start_pty(size(24, 80)), "start")
+            pid = child.pid()
+            match child.wait() {
+                Ok(_st) => { after += 1 }
+                Err(_e) => { after += 10 }
+            }
+            after += 100
+        }
+        after += 1000
+    }
+    outer += 1
+    assert(tok.is_cancelled())
+    assert(after == 0)
+    assert(outer == 1)
+    assert(cleanups.load() == 1)
+    assert(pid > 0)
+    assert(reaped_within(pid, 3))
+}
+
+test "p294 PTY-N4: a cancel token cuts wait() in a SPAWNED fiber - the fiber ends at the wait" {
+    ro cleanups = AtomicIntCell.new(0)
+    ro after = AtomicIntCell.new(0)
+    mut outer = 0
+    ro tok = CancelToken.new()
+    supervised(cancel: tok) {
+        spawn {
+            300.to_millis().sleep()
+            tok.cancel("p294 PTY-N4")
+        }
+        consume child = must_pty(sleeper_cmd().start_pty(size(24, 80)), "start")
+        spawn consume c = child {
+            consume sweep = Sweep { hits: cleanups } {
+                match c.wait() {
+                    Ok(_st) => { ro _ = after.fetch_add(1) }
+                    Err(_e) => { ro _ = after.fetch_add(10) }   // a cut wait returns no value, not even an Err
+                }
+                ro _ = after.fetch_add(100)
+            }
+        }
+    }
+    outer += 1
+    assert(tok.is_cancelled())
+    assert(after.load() == 0)
+    assert(outer == 1)
+    assert(cleanups.load() == 1)
 }
 
 // ─── Refusals ──
