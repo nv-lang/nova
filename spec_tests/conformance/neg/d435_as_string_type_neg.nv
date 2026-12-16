@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_SERDE_BAD_ATTRIBUTE
+module neg.d435_as_string_type_neg
+
+import std.encoding.serde.{Serialize}
+
+#impl(Serialize)
+type BadDecimalField {
+    #serde(as_string)
+    ro id str
+}

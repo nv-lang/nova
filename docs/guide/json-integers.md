@@ -6,18 +6,25 @@ as exact decimal numbers. For readers using binary64, set
 then return `SerLossyInteger`, including in nested records and arrays.
 Use this option to preserve the earlier rejection behavior.
 
-For an ID that must always be a string, declare the wire type explicitly.
+To send a number as a string, put `#serde(as_string)` on its field.
 
 ```nova
 #impl(Serialize + Deserialize)
-type DecimalFields value { ro id U64String, ro delta IntString }
+type DecimalFields value {
+    #serde(as_string)
+    ro id u64
+    #serde(as_string)
+    ro delta int
+}
 ```
 
 ```json
 {"id":"18446744073709551615","delta":"-9223372036854775808"}
 ```
 
-Read the numbers through `dto.id.value` and `dto.delta.value`. Decoding
+Use `dto.id` and `dto.delta` as ordinary numbers. The field attribute applies
+to `int` and `u64`. Keep `IntString` and `U64String` for standalone values
+and collection elements, where `.value` gives the number. Decoding
 rejects leading zeros, a plus sign, negative zero and overflow.
 
 For a new digest format, hash the UTF-8 bytes returned by `json_canonical(dto)`.

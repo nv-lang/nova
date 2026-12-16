@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_SERDE_ATTRIBUTE_MISPLACED
+module neg.d435_as_string_variant_neg
+
+import std.encoding.serde.{Serialize}
+
+#impl(Serialize)
+type BadDecimalVariant enum
+    | #serde(as_string) Item(int)
+    | Empty

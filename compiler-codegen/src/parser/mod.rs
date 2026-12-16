@@ -3413,6 +3413,7 @@ impl Parser {
             match key.as_str() {
                 "untagged" => out.push(SerdeArg::Untagged),
                 "skip" => out.push(SerdeArg::Skip),
+                "as_string" => out.push(SerdeArg::AsString),
                 "flatten" => out.push(SerdeArg::Flatten),
                 "deny_unknown_fields" => out.push(SerdeArg::DenyUnknownFields),
                 "allow_unknown" => out.push(SerdeArg::AllowUnknown),
@@ -3476,7 +3477,7 @@ impl Parser {
                     format!("[E_SERDE_BAD_ATTRIBUTE] unknown serde attribute `{}`. Supported: \
                              `tag`, `content`, `untagged` (enum tagging, D382); `rename`, \
                              `rename_all`, `skip`, `skip_serializing_if`, `default`, `alias`, \
-                             `flatten`, `deny_unknown_fields`, `allow_unknown` (field/wire \
+                             `flatten`, `as_string`, `deny_unknown_fields`, `allow_unknown` (field/wire \
                              customization, 180.1 Ф.1/Ф.7).", other),
                     key_span,
                 )),
@@ -5920,7 +5921,14 @@ impl Parser {
         let mut variant_serde_attrs: Vec<crate::ast::SerdeArg> = Vec::new();
         while matches!(self.peek().kind, TokenKind::Hash) {
             if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "serde") {
+                let attr_span = self.peek().span;
                 self.parse_serde_attr(&mut variant_serde_attrs)?;
+                if variant_serde_attrs.iter().any(|a| matches!(a, crate::ast::SerdeArg::AsString)) {
+                    return Err(Diagnostic::new(
+                        "[E_SERDE_ATTRIBUTE_MISPLACED] `as_string` belongs on an int or u64 record field, not a sum variant",
+                        attr_span,
+                    ));
+                }
                 self.skip_newlines();
             } else {
                 break;

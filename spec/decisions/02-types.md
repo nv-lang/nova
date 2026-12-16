@@ -18196,7 +18196,7 @@ the record-field loop; variant-level as a leading marker in
 `content`, `untagged` — sum-type enum tagging (consumed by D345 Ф.5 via
 `serde_tagging_mode`; `tag`/`content` land, `untagged` is parsed+validated but
 its derive is gated `E_SERDE_UNTAGGED_GATED`, see D345). `rename`,
-`rename_all`, `skip`, `skip_serializing_if`, `default`, `alias`,
+`rename_all`, `skip`, `skip_serializing_if`, `default`, `alias`, `as_string`,
 `deny_unknown_fields`, `allow_unknown` — field/wire customization on RECORD
 types, consumed by the record synthesizer (D435). `flatten` is parsed and
 statically validated but its synthesis remains gated (D435,
@@ -18239,6 +18239,14 @@ key) and applied via `RenameConvention::apply` (splits the canonical
 snake_case field name on `_`, recombines per convention).
 
 **Semantics (per key):**
+- **`as_string`** (Oracle 0.1.18, record fields only) — an `int` or `u64`
+  keeps its declared type in Nova and uses a string on the wire, including
+  in reflection. Encode and decode follow the canonical decimal rules of
+  D342. Numeric tokens, signs other than a leading minus on negative signed
+  values, leading zeros, negative zero and overflow are rejected. Renaming,
+  aliases and missing-field defaults still apply. Duplicate use, `skip`
+  and unsupported field types are errors. Standalone and collection elements
+  can still use `IntString` and `U64String`.
 - **`rename = "wire_name"`** (field-level) — the field's effective wire name.
   **Overrides** a type-level `rename_all` (field-level wins — explicit beats
   derived).
@@ -18454,7 +18462,8 @@ Deserialize (D340/D341/D435) — reused, not duplicated:
 - **Record field wire-names** — `resolve_fields`/`wire_name_for` (D435):
   `TypeShape.Record`'s `fields` list carries names AFTER `rename`/
   `rename_all`/alias resolution — the WIRE contract, not the raw Nova field
-  name. `#serde(skip)` fields are excluded (never on the wire, so absent
+  name. `#serde(as_string)` fields expose `TypeShape.Str` (D435).
+  `#serde(skip)` fields are excluded (never on the wire, so absent
   from the schema too — a schema entry for a field that never serializes
   would be actively misleading to a consumer like an OpenAPI emitter).
 - **Sum representation** — `serde_tagging_mode` (D382/D435), reused

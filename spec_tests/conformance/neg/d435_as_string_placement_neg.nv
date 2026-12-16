@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_SERDE_ATTRIBUTE_MISPLACED
+module neg.d435_as_string_placement_neg
+
+import std.encoding.serde.{Serialize}
+
+#serde(as_string)
+#impl(Serialize)
+type BadDecimalField {
+    ro id int
+}

@@ -218,7 +218,7 @@ pub fn serde_tagging_mode(td: &TypeDecl) -> Result<SerdeTagging, DeriveError> {
         if matches!(
             a,
             SerdeArg::Rename(_) | SerdeArg::Skip | SerdeArg::SkipSerializingIf(_)
-                | SerdeArg::Default(_) | SerdeArg::Alias(_) | SerdeArg::Flatten
+                | SerdeArg::Default(_) | SerdeArg::Alias(_) | SerdeArg::Flatten | SerdeArg::AsString
         ) {
             return Err(err(format!(
                 "[E_SERDE_ATTRIBUTE_MISPLACED] type `{}`: `{}` is a field-level \
@@ -360,6 +360,7 @@ fn serde_arg_key_name(a: &SerdeArg) -> &'static str {
         SerdeArg::SkipSerializingIf(_) => "skip_serializing_if",
         SerdeArg::Default(_) => "default",
         SerdeArg::Alias(_) => "alias",
+        SerdeArg::AsString => "as_string",
         SerdeArg::Flatten => "flatten",
         SerdeArg::DenyUnknownFields => "deny_unknown_fields",
         SerdeArg::AllowUnknown => "allow_unknown",
@@ -421,6 +422,7 @@ pub struct FieldSerdeOptions {
     pub default: Option<Option<String>>,
     pub aliases: Vec<String>,
     pub flatten: bool,
+    pub as_string: bool,
 }
 
 /// Resolve + validate field-level serde options.
@@ -465,6 +467,13 @@ pub fn field_serde_options(
                 opts.default = Some(fn_name.clone());
             }
             SerdeArg::Alias(s) => opts.aliases.push(s.clone()),
+            SerdeArg::AsString => {
+                if opts.as_string {
+                    return Err(err(format!(
+                        "[E_SERDE_DUPLICATE_ATTRIBUTE] type `{type_name}`, field `{field_name}`: `as_string` given more than once.")));
+                }
+                opts.as_string = true;
+            }
             SerdeArg::Flatten => opts.flatten = true,
         }
     }
@@ -507,6 +516,14 @@ fn resolve_fields(td: &TypeDecl, fields: &[DerivedField]) -> Result<(TypeSerdeOp
     let mut resolved = Vec::with_capacity(fields.len());
     for f in fields {
         let opts = field_serde_options(&td.name, &f.name, &f.serde_attrs)?;
+        if opts.as_string && (opts.skip || !matches!(type_ref_name(&f.ty), Some("int" | "u64"))) {
+            return Err(DeriveError::SerdeTagging {
+                type_name: td.name.clone(),
+                message: format!(
+                    "[E_SERDE_BAD_ATTRIBUTE] type `{}`, field `{}`: `as_string` requires an int or u64 field without `skip`.",
+                    td.name, f.name),
+            });
+        }
         let wire = wire_name_for(&f.name, &opts, type_opts.rename_all);
         resolved.push(ResolvedField { field: f.clone(), opts, wire });
     }
@@ -655,18 +672,32 @@ fn resolve_missing_value(
     }
 }
 
+// Read through the same checked decimal conversion as standalone wrappers.
+fn record_field_read(rf: &ResolvedField, cursor: &str, file_id: crate::diag::FileId) -> Expr {
+    if !rf.opts.as_string {
+        return deser_field_expr(&rf.field.ty, cursor, file_id);
+    }
+    let wrapper = if type_ref_name(&rf.field.ty) == Some("int") { "IntString" } else { "U64String" };
+    ex(ExprKind::Member {
+        obj: Box::new(deser_field_expr(&type_ref_named(wrapper), cursor, file_id)),
+        name: "value".into(),
+    })
+}
+
 /// Build the Block that reads a field's value assuming cursor `cursor` is
 /// ALREADY entered (present) — trailing expression = decoded value. Mirrors
 /// the plain per-field decode logic (narrow-scalar inline vs
 /// `deser_field_expr`) so it is reusable by both the plain path and the
 /// has_field-guarded default/alias fallback chain.
-fn build_field_value_block(f_name: &str, ty: &TypeRef, cursor: &str, file_id: crate::diag::FileId) -> Block {
+fn build_field_value_block(rf: &ResolvedField, cursor: &str, file_id: crate::diag::FileId) -> Block {
+    let f_name = rf.field.name.as_str();
+    let ty = &rf.field.ty;
     if let Some(plan) = narrow_scalar_deser_plan(ty) {
         let mut stmts = Vec::new();
         emit_narrow_scalar_deser(&mut stmts, f_name, cursor, &plan);
         Block { stmts, trailing: Some(Box::new(ident(f_name))), span: span_dummy(), is_unsafe: false }
     } else {
-        block_trailing(deser_field_expr(ty, cursor, file_id))
+        block_trailing(record_field_read(rf, cursor, file_id))
     }
 }
 
@@ -678,13 +709,14 @@ fn build_field_value_block(f_name: &str, ty: &TypeRef, cursor: &str, file_id: cr
 /// typed `None`, or — for a plain `Required` field with only `alias`
 /// customization — a final `enter_field(primary)?` re-attempt so the natural
 /// `MissingField(primary)` error still fires, naming the primary wire name).
-fn build_field_with_fallback(f_name: &str, ty: &TypeRef, names: &[String], missing_block: Block, file_id: crate::diag::FileId) -> Expr {
+fn build_field_with_fallback(rf: &ResolvedField, names: &[String], missing_block: Block, file_id: crate::diag::FileId) -> Expr {
+    let f_name = &rf.field.name;
     let mut acc = missing_block;
     for (i, name) in names.iter().enumerate().rev() {
         let cursor = format!("__nv_hf_{}_{}", f_name, i);
         let mut then_stmts = vec![let_stmt(&cursor, true, None,
             try_(member_call(ident("d"), "enter_field", vec![str_lit(name)])))];
-        let value_block = build_field_value_block(f_name, ty, &cursor, file_id);
+        let value_block = build_field_value_block(rf, &cursor, file_id);
         then_stmts.extend(value_block.stmts);
         let then_block = Block {
             stmts: then_stmts, trailing: value_block.trailing, span: span_dummy(), is_unsafe: false,
@@ -2935,7 +2967,12 @@ pub fn synthesize_serialize<Q: DeriveQuery>(
             if rf.opts.skip { continue; }
             let field_stmts = vec![
                 Stmt::Expr(try_(member_call(ident("s"), "struct_field", vec![str_lit(&rf.wire)]))),
-                Stmt::Expr(try_(ser_value_expr(self_field(&rf.field.name), &rf.field.ty, type_decl.span.file_id))),
+                Stmt::Expr(try_(if rf.opts.as_string {
+                    let text = member_call(self_field(&rf.field.name), "to_str", vec![]);
+                    member_call(ident("s"), "serialize_str", vec![text])
+                } else {
+                    ser_value_expr(self_field(&rf.field.name), &rf.field.ty, type_decl.span.file_id)
+                })),
             ];
             match &rf.opts.skip_serializing_if {
                 Some(pred) => {
@@ -3365,12 +3402,12 @@ pub fn synthesize_deserialize<Q: DeriveQuery>(
                 let final_cursor = format!("__nv_hf_final_{}", f.name);
                 let mut fstmts = vec![let_stmt(&final_cursor, true, None,
                     try_(member_call(ident("d"), "enter_field", vec![str_lit(&rf.wire)])))];
-                let vb = build_field_value_block(&f.name, &f.ty, &final_cursor, type_decl.span.file_id);
+                let vb = build_field_value_block(rf, &final_cursor, type_decl.span.file_id);
                 fstmts.extend(vb.stmts);
                 Block { stmts: fstmts, trailing: vb.trailing, span: span_dummy(), is_unsafe: false }
             };
             let ty_ann = if is_opt { Some(f.ty.clone()) } else { None };
-            let value_expr = build_field_with_fallback(&f.name, &f.ty, &names, missing_block, type_decl.span.file_id);
+            let value_expr = build_field_with_fallback(rf, &names, missing_block, type_decl.span.file_id);
             stmts.push(let_stmt(&f.name, false, ty_ann, value_expr));
         } else {
             // Plain path (unchanged shape from Ф.2-record) — only the WIRE
@@ -3387,7 +3424,7 @@ pub fn synthesize_deserialize<Q: DeriveQuery>(
                 stmts.push(let_stmt(&sub, true, None, try_(member_call(
                     ident("d"), enter, vec![str_lit(&rf.wire)]))));
                 let ty_ann = if is_opt { Some(f.ty.clone()) } else { None };
-                stmts.push(let_stmt(&f.name, false, ty_ann, deser_field_expr(&f.ty, &sub, type_decl.span.file_id)));
+                stmts.push(let_stmt(&f.name, false, ty_ann, record_field_read(rf, &sub, type_decl.span.file_id)));
             }
         }
         lit_fields.push(RecordLitField {
@@ -3952,8 +3989,9 @@ fn build_type_decl_shape<Q: DeriveQuery>(
         let mut items: Vec<ArrayElem> = Vec::new();
         for rf in &resolved {
             if rf.opts.skip { continue; }
+            let wire_ty = rf.opts.as_string.then(|| type_ref_named("str"));
             let shape = build_type_shape_expr(
-                query, &rf.field.ty, in_progress, file_id, &td.name, &rf.field.name,
+                query, wire_ty.as_ref().unwrap_or(&rf.field.ty), in_progress, file_id, &td.name, &rf.field.name,
             )?;
             items.push(ArrayElem::Item(tuple2(str_lit(&rf.wire), shape)));
         }

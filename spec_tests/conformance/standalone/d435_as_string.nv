@@ -1,0 +1,48 @@
+module standalone.d435_as_string
+
+import std.encoding.serde.{Serialize, Deserialize, json_encode, json_decode, json_canonical}
+
+import std.reflect.{Reflect}
+
+#impl(Serialize + Deserialize + Reflect)
+type AsStringDto value {
+    #serde(as_string)
+    ro id u64
+    #serde(as_string, rename = "offset", alias = "old", default)
+    ro delta int
+    ro count int
+}
+
+test "as_string changes the wire type only" {
+    ro dto = AsStringDto{ id: u64.MAX, delta: int.MIN, count: 7 }
+    ro wire = json_encode(dto, safe_integers: true)!!
+    assert(wire == "{\"id\":\"18446744073709551615\",\"offset\":\"-9223372036854775808\",\"count\":7}")
+    ro back = json_decode[AsStringDto](wire)!!
+    assert(back.id == u64.MAX)
+    assert(back.delta == int.MIN)
+    assert(back.count == 7)
+    assert(json_canonical(dto)!! == "{\"count\":7,\"id\":\"18446744073709551615\",\"offset\":\"-9223372036854775808\"}")
+    assert(json_decode[AsStringDto]("{\"id\":\"1\",\"count\":7}")!!.delta == 0)
+    assert(json_decode[AsStringDto]("{\"id\":\"1\",\"old\":\"-2\",\"count\":7}")!!.delta == -2)
+}
+
+test "as_string requires a canonical decimal string in range" {
+    for bad in ["1", "\"001\"", "\"-1\"", "\"18446744073709551616\"", "null"] {
+        ro wire = "{\"id\":${bad},\"count\":7}"
+        match json_decode[AsStringDto](wire) {
+            Ok(_) => assert(false)
+            Err(_) => assert(true)
+        }
+    }
+}
+
+test "as_string reflection describes the decimal wire format" {
+    match AsStringDto.reflect() {
+        Record(_name, fields) => {
+            ro (key, shape) = fields[0]
+            assert(key == "id")
+            match shape { Str => assert(true), _ => assert(false) }
+        }
+        _ => assert(false)
+    }
+}

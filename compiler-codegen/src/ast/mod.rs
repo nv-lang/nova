@@ -1186,6 +1186,8 @@ pub enum SerdeArg {
     /// wire. Гейт `[M-180-serde-flatten]` (180.1 Ф.1.8) — синтаксис принят,
     /// synth honest-errors.
     Flatten,
+    /// Decimal integer encoded as a string on the wire (D435).
+    AsString,
     /// `deny_unknown_fields` — type-level. **180.1 Ф.7-разворот:** unknown-
     /// field policy стала STRICT BY DEFAULT (было ignore) → этот ключ теперь
     /// no-op-синоним уже действующего дефолта (принято, не отклоняется, ничего
