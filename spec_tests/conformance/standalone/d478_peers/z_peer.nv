@@ -1,0 +1,4 @@
+module standalone.d478_peers
+
+// A peer of the compiled module: in scope with no import.
+export type PeersB enum Shared | OnlyB

@@ -4758,6 +4758,11 @@ struct TypeCheckCtx<'a> {
     /// file, and the recursion bound of `const A = B` (`const_names.rs`).
     module_values: HashMap<String, Vec<const_names::ModuleValue<'a>>>,
     module_value_files: HashMap<crate::diag::FileId, &'a [String]>,
+    /// Registry 221.1 №2347: per READING file, the item names its own direct
+    /// imports make visible (`PeerFile::imported_item_names`, selective lists
+    /// and re-exports applied) -- what NameResCtx reads too; never merged
+    /// across readers (types/variant_ctor.rs).
+    file_imported_names: HashMap<crate::diag::FileId, std::collections::HashSet<String>>,
     module_value_depth: std::cell::Cell<u32>,
     /// Registry 221.1 #1480: view-lane sites recorded at a position whose type is
     /// NOT `ro O` -- owned unless a read-only-by-mode position (a `ro` parameter,
@@ -5730,6 +5735,7 @@ impl<'a> TypeCheckCtx<'a> {
             untyped_static_ctor_calls: std::cell::RefCell::new(HashSet::new()),
             module_values: const_names::collect_module_values(module),
             module_value_files: module.peer_files.iter().map(|p| (p.file_id, p.module_name.as_slice())).collect(),
+            file_imported_names: module.peer_files.iter().map(|p| (p.file_id, p.imported_item_names.clone())).collect(),
             module_value_depth: std::cell::Cell::new(0),
             coerce_owned_candidates: std::cell::RefCell::new(HashMap::new()),
             coerce_judged: std::cell::RefCell::new(HashSet::new()),
@@ -10607,7 +10613,12 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         match s {
-            Stmt::Expr(e) => self.f1_expr(e, gs, scope, errors),
+            Stmt::Expr(e) => {
+                self.f1_expr(e, gs, scope, errors);
+                // №2347: a bare shared variant name as a statement -- the value
+                // is dropped, so no position declares its type (D478 rule 3).
+                self.check_shared_variant_unqualified(e, scope, errors);
+            }
             Stmt::Let(d) => {
                 self.f1_expr(&d.value, gs, scope, errors);
                 self.f4_check_value(&d.value, scope, errors);
@@ -10741,6 +10752,8 @@ impl<'a> TypeCheckCtx<'a> {
                 } else if let Some(name) = pattern_simple_name(&d.pattern) {
                     // #1517: `ro x = None` -- nothing fixes the sum's parameter.
                     self.check_untyped_variant_ctor(&d.value, &name, scope, errors);
+                    // №2347: `ro c = Red` with two sums declaring `Red` (D478 rule 3).
+                    self.check_shared_variant_unqualified(&d.value, scope, errors);
                     // #2055: `mut m = HashMap.new()` -- nothing fixes the type's parameters.
                     self.check_untyped_generic_static_ctor(&d.value, &name, scope, errors);
                     // D246-амендмент ([M-ro-launder-via-mut-binding], Ф.1,
@@ -28162,6 +28175,26 @@ impl<'a> TypeCheckCtx<'a> {
                         .filter(|td| matches!(td.kind, TypeDeclKind::Sum(_)))
                         .map(|td| (&td.name, td.span.file_id, !td.generics.is_empty()))
                         .collect();
+                // Registry 221.1 №2391 (D478 rule 1): ONE sum IN SCOPE declares
+                // the name -- the file's own, one its imports name, a peer's,
+                // the prelude's (`visible_variant_sums`) -- and it is the
+                // answer before any narrowing below. Asked over the WHOLE
+                // owner set first: a same-named module in another directory
+                // must not push an import out. With no visible owner or
+                // several, nothing changes here.
+                {
+                    let visible = self.visible_variant_sums(name, None, expr.span.file_id);
+                    if let [one] = visible.as_slice() {
+                        // #1610: a generic owner keeps the bare name untyped
+                        // (the instance is not known from the name).
+                        let generic = owners.iter().any(|(n, _, g)| n.as_str() == one.name.as_str() && *g);
+                        return (!generic).then_some(TypeRef::Named {
+                            path: vec![one.name.clone()],
+                            generics: Vec::new(),
+                            span: expr.span,
+                        });
+                    }
+                }
                 // №1030: ONE sum of the reading file declares the name -- it is
                 // that file's answer before any tie-break over the merged CU
                 // (a second one in the same file leaves the tie-break below).

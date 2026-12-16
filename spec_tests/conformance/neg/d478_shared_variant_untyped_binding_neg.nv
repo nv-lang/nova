@@ -1,0 +1,48 @@
+// Registry 221.1 №2347 (D478 rule 3, plan 296 observations 36 and 57): a bare
+// variant name that more than one sum in scope declares, in a binding with NO
+// declared type. The expected type is what reads a shared name (rule 2), and
+// `ro c = Red` has none -- the name fell to the checker's last resort, which
+// took the alphabetically first sum, in silence: `check` and `build` both
+// passed on 0.1.16/0.1.17. The same for a bare name standing as a statement. The diagnostic names BOTH sums (the D478 refusal
+// asks for exactly that) and asks for `Type.Variant`. Its text does not
+// depend on the order the sums are declared in: each pair here is pinned.
+// EXPECT_COMPILE_ERROR E_AMBIGUOUS_VARIANT
+module neg.d478_shared_variant_untyped_binding_neg
+
+// Pair 1: the first-declared sum also sorts first.
+type Color enum Red | Green
+type Signal enum Red | Amber
+
+// Pair 2: the first-declared sum sorts LAST -- the list in the diagnostic is
+// the same either way.
+type Paint enum Red | Blue
+type Ink enum Red | Black
+
+// Pair 3: a shared TUPLE variant constructor, not a unit variant.
+type SpA enum
+    | Other(int) | Ka
+type SpB enum
+    | Kb | Other(int)
+
+// Pair 4: the file's own sums beside the PRELUDE's `Option` / `Result`
+// (D26: in scope in every file without an `import`).
+type D478Opt[T] enum Some(T) | None
+type D478Res enum Ok(int) | Fail
+
+fn main() -> () {
+    // nova:expect E_AMBIGUOUS_VARIANT -- two sums declare `Red`, no declared type
+    ro c = Red
+    // nova:expect E_AMBIGUOUS_VARIANT -- the same name under the other order
+    ro p = Red
+    // nova:expect E_AMBIGUOUS_VARIANT -- a constructor call is read by its name too
+    ro o = Other(5)
+    // nova:expect E_AMBIGUOUS_VARIANT -- a statement expression: its value is dropped, no type anywhere
+    Red
+    ro end = 0
+    // nova:expect E_AMBIGUOUS_VARIANT -- `Some` beside the prelude's `Option`
+    ro x = Some(42)
+    // nova:expect E_AMBIGUOUS_VARIANT -- `None` beside the prelude's `Option`
+    ro n = None
+    // nova:expect E_AMBIGUOUS_VARIANT -- `Ok` beside the prelude's `Result`
+    ro r = Ok(1)
+}

@@ -1,0 +1,15 @@
+// EXPECT_STDOUT shared-a
+//
+// Registry 221.1 №2347 (D478 rule 3), the selective-import control: this file
+// imports ONE sum of the folder-module d478_sel_lib (`{SelA}`). Its peer's
+// `SelB` declares the same variant `Shared` but is not named by the import:
+// the importer sees ONE owner, and the bare name reads as `SelA` -- the
+// import's path must not pull the whole folder in as owners.
+module standalone.d478_selective
+
+import ./d478_sel_lib.{SelA, show_a}
+
+fn main() Io -> () {
+    ro x = Shared
+    println(show_a(x))
+}

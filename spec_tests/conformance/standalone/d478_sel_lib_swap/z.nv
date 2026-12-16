@@ -1,0 +1,10 @@
+module standalone.d478_sel_lib_swap
+
+export type SelA enum Shared | OnlyA
+
+export fn show_a(x SelA) -> str {
+    match x {
+        Shared => "shared-a"
+        OnlyA => "a"
+    }
+}

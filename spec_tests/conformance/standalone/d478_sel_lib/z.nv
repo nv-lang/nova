@@ -1,0 +1,11 @@
+module standalone.d478_sel_lib
+
+// A peer's sum the selective import does NOT name: not in the importer's scope.
+export type SelB enum Shared | OnlyB
+
+export fn show_b(x SelB) -> str {
+    match x {
+        Shared => "shared-b"
+        OnlyB => "b"
+    }
+}

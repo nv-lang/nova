@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_AMBIGUOUS_VARIANT
+//
+// Registry 221.1 №2347 (D478 rule 3) in a real folder-module: the files of
+// this folder declare one module and share its namespace with no import
+// between them (07-modules.md, "Folder-module = Go-style peers"). Both peers
+// declare a variant `Shared`, and the binding declares no type: the name
+// is visible from two sums and must be qualified. The sums are named in the
+// diagnostic in either declaration order (see the *_swap twin).
+module neg.d478_peers_untyped_swap
+
+test "a variant two peers declare, with no declared type" {
+    // nova:expect E_AMBIGUOUS_VARIANT -- two PEERS of the compiled module declare `Shared`
+    ro x = Shared
+}

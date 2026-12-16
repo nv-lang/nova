@@ -1,0 +1,20 @@
+// Registry 221.1 №2347 (D478 rule 3): a folder-module that is a DEPENDENCY.
+// Its two peers declare `Shared` with no import between them (07-modules.md,
+// "Folder-module = Go-style peers"), and the exported fn `pick` reads the
+// name bare with no declared type. The checker visits an imported body (an
+// independent error in it is reported from the importer), so the refusal is
+// the same here as in the module compiled as the root
+// (neg/d478_peers_untyped). The fixture is neg/d478_peers_dep/main.nv, the
+// small importer of this library: a file with no test block of its own is not
+// run by the test runner.
+module neg.d478_dep_lib
+
+export type DepA enum Shared | OnlyA
+
+export fn pick() -> str {
+    ro x = Shared
+    match x {
+        Shared => "dep-shared"
+        OnlyA => "a"
+    }
+}

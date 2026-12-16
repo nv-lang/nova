@@ -1,0 +1,13 @@
+module standalone.d478_sel_lib_swap
+
+// The permutation twin of d478_sel_lib: the SAME two sums in the OTHER files
+// -- here `SelB` is declared in the alphabetically first file, `SelA` in the
+// last.
+export type SelB enum Shared | OnlyB
+
+export fn show_b(x SelB) -> str {
+    match x {
+        Shared => "shared-b"
+        OnlyB => "b"
+    }
+}

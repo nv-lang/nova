@@ -1,0 +1,119 @@
+// EXPECT_STDOUT color-red
+// EXPECT_STDOUT qualified
+// EXPECT_STDOUT green
+// EXPECT_STDOUT signal-red
+// EXPECT_STDOUT amber
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 5
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT -1
+// EXPECT_STDOUT 6
+// EXPECT_STDOUT -7
+// EXPECT_STDOUT 0
+//
+// Registry 221.1 №2347 (D478 rule 3): the NEIGHBOUR CONTROL of
+// neg/d478_shared_variant_untyped_binding_neg. A shared variant name is
+// refused only where no expected type declares the sum; every position D478
+// lists keeps resolving it, and a name ONE sum declares needs no type at all:
+//   -- a typed binding (`ro c Color = Red`) and a qualified one (`Color.Red`);
+//   -- a unique name in an untyped binding (`ro g = Green`);
+//   -- the declared parameter type of an argument and the declared return type;
+//   -- the value of a neighbouring `match` / `if` branch (typed binding);
+//   -- a `match` PATTERN, read by the scrutinee's type;
+//   -- `Ok` / `Err` / `None` of the file's own sum beside the language's
+//      `Result` / `Option` (registry 1647/1966), each by its position's type.
+module standalone.d478_shared_variant_expected_positions_ok
+
+type Color enum Red | Green
+type Signal enum Red | Amber
+
+type Verdict enum
+    | Ok(int)
+    | Err(int)
+    | None
+
+fn pick() -> Color {
+    Red
+}
+
+fn show(s Signal) -> str {
+    match s {
+        Red => "signal-red"
+        Amber => "amber"
+    }
+}
+
+fn verdict(v Verdict) -> int {
+    match v {
+        Ok(x) => x
+        Err(e) => -e
+        None => -1
+    }
+}
+
+fn take(r Result[int, int]) -> int {
+    match r {
+        Ok(x) => x
+        Err(e) => e
+    }
+}
+
+fn opt(o Option[int]) -> int {
+    match o {
+        Some(x) => x
+        None => 0
+    }
+}
+
+fn mine() -> Verdict => Ok(7)
+
+fn main() Io -> () {
+    // A typed binding: the declared type reads the shared name.
+    ro c Color = Red
+    // A qualified name in an untyped binding.
+    ro q = Color.Red
+    // A name one sum declares, in an untyped binding.
+    ro g = Green
+    match c {
+        Red => println("color-red")
+        Green => println("green")
+    }
+    match q {
+        Red => println("qualified")
+        Green => println("not reached")
+    }
+    match g {
+        Green => println("green")
+        Red => println("not reached")
+    }
+    // The neighbour branch's value is the position's own type, either way.
+    ro s Signal = if c == Color.Red { Red } else { Amber }
+    println(show(s))
+    // An argument's parameter declares the sum; so does the binding of the
+    // `match` value below.
+    println(show(Red))
+    ro t Signal = match s {
+        Red => Amber
+        Amber => Red
+    }
+    println(show(t))
+    // The file's sum and the language's, each read by its position.
+    println(take(Ok(3)))
+    ro r Result[int, int] = Err(4)
+    println(take(r))
+    ro o Option[int] = Some(5)
+    println(opt(o))
+    println(opt(None))
+    println(verdict(mine()))
+    println(verdict(Verdict.None))
+    // The prelude's `Option` / `Result` beside the file's own `Verdict`: a
+    // declared type or a qualification names the sum (D478 rule 2).
+    ro v Verdict = Ok(6)
+    println(verdict(v))
+    ro w = Verdict.Err(7)
+    println(verdict(w))
+    ro p Option[int] = None
+    println(opt(p))
+}

@@ -1,0 +1,10 @@
+// The IMPORTED half of the №2347 scope pair: its `Red` is what the reading
+// file may use bare.
+module standalone.d478_scope_lib_a
+
+export type LibA enum Red | A1
+
+export fn name_a(v LibA) -> str => match v {
+    Red => "a-red"
+    A1 => "a1"
+}

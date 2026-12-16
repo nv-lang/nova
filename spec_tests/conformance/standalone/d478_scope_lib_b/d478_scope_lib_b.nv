@@ -1,0 +1,11 @@
+// The NOT-imported half of the №2347 scope pair: the same variant name as
+// lib_a, in another module. A file that does not import this module must not
+// see it as a second owner of `Red`, whether or not the compile unit holds it.
+module standalone.d478_scope_lib_b
+
+export type LibB enum Red | B1
+
+export fn name_b(v LibB) -> str => match v {
+    Red => "b-red"
+    B1 => "b1"
+}

@@ -1,0 +1,28 @@
+// EXPECT_STDOUT shared-b
+// EXPECT_STDOUT shared-b
+// EXPECT_STDOUT shared-b
+//
+// Registry 221.1 №2391 (D478 rule 1), with standalone/d478_selective.nv as
+// its twin: this file imports ONE sum of the folder-module d478_sel_lib
+// (`{SelB}`), and its peer's `SelA` declares the same variant `Shared` but
+// is not named by the import. ONE sum in scope declares the name, and the
+// bare name reads as `SelB` -- in an untyped binding (rule 1: the resolver
+// used to take `SelA`, the alphabetically first owner, imported or not, and
+// the call was E7301), and in an argument and a return, where the declared
+// type reads it (rule 2).
+module standalone.d478_selective_b
+
+import ./d478_sel_lib.{SelB, show_b}
+
+fn pick() -> SelB {
+    Shared
+}
+
+fn main() Io -> () {
+    // The untyped binding (rule 1): one sum in scope declares `Shared`.
+    ro x = Shared
+    println(show_b(x))
+    // An argument and a return: the declared type reads the name (rule 2).
+    println(show_b(Shared))
+    println(show_b(pick()))
+}

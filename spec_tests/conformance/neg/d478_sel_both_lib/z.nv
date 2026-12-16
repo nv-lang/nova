@@ -1,0 +1,4 @@
+module neg.d478_sel_both_lib
+
+// A peer of the same folder-module; the import names this sum too.
+export type BothB enum Shared | OnlyB

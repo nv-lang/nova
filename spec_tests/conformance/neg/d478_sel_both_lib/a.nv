@@ -1,0 +1,4 @@
+module neg.d478_sel_both_lib
+
+// One of the two sums neg/d478_selective_both_neg imports by name.
+export type BothA enum Shared | OnlyA

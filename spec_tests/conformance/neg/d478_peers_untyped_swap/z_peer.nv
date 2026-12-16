@@ -1,0 +1,4 @@
+module neg.d478_peers_untyped_swap
+
+// A peer of the compiled module: in scope without an import.
+export type Beta enum Shared | OnlyBeta

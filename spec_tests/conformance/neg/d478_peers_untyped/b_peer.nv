@@ -1,0 +1,7 @@
+module neg.d478_peers_untyped
+
+// A peer of the compiled module: in scope without an import.
+export type Beta enum Shared | OnlyBeta
+
+// D307: file-private -- this file's alone, so NOT a third owner.
+priv(file) type BetaHidden enum Shared | Hidden

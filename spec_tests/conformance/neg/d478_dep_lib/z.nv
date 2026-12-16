@@ -1,0 +1,4 @@
+module neg.d478_dep_lib
+
+// A peer of the same folder-module, with no import between them.
+export type DepB enum Shared | OnlyB
