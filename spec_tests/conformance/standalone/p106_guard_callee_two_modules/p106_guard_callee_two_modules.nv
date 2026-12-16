@@ -1,0 +1,18 @@
+// EXPECT_STDOUT done
+// Plan 106 (`if`/`while Pat = e && guard`), the cross-module half: the callee
+// that only a guard names lives in ANOTHER unit. Same walk, same loss -- the
+// import brought `side_hit` in, the reachability closure never saw the call.
+module standalone.p106_guard_callee_two_modules
+
+import ./p106_guard_side.{side_hit}
+
+fn main() Io -> () {
+    ro none Option[int] = None
+    if Some(x) = none && side_hit(x) {
+        println("bad-if")
+    }
+    while Some(y) = none && side_hit(y) {
+        println("bad-while")
+    }
+    println("done")
+}

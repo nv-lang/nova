@@ -1,0 +1,62 @@
+// EXPECT_STDOUT N-I-W-W-W-E-P 3
+// Plan 106 (`if`/`while Pat = e && guard`), the behaviour half of
+// p106_guard_callee_{if,while}: every callee below is called from a guard
+// and nowhere else (a direct call would seed its name and hide the
+// defect). The whole output is one line, so the marker checks it all.
+//   N  a failed pattern must not evaluate the guard (`miss` never runs);
+//   I  a matched pattern evaluates the guard exactly once;
+//  WWW  the loop runs three times, guard evaluated once per iteration;
+//   E  a false guard takes the else branch (`stop` ran once: no bad marker);
+//   P  control: a plain call.
+module standalone.p106_guard_callee_reachable
+
+fn next(n int) -> Option[int] {
+    if n < 3 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tick(n int) Io -> str {
+    "t${n}"
+}
+
+fn stop(n int) Io -> str {
+    ""
+}
+
+fn miss(n int) Io -> str {
+    "m"
+}
+
+fn plain(n int) -> bool {
+    n > 0
+}
+
+fn main() Io -> () {
+    mut log = ""
+    ro none Option[int] = None
+    if Some(x) = none && miss(x) == "m" {
+        log += "-B1"
+    }
+    log += "N"
+    ro some Option[int] = Some(7)
+    if Some(x) = some && tick(x) == "t7" {
+        log += "-I"
+    }
+    mut n = 0
+    while Some(y) = next(n) && tick(y) == "t${n}" {
+        log += "-W"
+        n += 1
+    }
+    if Some(z) = Some(9) && stop(z) == "x" {
+        log += "-B2"
+    } else {
+        log += "-E"
+    }
+    if plain(1) {
+        log += "-P"
+    }
+    println("${log} ${n}")
+}

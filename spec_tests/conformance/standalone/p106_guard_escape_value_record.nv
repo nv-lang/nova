@@ -1,0 +1,67 @@
+// EXPECT_STDOUT then=55 iflet-guard=66 whilelet-guard=77
+// Plan 106 (`if`/`while Pat = e && guard`), sibling of registry 221.1 #450:
+// a value-record local whose address is taken ONLY in the guard was not
+// promoted to the heap. The escape-analysis walks (escape_analyze.rs)
+// visited the scrutinee and the branches of `IfLet`/`WhileLet` but not the
+// `guard` field, so the record stayed on the constructing function's stack
+// and `&c` was dangling the instant `fill_*` returned (measured: garbage at
+// dev). The then-block control was promoted and reads right. `clobber`
+// reuses the frame so a dangling read cannot pass by luck. Release printed
+// the right numbers before the fix too (why was not investigated) -- the dev
+// run is the carrier.
+module standalone.p106_guard_escape_value_record
+
+type Cell value { mut n int }
+type Stash { mut p *mut Cell }
+
+fn Cell.new(v int) -> Cell => { n: v }
+fn opt() -> Option[int] => Some(1)
+
+fn Stash mut @stash(c *mut Cell) -> bool {
+    @p = c
+    true
+}
+
+fn clobber(d int) -> int {
+    mut acc = 0
+    for i in 0..64 {
+        acc += i * d
+    }
+    acc
+}
+
+fn ctl_then(mut st Stash) -> () {
+    mut c = Cell.new(55)
+    if Some(y) = opt() {
+        st.stash(&c)
+    }
+}
+
+fn fill_iflet(mut st Stash) -> () {
+    mut c = Cell.new(66)
+    if Some(y) = opt() && st.stash(&c) {
+    }
+}
+
+fn fill_whilelet(mut st Stash) -> () {
+    mut c = Cell.new(77)
+    mut n = 0
+    while Some(y) = opt() && n == 0 && st.stash(&c) {
+        n += 1
+    }
+}
+
+fn main() Io -> () {
+    mut boot = Cell.new(1)
+    mut st = Stash { p: &boot }
+    ctl_then(st)
+    ro k1 = clobber(1)
+    ro a = st.p.n
+    fill_iflet(st)
+    ro k2 = clobber(2)
+    ro b = st.p.n
+    fill_whilelet(st)
+    ro k3 = clobber(3)
+    ro c = st.p.n
+    println("then=${a} iflet-guard=${b} whilelet-guard=${c}")
+}

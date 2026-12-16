@@ -474,6 +474,29 @@ fn walk_expr_for_cancel_unsafe(
             walk_expr_for_cancel_unsafe(cond, external_fns, warnings);
             walk_block_for_cancel_unsafe(body, external_fns, warnings);
         }
+        // Plan 106: `if`/`while <pattern> = e [&& guard]` -- the guard, the
+        // body and the else branch all run inside the cleanup scope, like the
+        // plain `If`/`While` arms above.
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
+            walk_expr_for_cancel_unsafe(scrutinee, external_fns, warnings);
+            if let Some(g) = guard {
+                walk_expr_for_cancel_unsafe(g, external_fns, warnings);
+            }
+            walk_block_for_cancel_unsafe(then, external_fns, warnings);
+            if let Some(eb) = else_ {
+                match eb {
+                    ElseBranch::Block(b) => walk_block_for_cancel_unsafe(b, external_fns, warnings),
+                    ElseBranch::If(ie) => walk_expr_for_cancel_unsafe(ie, external_fns, warnings),
+                }
+            }
+        }
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
+            walk_expr_for_cancel_unsafe(scrutinee, external_fns, warnings);
+            if let Some(g) = guard {
+                walk_expr_for_cancel_unsafe(g, external_fns, warnings);
+            }
+            walk_block_for_cancel_unsafe(body, external_fns, warnings);
+        }
         ExprKind::Loop { body, .. } => walk_block_for_cancel_unsafe(body, external_fns, warnings),
         ExprKind::Block(b) => walk_block_for_cancel_unsafe(b, external_fns, warnings),
         ExprKind::TupleLit(items) => for x in items { walk_expr_for_cancel_unsafe(x, external_fns, warnings); },
@@ -1301,8 +1324,14 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
                 collect_else(eb, out);
             }
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             collect_expr(scrutinee, out);
+            // Plan 106: the `&& guard` of `if Pat = e && g` is code too. Walk it
+            // like a match arm's guard (see `Match` below): the emitter calls
+            // what it names, unwalked it is pruned and the link fails.
+            if let Some(g) = guard {
+                collect_expr(g, out);
+            }
             collect_block(then, out);
             if let Some(eb) = else_ {
                 collect_else(eb, out);
@@ -1516,8 +1545,12 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
             collect_expr(cond, out);
             collect_block(body, out);
         }
-        ExprKind::WhileLet { scrutinee, body, .. } => {
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
             collect_expr(scrutinee, out);
+            // Plan 106: same `&& guard` position as in `IfLet` above.
+            if let Some(g) = guard {
+                collect_expr(g, out);
+            }
             collect_block(body, out);
         }
         ExprKind::Loop { body, .. } => collect_block(body, out),
@@ -9222,6 +9255,22 @@ mod tests {
         );
     }
 
+    // Plan 106: the `&& guard` of `if Pat = e && g` / `while Pat = e && g` is
+    // code. Unwalked, a fn called ONLY there was pruned as dead by the
+    // reachability DCE fed by this walk, and the link failed with
+    // `undefined symbol: nova_fn_hit`.
+    #[test]
+    fn if_let_and_while_let_guards_are_walked_for_used_names() {
+        let m = parse(
+            "module foo\nfn hit(n int) Io -> bool => false\nfn main() Io {\n    \
+             ro none Option[int] = None\n    if Some(x) = none && hit(x) { }\n    \
+             while Some(y) = none && hit(y) { }\n}\n",
+        );
+        let mut used = HashSet::new();
+        collect_used_names(&m.items, &mut used);
+        assert!(used.contains("hit"), "the guards' call `hit(..)` is unseen: {:?}", used);
+    }
+
     // Plan 33.8 Ф.3.3: `assume` вне `#trusted` → lint `trust-introduced`.
     #[test]
     fn warns_on_assume_outside_trusted() {
@@ -11832,6 +11881,36 @@ mod cancel_unsafe_tests {
             "expected W_FFI_CANCEL_UNSAFE warning, got: {:?}",
             ws.iter().map(|w| w.rule).collect::<Vec<_>>()
         );
+    }
+
+    // Plan 106: the guard, the body and the else branch of `if Pat = e` (and
+    // the body of `while Pat = e`) run inside the cleanup scope. The walk had
+    // no arm for them, so an external call there was silently accepted.
+    #[test]
+    fn warns_on_external_fn_without_cancel_safe_in_if_let_and_while_let() {
+        for body in [
+            "if Some(x) = @opt { ro _r = native_close(x) }\n",
+            "if Some(x) = @opt && native_close(x) > 0 { return () }\n",
+            "if Some(x) = @opt { return () } else { ro _r = native_close(@h) }\n",
+            "while Some(x) = @opt && native_close(x) > 0 { return () }\n",
+            "while Some(x) = @opt { ro _r = native_close(x) }\n",
+        ] {
+            let m = parse(&format!(
+                "module foo\n\
+                 extern \"nova\" fn native_close(h int) -> int\n\
+                 type Conn {{ ro h int, ro opt Option[int] }}\n\
+                 fn Conn consume @cleanup(_outcome ScopeOutcome) -> () {{\n\
+                     {body}\
+                     return ()\n\
+                 }}\n"
+            ));
+            let ws = lint_module(&m);
+            assert!(
+                ws.iter().any(|w| w.rule == "W_FFI_CANCEL_UNSAFE"),
+                "expected W_FFI_CANCEL_UNSAFE for `{body}`, got: {:?}",
+                ws.iter().map(|w| w.rule).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

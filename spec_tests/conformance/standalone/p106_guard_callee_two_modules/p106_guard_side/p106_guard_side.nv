@@ -1,0 +1,8 @@
+// Plan 106 guard callee, the cross-module half -- see
+// `../p106_guard_callee_two_modules.nv`. No `println` here: the prelude is
+// not injected into an imported unit of a fixture.
+module p106_guard_callee_two_modules.p106_guard_side
+
+export fn side_hit(n int) -> bool {
+    n > 0
+}

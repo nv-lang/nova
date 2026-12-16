@@ -1,0 +1,21 @@
+// EXPECT_STDOUT done
+// Plan 106 (`if Pat = e && guard`): a fn called ONLY in the guard was pruned
+// by the reachability DCE and the program failed to link --
+// "ld.lld: error: undefined symbol: nova_fn_hit". `collect_used_names`
+// (lints.rs) walked the scrutinee and both branches but not the `guard` field.
+// `nova check` was green. The pattern does not match here, so `hit` must not
+// run either: the short circuit stays.
+module standalone.p106_guard_callee_if
+
+fn hit(n int) Io -> bool {
+    println(n)
+    false
+}
+
+fn main() Io -> () {
+    ro none Option[int] = None
+    if Some(x) = none && hit(x) {
+        println("bad")
+    }
+    println("done")
+}
