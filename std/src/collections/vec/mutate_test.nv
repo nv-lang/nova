@@ -68,7 +68,7 @@ test "extend / append / retain" {
     // @append COPIES (D141) — `other` is left unchanged, not emptied.
     assert(other.len() == 2)
 
-    v.retain(|x| x % 2 == 0)
+    v.retain{|x| x % 2 == 0}
     assert(v.equal(Vec[int].of(2, 4, 6)))
 }
 
