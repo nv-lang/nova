@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_HANDLER_DEAD_CODE
+//
+// Registry 221.1 №2358 (D61 §7): after `return v` or `interrupt v` in the
+// same branch of a handler operation, code is unreachable and is refused.
+// Oracle 0.1.17 `4010542fe` checked and built `interrupt "done"; 42`.
+module neg.r2358_handler_dead_code_neg
+
+type Counter effect {
+    fn read() -> int
+    fn peek() -> int
+}
+
+fn main() Io -> () {
+    ro h = effect Counter {
+        read() -> int {
+            interrupt "done"
+            // nova:expect E_HANDLER_DEAD_CODE -- a statement after `interrupt`
+            42
+        }
+        peek() -> int {
+            return 1
+            // nova:expect E_HANDLER_DEAD_CODE -- a statement after `return`
+            2
+        }
+    }
+}

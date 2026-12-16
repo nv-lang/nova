@@ -15392,6 +15392,8 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 97 Ф.4 (D142): protocol-литерал — f1_expr walk
             // идентичен.
             ExprKind::HandlerLit { methods, .. } => {
+                // №2358 (D61 §7): code after an exit in a handler operation.
+                errors.extend(self.check_handler_dead_code(methods));
                 for m in methods {
                     let mut op_scope = handler_method_scope(scope, m);
                     match &m.body {

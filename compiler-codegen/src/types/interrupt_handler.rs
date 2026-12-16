@@ -349,4 +349,84 @@ impl<'a> TypeCheckCtx<'a> {
             self.handler_lit_bindings.borrow_mut().push((name, decl.value.id));
         }
     }
+
+    /// №2358, D61 §7: after `return v` or `interrupt v` in the same branch of a
+    /// handler operation, code is refused. Each handler literal is judged once,
+    /// here, where the checker reaches it.
+    pub(super) fn check_handler_dead_code(&self, methods: &[crate::ast::HandlerMethod]) -> Vec<Diagnostic> {
+        fn stmt_exits(s: &Stmt) -> bool {
+            match s {
+                Stmt::Return { .. } | Stmt::Throw { .. } => true,
+                Stmt::Expr(e) => expr_diverges(e),
+                _ => false,
+            }
+        }
+        fn stmt_span(s: &Stmt) -> Option<crate::diag::Span> {
+            match s {
+                Stmt::Expr(e) => Some(e.span),
+                Stmt::Let(d) => Some(d.value.span),
+                Stmt::Return { span, .. } | Stmt::Throw { span, .. } => Some(*span),
+                Stmt::Break(span) | Stmt::Continue(span) => Some(*span),
+                _ => None,
+            }
+        }
+        fn block(b: &Block, out: &mut Vec<Diagnostic>) {
+            for (i, s) in b.stmts.iter().enumerate() {
+                if stmt_exits(s) {
+                    let next = b.stmts.get(i + 1).and_then(stmt_span)
+                        .or_else(|| b.trailing.as_deref().map(|t| t.span));
+                    if let Some(span) = next {
+                        out.push(Diagnostic::new(
+                            "[E_HANDLER_DEAD_CODE] code after `return` or `interrupt` in the \
+                             same branch of a handler operation is unreachable (D61 §7)."
+                                .to_string(),
+                            span,
+                        ));
+                    }
+                    return;
+                }
+                match s {
+                    Stmt::Expr(e) => expr(e, out),
+                    Stmt::Throw { value, .. } => expr(value, out),
+                    Stmt::Let(d) => expr(&d.value, out),
+                    _ => {}
+                }
+            }
+            if let Some(t) = &b.trailing {
+                expr(t, out);
+            }
+        }
+        fn expr(e: &Expr, out: &mut Vec<Diagnostic>) {
+            match &e.kind {
+                ExprKind::Block(b) => block(b, out),
+                ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+                    block(then, out);
+                    match else_ {
+                        Some(ElseBranch::Block(b)) => block(b, out),
+                        Some(ElseBranch::If(x)) => expr(x, out),
+                        None => {}
+                    }
+                }
+                ExprKind::Match { arms, .. } => {
+                    for arm in arms {
+                        match &arm.body {
+                            MatchArmBody::Expr(x) => expr(x, out),
+                            MatchArmBody::Block(b) => block(b, out),
+                        }
+                    }
+                }
+                // A nested literal is judged by its own visit.
+                ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. } => {}
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for m in methods {
+            match &m.body {
+                HandlerMethodBody::Expr(e) => expr(e, &mut out),
+                HandlerMethodBody::Block(b) => block(b, &mut out),
+            }
+        }
+        out
+    }
 }
