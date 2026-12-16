@@ -62,7 +62,7 @@
 | --- | --- | --- | --- |
 | Фильтрация функций до разрешения имён D495 и видимость между файлами | [Модули](../../spec/modules.ru.md#L82) | [Modules](../../spec/modules.md#L77) | [Неактивная локальная функция](296-modules-coverage.md#L134) |
 | Стоимость передачи D488, раскрутка и очистка D314 | [Рантайм](../../spec/runtime.ru.md#очистка-области) | [Runtime](../../spec/runtime.md#panic-and-process-exit) | [Карта рантайма](296-runtime-coverage.md) |
-| Строки эффектов D448 | [Эффекты](../../spec/effects.ru.md#L190) | [Effects](../../spec/effects.md#L188) | [Карта эффектов](296-effects-coverage.md) |
+| Строки эффектов D448 | [Эффекты](../../spec/effects.ru.md#L190) | [Effects](../../spec/effects.md#L187) | [Карта эффектов](296-effects-coverage.md) |
 | Время жизни области D414, отмена D442 и захваты D415 | [Конкурентность](../../spec/concurrency.ru.md) | [Concurrency](../../spec/concurrency.md) | [Карта конкурентности](296-concurrency-coverage.md) |
 | Числовые границы D489/D491, владение при преобразовании D429 и упаковка D496 | [Преобразования](../../spec/conversions.ru.md) | [Conversions](../../spec/conversions.md) | [Карта преобразований](296-conversions-coverage.md) |
 
@@ -151,7 +151,7 @@
 | [D45](../../spec/decisions/03-syntax.md#L2956) | [§11, 499](../../spec/syntax.ru.md#L499) | [§11, 480](../../spec/syntax.md#L480) | [К1713](296-syntax-coverage.md#L1713) | Результат блока с аннотацией и без неё. |
 | [D46](../../spec/decisions/03-syntax.md#L3035) → D363 | [§13, 618](../../spec/syntax.ru.md#L618) | [§13, 595](../../spec/syntax.md#L595) | [К343](296-syntax-coverage.md#L343) | Операторы и имена методов. Применяется диспетчеризация D363. |
 | [D48](../../spec/decisions/03-syntax.md#L3291) → D467 | [§2, 29](../../spec/syntax.ru.md#L29) | [§2, 28](../../spec/syntax.md#L28) | §[К46](296-syntax-coverage.md#L46) | Шаблон с тегом. Фикстура d48_tagged_template. |
-| [D49](../../spec/decisions/03-syntax.md#L3410) → D452 | [§6, 260](../../spec/syntax.ru.md#L260) | [§6, 247](../../spec/syntax.md#L247) | [К155](296-syntax-coverage.md#L155) | Переносы и границы операторов. Уточнение D452. |
+| [D49](../../spec/decisions/03-syntax.md#L3410) → D452 | [§6, 260](../../spec/syntax.ru.md#L260) | [§6, 247](../../spec/syntax.md#L247) | [К157](296-syntax-coverage.md#L157), [К158](296-syntax-coverage.md#L158) | Переносы и границы операторов. Уточнение D452. |
 | [D53](../../spec/decisions/02-types.md#L986) → D497 | [§30, 2083](../../spec/syntax.ru.md#L2083) | [§30, 2023](../../spec/syntax.md#L2023) | [К924](296-syntax-coverage.md#L924) | Требования протокола и позиции анонимной формы. Находка 20. |
 | [D66](../../spec/decisions/02-types.md#L4213) | [§30, 2074](../../spec/syntax.ru.md#L2074) | [§30, 2015](../../spec/syntax.md#L2015) | [К926](296-syntax-coverage.md#L926) | Self в сигнатуре. Проверка метода с атрибутом не покрывает все подстановки Self. |
 | [D72](../../spec/decisions/02-types.md#L4482) → D497 | [§31, 2223](../../spec/syntax.ru.md#L2223) | [§31, 2162](../../spec/syntax.md#L2162) | [К964](296-syntax-coverage.md#L964) | Область имён и ограничения. Отдельно §30, находки 20, 21 и 74. |
@@ -185,7 +185,7 @@
 | [D445](../../spec/decisions/02-types.md#L4082) | [§8, 369](../../spec/syntax.ru.md#L369) | [§8, 355](../../spec/syntax.md#L355) | [К193](296-syntax-coverage.md#L193) | Положение модификатора. Положительные и отрицательные формы. |
 | [D447](../../spec/decisions/02-types.md#L19665) | [§29, 2050](../../spec/syntax.ru.md#L2050) | [§29, 1992](../../spec/syntax.md#L1992) | [К776](296-syntax-coverage.md#L776) | Ограничение копирования. Различаются заём и передача. |
 | [D450](../../spec/decisions/02-types.md#L19816) | [§35, 2527](../../spec/syntax.ru.md#L2527) | [§35, 2451](../../spec/syntax.md#L2451) | [К1140](296-syntax-coverage.md#L1140) | Конструктор с ёмкостью и выбор вставки. Раздельные примеры с методом оптимизации и без него. Отказ возврата карты в находке 78 не устанавливает причину в конструкторе. |
-| [D452](../../spec/decisions/03-syntax.md#L13004) | [§6, 252](../../spec/syntax.ru.md#L252) | [§6, 239](../../spec/syntax.md#L239) | [К155](296-syntax-coverage.md#L155) | Разделители конструкций. Серии p264 и d452. |
+| [D452](../../spec/decisions/03-syntax.md#L13004) | [§6, 252](../../spec/syntax.ru.md#L252) | [§6, 239](../../spec/syntax.md#L239) | [К157](296-syntax-coverage.md#L157), [К158](296-syntax-coverage.md#L158) | Разделители конструкций. Серии p264 и d452. |
 | [D458](../../spec/decisions/02-types.md#L19983) | [§20, 1451](../../spec/syntax.ru.md#L1451) | [§20, 1403](../../spec/syntax.md#L1403) | [К411](296-syntax-coverage.md#L411) | Получатель значения метода. Не принимать поведение Oracle за разрешение коллизии с D35. |
 | [D461](../../spec/decisions/03-syntax.md#L13091) | [§19, 1255](../../spec/syntax.ru.md#L1255) | [§19, 1210](../../spec/syntax.md#L1210) | [К380](296-syntax-coverage.md#L380) | Неиспользуемое имя и отбрасывание. |
 | [D464](../../spec/decisions/10-overloading.md#L773) | [§31, 2273](../../spec/syntax.ru.md#L2273) | [§31, 2208](../../spec/syntax.md#L2208) | [К1590](296-syntax-coverage.md#L1590) | Отсев, неоднозначность и доминирование. Находки 74 и 94. |
@@ -247,7 +247,7 @@
 | [D241](../../spec/decisions/03-syntax.md#L11746) | [§17, 960](../../spec/syntax.ru.md#L960) | [§17, 920](../../spec/syntax.md#L920) | [К1296](296-syntax-coverage.md#L1296) | Порядок consume value priv и ошибочные перестановки. |
 | [D249](../../spec/decisions/03-syntax.md#L11928) | [§13, 637](../../spec/syntax.ru.md#L637) | [§13, 614](../../spec/syntax.md#L614) | [К1715](296-syntax-coverage.md#L1715) | Байтовый срез и граница UTF-8. |
 | [D250](../../spec/decisions/03-syntax.md#L11969) | [§13, 637](../../spec/syntax.ru.md#L637) | [§13, 614](../../spec/syntax.md#L614) | [К1715](296-syntax-coverage.md#L1715) | Цикл и подсчёт символов Unicode. |
-| [D251](../../spec/decisions/03-syntax.md#L12007) | [syntax:647](../../spec/syntax.ru.md#L647) | [syntax:623](../../spec/syntax.md#L623) | [К1715](296-syntax-coverage.md#L1715) | Частично. Байт как единица смещения. Не покрыты представления при trim, strip и split. |
+| [D251](../../spec/decisions/03-syntax.md#L12007) | [syntax:647](../../spec/syntax.ru.md#L647) | [syntax:622](../../spec/syntax.md#L622) | [К1715](296-syntax-coverage.md#L1715) | Частично. Байт как единица смещения. Не покрыты представления при trim, strip и split. |
 | [D252](../../spec/decisions/03-syntax.md#L12081) | — | — | — | Пробел API char. Классификация, регистр и цифры требуют различения ASCII и Unicode. |
 | [D253](../../spec/decisions/03-syntax.md#L12156) | — | — | — | Пробел API std/unicode. Нормализация путей embed не описывает сегментацию и преобразование регистра. |
 | [D254](../../spec/decisions/03-syntax.md#L12296) | [§13, 656](../../spec/syntax.ru.md#L656) | [§13, 630](../../spec/syntax.md#L630) | [К1716](296-syntax-coverage.md#L1716) | Байтовое сравнение и префикс. |
