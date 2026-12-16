@@ -249,7 +249,14 @@ The form `run() { … }` passes a parameterless block.
 The form `apply(20) fn(x int) -> int { … }` passes a function
 with a parameter under D22. Keep the call parentheses. The block
 or `fn` starts on the same line as the closing parenthesis.
-Pass a short closure `|x| expr` inside the parentheses.
+
+For one positional short closure with parameters, write
+`people.filter{|p| p.active}.map{|p| p.name}`. Statements may precede the
+result, as in `xs.map{|x| ro y = x + 1; y * 2}`. Start the opening brace
+on the method name's line. Keep parentheses in control heads that reserve
+the next block, free calls and calls with other arguments. The old spelling
+remains accepted until the automatic migrator ships. In `make() { |x| x }`
+the parameterless block returns a closure.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_function_body_example.nv -->
 

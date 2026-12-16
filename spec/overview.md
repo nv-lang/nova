@@ -179,6 +179,8 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    M:N-unsafe C-side list (thread-local state), raised transitively along the
    call graph, gated at the `spawn`/`detach`/`parallel for` boundary.
 
+A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)).
+
 ## What it borrows from whom
 
 | Feature | Source |
