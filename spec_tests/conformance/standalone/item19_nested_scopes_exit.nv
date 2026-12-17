@@ -120,8 +120,9 @@ fn writer(consume tx ChildStdin, lines ChanRx[str]) Proc -> () {
 }
 
 fn keeper(consume child Child, hold ChanRx[int]) Proc -> () {
-    ro x = hold.recv()
-    child.release()
+    consume child {
+        ro x = hold.recv()
+    }
 }
 
 fn link(got ChanTx[int]) Proc Detach Time -> () {
