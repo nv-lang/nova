@@ -52854,11 +52854,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut saved_block_locals: Vec<(String, Option<String>)> = Vec::new();
         for stmt in &block.stmts {
             if let crate::ast::Stmt::Let(d) = stmt {
-                if let crate::ast::Pattern::Ident { name, .. } = &d.pattern {
-                    let ty = d.ty.as_ref()
-                        .and_then(|t| self.type_ref_to_c(t).ok())
-                        .unwrap_or_else(|| self.infer_expr_c_type(&d.value));
-                    saved_block_locals.push((name.clone(), self.var_types.insert(name.clone(), ty)));
+                for (name, ty) in self.block_let_types(d) {
+                    let prev = self.var_types.insert(name.clone(), ty);
+                    saved_block_locals.push((name, prev));
                 }
             }
         }
@@ -53036,11 +53034,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut saved: Vec<(String, Option<String>)> = Vec::new();
         for stmt in &block.stmts {
             if let crate::ast::Stmt::Let(d) = stmt {
-                if let crate::ast::Pattern::Ident { name, .. } = &d.pattern {
-                    let ty = d.ty.as_ref()
-                        .and_then(|t| self.type_ref_to_c(t).ok())
-                        .unwrap_or_else(|| self.infer_expr_c_type(&d.value));
-                    saved.push((name.clone(), self.var_types.insert(name.clone(), ty)));
+                for (name, ty) in self.block_let_types(d) {
+                    let prev = self.var_types.insert(name.clone(), ty);
+                    saved.push((name, prev));
                 }
             }
         }
@@ -66544,6 +66540,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     // `b11x_novaarray_user_ext_methods.nv`) — dead SHADOW scaffolding goes
     // with the arm it fed (see docs/plans/196.5-stage-d-notes.md).
 
+    // Before emitting a block its destructured locals are not in var_types.
+    // Use the same component types as the tuple pattern emitter.
+    fn block_let_types(&self, d: &crate::ast::LetDecl) -> Vec<(String, String)> {
+        if !matches!(d.pattern, Pattern::Ident { .. } | Pattern::Tuple(..)) {
+            return Vec::new();
+        }
+        let ty = d.ty.as_ref().and_then(|t| self.type_ref_to_c(t).ok())
+            .unwrap_or_else(|| self.infer_expr_c_type(&d.value));
+        Self::collect_pattern_inner_bindings(&d.pattern, &ty, self)
+    }
+
     /// Registry 221.1 #1657: the C type of a block's tail with the block's own
     /// top-level `let`s overlaid through `pattern_binding_overrides` (the same
     /// technique as the `Block` arm of `infer_expr_c_type` and the `Match` arm's
@@ -66561,11 +66568,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut saved: Vec<(String, Option<String>)> = Vec::new();
         for st in &b.stmts {
             if let crate::ast::Stmt::Let(d) = st {
-                if let crate::ast::Pattern::Ident { name, .. } = &d.pattern {
-                    let ty = d.ty.as_ref().and_then(|t| self.type_ref_to_c(t).ok())
-                        .unwrap_or_else(|| self.infer_expr_c_type(&d.value));
+                for (name, ty) in self.block_let_types(d) {
                     let prev = self.pattern_binding_overrides.borrow_mut().insert(name.clone(), ty);
-                    saved.push((name.clone(), prev));
+                    saved.push((name, prev));
                 }
             }
         }
@@ -67156,29 +67161,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // anything) `var_types` already holds; real emission is unaffected
                 // (it uses `var_types` directly, restored by its own proper block
                 // scope enter/exit, not this RefCell overlay).
-                let mut _overlay_saved: Vec<(String, Option<String>)> = Vec::new();
-                for s in &b.stmts {
-                    if let crate::ast::Stmt::Let(d) = s {
-                        if let crate::ast::Pattern::Ident { name, .. } = &d.pattern {
-                            {
-                                let ty2 = d.ty.as_ref().and_then(|t| self.type_ref_to_c(t).ok())
-                                    .unwrap_or_else(|| self.infer_expr_c_type(&d.value));
-                                let prev = self.pattern_binding_overrides.borrow_mut().insert(name.clone(), ty2);
-                                _overlay_saved.push((name.clone(), prev));
-                            }
-                        }
-                    }
-                }
-                let result = self.infer_expr_c_type(e);
-                let mut overrides = self.pattern_binding_overrides.borrow_mut();
-                for (name, old) in _overlay_saved.drain(..).rev() {
-                    match old {
-                        Some(t) => { overrides.insert(name, t); }
-                        None => { overrides.remove(&name); }
-                    }
-                }
-                drop(overrides);
-                return result;
+                return self.block_tail_c_type(b);
             }
             return "nova_unit".into();
         }

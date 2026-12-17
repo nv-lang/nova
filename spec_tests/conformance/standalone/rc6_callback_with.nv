@@ -1,0 +1,18 @@
+// EXPECT_STDOUT with ok
+module standalone.rc6_callback_with
+import std.encoding.json.{JsonObject}
+
+type Marker effect { fn tag() -> str }
+
+fn pair(cb fn() -> (str, JsonObject)) -> str {
+    with Marker = effect Marker { tag() -> str { "done" } } {
+        ro (code, obj) = cb()
+        assert(obj.is_empty())
+        code
+    }
+}
+
+fn main() Io -> () {
+    assert(pair(fn() -> (str, JsonObject) { ("done", JsonObject.new()) }) == "done")
+    println("with ok")
+}
