@@ -532,7 +532,7 @@ lex 11
 #   -- the door a supervised value/eager body builder asks its enclosing body for the
 #   identity->C-name decisions it can read: the nested body prints into the SAME C block
 #   (emit_c/emit_supervised.nv calls it), and `InheritedBinding` itself stays module-private.
-lower 112
+lower 118
 main 0
 # mono -- НОВЫЙ модуль (2026-08-18, Э2-б2): коллектор достижимого.
 # Наружу три имени: тип Reach, вопрос @has (эмиттер спрашивает про каждую
