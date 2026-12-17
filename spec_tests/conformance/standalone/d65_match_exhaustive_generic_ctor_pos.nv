@@ -1,0 +1,66 @@
+// EXPECT_STDOUT opt=some direct=d user=full user2=full result=ok guard=some prim=some after=0 after=1
+//
+// Registry 221.1 No. 2488 -- the POSITIVE side: a generic-sum constructor
+// whose payload is a qualified unit variant must still compile when the
+// `match` IS exhaustive, builtin (`Option`, `Result`) and user (`Box[T]`)
+// alike. One false rejection here would stop every `match opt { Some(x) =>
+// ... None => ... }` over a local built from an enum value.
+//
+//   1. local from `Some(Color.Blue)`, both variants -- legal;
+//   2. the constructor directly in the scrutinee, both variants -- legal;
+//   3. a user generic sum, local and direct -- legal;
+//   4. a `Result` from a call, both variants -- legal;
+//   5. a guarded arm plus a real arm for the same variant -- legal;
+//   6. a payload of a primitive type (`Some(1)`) -- typed before, must stay.
+//
+// INV-PROPERTY: this file IS the check -- it must compile and print the line.
+module standalone.d65_match_exhaustive_generic_ctor_pos
+type Color enum
+    | Red
+    | Green
+    | Blue
+type Box[T] enum
+    | Empty
+    | Full(T)
+fn res(c Color) -> Result[Color, str] => Ok(c)
+fn num() -> int => 2
+fn main() Io -> () {
+    ro o = Some(Color.Blue)
+    match o {
+        Some(x) => print("opt=some ")
+        None    => print("opt=none ")
+    }
+    match Some(Color.Red) {
+        Some(x) => print("direct=d ")
+        None    => print("direct=n ")
+    }
+    ro b = Box.Full(Color.Green)
+    match b {
+        Empty    => print("user=empty ")
+        Full(x)  => print("user=full ")
+    }
+    match Box.Full(Color.Red) {
+        Empty   => print("user2=empty ")
+        Full(y) => print("user2=full ")
+    }
+    ro r = res(Color.Red)
+    match r {
+        Ok(v)  => print("result=ok ")
+        Err(e) => print("result=err ")
+    }
+    ro g = Some(Color.Blue)
+    match g {
+        Some(x) if false => print("guard=x ")
+        Some(x)          => print("guard=some ")
+        None             => print("guard=none ")
+    }
+    ro p = Some(1)
+    match p {
+        Some(n) => print("prim=some ")
+        None    => print("prim=none ")
+    }
+    for i in 0..num() {
+        print("after=", i, " ")
+    }
+    println("")
+}
