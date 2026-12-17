@@ -29,6 +29,7 @@ fn first_waiter(mut bar Barrier, returned AtomicBoolCell) -> () {
 fn main() {
     mut bar = Barrier.new(2)
     ro tok = CancelToken.new()
+    ro ready = Channel[int].new(1)
     ro returned = AtomicBoolCell.new(false)
     ro ran_past_call = AtomicBoolCell.new(false)
     ro go = Chan[int].new(1)
@@ -40,7 +41,8 @@ fn main() {
                 // arrival.
                 100.to_millis().sleep()
                 go.tx.send(1)
-                // Room for the action to reach its sleep.
+                // Wait for entry before requesting cancellation (D75).
+                ro _ = ready.rx.recv()
                 200.to_millis().sleep()
                 tok.cancel("barrier action cut owner probe")
             }
@@ -55,6 +57,7 @@ fn main() {
                         Some(_) => ()
                         None => ()
                     }
+                    ready.tx.send(1)
                     // The owner's own call into the wait; the action runs
                     // here, on the owner's fiber.
                     ro idx = bar.wait_with_action(sleeping_action)

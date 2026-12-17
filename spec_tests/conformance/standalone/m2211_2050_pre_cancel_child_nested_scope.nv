@@ -34,6 +34,7 @@ fn main() {
                 tok.cancel()
                 println("child body entered")
                 3000.to_millis().sleep()
+                panic("child continued after interrupted sleep")
             }
             ro elapsed = now_ms() - t0
             if elapsed < 1500 {

@@ -13,11 +13,8 @@
 // cancellation lands on its first suspension point, and on every later
 // one while the block lives.
 //
-// Carrier: `tok.cancel()` before the block, `Time.sleep(3000)` directly
-// in the body. Measured before the fix: 3.02-3.04 s (Oracle 0.1.9, Linux);
-// the same output, a full term later. The second sleep pins that the
-// latch is not spent by the first wait, the sleep after the block that
-// the scope took its delivery back on exit.
+// Cancel inside the bound body before registering its direct sleep.
+// The fresh sleep after the block must not inherit the cancellation.
 // [221.1 №2060] A direct wait interrupted by its block's cancel now ends the
 // body with a CANCEL throw (D442), so nothing after it in the body runs. The
 // lines this fixture used to print AFTER an interrupted wait moved out of

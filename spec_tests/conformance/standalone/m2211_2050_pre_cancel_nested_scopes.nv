@@ -41,6 +41,7 @@ fn main() {
         outer_tok.cancel()
         trace = "${trace}outer entered\n"
         supervised(cancel: inner_tok) {
+            trace = "${trace}inner entered\n"
             inner_tok.cancel()
             3000.to_millis().sleep()
             trace = "${trace}BODY RAN PAST THE INNER WAIT\n"
@@ -55,7 +56,7 @@ fn main() {
         trace = "${trace}BODY RAN PAST THE OUTER WAIT\n"
     }
     ro elapsed = now_ms() - t0
-    if trace == "outer entered\ninner wait interrupted\n" && elapsed < 1500 {
+    if trace == "outer entered\ninner entered\ninner wait interrupted\n" && elapsed < 1500 {
         println("exact")
     } else {
         println("trace:${trace}elapsed ${elapsed} ms")

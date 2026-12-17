@@ -17,19 +17,20 @@ fn body() -> () => {
 
 fn main() {
     ro tok = CancelToken.new()
+    ro ready = Channel[int].new(1)
     mut once = Once.new()
     ro ran_past_call = AtomicBoolCell.new(false)
     ro t0 = Timestamp.now().unix_millis()
 
     supervised {
         spawn {
-            // Room for the owner to reach the body's sleep. Not a step of
-            // the order: the cancel lands whenever it lands, and the body's
-            // sleep is 10 s.
+            // D75 skips the body if cancellation wins before binding.
+            ro _ = ready.rx.recv()
             50.to_millis().sleep()
             tok.cancel("once cut body owner probe")
         }
         supervised(cancel: tok) {
+            ready.tx.send(1)
             // The owner's own call into the wait.
             once.call_once(body)
             // The interrupted body unwinds through the primitive:
