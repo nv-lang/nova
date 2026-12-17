@@ -12,6 +12,6 @@ fn Sink mut @flush() -> Result[(), IoError] => Ok(())
 
 fn main() Io -> () {
     mut sink = Sink { count: 0 }
-    ro result = write_all(sink, "abc".bytes())
+    ro result = write_all(sink, "abc")
     println("${result.is_ok()} ${sink.count}")
 }
