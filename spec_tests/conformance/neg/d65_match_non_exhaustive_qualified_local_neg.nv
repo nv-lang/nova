@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E_MATCH_NON_EXHAUSTIVE
+//
+// Registry 221.1 No. 2483 (hunt 2026-12-17-spec-statement-match-and-draft-status,
+// cell C7 `match`): the No. 703 check saw only the scrutinee types that
+// `infer_expr_type` derives syntactically, and that function has no `Path`
+// arm. A local bound from a QUALIFIED unit variant (`ro c = Color.Blue`) --
+// the most ordinary way to get an enum value -- therefore had no type in the
+// checker scope, and a `match` over it left the exhaustiveness check
+// silently. The bare form (`ro c = Blue`), a constructor call, a call result
+// or an annotation were all typed and rejected; this one form compiled clean
+// and skipped the value at run time (exit 0).
+//
+// The diagnostic must name EVERY missing variant, payload ones included, and
+// sit on the `match` line.
+
+module neg.d65_match_non_exhaustive_qualified_local_neg
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+    | Tint(int)
+
+fn show() Io -> () {
+    ro c = Color.Blue
+    // nova:expect E_MATCH_NON_EXHAUSTIVE -- the scrutinee is a local bound from a qualified unit variant; `Green`, `Blue` and `Tint` are not covered and there is no `_` arm (registry No. 2483)
+    match c {
+        Red => println("r")
+    }
+    println("after")
+}
+
+fn main() Io -> () {
+    show()
+}
