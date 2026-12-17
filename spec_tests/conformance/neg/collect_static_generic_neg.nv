@@ -6,7 +6,7 @@
 // generic method (the typevar stays `Nova_S`), so codegen rejects the for-in.
 //
 // The working FromIterator surface is the *instance* method
-// `Vec[T].new().extend(src)` (`@extend[S Iter[T]]`, mutate.nv), which monomorphises
+// `Vec[T].new().extend(src)` (`@extend[S Iter[I], I Next[T]]`, mutate.nv), which monomorphises
 // correctly. This fixture locks the gating boundary: closing
 // `[M-153.6-collect-static-generic]` should flip this to a positive test.
 module neg.collect_static_generic_neg

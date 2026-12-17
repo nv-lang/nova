@@ -219,7 +219,7 @@ export fn StrGen @shrink(value str) -> []str {
 /// FIELD/PARAMETER TYPE) — but Nova protocols are compile-time-only (D53), and
 /// protocol-typed values have NO runtime dispatch: `@elem.generate()`
 /// was emitted as NULL. The canon is a bounded generic (`G Generator[T]`, static
-/// dispatch on the concrete generator type, like `Vec@extend[S Iter[T]]`).
+/// dispatch on the concrete generator type, like `Vec@extend[S Iter[I], I Next[T]]`).
 #stable(since = "0.1")
 export type ArrayGen[G Generator[T], T] {
     ro elem G

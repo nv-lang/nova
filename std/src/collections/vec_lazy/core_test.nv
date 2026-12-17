@@ -47,7 +47,7 @@
 // constructor — `HashMap[K,V].from(pairs.lazy()…​.collect())`,
 // `Set[T].from_iter(v.lazy()…​.collect())`. Building a `Vec` directly from an
 // arbitrary `Iter` source (no lazy stage) is `Vec[T].new().extend(src)` (the
-// `@extend[S Iter[T]]` instance method, mutate.nv). A *static* generic
+// `@extend[S Iter[I], I Next[T]]` instance method, mutate.nv). A *static* generic
 // `Vec[T].from_iter[S Iter[T]]` constructor and a tuple-element `@collect_map()`
 // terminator are gated on a compiler gap — see `[M-153.6-collect-static-generic]`
 // and `[M-153.6-collect-map-tuple-receiver]`.
