@@ -548,7 +548,11 @@ fn Checker mut @flow_loop(n Node, mut fl ConsumeFlow) -> () {
 fn Checker mut @flow_cancel_body(body Node, mut fl ConsumeFlow) -> () {
     mut entry = flow_states_copy(fl.state)
     @flow_child(body, fl)
-    if !fl.stopped && !fl.dead { flow_join(entry, fl.state, 1) }
+    if !fl.stopped && !fl.dead {
+        flow_join(entry, fl.state, 1)
+    } else {
+        // Only the skipped path reaches the join.
+    }
     fl.state = entry
     fl.dead = false
 }

@@ -345,6 +345,10 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
 /// Never reuse a live name. [INV-GUARD: check-novac-differential.sh]
 fn FnBuilder @available_temp_name(base str) -> str {
     mut name = base
-    while @binding_name_taken(name) { name = "${name}_" }
+    mut suffix = 0
+    while @binding_name_taken(name) {
+        suffix += 1
+        name = "${base}_${suffix}"
+    }
     name
 }

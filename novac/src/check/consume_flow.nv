@@ -471,9 +471,7 @@ fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow) -> () {
     mut can_skip = false
     for c in branch_children(n) {
         if fl.stopped || fl.dead { break }
-        if n.kind_of() == NodeKind.SupervisedStmt && named_arg_is(c, "cancel") {
-            can_skip = true
-        }
+        can_skip = can_skip || (n.kind_of() == NodeKind.SupervisedStmt && named_arg_is(c, "cancel"))
         if can_skip && c.kind_of() == NodeKind.Block {
             @flow_cancel_body(c, fl)
             continue

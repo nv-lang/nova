@@ -183,7 +183,11 @@ fn Emitter mut @emit_sup_frames_open(u int, has_cancel bool = false, has_outer b
 /// the children run to the end, the active scope restored -- and only then
 /// does the value form print its tail (D414 §4).
 fn Emitter mut @emit_sup_join(u int, has_cancel bool = false) -> () {
-    if has_cancel { @body.append("        _novac_supjoin${u}: ;\n") }
+    if has_cancel {
+        @body.append("        _novac_supjoin${u}: ;\n")
+    } else {
+        // Without a cancellation edge the body falls through to the join.
+    }
     @body.append("        nova_fail_pop();\n")
     @body.append("        nova_scope_disarm_early_deadline(_novac_sedl${u});\n")
     @emit_sup_drain(u, has_cancel)
