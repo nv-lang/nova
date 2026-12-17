@@ -1,0 +1,14 @@
+module d381_method_identity.d381_m_entry_swapped
+
+import ./d381_mb.{Kind}
+import ./d381_ma.{sample}
+
+// The same two modules with the import order swapped and module b's `Kind`
+// in the unqualified seat: which `label` answers follows the value's type,
+// not the import order.
+test "D381 method identity: each Kind keeps its own label (imports swapped)" {
+    assert(Kind.Off.label() == "b:off")
+    ro y = Kind.On
+    assert(y.label() == "b:on")
+    assert(sample().label() == "a:stop")
+}

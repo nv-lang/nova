@@ -1560,6 +1560,12 @@ fn check_module_impl(
                     duplicate_decls::same_overload_sig(existing, fd)
                         && !matches!((inherent_receiver(existing), inherent_receiver(fd)),
                             (Some(a), Some(b)) if a != b)
+                        // Реестр 221.1 №2494 (D381 × D84): одноимённые типы в
+                        // разных модулях — РАЗНЫЕ ресиверы. Метод на одном не
+                        // переопределяет одноимённый метод на другом, даже при
+                        // той же сигнатуре. Идентичность — ОБЪЯВЛЕНИЕ типа
+                        // (файл + span), а не голое имя.
+                        && !method_receivers_are_distinct_decls(module, existing, fd)
                 });
                 let dup_existing = dup_pos.map(|pos| &entry[pos]);
                 if dup_existing.is_some() {
@@ -4453,6 +4459,16 @@ struct TypeCheckCtx<'a> {
     /// путь разрешения остаётся прежним, байт-в-байт. Замер 2026-08-18: таких
     /// имён во всём корпусе шесть.
     colliding_type_names: std::collections::HashSet<String>,
+    /// Реестр 221.1 №2494: для имени, объявленного больше чем в одном файле --
+    /// методы того ОБЪЯВЛЕНИЯ, которое данный файл резолвит под этим именем.
+    file_method_table: HashMap<(crate::diag::FileId, String), HashMap<String, Vec<&'a FnDecl>>>,
+    /// №2494: то же по ОБЪЯВЛЕНИЮ типа (span объявления → имя, методы).
+    methods_by_decl: HashMap<
+        crate::diag::Span,
+        (String, HashMap<String, Vec<&'a FnDecl>>),
+    >,
+    /// №2494: объявление типа текущего ресивера, пока проверяется его вызов.
+    current_recv_decl: std::cell::Cell<Option<crate::diag::Span>>,
     /// W6 (№705): файл, чьё ОБЪЯВЛЕНИЕ проверяется прямо сейчас.
     ///
     /// Правильный ответ на «какой из одноимённых типов имеется в виду» даёт
@@ -5695,13 +5711,104 @@ impl<'a> TypeCheckCtx<'a> {
                     it.alias.as_deref().unwrap_or(it.name.as_str()) == "Channel"
                 }))
         });
+        // Реестр 221.1 №2494 (D381 × D84): методы одноимённого типа — по файлу.
+        // Таблица методов ключуется ГОЛЫМ именем типа, поэтому для имени,
+        // объявленного больше чем в одном файле, под одним ключом лежат методы
+        // РАЗНЫХ типов. Для каждого файла составляется своя таблица: метод
+        // принадлежит типу, объявленному в файле самого метода, а файл видит
+        // только методы того объявления, которое он сам резолвит под этим именем
+        // (то же разрешение, что `types_get_for_file`, без глобального отката).
+        let decl_of_method = |fd: &'a FnDecl| -> Option<crate::diag::Span> {
+            let r = fd.receiver.as_ref()?;
+            file_local_types
+                .get(&fd.span.file_id)
+                .and_then(|m| m.get(r.type_name.as_str()))
+                .map(|td| td.span)
+        };
+        let mut file_method_table: HashMap<
+            (crate::diag::FileId, String),
+            HashMap<String, Vec<&'a FnDecl>>,
+        > = HashMap::new();
+        if !colliding_type_names.is_empty() {
+            let all_files: Vec<crate::diag::FileId> = file_local_types.keys().copied().collect();
+            for fid in &all_files {
+                for name in &colliding_type_names {
+                    let own = file_local_types.get(fid).and_then(|m| m.get(name.as_str()));
+                    let resolved: Option<crate::diag::Span> = match own {
+                        Some(td) => Some(td.span),
+                        None => {
+                            // импорто-осведомлённый поиск среди объявляющих файлов
+                            let mut hit: Option<crate::diag::Span> = None;
+                            if let Some(imports) = file_imports.get(fid) {
+                                for (df, per_file) in &file_local_types {
+                                    let Some(td) = per_file.get(name.as_str()) else { continue };
+                                    let Some(path) = file_paths.get(df) else { continue };
+                                    if imports.iter().any(|imp| {
+                                        Self::path_matches_import(path, imp)
+                                    }) {
+                                        if hit.is_none() { hit = Some(td.span); }
+                                        else if hit != Some(td.span) { hit = None; break; }
+                                    }
+                                }
+                            }
+                            hit
+                        }
+                    };
+                    let Some(want) = resolved else { continue };
+                    let mut methods: HashMap<String, Vec<&'a FnDecl>> = HashMap::new();
+                    if let Some(by_name) = sig.method_table.get(name.as_str()) {
+                        for (mname, decls) in by_name {
+                            let mine: Vec<&'a FnDecl> = decls
+                                .iter()
+                                .copied()
+                                .filter(|fd| decl_of_method(fd) == Some(want))
+                                .collect();
+                            if !mine.is_empty() {
+                                methods.insert(mname.clone(), mine);
+                            }
+                        }
+                    }
+                    file_method_table.insert((*fid, name.clone()), methods);
+                }
+            }
+        }
+        // №2494, вторая половина: методы по ОБЪЯВЛЕНИЮ типа. Значение другого
+        // одноимённого типа может прийти в файл через вызов (`sample()` объявлена
+        // `-> Kind` в своём модуле): тогда судит не файл, а объявление типа ресивера.
+        let mut methods_by_decl: HashMap<crate::diag::Span, (String, HashMap<String, Vec<&'a FnDecl>>)> =
+            HashMap::new();
+        if !colliding_type_names.is_empty() {
+            for per_file in file_local_types.values() {
+                for name in &colliding_type_names {
+                    let Some(td) = per_file.get(name.as_str()) else { continue };
+                    if methods_by_decl.contains_key(&td.span) {
+                        continue;
+                    }
+                    let mut methods: HashMap<String, Vec<&'a FnDecl>> = HashMap::new();
+                    if let Some(by_name) = sig.method_table.get(name.as_str()) {
+                        for (mname, decls) in by_name {
+                            let mine: Vec<&'a FnDecl> = decls
+                                .iter()
+                                .copied()
+                                .filter(|fd| decl_of_method(fd) == Some(td.span))
+                                .collect();
+                            if !mine.is_empty() {
+                                methods.insert(mname.clone(), mine);
+                            }
+                        }
+                    }
+                    methods_by_decl.insert(td.span, (name.clone(), methods));
+                }
+            }
+        }
         let mut channel_name_imports = HashSet::new();
         if imports_channel_name(&module.imports) { channel_name_imports.insert(MAIN_FILE_ID); }
         for pf in &module.peer_files {
             if imports_channel_name(&pf.imports) { channel_name_imports.insert(pf.file_id); }
         }
         TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, channel_name_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
-            colliding_type_names, imported_modules,
+            colliding_type_names, file_method_table, methods_by_decl,
+            current_recv_decl: std::cell::Cell::new(None), imported_modules,
             current_file: std::cell::Cell::new(None),
             bound_walk_depth: std::cell::Cell::new(0),
             current_fail_payload: std::cell::RefCell::new(None),
@@ -6209,7 +6316,58 @@ impl<'a> TypeCheckCtx<'a> {
     /// For any (type, method) the overloads live in EXACTLY ONE source (synth is
     /// registered only when base lacks the method), so synth-first ∥ base is
     /// collision-free; both Vecs preserve declaration order.
+    /// Реестр 221.1 №2494: пока проверяется вызов на ресивере, одноимённый тип
+    /// судится по ОБЪЯВЛЕНИЮ этого ресивера. Возвращённый guard снимает пометку.
+    fn enter_receiver_decl(
+        &self,
+        obj: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> ReceiverDeclGuard<'_> {
+        self.enter_receiver_decl_ty(self.infer_expr_type(obj, scope).as_ref())
+    }
+
+    /// №2494: то же по типу ресивера (объявление судится по span ссылки на тип).
+    fn enter_receiver_decl_ty(&self, ty: Option<&TypeRef>) -> ReceiverDeclGuard<'_> {
+        let mut here = None;
+        if let Some(ty) = ty {
+            let bare = ty.strip_readonly();
+            if let TypeRef::Named { path, span, .. } = bare {
+                if let Some(name) = path.last() {
+                    if self.colliding_type_names.contains(name) {
+                        if let Some(td) = self.fn_type_decl_at(name, *span) {
+                            // Only a nominal VALUE type owns its methods by declaration.
+                            // A protocol, an effect or an alias named alike in two
+                            // files is resolved by its own channels, as before.
+                            if Self::decl_owns_methods_by_name(&td.kind) {
+                                here = Some(td.span);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let prev = self.current_recv_decl.replace(here);
+        ReceiverDeclGuard { cell: &self.current_recv_decl, prev }
+    }
+
     fn method_overloads(&self, type_name: &str, method: &str) -> Option<&Vec<&'a FnDecl>> {
+        // №2494: одноимённые типы разных файлов -- методы по объявлению, которое
+        // видит ТЕКУЩИЙ файл. Нет такого объявления или такого метода у него --
+        // честный промах: чужой одноимённый метод не отвечает.
+        if !self.colliding_type_names.is_empty() && self.colliding_type_names.contains(type_name) {
+            if let Some(d) = self.current_recv_decl.get() {
+                if let Some((n, m)) = self.methods_by_decl.get(&d) {
+                    if n == type_name {
+                        return m.get(method);
+                    }
+                }
+            }
+            if let Some(fid) = self.current_file.get() {
+                if let Some(m) = self.file_method_table.get(&(fid, type_name.to_string())) {
+                    return m.get(method);
+                }
+            }
+        }
         self.synth_methods
             .get(type_name)
             .and_then(|m| m.get(method))
@@ -19685,6 +19843,34 @@ impl<'a> TypeCheckCtx<'a> {
         call_id: crate::ast::ExprId,
         expected: Option<&TypeRef>,
     ) {
+        // №2494: until this call is judged, a same-named type's methods are the
+        // ones declared on THIS receiver's declaration.
+        let _recv_decl = self.enter_receiver_decl(obj, scope);
+        // №2494: the receiver's declaration is known and owns no such method --
+        // the same-named method of another same-named declaration does not
+        // answer. A user value type's methods are complete here (declared in
+        // source), so the miss is authoritative.
+        if let Some(d) = self.current_recv_decl.get() {
+            if let Some((ty_name, own)) = self.methods_by_decl.get(&d) {
+                if !own.contains_key(method_name)
+                    && self.synth_methods.get(ty_name).is_none_or(|m| !m.contains_key(method_name))
+                {
+                    if already_refused_as_unknown_method(errors, span, method_name) {
+                        return;
+                    }
+                    errors.push(Diagnostic::new(
+                        format!(
+                            "[E_UNKNOWN_METHOD] no method `{}` on the type this value has: \
+                             `{}` is declared in more than one module, and the method belongs \
+                             to another of those declarations",
+                            method_name, ty_name
+                        ),
+                        span,
+                    ));
+                    return;
+                }
+            }
+        }
         // [M-samename-extension-method-recv-type-collision] (№92, channel-first
         // fix per Plan 196 doctrine — owner/integrator correction 2026-07-25):
         // `BoundCtx::infer_arg_ty` is a deliberately LIGHTWEIGHT, free-standing
@@ -19987,8 +20173,19 @@ impl<'a> TypeCheckCtx<'a> {
         // whether primitive method sigs reach `self.sig` (vs the comment's assumption they're
         // external-only). The consumer also requires `fn_ret_by_span` → un-channeled spans fall to
         // legacy regardless. (was: `if is_primitive_recv_name(type_name) { return; }`)
-        let Some(methods) = self.sig.method_table.get(type_name) else { return; };
+        // №2494: для типа, объявленного в двух модулях, методы -- того ОБЪЯВЛЕНИЯ,
+        // которому принадлежит ресивер, а не все одноимённые.
+        let methods_of_recv = self
+            .current_recv_decl
+            .get()
+            .and_then(|d| self.methods_by_decl.get(&d))
+            .filter(|(n, _)| n == type_name)
+            .map(|(_, m)| m);
+        let Some(methods) = methods_of_recv.or_else(|| self.sig.method_table.get(type_name)) else {
+            return;
+        };
         let Some(overloads) = methods.get(method_name) else {
+
             // [M-172.1-sync-extern-narrowing-migration] (U.1.3b, §6): для
             // SIG-COMPLETE builtin-типа (его ПОЛНЫЙ метод-набор приходит из
             // builtin_sig_modules — sync.nv externs) неизвестный метод — ЧИСТАЯ
@@ -30617,6 +30814,8 @@ impl<'a> TypeCheckCtx<'a> {
         // just misses the new fallback, same as before this param existed).
         gs: &GenericScope,
     ) -> Option<TypeRef> {
+        // №2494: одноимённый тип судится по объявлению ЭТОГО ресивера.
+        let _recv_decl = self.enter_receiver_decl_ty(Some(recv_ty));
         // Normalize receiver: peel ro/mut views; `[]T`/`[N]T` → "Vec" (D239 slice alias),
         // so a slice receiver resolves Vec's methods (std's pervasive spelling). Mirror of
         // `check_instance_overload`'s normalization.
@@ -66144,6 +66343,59 @@ fn fresh_match(p: &crate::ast::Pattern, ty: &TypeRef) -> Fresh {
             _ => Fresh::Maybe,
         },
         _ => Fresh::Maybe,
+    }
+}
+
+/// Реестр 221.1 №2494: снимает пометку «объявление типа текущего ресивера».
+impl<'a> TypeCheckCtx<'a> {
+    fn decl_owns_methods_by_name(kind: &TypeDeclKind) -> bool {
+        matches!(
+            kind,
+            TypeDeclKind::Sum(_) | TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_)
+        )
+    }
+}
+
+struct ReceiverDeclGuard<'c> {
+    cell: &'c std::cell::Cell<Option<crate::diag::Span>>,
+    prev: Option<crate::diag::Span>,
+}
+
+impl<'c> Drop for ReceiverDeclGuard<'c> {
+    fn drop(&mut self) {
+        self.cell.set(self.prev);
+    }
+}
+
+/// Реестр 221.1 №2494: объявлены ли ресиверы двух методов на РАЗНЫХ
+/// одноимённых типах. Тип ищется в файле самого метода (метод живёт рядом со
+/// своим типом); не найден — ответ `false`, и пара судится как прежде.
+fn method_receivers_are_distinct_decls(
+    module: &crate::ast::Module,
+    a: &FnDecl,
+    b: &FnDecl,
+) -> bool {
+    let (Some(ra), Some(rb)) = (&a.receiver, &b.receiver) else { return false };
+    if ra.type_name != rb.type_name {
+        return false;
+    }
+    let decl_in = |fd: &FnDecl, name: &str| -> Option<crate::diag::Span> {
+        let here = |items: &[Item]| {
+            items.iter().find_map(|it| match it {
+                Item::Type(t) if t.name == name => Some(t.span),
+                _ => None,
+            })
+        };
+        let files: Vec<&crate::ast::PeerFile> = module
+            .peer_files
+            .iter()
+            .filter(|pf| pf.file_id == fd.span.file_id)
+            .collect();
+        files.iter().find_map(|pf| here(&pf.items_here))
+    };
+    match (decl_in(a, &ra.type_name), decl_in(b, &rb.type_name)) {
+        (Some(sa), Some(sb)) => sa != sb,
+        _ => false,
     }
 }
 

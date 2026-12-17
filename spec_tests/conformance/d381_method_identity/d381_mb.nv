@@ -1,0 +1,14 @@
+module d381_method_identity.d381_mb
+
+export type Kind enum
+    | On
+    | Off
+
+export fn Kind @label() -> str {
+    match @ {
+        On  => "b:on"
+        Off => "b:off"
+    }
+}
+
+export fn sample() -> Kind => On
