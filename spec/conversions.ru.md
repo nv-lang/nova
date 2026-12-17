@@ -222,7 +222,7 @@ Unicode — `u32` для его кодовой точки (D327). Парамет
 | `CharError.AboveMax` | `n > 0x10FFFF` |
 | `CharError.Invalid` | `n` входит в диапазон суррогатов `0xD800..=0xDFFF` |
 
-[D54](decisions/03-syntax.md#current-d54) · [Реализация](../std/src/runtime/char.nv).
+[D54](decisions/03-syntax.md#current-d54) · [Реализация](../std/src/runtime/char/core.nv).
 
 Пример печатает число из шестнадцатеричной записи, символ `A` и
 сообщение об ошибке для суррогата.

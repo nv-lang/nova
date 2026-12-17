@@ -212,7 +212,7 @@ returns `Result[char, CharError]`.
 | `CharError.AboveMax` | `n > 0x10FFFF` |
 | `CharError.Invalid` | `n` is in the surrogate range `0xD800..=0xDFFF` |
 
-[D54](decisions/03-syntax.md#current-d54) · [Implementation](../std/src/runtime/char.nv).
+[D54](decisions/03-syntax.md#current-d54) · [Implementation](../std/src/runtime/char/core.nv).
 
 The example prints the hexadecimal integer, the character `A`, and
 the error case for a surrogate.
