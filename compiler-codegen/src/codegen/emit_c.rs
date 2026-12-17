@@ -12249,6 +12249,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// handles empty `type_args` for the pre-non-generic-protocol-typedef
     /// pass) — this fn simply never surfaced that case to its callers.
     fn protocol_type_args(&self, ty: &TypeRef) -> Option<(String, Vec<String>)> {
+        // The readonly view changes access, not the protocol box ABI.
+        let ty = ty.strip_readonly();
         let proto_name = self.extract_protocol_type_name(ty)?;
         let TypeRef::Named { generics, .. } = ty else { return None; };
         if generics.is_empty() { return Some((proto_name, Vec::new())); }
