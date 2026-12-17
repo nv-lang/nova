@@ -3707,6 +3707,22 @@ static inline void _nova_pump_wait_once(uv_loop_t* loop, int64_t deadline_ns) {
  * generated TU includes this header on its own, without runtime.h. */
 void nova_runtime_main_epilogue_note(void);
 
+/* D92: the main join consumes structural cancellation but leaves its
+ * report in the queue. After the sweeps, compare both sources by D414
+ * rank before deciding whether there is a failure to print. */
+static inline const char* nova_main_drain_error(NovaFiberQueue* q) {
+    NovaThrowKind kind = NOVA_THROW_USER;
+    void* payload;
+    NovaTypeId tid;
+    const char* err = nova_scope_first_error_snapshot(q, &kind, &payload, &tid);
+    if (q->first_error && (!err ||
+            nova_throw_kind_precedence(q->first_error_kind) >= nova_throw_kind_precedence(kind))) {
+        err = q->first_error;
+        kind = q->first_error_kind;
+    }
+    return kind == NOVA_THROW_CANCEL ? NULL : err;
+}
+
 static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
     /* Rule V5 + V8: this drain is the epilogue of main (its only caller,
      * emit_main_wrapper) -- main is returning. The orphan drain that
@@ -3933,12 +3949,13 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
      * orphan stops above); the latch those deliveries counted on the
      * owner's slot must not outlive the drain. */
     nova_scope_release_pre_cancel(q);
-    /* Plan 44.5 Layer 5: cross-worker first_error_atomic check. */
-    const char* atomic_err = (const char*)nova_aptr_load(&q->first_error_atomic);
-    const char* err = q->first_error ? q->first_error : atomic_err;
-    if (err) {
-        fprintf(stderr, _ods_is_orphan ? "nova: detach-fiber error after main: %s\n"
-                                       : "nova: main scope error: %s\n", err);
+    if (_ods_is_orphan) {
+        const char* err = q->first_error ? q->first_error
+            : (const char*)nova_aptr_load(&q->first_error_atomic);
+        if (err) fprintf(stderr, "nova: detach-fiber error after main: %s\n", err);
+    } else {
+        const char* err = nova_main_drain_error(q);
+        if (err) fprintf(stderr, "nova: main scope error: %s\n", err);
     }
     q->count = 0;
 }

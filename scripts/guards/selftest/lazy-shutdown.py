@@ -102,10 +102,11 @@ static int lazy_activate(int* replay) {
     # signal policy. Leave queue identity and error selection intact.
     header = rt / "fibers.h"
     body = header.read_text()
-    site = "    /* Plan 44.5 Layer 5: cross-worker first_error_atomic check. */"
+    site = "        const char* err = nova_main_drain_error(q);"
     assert body.count(site) == 1
-    header.write_text(body.replace(site, site + """
-    if (getenv("TEST_MAIN_ERROR")) q->first_error = "test error";"""))
+    header.write_text(body.replace(site, """
+        if (getenv("TEST_MAIN_ERROR")) { q->first_error = "test error"; q->first_error_kind = NOVA_THROW_USER; }
+""" + site))
     sp.run(build, cwd=scratch, check=True, env=env, timeout=240)
     main_error = sp.run([binary], env=dict(env, TEST_MAIN_ERROR="1"),
                         capture_output=True, timeout=6)
