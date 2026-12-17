@@ -1877,6 +1877,7 @@ impl Parser {
         //   `priv`  (bare)     → error: bare top-level priv not supported (this plan)
         //   `priv(<other>)`    → error: E_PRIV_QUALIFIER (unknown qualifier)
         // `file` is NOT a keyword → matched as `Ident("file")` inside `priv(...)`.
+        let visibility_span = self.peek().span;
         let mut file_private = false;
         if matches!(self.peek().kind, TokenKind::KwPriv) {
             let priv_sp = self.peek().span;
@@ -2397,6 +2398,13 @@ impl Parser {
                 ));
             }
         };
+
+        if file_private && matches!(&parsed, Item::Fn(f) if f.receiver.is_some()) {
+            return Err(Diagnostic::new(
+                "[E_PRIV_QUALIFIER] `priv(file)` cannot qualify a method (D307). Remove the modifier.",
+                visibility_span,
+            ));
+        }
 
         // D495 keeps inactive functions with their predicate and file identity.
         if let Some(pred) = item_cfg {

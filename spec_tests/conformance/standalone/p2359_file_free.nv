@@ -1,0 +1,7 @@
+// EXPECT_STDOUT 4
+module standalone.p2359_file_free
+
+type Counter2359 { n int }
+fn Counter2359 @value() -> int => @n
+priv(file) fn peek2359(c Counter2359) -> int => c.value()
+fn main() Io -> () { println(peek2359(Counter2359 { n: 4 })) }
