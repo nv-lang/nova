@@ -1762,7 +1762,8 @@ no_caveat=0
 # Two additional open integration blockers, 2456 and 2457, cover associated types and protocol resolution.
 # Row 2458 blocks the tag until the combined D119 and D264 native checks pass.
 # RC8: row 2483, incomplete match in statement position (136 -> 137).
-blockers=137
+# RC8: row 2486, D216 local storage lifetime (137 -> 138).
+blockers=138
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
