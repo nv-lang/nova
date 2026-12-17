@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 63
+module standalone.d199_cli_alias
+
+fn scale(const x int) -> const int => x * 3
+const TRIPLE = scale
+const triple = scale
+const RESULT = TRIPLE(7)
+fn main() Io -> () { println(TRIPLE(7) + triple(7) + RESULT) }
