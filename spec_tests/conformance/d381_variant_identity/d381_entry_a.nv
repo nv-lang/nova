@@ -1,0 +1,50 @@
+module d381_variant_identity.d381_entry_a
+
+import ./d381_ka.{Kind, sample}
+import ./d381_kb.{Tag}
+
+fn by_param(x Kind) -> str {
+    match x {
+        Empty   => "p:empty"
+        Full    => "p:full"
+        Info(n) => if n == 7 { "p:info7" } else { "p:info?" }
+    }
+}
+
+fn by_param_label(x Kind) -> str {
+    x.label()
+}
+
+test "D381 variant identity: module a" {
+    // flat chain, nullary and payload
+    assert(Kind.Empty.label() == "a:empty")
+    assert(Kind.Info(7).label() == "a:info")
+    // ro-bound form
+    ro xe = Kind.Empty
+    assert(xe.label() == "a:empty")
+    ro xi = Kind.Info(7)
+    assert(xi.label() == "a:info")
+    // argument to a parameter of the same sum
+    assert(by_param(Kind.Empty) == "p:empty")
+    assert(by_param(Kind.Info(7)) == "p:info7")
+    // tag and payload through a match over the ro-bound locals
+    ro xe_tag = match xe {
+        Empty   => 1
+        Full    => 2
+        Info(n) => n
+    }
+    assert(xe_tag == 1)
+    ro xi_tag = match xi {
+        Empty   => 1
+        Full    => 2
+        Info(n) => n
+    }
+    assert(xi_tag == 7)
+    // a typed receiver: a parameter and a call result
+    assert(by_param_label(Kind.Full) == "a:full")
+    assert(sample().label() == "a:empty")
+    // the decoy sharing the method name is untouched
+    assert(Tag.On.label() == "tag:on")
+    assert(Tag.Off.label() == "tag:off")
+    assert(Tag.On.label() == "tag:on")
+}

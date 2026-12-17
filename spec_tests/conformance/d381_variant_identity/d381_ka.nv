@@ -1,0 +1,16 @@
+module d381_variant_identity.d381_ka
+
+export type Kind enum
+    | Empty
+    | Full
+    | Info(int)
+
+export fn Kind @label() -> str {
+    match @ {
+        Empty   => "a:empty"
+        Full    => "a:full"
+        Info(n) => "a:info"
+    }
+}
+
+export fn sample() -> Kind => Empty

@@ -1,0 +1,28 @@
+module d381_variant_identity.d381_entry_b
+
+import ./d381_kb.{Kind, Tag}
+import ./d381_ka.{sample}
+
+fn by_param(x Kind) -> str {
+    match x {
+        Info     => "p:info"
+        Other(s) => if s == "x" { "p:otherx" } else { "p:other?" }
+    }
+}
+
+// Same two modules as entry_a, with the import order swapped and module b's
+// `Kind` in the unqualified seat.
+test "D381 variant identity: module b, imports swapped" {
+    assert(Kind.Other("x").name() == "b:other")
+    assert(Kind.Info { code: 1, msg: "m" }.name() == "b:info")
+    ro xo = Kind.Other("x")
+    assert(xo.name() == "b:other")
+    assert(by_param(Kind.Other("x")) == "p:otherx")
+    ro xo_tag = match xo {
+        Info     => 1
+        Other(s) => if s == "x" { 2 } else { 3 }
+    }
+    assert(xo_tag == 2)
+    assert(sample().label() == "a:empty")
+    assert(Tag.Off.label() == "tag:off")
+}

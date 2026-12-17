@@ -1,0 +1,25 @@
+module d381_variant_identity.d381_kb
+
+export type Kind enum
+    | Info { ro code int, ro msg str }
+    | Other(str)
+
+export fn Kind @name() -> str {
+    match @ {
+        Info    => "b:info"
+        Other(_) => "b:other"
+    }
+}
+
+// A different type sharing the METHOD name with module a's `Kind.label`:
+// the name-keyed last-wins dispatch picks a foreign same-named method.
+export type Tag enum
+    | On
+    | Off
+
+export fn Tag @label() -> str {
+    match @ {
+        On  => "tag:on"
+        Off => "tag:off"
+    }
+}
