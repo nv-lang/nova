@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_CLEANUP_FORBIDDEN_OPERATION
+module neg.d191_cleanup_parallel
+
+type Sample { id int }
+fn Sample consume @cleanup(_outcome ScopeOutcome) Io -> () {
+    // nova:expect E_CLEANUP_FORBIDDEN_OPERATION -- D191 applies to the enclosing cleanup body
+    ro values = parallel for i in 0..2 { i }
+}
+fn main() Io -> () {
+    consume item = Sample { id: 1 } { println(item.id) }
+}
