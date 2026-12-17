@@ -442,9 +442,9 @@ The standard library declares `JsonValue` and `SqlValue` with `#coerce`.
 For a target sum without this attribute, wrap a typed value with an
 explicit constructor call.
 
-When implicitly wrapping a method result of type `ro int` in a returned
-`ro Boxed` sum, Oracle can build a program that crashes. In the probe,
-calling `Boxed.Number(b.read())` explicitly produced the expected result
+Oracle 0.1.18 wraps the `ro int` result of `b.read()` in the returned
+sum `ro Boxed` by calling the constructor for `Boxed.Number`. The same
+implicit conversion could cause a crash in Oracle 0.1.17
 (see [finding 76](../docs/plans/296-spec-findings.md#76-упаковка-результата-метода-в-сумму)).
 
 [Wrapping checks](../docs/plans/296-conversions-coverage.md#d496)
@@ -479,7 +479,7 @@ applies inside `if` and `match` branches in the same position. Neighboring
 expressions do not supply this type. Without an expected type, write
 `Type.Variant`. An ambiguity diagnostic must name both sums and request
 qualification. Omit parentheses for a variant without fields.
-Oracle 0.1.16 can [miss this ambiguity](../docs/plans/296-spec-findings.md#36-неоднозначное-имя-варианта).
+Oracle 0.1.18 reports [`E_AMBIGUOUS_VARIANT`](../docs/plans/296-spec-findings.md#36-неоднозначное-имя-варианта).
 [D478](decisions/02-types.md#current-d478)
 
 ### Option of a value-represented sum

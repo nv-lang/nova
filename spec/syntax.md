@@ -1048,7 +1048,7 @@ same type as the result (D60, rule 5). Matching field names alone do not suffice
 The literal creates a new record. Explicit fields after the spread
 replace the copied values. For a variable with the field's name, use
 the shorthand `{ ...p, y }`. Supply all required fields.
-Oracle can accept two spreads or a spread after an explicit field.
+Oracle 0.1.18 rejects two spreads with `E_RECORD_SPREAD_DUPLICATE`.
 A valid update of a `value` record can fail to build (plan 296, findings 90–91).
 
 For the tuple `type Point(int, int)`, call `Point(2, 3)`. Positional
@@ -1067,8 +1067,8 @@ position. Inference from a neighboring expression does not supply it.
 
 Without an expected type, qualify the variant, as in `Color.Red`.
 An ambiguity diagnostic must name both sums and request `Type.Variant`.
-Oracle 0.1.17 accepts `ro c = Red` with both `Color.Red` and `Signal.Red`
-in scope (plan 296, finding 57).
+Oracle 0.1.18 reports `E_AMBIGUOUS_VARIANT` for `ro c = Red` when
+both `Color.Red` and `Signal.Red` are in scope (plan 296, finding 57).
 [D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
 
 An annotation `[]T` can supply the type of an empty array.
@@ -1169,10 +1169,10 @@ The caller must ensure
 that the pointer is used only while the array is alive. The compiler does not
 check this pointer lifetime.
 
-Oracle can allow a write to a read-only `[2]int` through an explicitly
-typed `ro p *mut int = a.ptr()`. In the same example, a direct write
-through `a.ptr()` or a write through `p` with its type inferred raises
-`E_POINTER_RO_ASSIGN` (plan 296, finding 93).
+For a read-only array `a` of type `[2]int`, Oracle 0.1.18 rejects
+the binding `ro p *mut int = a.ptr()` with
+`E_POINTER_MUT_FROM_RO_SOURCE`. The type annotation cannot grant
+write access (plan 296, finding 93).
 
 ## Pattern matching
 
@@ -1314,8 +1314,8 @@ Use `mut` to allow reassignment (D32, D33).
 
 An annotation on a name in a pattern checks the element type (D486).
 Oracle 0.1.17 accepts `for n int in …` but rejects `for (a int, b) in pairs`.
-With `for (a, b) in [(1, 2), (3, 4)]`, code generation failed in the
-probe. Binding the array to `pairs` first worked (plan 296, findings 15 and 58).
+Oracle 0.1.18 iterates over the literal directly in
+`for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
 
 `break` exits the loop and `continue` starts the next iteration.
 Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
@@ -1354,7 +1354,7 @@ a false guard ends the loop. Each iteration binds fresh values.
 The loop has type `()`. The first top-level `&&` starts the guard.
 Parenthesize a Boolean combination in the matched expression, as in
 `if ro ok = (a || b)`. A top-level `||` there is invalid.
-Oracle 0.1.17 can fail to link a function called only in such a guard
+Oracle 0.1.18 linked a function called only in such a guard
 (plan 296, finding 59).
 The Carina build tested in plan 296, finding 17, rejected a pattern
 name after `&&`.
@@ -1410,8 +1410,8 @@ A `*T` does not permit that write (D35, D133, D175, D246).
 
 A method or static function is visible in its module by default.
 For calls from another package, export both the type and the method.
-An instance method cannot use `priv(file)`. Oracle can accept such a
-declaration and allow a call from another file of the same module
+An instance method cannot use `priv(file)`. Oracle 0.1.18 accepted such a
+declaration and allowed a call from another file of the same module
 (plan 296, finding 67).
 A visible method in the receiver type's module needs no separate import. Explicitly import
 the module defining an extension. Equally applicable imported
@@ -1674,9 +1674,9 @@ sum payload, collection element, parameter or type argument.
 At an `extern` boundary, use `*T` or `*mut T` for addresses.
 Reference types are invalid there.
 
-Oracle 0.1.17 accepted named local references. Programs returning a
-reference to a local passed checking and compilation. They were not
-run. The checker accepted `ref ro T` and reported `E_REF_TYPE_POSITION`
+Oracle 0.1.18 accepted named local references. The example returning
+a reference to a local passed checking and compilation without a run.
+The checker accepted `ref ro T` and reported `E_REF_TYPE_POSITION`
 for `ro ref T` (plan 296, findings 51–53).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_reference_return_example.nv -->
@@ -1710,7 +1710,7 @@ to its target. A frozen pointer field can still point to writable
 storage through `*mut T` (D175, D246).
 [Field rules](runtime.md).
 
-Oracle 0.1.17 allowed `o.inner.n = 4` through an `inner ro Inner` field
+Oracle 0.1.18 allowed `o.inner.n = 4` through an `inner ro Inner` field
 despite the read-only view (registry entry 1495, plan 296, finding 63).
 
 ## Named arguments and default parameter values
@@ -1867,7 +1867,7 @@ before the body runs.
 
 In a postcondition, `result` denotes the returned value and `old(expr)`
 denotes the value of the expression on entry. For a parameter declared as `mut n int`,
-Oracle can check a postcondition with an incorrect value of `old`
+Oracle 0.1.18 verified `result == old(n) + 1` after incrementing `n`
 (plan 296, finding 65). In a method contract or type invariant, use
 `@field` to read a receiver field. The built-in zero-argument size
 queries `@len()`, `@cap()`, `@byte_len()` and `@is_empty()` are also
@@ -1923,14 +1923,14 @@ In a handler operation, `interrupt v` exits the corresponding block with
 value `v`. Execution does not resume at the call site. No code may follow
 `interrupt` in the same branch. If the body returns a string, the `read`
 operation can exit the block with `interrupt "done"`. Using `interrupt 7`
-here is incompatible with the block type. Oracle can miss this error
-and the program can crash.
+here is incompatible with the block type. Oracle 0.1.18 reports
+`E_INTERRUPT_WITH_TYPE` for this mismatch.
 
 In the handler type `Effect[E, T]`, `T` specifies the type of the
 `interrupt` value, which must be compatible with the block result.
 `Effect[E]` means `Effect[E, never]` and rules out this exit.
-Oracle can accept an `Effect[Counter]` factory that uses `interrupt`
-and code after `interrupt` in the same branch (plan 296, finding 66).
+Oracle 0.1.18 rejects the factory with `E_EFFECT_NEVER_INTERRUPTS` and
+code after the exit with `E_HANDLER_DEAD_CODE` (plan 296, finding 66).
 [D87](decisions/04-effects.md#current-d87) · [D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
 [Executable example](effects.md#declaring-and-handling-effects).
 
@@ -1977,8 +1977,8 @@ returns a value of the body type instead of propagating the failure.
 
 Cancellation covers the body and its children. If structural cancellation
 interrupts an unmasked wait, the operation delivers internal `CANCEL`
-after cleanup instead of returning. For Oracle limitations on process
-waits and the rules for choosing a scope outcome, see
+after cleanup instead of returning. For process waits and the rules
+for choosing a scope outcome, see
 [Concurrency](concurrency.md).
 [D408](decisions/06-concurrency.md#current-d408) → [D449](decisions/06-concurrency.md#current-d449) ·
 [D94](decisions/06-concurrency.md#current-d94) ·
@@ -2062,9 +2062,9 @@ type (D66, D143, D209).
 A type satisfies a protocol structurally. Calls through a parameter
 `x Measured` dispatch at run time. Use a named protocol for an ordinary
 parameter. An anonymous contract is allowed in a type parameter bound,
-as in `[T protocol { @size() -> int }]`. Oracle can accept an anonymous
-contract on an ordinary parameter and return `0` instead of the method
-result (plan 296, finding 20).
+as in `[T protocol { @size() -> int }]`. Oracle 0.1.18 rejects an
+anonymous contract on an ordinary parameter with
+`E_ANON_PROTOCOL_PARAM` (plan 296, finding 20).
 [D53](decisions/02-types.md#current-d53) · [D72](decisions/02-types.md#current-d72) ·
 [D42](decisions/02-types.md#current-d42) · [D9](decisions/01-philosophy.md#current-d9) ·
 [D15](decisions/02-types.md#current-d15)
@@ -2092,7 +2092,7 @@ A method without a body requires an implementation. A body written as
 takes precedence. A parameter `x Measured` or bound `[T Measured]` makes
 the default available without `#impl(Measured)`. A direct call on the
 concrete type needs `#impl(Measured)` to obtain the default from the
-protocol. Oracle can fail to build a generic call to a default method
+protocol. Oracle 0.1.18 built the generic call to the default method
 without the attribute (plan 296, finding 70).
 [D183](decisions/02-types.md#current-d183)
 
@@ -2340,9 +2340,9 @@ step is allowed per position. If a method result needs wrapping in a
 sum, make one step explicit.
 [D429](decisions/02-types.md#current-d429)
 
-When implicitly wrapping a method result of type `ro int` in a returned
-`ro Boxed` sum, Oracle can build a program that crashes. In the probe,
-calling `Boxed.Number(b.read())` explicitly produced the expected result
+Oracle 0.1.18 wraps the `ro int` result of `b.read()` in the returned
+sum `ro Boxed` by calling the constructor for `Boxed.Number`. The same
+implicit conversion could cause a crash in Oracle 0.1.17
 (see [finding 76](../docs/plans/296-spec-findings.md#76-упаковка-результата-метода-в-сумму)).
 
 A direct argument to a read-only `[]T` parameter can be a fixed array

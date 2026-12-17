@@ -150,7 +150,7 @@ matching `Fail` effect. On a `Panic` outcome the resource must not throw
 A `cleanup` method may also suspend, except under `#realtime`. It cannot
 launch children, run parallel work or open a `supervised` scope
 (D159, D191). D191 specifies `E_CLEANUP_FORBIDDEN_OPERATION`.
-Oracle 0.1.17 accepted `supervised` inside `@cleanup` (plan 296, finding 101).
+Oracle 0.1.17 and 0.1.18 accepted `supervised` inside `@cleanup` (plan 296, finding 101).
 
 A `Cleanup[Never]` binding adds no `Fail` requirement to the caller
 (D194). Other operations in the caller keep their own effects.

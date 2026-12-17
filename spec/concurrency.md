@@ -51,10 +51,10 @@ Normal completion returns `Completed(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
-In Oracle 0.1.17, `Finished(value)` represents normal completion and
+In Oracle 0.1.18, `Finished(value)` represents normal completion and
 `Aborted` represents token cancellation.
-[Oracle 0.1.17 prelude](https://github.com/nv-lang/nova/blob/4010542fe1c2bfb200e45002a720f641009c6d34/std/src/prelude/concurrency.nv#L144) ·
-D455, plan 296, finding 5.
+[Oracle 0.1.18 prelude](https://github.com/nv-lang/nova/blob/24f0ed6d3bc88a801b9f497b14ef4a74513f265a/std/src/prelude/concurrency.nv#L144) ·
+D455. With a pre-cancelled token, Oracle ran both successive bodies and returned `Aborted` twice (plan 296, findings 3 and 5).
 
 ## Deadlines and scope outcomes
 
@@ -113,9 +113,9 @@ cancellation interrupts an unmasked wait, the caller does not receive
 delivered, its ordinary return contract applies. The value
 `ErrorKind.Interrupted` alone does not imply structural cancellation.
 
-In probes with a timeout and with token cancellation, Oracle violated
-D442 by returning an `Interrupted` error and running code after the wait.
-On timeout the outer `Fail[TimeoutError]` handler ran after that code
+In Oracle 0.1.18, timeout interrupted both waits and token cancellation
+interrupted `Child.wait()`. Code after the interrupted wait did not run.
+On timeout the outer `Fail[TimeoutError]` handler ran
 (plan 296, finding 69, registry entry 2361).
 [D453](decisions/04-effects.md#current-d453) → [D492](decisions/04-effects.md#current-d492) ·
 Wait interruption rule [D442](decisions/06-concurrency.md#current-d442)

@@ -154,7 +154,7 @@ D189 отменил `okdefer`, `errdefer` и `defer |result|`. Использу�
 Метод `cleanup` тоже может приостанавливаться, кроме режима `#realtime`.
 В нём запрещены запуск детей, параллельная работа и открытие области
 `supervised` (D159, D191). Для этого запрета D191 задаёт
-`E_CLEANUP_FORBIDDEN_OPERATION`. Oracle 0.1.17 принял
+`E_CLEANUP_FORBIDDEN_OPERATION`. Oracle 0.1.17 и 0.1.18 приняли
 `supervised` внутри `@cleanup` (план 296, находка 101).
 
 Привязка `Cleanup[Never]` не требует от вызывающей функции эффекта

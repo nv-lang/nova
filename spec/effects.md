@@ -103,9 +103,9 @@ interrupt values. It rejects incompatible values.
 Each interrupt value must be compatible with `IRT`. Inference applies
 to inline literals and local functions. A public function returning
 a handler that can interrupt must specify `IRT` in its signature.
-Oracle can accept an `interrupt` in an `Effect[E]` handler and can miss
-a mismatch between an `interrupt` value and the `with` result. The latter
-can cause a crash (plan 296, finding 66).
+Oracle 0.1.18 rejects a factory returning an interrupting handler as
+`Effect[E]` with `E_EFFECT_NEVER_INTERRUPTS`. An exit incompatible with
+the `with` result raises `E_INTERRUPT_WITH_TYPE` (plan 296, finding 66).
 [D68](decisions/04-effects.md#current-d68) · [D87](decisions/04-effects.md#current-d87)
 
 ## Effects in the standard library
@@ -392,7 +392,7 @@ It holds at most 256 entries. On truncation, `MultiErrorTruncated`
 records the depth and subsequent additions are ignored.
 
 The Oracle prelude represents these failures as strings and returns
-an array from `walk()`. Its `fmt_chain()` returns only the primary
+an array from `walk()`. On 0.1.18, `fmt_chain()` printed only the primary
 message (plan 296, finding 98). At the limit the release code stops
 adding entries without a truncation marker. See also
 [panic precedence during cleanup](runtime.md#exit-outcomes-and-suspended-cleanup).
@@ -419,7 +419,7 @@ An unhandled failure at the outermost boundary panics. A `throw` inside
 a handler continues lookup in the enclosing handlers.
 [D65](decisions/04-effects.md#current-d65)
 
-In Oracle 0.1.17, an inner catch-all `Fail` handler can take precedence
+In Oracle 0.1.18, an inner catch-all `Fail` handler can take precedence
 over an outer handler with an exact type match (plan 296, finding 30).
 
 ## Returning and throwing failures

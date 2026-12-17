@@ -44,7 +44,7 @@ A selective import `import path.mod.{Item as Local}` introduces
 as `import path.mod.*` are forbidden.
 [D29](decisions/07-modules.md#current-d29) → [D289](decisions/07-modules.md#current-d289)
 
-With `NOVA_MULTI_TU=1`, Oracle 0.1.16 can lose a call using the default qualifier inside `println`
+With `NOVA_MULTI_TU=1`, Oracle 0.1.18 can lose a call using the default qualifier inside `println`
 during C generation. An explicit alias and a selective import both
 worked in the probe. See plan 296, finding 41.
 
@@ -69,7 +69,7 @@ and omits all subsequent segments.
 
 Oracle can accept both spellings of an unresolved name during type checking
 and report different errors during C compilation.
-Oracle 0.1.16, plan 296, finding 38.
+Oracle 0.1.18, plan 296, finding 38.
 
 When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
@@ -106,7 +106,7 @@ parameter. See plan 296, finding 42.
 
 The Oracle parser rejects `priv(package)` and bare `priv` on top-level
 functions with `E_PRIV_QUALIFIER`. Omit the modifier for module visibility.
-Oracle 0.1.16, plan 296, finding 37.
+Oracle 0.1.18, plan 296, finding 37.
 
 If neither the type nor the field sets field visibility, a field of
 a public record is public. To restrict access, set visibility on the
@@ -166,7 +166,7 @@ Conflicting imported extension methods are ambiguous.
 
 A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`. Oracle
 can accept a `str` extension imported only indirectly.
-Oracle 0.1.16, plan 296, finding 39.
+Oracle 0.1.18, plan 296, finding 39.
 
 ## Package dependencies
 
@@ -196,7 +196,7 @@ are ignored with `W_REPLACE_IN_DEPENDENCY`.
 
 Oracle can issue `W_REPLACE_UNKNOWN_DEP` even when it applies a
 replacement to a transitive dependency.
-Oracle 0.1.16, plan 296, finding 40.
+Oracle 0.1.18, plan 296, finding 40.
 
 If a locked version no longer satisfies constraints from the root or
 an already selected package, the build selects the highest compatible
