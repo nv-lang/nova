@@ -4,7 +4,7 @@ module standalone.d119_bound_temporary
 import std.collections.vec_lazy
 
 fn main() Io -> () {
-    ro src = Vec[int].of(2, 4)
+    ro src = [2, 4]
     ro values = src.lazy().map{|n| n * 3}.collect()
     ro a = Vec[int].new().extend(1..=3)
     ro b = Vec[int].new().extend(src)
