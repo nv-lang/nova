@@ -31,9 +31,7 @@
 // throw. The note path stays for a body that runs in the fiber owning the
 // block.
 //
-// The sleep before the cancel is room for the body to reach its own
-// sleep, never a step of the order: the cancel lands at 300 ms and the
-// body's sleep is 10 s.
+// Allow the runner to reach its 10 s sleep after it starts.
 
 module standalone.once_call_once_body_cancelled
 
@@ -59,15 +57,20 @@ fn late_caller(mut once Once, returned AtomicBoolCell) -> () {
 fn main() {
     mut once = Once.new()
     ro tok = CancelToken.new()
+    ro ready = Channel[int].new(1)
     ro returned = AtomicBoolCell.new(false)
     ro t0 = Timestamp.now().unix_millis()
     supervised {
         spawn {
             supervised(cancel: tok) {
-                spawn { runner(once) }
+                spawn {
+                    ready.tx.send(1)
+                    runner(once)
+                }
             }
         }
         spawn {
+            ro _ = ready.rx.recv()
             300.to_millis().sleep()
             tok.cancel("once body cancel probe")
         }

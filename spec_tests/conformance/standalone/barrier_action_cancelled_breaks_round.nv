@@ -18,9 +18,7 @@
 // boundary and the cells are readable. B's own CANCEL is delivered by
 // the frame of its block.
 //
-// The sleep before the cancel is room for the action to reach its own
-// sleep, never a step of the order: the cancel lands at 300 ms and the
-// action's sleep is 10 s.
+// Allow the last arrival to reach its 10 s sleep after it starts.
 
 module standalone.barrier_action_cancelled_breaks_round
 
@@ -51,6 +49,7 @@ fn last_arrival(mut bar Barrier, go ChanRx[int]) -> () {
 fn main() {
     mut bar = Barrier.new(2)
     ro tok = CancelToken.new()
+    ro ready = Channel[int].new(1)
     ro returned = AtomicBoolCell.new(false)
     ro go = Chan[int].new(1)
 
@@ -59,14 +58,18 @@ fn main() {
             spawn { first_waiter(bar, returned) }
             spawn {
                 supervised(cancel: tok) {
-                    spawn { last_arrival(bar, go.rx) }
+                    spawn {
+                        ready.tx.send(1)
+                        last_arrival(bar, go.rx)
+                    }
                 }
             }
             spawn {
                 // Room for A to park, then B becomes the last arrival.
                 100.to_millis().sleep()
                 go.tx.send(1)
-                // Room for the action to reach its sleep.
+                // Wait for entry before requesting cancellation (D75).
+                ro _ = ready.rx.recv()
                 200.to_millis().sleep()
                 tok.cancel("barrier action cancel probe")
             }

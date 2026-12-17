@@ -8,30 +8,43 @@
 // be" -- a cancelled child's sleep throws after its wake and nothing after
 // it runs.
 //
-// Both sleep paths of the runtime, in one program. First block: the token is
-// cancelled before the block and no fiber was spawned yet, so the driver is
-// not armed and the sleep takes the libuv path. Second block: a canceller
-// fiber exists, the M:N driver is armed, the sleep is driver-armed.
-//
-// Before the fix (Oracle 0.1.9, Linux): `BODY RAN PAST THE SLEEP` was
-// printed by both bodies, 142 ms and 106 ms in.
+// D75 skips the entire body for a token cancelled before binding.
+// Exercise D442 separately: cancel inside the body before its first wait
+// (no spawn yet), then from a child while the owner sleeps. A fresh wait
+// after each scope must run for real on the same owner.
 // EXPECT_STDOUT exact
 module standalone.m2211_2060_cancel_direct_sleep
 
 import std.time.duration
 
-fn now_ms() -> int {
-    Timestamp.now().unix_millis()
+fn now_ms() -> i64 {
+    Monotonic.now().nanos() / 1000000
+}
+
+fn check_released() -> () {
+    ro start = now_ms()
+    100.to_millis().sleep()
+    ro elapsed = now_ms() - start
+    if elapsed < 90 { panic("cancel leaked into next sleep: ${elapsed} ms") }
 }
 
 fn main() {
+    ro pending = CancelToken.new()
+    pending.cancel()
+    ro start = now_ms()
+    supervised(cancel: pending) {
+        panic("pre-cancelled body entered")
+    }
+    assert(now_ms() - start < 1500)
+    check_released()
+
     mut trace = ""
 
     ro tok1 = CancelToken.new()
-    tok1.cancel()
     ro t1 = now_ms()
     supervised(cancel: tok1) {
         trace = "${trace}first: entered\n"
+        tok1.cancel()
         3000.to_millis().sleep()
         trace = "${trace}first: BODY RAN PAST THE SLEEP\n"
     }
@@ -42,19 +55,25 @@ fn main() {
         trace = "${trace}first: slept ${first_ms} ms\n"
     }
 
+    check_released()
+
+    ro ready = Channel[int].new(1)
     ro tok2 = CancelToken.new()
     ro t2 = now_ms()
     supervised(cancel: tok2) {
         spawn {
+            ro _ = ready.rx.recv()
             100.to_millis().sleep()
             tok2.cancel()
         }
         trace = "${trace}second: entered\n"
+        ready.tx.send(1)
         3000.to_millis().sleep()
         trace = "${trace}second: BODY RAN PAST THE SLEEP\n"
     }
     ro second_ms = now_ms() - t2
-    if second_ms < 1500 {
+    check_released()
+    if second_ms >= 90 && second_ms < 1500 {
         trace = "${trace}second: interrupted\n"
     } else {
         trace = "${trace}second: slept ${second_ms} ms\n"

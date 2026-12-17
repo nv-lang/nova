@@ -14,9 +14,9 @@
 // one while the block lives.
 //
 // D93 beyond sleep: `TcpListener.accept()` directly in the body of a
-// block whose token was cancelled first. No client ever connects; before
+// block cancelled after entry. No client ever connects; before
 // the fix the accept parked until the test timeout. Now it registers,
-// meets the latch, runs its own stop_cb and returns `Err` at once.
+// meets the latch and unwinds without returning a result.
 // [221.1 №2060] A direct wait interrupted by its block's cancel now ends the
 // body with a CANCEL throw (D442), so nothing after it in the body runs. The
 // lines this fixture used to print AFTER an interrupted wait moved out of
