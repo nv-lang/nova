@@ -1,0 +1,23 @@
+// EXPECT_STDOUT A П 😀 1
+module standalone.d47_public_extern
+import std.runtime.sync.{Semaphore}
+
+fn encode(cp int) -> str {
+    ro c = cp.to_char() ?? panic("invalid scalar")
+    c.to_str()
+}
+
+fn main() Io -> () {
+    ro sem = Semaphore.new(1)
+    assert(encode(0).byte_len() == 1)
+    match (-1).to_char() {
+        Err(CharError.BelowMin) => ()
+        _ => panic("expected BelowMin")
+    }
+    match 0x110000.to_char() {
+        Err(CharError.AboveMax) => ()
+        _ => panic("expected AboveMax")
+    }
+    assert(9.0.sqrt() == 3.0)
+    println("${encode(65)} ${encode(0x041F)} ${encode(0x1F600)} ${sem.available_permits()}")
+}

@@ -143,7 +143,7 @@ impl ExternalRegistry {
     pub const READ_BUFFER_SRC: &'static str =
         include_str!("../../../std/src/runtime/read_buffer.nv");
     pub const CHAR_SRC: &'static str =
-        include_str!("../../../std/src/runtime/char.nv");
+        include_str!("../../../std/src/runtime/char/core.nv");
     pub const SYNC_SRC: &'static str =
         include_str!("../../../std/src/runtime/sync.nv");
     // Plan 118.1 Ф.1: byte-level memory intrinsics для FFI / driver work.
