@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT shutdown wait cancel child body ok
+// EXPECT_TIMEOUT_MS 20000
+//
+// Same rule, for the shutdown-request wait (AppEvents.wait_shutdown_request,
+// app_shutdown_wait). The main fiber subscribes first, which installs the
+// process signal handlers; a child of a scope bound to `stop` then waits for
+// a shutdown request that never comes (no signal is sent), and the canceller
+// cancels `stop` 200 ms later.
+//
+// Invariants:
+//   1. the join returns;
+//   2. nothing after the wait in the child's body runs: `ran` stays false.
+module shutdown_wait_cancel_child_body_probe
+
+import std.os.{AppEvents}
+import std.runtime.sync.{AtomicBoolCell}
+import std.time.duration
+
+fn subscribe() AppEvents -> CancelToken {
+    match AppEvents.shutdown_token() {
+        Ok(t) => t
+        Err(_) => panic("activation failed")
+    }
+}
+
+fn waiter(ran AtomicBoolCell) AppEvents -> () {
+    match AppEvents.wait_shutdown_request() {
+        Ok(reason) => println("VIOLATION: a shutdown request arrived")
+        Err(e) => ()
+    }
+    ran.store(true)
+}
+
+fn main() AppEvents {
+    ro _ = subscribe()
+    ro stop = CancelToken.new()
+    ro ran = AtomicBoolCell.new(false)
+    supervised(cancel: stop) {
+        spawn { 200.to_millis().sleep(); stop.cancel("stop") }
+        spawn { waiter(ran) }
+    }
+    if ran.load() { println("VIOLATION: child body ran past the interrupted shutdown wait") }
+    else { println("shutdown wait cancel child body ok") }
+}

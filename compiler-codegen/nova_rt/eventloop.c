@@ -300,11 +300,10 @@ static void shutdown_signal(uv_signal_t* handle, int sig) {
 
 #ifdef NOVA_LAZY
 #include <errno.h>
-#include <sched.h>
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal handler requires lock-free int");
 static atomic_int captured, accepting, handlers;
 
-/* The signal context touches only lock-free scalars and uv_async_send.
+/* The signal context touches only lock-free scalars and nova_wake_signal.
  * Reserve the first signal before coalescing notifications. */
 static void lazy_capture(int sig) {
     int saved = errno;
@@ -312,7 +311,7 @@ static void lazy_capture(int sig) {
     if (atomic_load(&accepting)) {
         int none = 0;
         if (atomic_compare_exchange_strong(&captured, &none, sig))
-            uv_async_send(&lazy_wake);
+            nova_wake_signal(&lazy_wake);
     } else {
         /* A handler selected just before restoration may run afterwards. */
         raise(sig);
@@ -329,9 +328,22 @@ static void lazy_dispatch(uv_async_t* handle) {
     if (sig) shutdown_signal(NULL, sig);
 }
 
+#define NOVA_LAZY_QUIESCE_TICK_NS 50000LL  /* 50 us: the tick of the test doors (sync.h) */
+
+/* Rule V4 (docs/dev/mn-coding-conventions.md, section 16): no spin. The
+ * thread sleeps between reads; it yields the CPU instead of turning.
+ * A handler that incremented `handlers` before the read below finishes its
+ * few lock-free steps. One that increments after it has read `accepting`
+ * AFTER the store above (seq_cst: its read follows its increment, the
+ * increment follows the read of `handlers`) and takes the raise branch.
+ * So `handlers == 0` on return is not a claim that no late entry exists:
+ * the flag does that work, the wait only covers the entries already in
+ * flight. A sleep that returns early (EINTR) is harmless: the word is read
+ * again. No bound on purpose: nothing safe is left to do while a handler
+ * is in flight. */
 static void lazy_quiesce(void) {
     atomic_store(&accepting, 0);
-    while (atomic_load(&handlers)) sched_yield();
+    while (atomic_load(&handlers)) _nova_os_thread_sleep_ns(NOVA_LAZY_QUIESCE_TICK_NS);
 }
 
 static void lazy_restore(void) {
