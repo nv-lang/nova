@@ -368,7 +368,7 @@ export type IntString value { ro value int }
 
 fn IntString @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
 
-fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] {
+export fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] {
     ro text = d.deser_str()?
     if Ok(n) = text.to_int() {
         if n.to_str() == text { return Ok(IntString{ value: n }) }
@@ -382,7 +382,7 @@ export type U64String value { ro value u64 }
 
 fn U64String @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
 
-fn U64String.deserialize[D Deserializer](mut d D) -> Result[U64String, DeError] {
+export fn U64String.deserialize[D Deserializer](mut d D) -> Result[U64String, DeError] {
     ro text = d.deser_str()?
     if Ok(n) = text.to_u64() {
         if n.to_str() == text { return Ok(U64String{ value: n }) }
