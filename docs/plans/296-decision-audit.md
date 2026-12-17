@@ -20,12 +20,12 @@ D218 в журнале типов и в журнале рантайма озна
 
 ## Распределение по основной задаче
 
-- Проверить — 13.
+- Проверить — 10.
 - Пробел — 0.
 - Частично — 0.
 - Механизм — 32.
 - Снято — 10.
-- Дополнено — 48.
+- Дополнено — 51.
 - Разные темы — 1.
 - Библиотека — 40.
 - Контекст — 6.
@@ -53,7 +53,7 @@ D218 в журнале типов и в журнале рантайма озна
 | [D231](../../spec/decisions/02-types.md#L15649) | Библиотека | [RU](../../spec/runtime.ru.md#L5) · [EN](../../spec/runtime.md#L5) | RawMem, границы освобождения памяти и времени жизни. Перечень функций относится к API аллокатора. |
 | [D259](../../spec/decisions/02-types.md#L16277), [D260](../../spec/decisions/02-types.md#L16374), [D264](../../spec/decisions/02-types.md#L16502), [D284](../../spec/decisions/02-types.md#L16983), [D290](../../spec/decisions/02-types.md#L17014), [D373](../../spec/decisions/02-types.md#L17207) [D373](../../spec/decisions/02-types.md#L17278) [D373](../../spec/decisions/02-types.md#L17295) | Библиотека | [RU](../../spec/syntax.ru.md#L1206) · [EN](../../spec/syntax.md#L1155) | Конструкторы Vec, итераторы, сборка коллекций, поиск и сортировка. Сверить общие правила диспетчеризации отдельно от каталога методов и выбора алгоритма. |
 | [D277](../../spec/decisions/02-types.md#L16573) | Механизм | [RU](../../spec/runtime.ru.md#L412) · [EN](../../spec/runtime.md#L402) | Мономорфизация записей. Видимые гарантии передачи значения проверять по D488. |
-| [D327](../../spec/decisions/02-types.md#L17716) | Дополнено | [RU](../../spec/conversions.ru.md#L187) · [EN](../../spec/conversions.md#L178) | Волна 62. Кодовая точка и смещение в байтах. |
+| [D327](../../spec/decisions/02-types.md#L17716) | Дополнено | [RU](../../spec/conversions.ru.md#L204) · [EN](../../spec/conversions.md#L194) | Волна 62. Кодовая точка и смещение в байтах. |
 | [D340](../../spec/decisions/02-types.md#L18045), [D341](../../spec/decisions/02-types.md#L18055), [D342](../../spec/decisions/02-types.md#L18067), [D344](../../spec/decisions/02-types.md#L18071), [D345](../../spec/decisions/02-types.md#L18075), [D346](../../spec/decisions/02-types.md#L18162) | Дополнено | [RU](../../spec/syntax.ru.md#L1146) · [EN](../../spec/syntax.md#L1099) | Волна 62. Модель данных, генерация методов, представление сумм и JSON. |
 | [D355](../../spec/decisions/02-types.md#L16963), [D285](../../spec/decisions/10-overloading.md#L746) | Дополнено | [RU](../../spec/modules.ru.md#L248) · [EN](../../spec/modules.md#L239) | Приоритет конкретного получателя, структурная применимость и конфликт методов. Алгоритм регистрации Oracle не задаёт норму. |
 | [D358](../../spec/decisions/02-types.md#L17964), [D359](../../spec/decisions/02-types.md#L18018), [D364](../../spec/decisions/02-types.md#L17047) | Библиотека | [RU](../../spec/runtime.ru.md#L5) · [EN](../../spec/runtime.md#L5) | Модель HTTP, потребление Body и обёртки сетевых дескрипторов. Проверять обязательства владельца независимо от устройства сетевой библиотеки. |
@@ -70,15 +70,15 @@ D218 в журнале типов и в журнале рантайма озна
 | [D126](../../spec/decisions/03-syntax.md#L6929), [D160](../../spec/decisions/03-syntax.md#L7790), [D190](../../spec/decisions/03-syntax.md#L10334) | Снято | — | Простая форма external type и старые формы очистки сняты. D190 перечисляет отвергнутые альтернативы. |
 | [D227](../../spec/decisions/03-syntax.md#L11208) | Дополнено | [RU](../../spec/syntax.ru.md#L313) · [EN](../../spec/syntax.md#L299) | Тип по умолчанию, границы представимости и вывод по использованию. |
 | [D2](../../spec/decisions/04-effects.md#L38), [D3](../../spec/decisions/04-effects.md#L191), [D11](../../spec/decisions/04-effects.md#L396), [D18](../../spec/decisions/04-effects.md#L686) | Дополнено | [RU](../../spec/effects.ru.md#L15) · [EN](../../spec/effects.md#L15) | Строка эффектов и граница между объявлением и обработчиком. Волна 60, находка 111. |
-| [D4](../../spec/decisions/04-effects.md#L290), [D67](../../spec/decisions/04-effects.md#L4393) | Снято | [RU](../../spec/effects.ru.md#L442) · [EN](../../spec/effects.md#L435) | Операторы распространения ошибки рассматриваются по D85. |
+| [D4](../../spec/decisions/04-effects.md#L290), [D67](../../spec/decisions/04-effects.md#L4393) | Снято | [RU](../../spec/effects.ru.md#L447) · [EN](../../spec/effects.md#L440) | Операторы распространения ошибки рассматриваются по D85. |
 | [D64](../../spec/decisions/04-effects.md#L4159) | Снято | [RU](../../spec/effects.ru.md#L263) · [EN](../../spec/effects.md#L262) | Блочные формы сняты. Отдельно действуют аннотации контекста вызова. |
-| [D118](../../spec/decisions/04-effects.md#L5861) | Проверить | [RU](../../spec/effects.ru.md#L417) · [EN](../../spec/effects.md#L410) | Сохранение типизированной нагрузки при передаче Fail через обработчик. |
+| [D118](../../spec/decisions/04-effects.md#L5861) | Дополнено | [RU](../../spec/effects.ru.md#L427) · [EN](../../spec/effects.md#L420) | Волна 62. Тип значения и повторный отказ. |
 | [D295](../../spec/decisions/04-effects.md#L6442), [D301](../../spec/decisions/04-effects.md#L6614), [D302](../../spec/decisions/04-effects.md#L6715), [D377](../../spec/decisions/04-effects.md#L6543), [D407](../../spec/decisions/04-effects.md#L6828), [D173](../../spec/decisions/08-runtime.md#L4169), [D505](../../spec/decisions/08-runtime.md#L9805) | Библиотека | [RU](../../spec/effects.ru.md#L121) · [EN](../../spec/effects.md#L121) | DNS, TCP и UDP, разделение потока и сроки подключения. Старые названия сопоставить с переработкой D407. |
 | [D316](../../spec/decisions/04-effects.md#L7019), [D317](../../spec/decisions/04-effects.md#L7094), [D318](../../spec/decisions/04-effects.md#L7160), [D319](../../spec/decisions/04-effects.md#L7175), [D320](../../spec/decisions/04-effects.md#L7195), [D321](../../spec/decisions/04-effects.md#L7213), [D124](../../spec/decisions/06-concurrency.md#L3884) | Библиотека | [RU](../../spec/concurrency.ru.md#L61) · [EN](../../spec/concurrency.md#L59) | Источники времени, длительность и абсолютный срок. Правила календаря, переполнения и неоднозначного местного времени относятся к API времени. |
 | [D322](../../spec/decisions/04-effects.md#L7255), [D323](../../spec/decisions/04-effects.md#L7336), [D324](../../spec/decisions/04-effects.md#L7470) | Библиотека | [RU](../../spec/effects.ru.md#L121) · [EN](../../spec/effects.md#L121) | Разделение Io, Fs и Os. Сверить видимые эффекты операций и владение File, не дублировать все функции. |
 | [D333](../../spec/decisions/04-effects.md#L7767), [D334](../../spec/decisions/04-effects.md#L7819), [D335](../../spec/decisions/04-effects.md#L7847), [D336](../../spec/decisions/04-effects.md#L7891), [D337](../../spec/decisions/04-effects.md#L7918) | Библиотека | [RU](../../spec/effects.ru.md#L121) · [EN](../../spec/effects.md#L121) | Чистые кодеки, предел распаковки, потоки, контрольные суммы и интеграция brotli. |
 | [D357](../../spec/decisions/04-effects.md#L7743), [D360](../../spec/decisions/04-effects.md#L7756), [D454](../../spec/decisions/04-effects.md#L8541) | Библиотека | [RU](../../spec/effects.ru.md#L284) · [EN](../../spec/effects.md#L282) | Транспорт и политика HTTP, источник случайности и обработчики по умолчанию. |
-| [D423](../../spec/decisions/04-effects.md#L7953), [D427](../../spec/decisions/04-effects.md#L7998) | Проверить | [RU](../../spec/conversions.ru.md#L5) · [EN](../../spec/conversions.md#L5) | Сверить отказ при переполнении, делении, остатке и отрицании с режимами сборки. |
+| [D423](../../spec/decisions/04-effects.md#L7953), [D427](../../spec/decisions/04-effects.md#L7998) | Дополнено | [RU](../../spec/conversions.ru.md#L38) · [EN](../../spec/conversions.md#L34) | Волна 62. Переполнение, нулевой делитель и минимум знакового типа. |
 | [D21](../../spec/decisions/05-memory.md#L250) | Снято | — | Опциональный сбор циклов отменён. |
 | [D97](../../spec/decisions/06-concurrency.md#L3442), [D98](../../spec/decisions/06-concurrency.md#L3646), [D103](../../spec/decisions/06-concurrency.md#L3804), [D243](../../spec/decisions/06-concurrency.md#L6780), [D244](../../spec/decisions/06-concurrency.md#L6848), [D245](../../spec/decisions/06-concurrency.md#L6906), [D270](../../spec/decisions/06-concurrency.md#L6947), [D271](../../spec/decisions/06-concurrency.md#L6989), [D273](../../spec/decisions/06-concurrency.md#L7038), [D466](../../spec/decisions/06-concurrency.md#L6451) | Механизм | [RU](../../spec/concurrency.ru.md#L594) · [EN](../../spec/concurrency.md#L569) | Размещение стека, очередь, пробуждение, точки вытеснения, анализ GC и драйвер ввода-вывода. Наблюдаемые правила ожидания проверять отдельно. |
 | [D137](../../spec/decisions/06-concurrency.md#L4140), [D138](../../spec/decisions/06-concurrency.md#L4195), [D451](../../spec/decisions/06-concurrency.md#L4359) | Дополнено | [RU](../../spec/concurrency.ru.md#L567) · [EN](../../spec/concurrency.md#L544) | Включение пула и предел. D502 меняет правило D451. Волна 60, находка 25. |
@@ -88,7 +88,7 @@ D218 в журнале типов и в журнале рантайма озна
 | [D139](../../spec/decisions/07-modules.md#L2826), [D140](../../spec/decisions/07-modules.md#L2881) | Проверить | [RU](../../spec/modules.ru.md#L253) · [EN](../../spec/modules.md#L244) | Проверить диапазоны версий, поверхность эффектов и запреты на границе зависимости. |
 | [D7](../../spec/decisions/08-runtime.md#L28), [D274](../../spec/decisions/08-runtime.md#L8411) | Контекст | — | Режимы разработки и доступность интерпретатора относятся к руководству CLI. Не выдавать старую модель запуска за действующую. |
 | [D41](../../spec/decisions/08-runtime.md#L1634) | Дополнено | [RU](../../spec/modules.ru.md#L172) · [EN](../../spec/modules.md#L165) | Квалификация статических вызовов и значения D184. Волна 60. |
-| [D70](../../spec/decisions/08-runtime.md#L1787) | Снято | [RU](../../spec/conversions.ru.md#L165) · [EN](../../spec/conversions.md#L156) | Старый ToStr заменён D73. |
+| [D70](../../spec/decisions/08-runtime.md#L1787) | Снято | [RU](../../spec/conversions.ru.md#L182) · [EN](../../spec/conversions.md#L172) | Старый ToStr заменён D73. |
 | [D76](../../spec/decisions/08-runtime.md#L2866), [D141](../../spec/decisions/08-runtime.md#L3918), [D179](../../spec/decisions/08-runtime.md#L4655) | Библиотека | [RU](../../spec/runtime.ru.md#L5) · [EN](../../spec/runtime.md#L5) | Наблюдение памяти, операции доступа и владение StringBuilder. |
 | [D81](../../spec/decisions/08-runtime.md#L2991) | Проверить | [RU](../../spec/runtime.ru.md#L200) · [EN](../../spec/runtime.md#L193) | Развести обычный assert и debug_assert в режимах сборки. |
 | [D82](../../spec/decisions/08-runtime.md#L3159) | Дополнено | [RU](../../spec/runtime.ru.md#L340) · [EN](../../spec/runtime.md#L331) | Два ABI, имя символа и расхождение D282 с Oracle по старой форме. |
@@ -101,7 +101,7 @@ D218 в журнале типов и в журнале рантайма озна
 | [D121](../../spec/decisions/09-tooling.md#L2131) | Проверить | [RU](../../spec/syntax.ru.md#L2635) · [EN](../../spec/syntax.md#L2549) | Синтаксис bench и контекст measure отделить от запуска измерений. |
 | [D257](../../spec/decisions/09-tooling.md#L2632), [D272](../../spec/decisions/09-tooling.md#L2734) | Механизм | [RU](../../spec/syntax.ru.md#L2082) · [EN](../../spec/syntax.md#L2011) | Оптимизация доказанных проверок. Не ослаблять предусловия индексирования и контрактов. |
 | [D263](../../spec/decisions/10-overloading.md#L667) | Библиотека | [RU](../../spec/syntax.ru.md#L584) · [EN](../../spec/syntax.md#L562) | Операции перестройки Vec и их связь с оператором сложения. |
-| [D269](../../spec/decisions/10-overloading.md#L600) | Библиотека | [RU](../../spec/conversions.ru.md#L165) · [EN](../../spec/conversions.md#L156) | Реализации Display и Debug для примитивов. |
+| [D269](../../spec/decisions/10-overloading.md#L600) | Библиотека | [RU](../../spec/conversions.ru.md#L182) · [EN](../../spec/conversions.md#L172) | Реализации Display и Debug для примитивов. |
 
 ## Проверки Oracle 0.1.18
 

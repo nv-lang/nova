@@ -28,6 +28,22 @@ between constant evaluation and execution on IEEE 754 targets. D498 names
 `fma` for both widths. For one rounding, Oracle 0.1.18 provides `fma` for
 `f64` and `fma32` for `f32` in `std.math.fma` (registry entry 2078).
 
+### Integer arithmetic
+
+For every member of `Ints`, overflow in `+`, `-` or `*` causes a panic
+(D423). To choose a policy explicitly, use the method families illustrated
+by `overflowing_add` (wrapped result and overflow flag), `checked_add`
+(`None` on overflow), `wrapping_add` (modular result) and `saturating_add`
+(nearest bound). Replace `add` with `sub` or `mul` for subtraction or
+multiplication.
+
+Division and remainder panic for a zero divisor and for the signed
+minimum divided by `-1`, even when the mathematical remainder is zero
+(D427). These checks apply in every contract mode. Both cases give
+`None` with `checked_div` or `checked_rem`. The wrapping methods still
+panic on zero. Unary minus requires a signed operand and panics at its
+minimum. Use `checked_neg` or `wrapping_neg` to handle that boundary.
+
 ### How literals acquire a type
 
 The position supplies the expected type, which can come from the other

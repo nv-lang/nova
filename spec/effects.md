@@ -417,6 +417,11 @@ The handler completes the `with` block with a value through
 `interrupt v` or propagates the failure through `throw`.
 [D61](decisions/04-effects.md#current-d61)
 
+A typed `throw` preserves the value and its type (D118). The binding in
+a matching `Fail[E]` handler has type `E`. You can read its fields or
+match its variants. Rethrowing that value skips the current handler
+and preserves the payload for the next one.
+
 In an inline handler, use `interrupt ()` for a unit result. A path that
 never returns, such as `throw`, is also valid. Oracle reports
 `E_FAIL_HANDLER_RETURN` for fallthrough or an explicit `return`.
