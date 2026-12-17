@@ -10919,6 +10919,8 @@ impl<'a> TypeCheckCtx<'a> {
                             drop(buf);
                             Self::resolved_to_typeref_tp(&rt, d.value.span)
                         })
+                        // №2483: `ro c = Color.Blue` — см. `qualified_unit_variant_typeref`.
+                        .or_else(|| self.qualified_unit_variant_typeref(&d.value, scope))
                         .or_else(|| self.closure_literal_fn_typeref(&d.value, scope))
                         .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
@@ -14836,7 +14838,10 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::Match { scrutinee, arms } => {
                 self.f1_expr(scrutinee, gs, scope, errors);
                 // Plan 124.2 (D221): each arm's pattern checked vs scrutinee type.
-                let scrut_ty = self.infer_expr_type(scrutinee, scope);
+                let scrut_ty = self.infer_expr_type(scrutinee, scope)
+                    // №2483: вариант прямо в scrutinee (`match Color.Blue {…}`) —
+                    // синтаксического типа у `Path` нет.
+                    .or_else(|| self.qualified_unit_variant_typeref(scrutinee, scope));
                 // №703 (D65) [INV-PROPERTY: match по сумме обязан быть исчерпывающим;
                 // проверка — neg/d65_match_non_exhaustive_neg.nv
                 // краснеет без покрытия; standalone/d65_match_exhaustive_pos.nv
@@ -28424,6 +28429,22 @@ impl<'a> TypeCheckCtx<'a> {
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
         variants.iter().any(|v| v.name == *variant && matches!(v.kind, SumVariantKind::Unit))
             .then_some(owner)
+    }
+
+    /// Реестр 221.1 №2483: тип КВАЛИФИЦИРОВАННОГО единичного варианта
+    /// (`Color.Blue`) — сумма его владельца, ровно когда `qualified_unit_variant_owner`
+    /// его опознала. `infer_expr_type` не имеет arm'а `Path`, поэтому у локали
+    /// `ro c = Color.Blue` в scope f1 типа не было, и `match c { … }` по ней
+    /// уходил из проверки исчерпаемости (№703) молча: scrut `None` = «не наше».
+    /// Та же форма с ГОЛЫМ вариантом (`Blue`), конструктором (`Color.Val(1)`),
+    /// вызовом или аннотацией тип получала — проходила только эта.
+    fn qualified_unit_variant_typeref(&self, expr: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
+        let owner = self.qualified_unit_variant_owner(expr, scope)?;
+        Some(TypeRef::Named {
+            path: vec![owner.to_string()],
+            generics: Vec::new(),
+            span: expr.span,
+        })
     }
 
     fn qualified_variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
