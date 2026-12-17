@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d119_bound_temporary_neg
+
+import std.collections.vec_lazy
+
+fn main() -> () {
+    ro src = Vec[int].of(2, 4)
+    ro values = src.lazy().map{|n| n * 3}.collect()
+    // nova:expect E_BOUND_NOT_SATISFIED -- RangeIter yields int
+    ro a = Vec[str].new().extend(1..=3)
+    // nova:expect E_BOUND_NOT_SATISFIED -- the constructor fixes the destination element
+    ro b = Vec[str].new().extend(src)
+    // nova:expect E_BOUND_NOT_SATISFIED -- keep the collected local's element type
+    ro c = Vec[str].new().extend(values)
+}
