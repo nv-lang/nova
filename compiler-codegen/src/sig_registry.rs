@@ -84,6 +84,42 @@ pub struct SigEntry<'a> {
     pub codegen: CodegenView,
 }
 
+/// D47. Classify source methods once per unit. A folder module is identified
+/// by both its declared path and its directory (D78).
+#[derive(Default)]
+pub(crate) struct MethodVisibility {
+    modules: HashMap<crate::diag::FileId, usize>,
+    private: HashMap<crate::diag::Span, bool>,
+}
+
+impl MethodVisibility {
+    pub(crate) fn new(module: &Module) -> Self {
+        let mut result = Self::default();
+        let mut groups = HashMap::new();
+        for pf in &module.peer_files {
+            let key = (&pf.module_name, pf.path.parent());
+            let next = groups.len();
+            result.modules.insert(pf.file_id, *groups.entry(key).or_insert(next));
+        }
+        for item in &module.items {
+            if let Item::Fn(f) = item {
+                if f.receiver.is_some() && !f.compiler_generated && (!f.is_export || f.file_private) {
+                    result.private.insert(f.span, f.file_private);
+                }
+            }
+        }
+        result
+    }
+
+    pub(crate) fn visible(&self, decl: crate::diag::Span, caller: crate::diag::FileId) -> bool {
+        if decl.file_id == caller { return true; }
+        let Some(file_private) = self.private.get(&decl) else { return true };
+        if *file_private { return false; }
+        let Some(owner) = self.modules.get(&decl.file_id) else { return true };
+        self.modules.get(&caller) == Some(owner)
+    }
+}
+
 /// Unified signature registry. ONE build pass; multiple indexes over the SAME
 /// `&'a FnDecl`s — indexes are *views* of one source, not copies of data (§0).
 ///
@@ -95,6 +131,7 @@ pub struct SigEntry<'a> {
 ///   `CapabilityCtx` field types byte-for-byte, in declaration order.
 #[derive(Default)]
 pub struct SigRegistry<'a> {
+    visibility: MethodVisibility,
     pub by_key: HashMap<(Option<String>, String), Vec<SigEntry<'a>>>,
     /// Nested checker index: `type → method → overloads`. BASE ONLY — synthesized
     /// auto-derive methods are a `TypeCheckCtx`-private overlay (U.2.3 F2), never here,
@@ -107,6 +144,24 @@ pub struct SigRegistry<'a> {
 impl<'a> SigRegistry<'a> {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// D47 applies to individual declarations, before overload selection.
+    /// Embedded declarations without a source peer have no module boundary.
+    pub(crate) fn method_visible_from(&self, f: &FnDecl, caller: crate::diag::FileId) -> bool {
+        self.visibility.visible(f.span, caller)
+    }
+
+    pub(crate) fn visible_methods<'b>(
+        &self,
+        methods: &'b [&'a FnDecl],
+        at: crate::diag::Span,
+    ) -> std::borrow::Cow<'b, [&'a FnDecl]> {
+        if methods.iter().all(|f| self.method_visible_from(f, at.file_id)) {
+            return std::borrow::Cow::Borrowed(methods);
+        }
+        std::borrow::Cow::Owned(methods.iter().copied()
+            .filter(|f| self.method_visible_from(f, at.file_id)).collect())
     }
 
     /// Add an overload under `(receiver, name)`.
@@ -172,6 +227,7 @@ impl<'a> SigRegistry<'a> {
     /// (which never saw synth); `TypeCheckCtx` layers synth as a private overlay (F2).
     pub fn build_base(module: &'a Module) -> Self {
         let mut reg = Self::new();
+        reg.visibility = MethodVisibility::new(module);
         for item in &module.items {
             if let Item::Fn(f) = item {
                 let receiver = f.receiver.as_ref().map(|r| r.type_name.clone());

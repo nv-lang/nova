@@ -490,28 +490,28 @@ export type AsSlice[T consume] protocol {
 // Debug численных примитивов идентичен Display (числа не экранируются).
 // `char`/`str` Debug добавляют кавычки и эскейпы.
 #impl(Display)
-fn int @display(mut f Fmt) -> () {
+export fn int @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     int_display_spec(sb, @, 0, 10, false, false, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn int @debug(mut f Fmt) -> () {
+export fn int @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     int_display_spec(sb, @, 0, 10, false, false, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn f64 @display(mut f Fmt) -> () {
+export fn f64 @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f64_display_spec(sb, @, 0, false, -1, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn f64 @debug(mut f Fmt) -> () {
+export fn f64 @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f64_display_spec(sb, @, 0, false, -1, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
@@ -522,52 +522,52 @@ fn f64 @debug(mut f Fmt) -> () {
 // the f32→f64 mantissa tail, `0.1f` → `"0.10000000149011612"`); mirrors the
 // bare `${f32val}` interp path. Numeric debug == display (no escaping).
 #impl(Display)
-fn f32 @display(mut f Fmt) -> () {
+export fn f32 @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f32_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn f32 @debug(mut f Fmt) -> () {
+export fn f32 @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f32_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn bool @display(mut f Fmt) -> () {
+export fn bool @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     bool_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn bool @debug(mut f Fmt) -> () {
+export fn bool @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     bool_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn char @display(mut f Fmt) -> () {
+export fn char @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     char_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn char @debug(mut f Fmt) -> () {
+export fn char @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     char_debug_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn str @display(mut f Fmt) -> () { f.write(@bytes()) }
+export fn str @display(mut f Fmt) -> () { f.write(@bytes()) }
 
 #impl(Debug)
-fn str @debug(mut f Fmt) -> () {
+export fn str @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     str_debug_display_spec(sb, @, 0, false, -1, Align.Left, ' ')
     f.write(sb.into_str().bytes())
@@ -593,7 +593,7 @@ fn str @debug(mut f Fmt) -> () {
 /// assert("${Some("hi"):?}" == "Some(\"hi\")")
 /// ```
 #impl(Debug)
-fn Option[T consume Debug] @debug(mut f Fmt) -> () {
+export fn Option[T consume Debug] @debug(mut f Fmt) -> () {
     match @ {
         Some(v) => {
             f.write("Some(")
@@ -614,7 +614,7 @@ fn Option[T consume Debug] @debug(mut f Fmt) -> () {
 /// assert("${Err("oops"):?}" == "Err(\"oops\")")
 /// ```
 #impl(Debug)
-fn Result[T consume Debug, E consume Debug] @debug(mut f Fmt) -> () {
+export fn Result[T consume Debug, E consume Debug] @debug(mut f Fmt) -> () {
     match @ {
         Ok(v) => {
             f.write("Ok(")
@@ -644,7 +644,7 @@ fn Result[T consume Debug, E consume Debug] @debug(mut f Fmt) -> () {
 /// assert("${Some("hi")}" == "Some(hi)")
 /// ```
 #impl(Display)
-fn Option[T consume Display] @display(mut f Fmt) -> () {
+export fn Option[T consume Display] @display(mut f Fmt) -> () {
     match @ {
         Some(v) => {
             f.write("Some(")
@@ -665,7 +665,7 @@ fn Option[T consume Display] @display(mut f Fmt) -> () {
 /// assert("${Err("oops")}" == "Err(oops)")
 /// ```
 #impl(Display)
-fn Result[T consume Display, E consume Display] @display(mut f Fmt) -> () {
+export fn Result[T consume Display, E consume Display] @display(mut f Fmt) -> () {
     match @ {
         Ok(v) => {
             f.write("Ok(")

@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module d47_client.shapes
+import d47_store.items.{Ticket, ticket}
+
+type PrivateReader protocol { @read_private() -> int }
+fn read[T PrivateReader](x T) -> int => x.read_private()
+fn main() Io -> () {
+    ro t = ticket()
+    // nova:expect E_UNKNOWN_METHOD -- a temporary also carries the declaring type
+    println(ticket().read_private())
+    // nova:expect E_UNKNOWN_STATIC_METHOD -- static methods follow the same visibility rule
+    println(Ticket.secret())
+    // nova:expect E_BOUND_NOT_SATISFIED -- private methods cannot witness a foreign structural bound
+    println(read(t))
+}

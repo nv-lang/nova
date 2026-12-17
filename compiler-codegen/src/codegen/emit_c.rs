@@ -1133,6 +1133,7 @@ pub struct CEmitter {
     /// the current-file context for reference-site qualification. Built from
     /// `peer_files` in `emit_module`.
     emit_file_module: HashMap<crate::diag::FileId, Vec<String>>,
+    method_visibility: crate::sig_registry::MethodVisibility,
     /// [M-sync-crossmodule…] Per-file resolution of a COLLIDING simple name to
     /// its defining module AS VISIBLE in that file (`(file_id, name) → module`).
     /// A file sees a bare colliding name either because its own module declares
@@ -3134,6 +3135,7 @@ impl CEmitter {
             current_ref_file: std::cell::Cell::new(None),
             colliding_fn_names: HashSet::new(),
             emit_file_module: HashMap::new(),
+            method_visibility: Default::default(),
             file_type_module: HashMap::new(),
             file_priv_type_c_names: HashMap::new(),
             being_defined_sum_types: HashSet::new(),
@@ -6799,6 +6801,7 @@ impl CEmitter {
             None
         };
 
+        self.method_visibility = crate::sig_registry::MethodVisibility::new(module);
         {
             use std::collections::BTreeSet;
             // file_id → module_name (all peer files, incl. imported modules).
@@ -59746,9 +59749,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         };
         // Lookup method in registry.
         let key = (type_name.clone(), method_name.to_string());
-        let overloads = self.method_overloads.get(&key).cloned()
+        let mut overloads = self.method_overloads.get(&key).cloned()
             .ok_or_else(|| format!("method value: no method `{}` on type `{}`",
                                    method_name, type_name))?;
+        // A target signature can select a different overload from the
+        // inferred first one. Apply D47 before either choice.
+        overloads.retain(|s| s.fn_span.is_none_or(|decl| {
+            self.method_visibility.visible(decl, obj.span.file_id)
+        }));
         // Plan 11 Ф.5: если задан target_sig из `as fn(...)` annotation —
         // ищем overload с матч'ащимися param-типами. Иначе fallback —
         // первый overload (single-overload — typical case).

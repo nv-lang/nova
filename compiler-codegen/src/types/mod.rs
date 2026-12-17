@@ -19688,10 +19688,12 @@ impl<'a> TypeCheckCtx<'a> {
                     .filter(|t| {
                         // A chained instance call also needs the D119 checks.
                         // Preserve the existing dispatch for unrelated methods.
-                        let generic = Self::typeref_named_base(t)
+                        let needs_check = Self::typeref_named_base(t)
                             .and_then(|n| self.method_overloads(n, method_name))
-                            .is_some_and(|fs| fs.iter().any(|f| !f.generics.is_empty()));
-                        generic || self.has_recv_consume_pair(t, method_name)
+                            .is_some_and(|fs| fs.iter().any(|f| {
+                                !f.generics.is_empty() || !self.sig.method_visible_from(f, span.file_id)
+                            }));
+                        needs_check || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
             }
@@ -19897,6 +19899,15 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(ov) = self.sig.method_table.get(array_key.as_str())
                 .and_then(|m| m.get(method_name))
             {
+                let visible = self.sig.visible_methods(ov, span);
+                let ov = visible.as_ref();
+                if ov.is_empty() {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{array_key}`"),
+                        span,
+                    ));
+                    return;
+                }
                 let mut compat: Vec<crate::diag::Span> = Vec::new();
                 for f in ov {
                     if let Some(true) = self.overload_applicability(f, args, gs, scope) {
@@ -19989,6 +20000,15 @@ impl<'a> TypeCheckCtx<'a> {
             }
             return;
         };
+        let visible = self.sig.visible_methods(overloads, span);
+        let overloads = visible.as_ref();
+        if overloads.is_empty() {
+            errors.push(Diagnostic::new(
+                format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{type_name}`"),
+                span,
+            ));
+            return;
+        }
         // Plan 172.1 U.4.3 (c1/c2): record the chosen INSTANCE callee into the
         // resolved-callee channel — substrate for codegen consume (§0/§7.7: the checker
         // CHOOSES the overload by arg type, codegen lowers its own view by `FnDecl.span`).
@@ -20895,9 +20915,16 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::Path(parts) if parts.len() == 2 => {
-                let overloads = self
-                    .method_overloads(&parts[0], &parts[1])
-                    .map(|v| v.as_slice());
+                let visible = self.method_overloads(&parts[0], &parts[1])
+                    .map(|fs| self.sig.visible_methods(fs, base.span));
+                let overloads = visible.as_deref();
+                if let Some([]) = overloads {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`", parts[0], parts[1]),
+                        base.span,
+                    ));
+                    return;
+                }
                 // Plan 91.8a.2 followup 2026-05-29: для receiver-types,
                 // у которых ЧАСТЬ overload'ов лежит вне method_table
                 // (external fn в другом stdlib-модуле, codegen builtins,
@@ -22068,7 +22095,21 @@ impl<'a> TypeCheckCtx<'a> {
                 ));
                 return;
             }
-            // Unbound Type.@method — fall through, normal checks apply.
+            // D47 also covers taking a method as an unbound value.
+            let ty = match &obj.kind {
+                ExprKind::Ident(n) => n,
+                ExprKind::Path(parts) => &parts[0],
+                _ => return,
+            };
+            if let Some(fs) = self.method_overloads(ty, &name[1..]) {
+                let visible = self.sig.visible_methods(fs, span);
+                if visible.is_empty() {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_METHOD] no visible method `{}` on type `{ty}`", &name[1..]),
+                        span,
+                    ));
+                }
+            }
             return;
         }
         let Some(obj_tr) = self.infer_expr_type(obj, scope) else { return; };
@@ -29001,7 +29042,7 @@ impl<'a> TypeCheckCtx<'a> {
                             && (self.is_known_type(tn) || Self::is_primitive_type_name(tn))
                         {
                             if let Some(f) = self.method_overloads(tn, method_bare)
-                                .and_then(|overloads| overloads.first())
+                                .and_then(|fs| fs.iter().find(|f| self.sig.method_visible_from(f, expr.span.file_id)))
                             {
                                 if let Some(recv) = &f.receiver {
                                     let recv_ty = recv.receiver_ty.clone().unwrap_or_else(|| {
@@ -37652,7 +37693,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             // KNOWN argument type. A second overload used to switch the bound
             // check off for every call of the name (m381 / p386 fixtures).
             let applicable: Vec<&FnDecl> = overloads.iter().copied().filter(|f| {
-                f.params.len() == args.len()
+                self.sig.method_visible_from(f, call.span.file_id)
+                    && f.params.len() == args.len()
                     && f.params.iter().zip(args.iter()).all(|(p, a)| {
                         let generic = |n: &str| f.generics.iter().any(|g| g.name == n)
                             || f.receiver.as_ref().map_or(false, |r| r.generics.iter().any(|t|
@@ -37744,7 +37786,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         let Some(base) = path.last() else { return; };
         let Some(methods_for_recv) = self.sig.method_table.get(base) else { return; };
         let Some(overloads) = methods_for_recv.get(method_name) else { return; };
-        let callee: &FnDecl = match overloads.as_slice() {
+        let visible = self.sig.visible_methods(overloads, span);
+        let callee: &FnDecl = match visible.as_ref() {
             [single] => single,
             _ => return, // ambiguous by arity — codegen/other paths resolve, not this gate
         };
@@ -37898,7 +37941,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // bound are in scope — a plain nominal method (no bound) has
         // nothing for this check to enforce.
         let candidates: Vec<&FnDecl> = overloads.iter()
-            .map(|f| *f)
+            .copied()
+            .filter(|f| self.sig.method_visible_from(f, span.file_id))
             .filter(|f| f.receiver.as_ref().map_or(false, |r| {
                 matches!(r.kind, ReceiverKind::Instance) && !r.carrier_bounds.is_empty()
             }))
@@ -38705,6 +38749,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     let type_name = &path[0];
                     if let Some(methods) = self.sig.method_table.get(type_name) {
                         if let Some(overloads) = methods.get(method_name) {
+                            let visible = self.sig.visible_methods(overloads, obj.span);
+                            let overloads = visible.as_ref();
+                            if overloads.is_empty() { return None; }
                             // Plan 162 Ф.3: prefer inherent overloads over
                             // extension overloads when receiver type is known.
                             // Inherent = declared in same module as the type.
@@ -38729,8 +38776,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                             // Either 0 inherent (all extension) or >1 inherent
                             // (overloaded inherent). Fall through to non-inherent
                             // single-overload path.
-                            if let [single] = overloads.as_slice() {
-                                return Some(single);
+                            if let [single] = overloads {
+                                return Some(*single);
                             }
                         }
                     }
@@ -38751,6 +38798,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for (type_name, methods) in &self.sig.method_table {
             if let Some(overloads) = methods.get(method_name) {
                 for f in overloads {
+                    if !self.sig.method_visible_from(f, obj.span.file_id) { continue; }
                     if f.params.len() != arg_count_hint { continue; }
                     let inherent = self.is_inherent_method(type_name, &f.name);
                     if inherent {
@@ -39505,7 +39553,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for req in required {
             let found = concrete_methods.get(&req.name).map(|fns| {
                 fns.iter().any(|f| {
-                    structural_method_matches(f, req, concrete, protocol_args)
+                    self.sig.method_visible_from(f, span.file_id)
+                        && structural_method_matches(f, req, concrete, protocol_args)
                 })
             }).unwrap_or(false);
             if !found {
@@ -41017,6 +41066,7 @@ impl<'a> CapabilityCtx<'a> {
             if let Some(methods) = self.sig.method_table.get(&path[0]) {
                 if let Some(fns) = methods.get(&path[1]) {
                     for callee in fns {
+                        if !self.sig.method_visible_from(callee, e.span.file_id) { continue; }
                         if !cap_call_arity_matches(callee, args) {
                             continue;
                         }
@@ -48918,8 +48968,31 @@ impl BindingOrigin {
     }
 }
 
+struct ConsumeAdvice {
+    methods: Vec<String>,
+    package: Option<String>,
+}
+
+impl ConsumeAdvice {
+    fn suggest(&self, diag: Diagnostic, suggestion: crate::diag::Suggestion) -> Diagnostic {
+        if self.package.is_some() && self.methods.is_empty() {
+            return diag;
+        }
+        diag.with_suggestion(suggestion)
+    }
+
+    fn hint(&self) -> Option<String> {
+        let package = self.package.as_ref()?;
+        if self.methods.is_empty() {
+            return Some(format!("{package}. No consume method is visible here."));
+        }
+        Some(format!("{package}. Consume via {}.", self.methods.join(" / ")))
+    }
+}
+
 /// Flow-context consume-анализа одной функции / теста.
 struct ConsumeCtx<'a> {
+    advice: &'a dyn Fn(&str, crate::diag::FileId) -> ConsumeAdvice,
     field_types: &'a dyn Fn(&str) -> Option<&'a HashMap<String, String>>,
     reg: &'a ConsumeRegistry,
     checked_callback_bodies: &'a HashMap<Span, FnDecl>,
@@ -49125,6 +49198,7 @@ struct ConsumeCtx<'a> {
 
 impl<'a> ConsumeCtx<'a> {
     fn new(
+        advice: &'a dyn Fn(&str, crate::diag::FileId) -> ConsumeAdvice,
         field_types: &'a dyn Fn(&str) -> Option<&'a HashMap<String, String>>,
         reg: &'a ConsumeRegistry,
         lin_reg: &'a LinearityRegistry,
@@ -49135,6 +49209,7 @@ impl<'a> ConsumeCtx<'a> {
         checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     ) -> Self {
         ConsumeCtx {
+            advice,
             field_types,
             reg,
             checked_callback_bodies,
@@ -50166,7 +50241,8 @@ impl<'a> ConsumeCtx<'a> {
                 Some(VarState::Live) if is_auto_cleanup_eligible => {}
                 Some(VarState::MaybeConsumed(_)) if is_auto_cleanup_eligible => {}
                 Some(VarState::Live) => {
-                    let methods = self.lin_reg.consume_methods_for(&ty);
+                    let advice = (self.advice)(&ty, exit_span.file_id);
+                    let methods = &advice.methods;
                     // Plan 100.6 (D164 §5): cross-module hint — если тип не
                     // объявлен в текущем модуле, он из внешнего пакета.
                     // Используем другой hint, чтобы не вводить в заблуждение.
@@ -50210,14 +50286,17 @@ impl<'a> ConsumeCtx<'a> {
                         replacement: suggestion_text,
                         applicability: Applicability::MaybeIncorrect,
                     };
-                    errors.push(Diagnostic::new(
+                    let message = if let Some(origin) = advice.hint() {
+                        format!("[{code}] `{ty}` from {origin} Binding `{name}` was not consumed before scope exit.")
+                    } else {
                         format!(
                             "[{}] переменная `{}` (тип `{}`) не \
                              consumed до scope-exit. Добавьте вызов одного из: {}, \
                              либо `return {}`, либо передайте в consume-param.",
-                            code, name, ty, hint, name),
-                        exit_span,
-                    ).with_suggestion(suggestion).with_note(
+                            code, name, ty, hint, name)
+                    };
+                    let diag = advice.suggest(Diagnostic::new(message, exit_span), suggestion);
+                    errors.push(diag.with_note(
                         // №672: назвать ПРОИСХОЖДЕНИЕ — иначе читатель ищет
                         // авто-`@cleanup`, которого для этой формы нет и не
                         // будет (кодоген армит его только на bare-биндинге).
@@ -50238,7 +50317,8 @@ impl<'a> ConsumeCtx<'a> {
                     ));
                 }
                 Some(VarState::MaybeConsumed(at)) => {
-                    let methods = self.lin_reg.consume_methods_for(&ty);
+                    let advice = (self.advice)(&ty, exit_span.file_id);
+                    let methods = &advice.methods;
                     // Plan 100.6 (D164 §5): cross-module hint — тип из
                     // внешнего пакета (не в локальном LinearityRegistry).
                     let is_external_type = !ty.is_empty()
@@ -50274,16 +50354,19 @@ impl<'a> ConsumeCtx<'a> {
                         replacement: suggestion_text,
                         applicability: Applicability::MaybeIncorrect,
                     };
-                    errors.push(Diagnostic::new(
+                    let message = if let Some(origin) = advice.hint() {
+                        format!("[{code}] `{ty}` from {origin} Binding `{name}` was consumed on only some paths.")
+                    } else {
                         format!(
                             "[{}] переменная `{}` (тип `{}`) \
                              consumed только на части путей выполнения. На всех \
                              путях до scope-exit должен быть вызов одного из: {}. \
                              suggestion: add errdefer + okdefer для полного покрытия.",
-                            code, name, ty, hint),
-                        exit_span,
-                    ).with_note_at("частичный consume здесь".to_string(), *at)
-                     .with_suggestion(suggestion));
+                            code, name, ty, hint)
+                    };
+                    let diag = Diagnostic::new(message, exit_span)
+                        .with_note_at("частичный consume здесь".to_string(), *at);
+                    errors.push(advice.suggest(diag, suggestion));
                 }
                 Some(VarState::Consumed(_)) | None => {}
             }
@@ -51758,6 +51841,37 @@ fn check_consume(
         lin_reg.absorb_external(bm);
         reg.absorb_external(bm);
     }
+    // D164: derive advice lazily at a failed obligation. The merged registry
+    // also contains private methods needed to check the dependency's own bodies.
+    let advice = |ty: &str, caller| {
+        let decl = types.types_get_for_file(ty, caller);
+        // Builtin registries can contain an unrelated type with this same
+        // short name. For a source type use only its actual declarations.
+        let mut methods = if let Some(td) = decl.filter(|td| types.file_paths.contains_key(&td.span.file_id)) {
+            module.items.iter().filter_map(|item| {
+                let Item::Fn(f) = item else { return None };
+                let recv = f.receiver.as_ref()?;
+                if !recv.consume || recv.type_name != ty || !types.sig.method_visible_from(f, caller) {
+                    return None;
+                }
+                let owner = types.types_get_for_file(ty, f.span.file_id)?;
+                (owner.span == td.span).then(|| f.name.clone())
+            }).collect()
+        } else {
+            lin_reg.consume_methods_for(ty)
+        };
+        let mut seen = HashSet::new();
+        methods.retain(|name| seen.insert(name.clone()));
+        let package = decl
+            .filter(|td| !types.same_physical_module(caller, td.span.file_id))
+            .and_then(|td| types.file_paths.get(&td.span.file_id))
+            .and_then(|path| crate::manifest::find_manifest(path))
+            .map(|m| {
+                let version = m.package_version.map(|v| format!(" v{v}")).unwrap_or_default();
+                format!("package '{}'{}", m.package_name, version)
+            });
+        ConsumeAdvice { methods, package }
+    };
     // Resolve in the body owner's file, including imported method bodies.
     let fields_for = |file_id, name: &str| {
         if types.colliding_type_names.contains(name) {
@@ -51804,7 +51918,7 @@ fn check_consume(
             Item::Fn(f) => {
                 let field_types = |name: &str| fields_for(f.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
-                    &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                    &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
                     checked_callback_bodies, checked_slots,
                 );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
@@ -51986,7 +52100,7 @@ fn check_consume(
             Item::Test(t) => {
                 let field_types = |name: &str| fields_for(t.body.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
-                    &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
+                    &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
                     checked_callback_bodies, checked_slots,
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
@@ -52113,7 +52227,7 @@ fn check_d162_coverage(
             if ty.is_empty() && fn_has_cleanup_bounded_param(f) {
                 continue;
             }
-            let methods = lin_reg.consume_methods_for(&ty);
+            let methods = (ctx.advice)(&ty, f.span.file_id).methods;
             let cleanup_method = if methods.len() > 1 {
                 methods.last().cloned().unwrap_or_default()
             } else {
@@ -52174,7 +52288,7 @@ fn check_d162_coverage(
                     .or_else(|| ctx.var_type_refs.get(&canon))).is_some() {
                     continue;
                 }
-                let methods = lin_reg.consume_methods_for(&ty);
+                let methods = (ctx.advice)(&ty, f.span.file_id).methods;
                 let primary_method = methods.first().cloned()
                     .unwrap_or_else(|| "commit".to_string());
                 // Only emit if var is still Live at function end (errdefer present

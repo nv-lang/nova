@@ -1,0 +1,9 @@
+[package]
+name = "d47_controls"
+version = "1.2.3"
+
+[lib]
+src = "."
+
+[dependencies]
+d47_store = { path = "../../neg/d47_client/fixtures/d47_store" }

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module d47_client.peer
+import ./local.{LocalTicket}
+
+fn main() Io -> () {
+    ro t = LocalTicket { token: 7 }
+    // nova:expect E_UNKNOWN_METHOD -- a sibling module is outside the declaring module
+    println(t.read_private())
+}
