@@ -35,7 +35,8 @@ on Linux. Existing applications keep the default signal policy.
   to `Command.start_with` and open a fresh file for another launch.
 - Set `shutdown = "managed"` in the target manifest's `[runtime]` section
   to receive SIGINT or SIGTERM via `AppEvents`.
-  Call `AppEvents.await_signal()` directly. All observers receive the first
+  Call `AppEvents.wait_shutdown_request()` or poll with
+  `AppEvents.shutdown_reason()`. All observers receive the first
   reason. In default mode waiting returns `Unsupported`. Cancelling one wait
   leaves the others active. The application decides when to stop accepting
   work, drain active jobs or cancel them. Repeated signals do not escalate.

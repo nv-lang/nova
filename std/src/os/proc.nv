@@ -174,11 +174,13 @@ export type ShutdownReason enum
 
 /// Application-level events are separate from authority to launch or kill a child.
 export type AppEvents effect {
-    fn current() -> Option[ShutdownReason]
-    fn await_signal() -> Result[ShutdownReason, IoError]
+    // Return the first request without blocking, or None if none was received.
+    fn shutdown_reason() -> Option[ShutdownReason]
+    // Wait for a shutdown request. Returns Unsupported outside managed mode.
+    fn wait_shutdown_request() -> Result[ShutdownReason, IoError]
 }
 
-fn shutdown_reason(code int) -> Option[ShutdownReason] {
+fn decode_shutdown_reason(code int) -> Option[ShutdownReason] {
     match code {
         2 => Some(ShutdownReason.Interrupt)
         15 => Some(ShutdownReason.Terminate)
@@ -189,11 +191,11 @@ fn shutdown_reason(code int) -> Option[ShutdownReason] {
 #default_handler
 export fn real_app_events() -> Effect[AppEvents] {
     effect AppEvents {
-        current() -> Option[ShutdownReason] => shutdown_reason(app_shutdown_reason())
-        await_signal() -> Result[ShutdownReason, IoError] {
+        shutdown_reason() -> Option[ShutdownReason] => decode_shutdown_reason(app_shutdown_reason())
+        wait_shutdown_request() -> Result[ShutdownReason, IoError] {
             ro code = app_shutdown_wait()
             if code == -95 { return Err(IoError.new(ErrorKind.Unsupported, "managed shutdown")) }
-            match shutdown_reason(code) {
+            match decode_shutdown_reason(code) {
                 Some(reason) => Ok(reason)
                 None => Err(IoError.new(ErrorKind.Interrupted, "shutdown wait"))
             }

@@ -251,7 +251,7 @@ fn cancelled() Fs Proc Time Io -> () {
 }
 
 fn observe() AppEvents -> () {
-    match AppEvents.await_signal() {
+    match AppEvents.wait_shutdown_request() {
         Ok(_) => ()
         Err(_) => panic("lost waiter")
     }
@@ -264,7 +264,7 @@ fn concurrent_wait() AppEvents Time Io -> () {
         mut escaped = false
         with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 100.to_millis()) {
-                ro _ = AppEvents.await_signal()
+                ro _ = AppEvents.wait_shutdown_request()
                 escaped = true
             }
         }
@@ -279,7 +279,7 @@ fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
         mut after = false
         with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 50.to_millis()) {
-                ro _ = AppEvents.await_signal()
+                ro _ = AppEvents.wait_shutdown_request()
                 after = true
             }
         }
@@ -287,11 +287,11 @@ fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
     }
     if mode == "multi" { concurrent_wait() } else { println("ready") }
     if mode == "early" { 200.to_millis().sleep() }
-    ro reason ShutdownReason = AppEvents.await_signal()?
+    ro reason ShutdownReason = AppEvents.wait_shutdown_request()?
     println("draining")
     200.to_millis().sleep()
-    ro again = AppEvents.await_signal()?
-    match AppEvents.current() {
+    ro again = AppEvents.wait_shutdown_request()?
+    match AppEvents.shutdown_reason() {
         Some(stored) => match stored {
             ShutdownReason.Interrupt => match reason { ShutdownReason.Interrupt => (), _ => panic("lost TERM") }
             ShutdownReason.Terminate => match reason { ShutdownReason.Terminate => (), _ => panic("lost INT") }
@@ -312,7 +312,13 @@ fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
 
 fn main() Fs Proc Time Io Os AppEvents -> () {
     ro argv = args()
-    if argv.len() < 2 { println("lifecycle ok"); return }
+    if argv.len() < 2 {
+        match AppEvents.shutdown_reason() {
+            None => println("lifecycle ok")
+            Some(_) => panic("unexpected shutdown request")
+        }
+        return
+    }
     ro mode = argv[1]
     if mode == "collision" {
         match collision() { Ok(_) => println("collision ok"), Err(e) => panic("${e}") }

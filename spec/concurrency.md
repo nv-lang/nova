@@ -42,8 +42,8 @@ Current implementations use `Finished(value)` and `Aborted` in the
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
 On Linux set `shutdown = "managed"` in the root `[runtime]` section before startup (D92).
-Tasks call `AppEvents.await_signal()` directly. Without managed delivery it returns Unsupported.
-Cancellation removes only that wait. The first reason remains available to late waiters and via `AppEvents.current()`. Repeated signals do not cancel work.
+Tasks call `AppEvents.wait_shutdown_request()` directly. Without managed delivery it returns Unsupported.
+Cancellation removes only that wait. The first reason remains available to late waiters and via `AppEvents.shutdown_reason()`. This query returns None before the first request or outside managed mode. Repeated signals do not cancel work.
 
 ## Deadlines and scope outcomes
 
