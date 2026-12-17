@@ -978,6 +978,7 @@ mod tests {
     #[test]
     fn gcc_command_keeps_runtime_defines_and_native_inputs() {
         let runtime = RuntimeConfig {
+            shutdown: None,
             fiber_stack: Some("2MB".into()),
             fibers_per_worker: Some("128".into()),
         };

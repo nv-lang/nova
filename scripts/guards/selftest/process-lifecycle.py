@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Linux end-to-end checks for D92/D492. Pass the built CLI and a session scratchpad.
+
+Use NOVA_LIFECYCLE_PROOFS=1 to inject an expiry and two mutations into
+private runtime copies. Set NOVA_STD_DIR, NOVA_RT_DIR and NOVA_CG_INCLUDE
+to the checkout under test when the CLI is outside that checkout.
+"""
+import os
+from pathlib import Path
+import resource
+import select
+import signal
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+
+def limited():
+    resource.setrlimit(resource.RLIMIT_NOFILE, (40, 40))
+
+
+def expect(binary, cwd, args, expected):
+    run = sp.run([binary, *args], cwd=cwd, capture_output=True, timeout=15,
+                 preexec_fn=limited, input=b"parent input\n")
+    if run.returncode or run.stdout != expected:
+        raise RuntimeError((args, run.returncode, run.stdout, run.stderr))
+
+
+def signals(binary, cwd, mode, workers, first):
+    with sp.Popen(["stdbuf", "-oL", binary, mode], cwd=cwd, stdout=sp.PIPE,
+                  stderr=sp.PIPE, env=dict(os.environ, NOVA_MAXPROCS=str(workers))) as p:
+        try:
+            for marker, sig in [(b"ready\n", first), (b"draining\n", 17 - first)]:
+                if not select.select([p.stdout], [], [], 5)[0] or p.stdout.readline() != marker:
+                    raise RuntimeError((mode, workers, marker, p.poll()))
+                p.send_signal(sig)
+            out, err = p.communicate(timeout=5)
+            if p.returncode or out != f"{first}\n".encode() or err:
+                raise RuntimeError((mode, workers, first, out, err))
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
+def runtime_proofs(build, binary, scratch):
+    """Instrument isolated copies, including an actual expiry inside synchronous spawn."""
+    cg = scratch / "compiler-codegen"
+    rt = cg / "nova_rt"
+    original = Path(os.environ.get("NOVA_RT_DIR", root / "compiler-codegen/nova_rt"))
+    shutil.copytree(original, rt, ignore=shutil.ignore_patterns(".git", "build", "target"))
+    env = dict(os.environ, NOVA_RT_DIR=str(rt), NOVA_CG_INCLUDE=str(cg), NOVA_CACHE="0")
+
+    def instrument(name, replacements):
+        path = rt / name
+        source = path.read_text()
+        changed = source
+        for anchor, replacement in replacements:
+            if changed.count(anchor) != 1:
+                raise RuntimeError(("stale anchor", name, anchor))
+            changed = changed.replace(anchor, replacement)
+        path.write_text(changed)
+        try:
+            sp.run(build, check=True, timeout=300, env=env)
+        finally:
+            path.write_text(source)
+
+    anchor = "    /* Last cancellation check before publishing the owner."
+    reap = "        _pc_kill(c);\n        proc_child_release(c);"
+    instrument("process.c", [
+        (anchor, "    if (cancel) { uv_sleep(450); uv_run(loop, UV_RUN_NOWAIT); }\n" + anchor),
+        (reap, '        fprintf(stderr, "intercepted=%d\\n", (int)c->pid);\n' + reap),
+    ])
+    ran = sp.run([binary, "cancel"], cwd=scratch, capture_output=True, timeout=6, check=True)
+    if ran.stdout != b"cancel ok\n" or not ran.stderr.startswith(b"intercepted="):
+        raise RuntimeError((ran.stdout, ran.stderr))
+    pid = int(ran.stderr.split(b"=")[1])
+    if Path(f"/proc/{pid}").exists():
+        raise RuntimeError("unpublished child survived cancellation")
+    print("expiry before Child delivery passed", flush=True)
+
+    instrument("fs.c", [("O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY",
+                         "O_CLOEXEC | O_NONBLOCK | O_NOCTTY")])
+    (scratch / "new").write_bytes(b"xy\n")
+    shutil.copyfile(scratch / "payload", scratch / "before")
+    ran = sp.run(["stdbuf", "-oL", binary, "files"], cwd=scratch, capture_output=True, timeout=15)
+    if not ran.returncode or ran.stdout.count(b"3145728\n") != 2:
+        raise RuntimeError(("symlink mutation was not observed", ran.stdout, ran.stderr))
+    print("symlink mutant detected", flush=True)
+
+    instrument("eventloop.c", [("if (nova_aint_cas(&shutdown_reason, &empty, sig)) {",
+                               "(void)empty; nova_aint_store(&shutdown_reason, sig); {")])
+    try:
+        signals(binary, scratch, "listen", 1, 2)
+    except RuntimeError as err:
+        if "lost INT" not in str(err):
+            raise
+    else:
+        raise RuntimeError("last-signal-wins mutant escaped")
+    print("signal overwrite mutant detected", flush=True)
+    sp.run(build, check=True, timeout=300, env=env)
+    signals(binary, scratch, "listen", 1, 2)
+    (scratch / "new").write_bytes(b"xy\n")
+    shutil.copyfile(scratch / "payload", scratch / "before")
+    expect(binary, scratch, ["files"], b"3145728\n3\nfiles ok\n")
+    print("restored runtime passed", flush=True)
+
+
+def run(nova, source, scratch):
+    src = scratch / "src"
+    src.mkdir()
+    f = src / source.name
+    manifest = scratch / "nova.toml"
+    binary = scratch / "service"
+    manifest.write_text('[package]\nname = "standalone"\nversion = "0.1.0"\n')
+    code = source.read_text()
+    for old, new, marker in [
+        ("    if replace {", "    ports.stdin(input)?\n    if replace {", "D131"),
+        ("    child.wait()\n}\n\nfn duplicate", "    ro _ = cmd.start_with(ports)\n    child.wait()\n}\n\nfn duplicate", "D131"),
+        ("consume receiver =", "ro receiver =", "E_CONSUME_KEYWORD_MISSING"),
+    ]:
+        if code.count(old) != 1:
+            raise RuntimeError(old)
+        f.write_text(code.replace(old, new))
+        result = sp.run([nova, "check", f], capture_output=True, timeout=90)
+        if result.returncode != 1 or marker.encode() not in result.stderr + result.stdout:
+            raise RuntimeError((old, result.stdout, result.stderr))
+    print("ownership negatives 3/3", flush=True)
+    f.write_text(code)
+    build = [nova, "build", "--toolchain", "clang", f, "-o", binary]
+    sp.run(build, check=True, timeout=300)
+    expect(binary, scratch, ["listen"], b"unsupported\n")
+    manifest.write_text(manifest.read_text() + '\n[runtime]\nshutdown = "managed"\n')
+    sp.run(build, check=True, timeout=300)
+    expect(binary, scratch, [], b"lifecycle ok\n")
+    for name in ("before", "payload"):
+        with (scratch / name).open("wb") as stream:
+            stream.truncate(3 * 1024 * 1024)
+    (scratch / "new").write_bytes(b"xy\n")
+    (scratch / "link").symlink_to("payload")
+    os.mkfifo(scratch / "fifo")
+    expect(binary, scratch, ["files"], b"3145728\n3\nfiles ok\n")
+    expect(binary, scratch, ["cancel"], b"cancel ok\n")
+    pid = int((scratch / "child.pid").read_text())
+    if Path(f"/proc/{pid}").exists():
+        raise RuntimeError("child survived its owner")
+    print("files, 40-fd limit, cancellation and reaping passed", flush=True)
+    for workers in (1, 4):
+        for mode in ("listen", "early", "retry"):
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                signals(binary, scratch, mode, workers, int(sig))
+    print("signals 12/12", flush=True)
+    if os.environ.get("NOVA_LIFECYCLE_PROOFS") == "1":
+        runtime_proofs(build, binary, scratch)
+
+
+if __name__ == "__main__":
+    if not sys.platform.startswith("linux") or len(sys.argv) != 3:
+        sys.exit("Linux: python3 process-lifecycle.py <nova> <session-scratchpad>")
+    root = Path(__file__).resolve().parents[3]
+    with tempfile.TemporaryDirectory(dir=sys.argv[2]) as work:
+        run(Path(sys.argv[1]).resolve(),
+            root / "spec_tests/conformance/standalone/process_lifecycle.nv", Path(work))

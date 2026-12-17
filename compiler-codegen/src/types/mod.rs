@@ -23547,6 +23547,15 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         let Some(td) = self.types_get_here(name) else { return; };
+        // A type in a dependency can be present in the merged unit without
+        // being imported by this reader. Do not mask a visible unit variant.
+        // Leave ambiguous variants to D478 and genuinely bare types to E7330.
+        let reader = expr.span.file_id;
+        if !self.type_in_scope_of(td, reader)
+            && !self.visible_variant_sums(name, None, reader).is_empty()
+        {
+            return;
+        }
         let kind = match &td.kind {
             TypeDeclKind::Record(fields) if !fields.is_empty() => "record type",
             TypeDeclKind::Sum(variants) if !variants.is_empty() => "sum type",
@@ -49057,6 +49066,9 @@ impl<'a> ConsumeCtx<'a> {
                             .cloned()
                     }
                     ExprKind::SelfAccess => self.self_type.clone(),
+                    // A temporary receiver has no entry in var_types. Resolve
+                    // the shorter receiver expression before unwrapping.
+                    ExprKind::Call { .. } => self.infer_value_type(obj),
                     _ => None,
                 };
                 recv_ty.and_then(|rty| {
@@ -49121,6 +49133,9 @@ impl<'a> ConsumeCtx<'a> {
                             .cloned()
                     }
                     ExprKind::SelfAccess => self.self_type.clone(),
+                    // A temporary receiver has no entry in var_types. Resolve
+                    // the shorter receiver expression before unwrapping.
+                    ExprKind::Call { .. } => self.infer_value_type(obj),
                     _ => None,
                 };
                 recv_ty.and_then(|rty| method_map.get(&(rty, method.clone())).cloned())

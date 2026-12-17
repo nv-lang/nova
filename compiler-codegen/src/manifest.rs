@@ -325,6 +325,7 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     // Plan 149 D233: [runtime] config.
     let mut runtime_fiber_stack: Option<String> = None;
     let mut runtime_fibers_per_worker: Option<String> = None;
+    let mut runtime_shutdown = None;
     let mut runtime_section_seen: bool = false;
     // Section tracking: use String to support "exports.consume_types".
     let mut section = String::new();
@@ -411,6 +412,7 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
             // Plan 149 D233: [runtime] section — fiber arena tuning.
             if section == "runtime" {
                 match key {
+                    "shutdown" => runtime_shutdown = Some(str_val),
                     "fiber_stack" => runtime_fiber_stack = Some(str_val),
                     "fibers_per_worker"  => runtime_fibers_per_worker = Some(str_val),
                     _ => {} // ignore unknown keys для forward-compat
@@ -466,6 +468,7 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     // skip -D → builtin fallback).
     let runtime = if runtime_section_seen {
         Some(RuntimeConfig {
+            shutdown: runtime_shutdown,
             fiber_stack: runtime_fiber_stack,
             fibers_per_worker: runtime_fibers_per_worker,
         })

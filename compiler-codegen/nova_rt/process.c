@@ -868,8 +868,18 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
                  const uint8_t* env_blob, nova_int env_blob_len, nova_int envc,
                  nova_bool use_env,
                  const uint8_t* cwd, nova_int cwd_len,
-                 nova_int stdio_modes, nova_int* out_err) {
+                 nova_int stdio_modes, nova_int input_fd, nova_int* out_err) {
     if (out_err) *out_err = 0;
+    NovaFiberQueue* owner = _nova_active_scope;
+    int owner_slot = _nova_active_slot;
+    NovaFiberQueue* cancel = input_fd >= 0 ? _proc_cancel_scope(owner) : NULL;
+    int mark = cancel ? nova_sched_wait_mark(owner, owner_slot) : 0;
+    if (cancel && (nova_abool_load(&cancel->cancel_requested) ||
+                   nova_sched_wait_interrupted(owner, owner_slot, mark))) {
+        if (out_err) *out_err = NOVA_PROCESS_CANCELLED;
+        _proc_cancel_at_entry(cancel);
+        return NULL;
+    }
     uv_loop_t* loop = nova_current_loop();
 
     char* progz = _proc_dupz(program, program_len);
@@ -899,7 +909,10 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
     uv_stdio_container_t io[3];
     for (int i = 0; i < 3; i++) {
         int mode = (int)((stdio_modes >> (2 * i)) & 3);
-        if (mode == NOVA_STDIO_PIPED) {
+        if (i == 0 && input_fd >= 3) {
+            io[i].flags = UV_INHERIT_FD;
+            io[i].data.fd = (int)input_fd;
+        } else if (mode == NOVA_STDIO_PIPED) {
             NovaProcPipe* p = _pp_new(loop);
             uv_pipe_init(loop, &p->handle, 0);
             c->pipes[i] = p;
@@ -981,6 +994,16 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
 #ifdef _WIN32
     if (c->group) _pc_assign_job(c);
 #endif
+    /* Last cancellation check before publishing the owner. Reap before
+     * unwinding through the scoped Ports cleanup in the adapter. */
+    if (cancel && (nova_abool_load(&cancel->cancel_requested) ||
+                   nova_sched_wait_interrupted(owner, owner_slot, mark))) {
+        _pc_kill(c);
+        proc_child_release(c);
+        if (out_err) *out_err = NOVA_PROCESS_CANCELLED;
+        _proc_cancel_at_entry(cancel);
+        return NULL;
+    }
     return c;
 }
 

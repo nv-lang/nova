@@ -101,13 +101,17 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
 #define NOVA_STDIO_INHERIT 1
 #define NOVA_STDIO_PIPED   2
 
-/* Spawn; returns the child handle (NULL on failure with *out_err = -errno). */
+nova_int proc_open_input(const uint8_t* path);
+void proc_close_input(nova_int fd);
+
+/* input_fd is borrowed until uv_spawn returns (-1 uses the command modes).
+ * Returns the child handle or NULL with *out_err = -errno on failure. */
 void*    proc_spawn(const uint8_t* program, nova_int program_len,
                     const uint8_t* argv, nova_int argv_len, nova_int argc,
                     const uint8_t* env, nova_int env_len, nova_int envc,
                     nova_bool use_env,
                     const uint8_t* cwd, nova_int cwd_len,
-                    nova_int stdio_modes, nova_int* out_err);
+                    nova_int stdio_modes, nova_int input_fd, nova_int* out_err);
 /* The parent end of the child's stdin(0)/stdout(1)/stderr(2) pipe, or NULL.
  * Marks it taken: the caller now owns it and closes it with proc_pipe_close. */
 void*    proc_child_pipe(void* child, nova_int which);

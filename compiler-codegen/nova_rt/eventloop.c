@@ -26,6 +26,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#include <signal.h>
+static struct sigaction saved_int, saved_term;
+static int shutdown_installed;
+#endif
+static uv_mutex_t shutdown_lock;
 static uv_loop_t* _evloop = NULL;
 static int        _evloop_state = 0;  /* 0 = uninit, 1 = active, 2 = closed */
 
@@ -136,6 +142,14 @@ void nova_evloop_close(void) {
             /* Чистый close. */
             _evloop_state = 2;
             _evloop = NULL;
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+            if (shutdown_installed) {
+                sigaction(SIGINT, &saved_int, NULL);
+                sigaction(SIGTERM, &saved_term, NULL);
+                uv_mutex_destroy(&shutdown_lock);
+                shutdown_installed = 0;
+            }
+#endif
             return;
         }
         if (rc != UV_EBUSY) {
@@ -186,7 +200,97 @@ int nova_evloop_active_handles(void) {
  * detach'ах. */
 #include "nova_rt.h"  /* для NovaFiberQueue (тут нужен complete type) */
 
+#include "io_wait.h"
+#include <signal.h>
+#ifdef NOVA_INVALID_SHUTDOWN
+#error "invalid [runtime] shutdown: expected default or managed"
+#endif
+
+/* D92. The reason is process-lifetime state. A wait only owns a
+ * registration, never the signal handlers. No callback touches Nova code
+ * in asynchronous signal context: libuv dispatches on the main loop. */
+static nova_atomic_int shutdown_reason;
+static nova_atomic_int shutdown_taken;
+static NovaIoWaitNode shutdown_waiter;
+static NovaIoOutcome shutdown_outcome;
 static uv_signal_t _sigint_handle;
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+static uv_signal_t shutdown_term;
+
+static void shutdown_signal(uv_signal_t* handle, int sig) {
+    (void)handle;
+    uv_mutex_lock(&shutdown_lock);
+    int32_t empty = 0;
+    if (nova_aint_cas(&shutdown_reason, &empty, sig)) {
+        nova_io_publish_ready(&shutdown_outcome);
+        nova_wait_wake(&shutdown_waiter);
+    }
+    uv_mutex_unlock(&shutdown_lock);
+}
+#endif
+
+nova_int app_shutdown_take(void) {
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+    int32_t empty = 0;
+    return nova_aint_cas(&shutdown_taken, &empty, 1) ? 0 : -1;
+#else
+    return -95;
+#endif
+}
+
+nova_int app_shutdown_reason(void) {
+    return nova_aint_load(&shutdown_reason);
+}
+
+static NovaStopMode shutdown_stop(void* ctx) {
+    nova_io_publish_cancel((NovaIoOutcome*)ctx);
+    return NOVA_STOP_SYNC;
+}
+
+static nova_bool shutdown_settled(void* ctx) {
+    return nova_io_settled((NovaIoOutcome*)ctx);
+}
+
+nova_int app_shutdown_wait(void) {
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    if (!scope || nova_aint_load(&shutdown_taken) != 1) return -95;
+    NovaFiberQueue* cancel = scope;
+    mco_coro* co = mco_running();
+    NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
+    if (base && base->_nova_parent_scope) cancel = (NovaFiberQueue*)base->_nova_parent_scope;
+    int mark = nova_sched_wait_mark(scope, slot);
+    if (nova_abool_load(&cancel->cancel_requested) ||
+        nova_sched_wait_interrupted(scope, slot, mark)) {
+        if (!nova_cancel_mask_active())
+            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), nova_sched_wait_reason(cancel));
+        return -1;
+    }
+    uv_mutex_lock(&shutdown_lock);
+    nova_int previous = app_shutdown_reason();
+    if (previous) {
+        uv_mutex_unlock(&shutdown_lock);
+        return previous;
+    }
+    /* A cancelled wait can be retried by the original owner. */
+    nova_io_outcome_init(&shutdown_outcome);
+    /* Keep a lone main wait asleep in uv_run even with no other I/O. */
+    int on_main = nova_current_loop() == nova_evloop();
+    if (on_main) uv_ref((uv_handle_t*)&_sigint_handle);
+    nova_wait_publish(&shutdown_waiter);
+    uv_mutex_unlock(&shutdown_lock);
+    nova_sched_register_pending(scope, slot, &shutdown_outcome, shutdown_stop);
+    nova_sched_park_until(scope, slot, shutdown_settled, &shutdown_outcome);
+    nova_sched_unregister_pending(scope, slot);
+    uv_mutex_lock(&shutdown_lock);
+    nova_wait_retract(&shutdown_waiter);
+    uv_mutex_unlock(&shutdown_lock);
+    if (on_main) uv_unref((uv_handle_t*)&_sigint_handle);
+    if (nova_io_ready_won(&shutdown_outcome)) return app_shutdown_reason();
+    if (!nova_cancel_mask_active()) nova_sched_note_set();
+    return -1;
+}
+
 static int         _sigint_installed = 0;
 static NovaFiberQueue* _sigint_target = NULL;
 
@@ -290,6 +394,30 @@ void nova_loop_drain_calls(NovaDeferredCallQueue* q) {
 void nova_evloop_install_sigint(struct NovaFiberQueue* main_scope) {
     if (_sigint_installed) return;
     if (!main_scope) return;
+#ifdef NOVA_MANAGED_SHUTDOWN
+#ifdef __linux__
+    nova_aint_init(&shutdown_reason, 0);
+    nova_aint_init(&shutdown_taken, 0);
+    nova_io_outcome_init(&shutdown_outcome);
+    if (uv_mutex_init(&shutdown_lock) ||
+        sigaction(SIGINT, NULL, &saved_int) || sigaction(SIGTERM, NULL, &saved_term) ||
+        uv_signal_init(nova_evloop(), &_sigint_handle) ||
+        uv_signal_init(nova_evloop(), &shutdown_term) ||
+        uv_signal_start(&_sigint_handle, shutdown_signal, SIGINT) ||
+        uv_signal_start(&shutdown_term, shutdown_signal, SIGTERM)) {
+        fprintf(stderr, "nova: Unsupported: managed shutdown signal registration failed\n");
+        exit(1);
+    }
+    uv_unref((uv_handle_t*)&_sigint_handle);
+    uv_unref((uv_handle_t*)&shutdown_term);
+    shutdown_installed = 1;
+    _sigint_installed = 1;
+    return;
+#else
+    fprintf(stderr, "nova: Unsupported: managed shutdown requires Linux\n");
+    exit(1);
+#endif
+#endif
     _sigint_target = (NovaFiberQueue*)main_scope;
     if (uv_signal_init(nova_evloop(), &_sigint_handle) != 0) {
         fprintf(stderr, "nova: uv_signal_init failed — SIGINT graceful shutdown disabled\n");

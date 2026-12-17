@@ -3035,9 +3035,17 @@ main-fiber, без риска cross-fiber stack») для main-hosted кода, 
 `else if (_nova_active_scope)` теперь структурно недостижима для
 top-level sleep — `mco_running()` всегда non-NULL внутри main-body).
 
-**Правило 7 (future, не реализуется в Plan 22):** SIGINT/Ctrl+C через
-`uv_signal_t` отменяет main-scope cancel-token, fiber'ы получают
-cooperative cancel. Optional extension, отдельный план если потребуется.
+**Правило 7.** По умолчанию SIGINT запрашивает отмену главной области.
+При `shutdown = "managed"` в секции `[runtime]` корневой цели рантайм до main
+устанавливает вместо этой реакции приём SIGINT и SIGTERM на Linux.
+Если режим недоступен, явный запрос даёт Unsupported до пользовательского кода.
+Первая причина сохраняется до выхода, включая событие до первого ожидания.
+Повтор не вызывает эскалации. Единственный владелец получает причину без
+опроса. При отмене ожидания снять регистрацию до доставки CANCEL (D442).
+Сигнал сам не отменяет активную работу. Допуск новых задач и подтверждение
+готовности после подключения приёма остаются у приложения. Принудительная
+отмена независима. Эффект `AppEvents` предоставляет одноразовое получение
+`take_shutdown()`, чтение `reason()` и ожидание `wait()` у consume-получателя. Библиотека не меняет политику точки входа.
 
 ### Семантика codegen
 
@@ -3148,8 +3156,7 @@ throw'ы в D50 fire-and-forget — должны быть logged, не abort. П
 - [D71](#d71-bootstrap-concurrency-runtime) — bootstrap scheduler.
   D92 расширяет: main всегда в scope.
 - [D75](#d75-supervisedcancel-tok--структурная-отмена-с-внешним-токеном)
-  — `supervised(cancel:)`. D92 Правило 7 (future): SIGINT через
-  main-scope cancel.
+  — `supervised(cancel:)`. D92 Правило 7 — отмена по умолчанию либо управляемое завершение.
 - [D90](03-syntax.md#d90) — `defer` / `errdefer`. D92 Правило 4:
   `exit()` обходит defer'ы (согласовано с D90 §8).
 - [D93](#d93-park-wake--нормативный-runtime-primitive-для-блокирующих-операций)

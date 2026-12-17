@@ -101,11 +101,18 @@ fn main() Io -> () {
 | `Random` | Generate random values |
 | `Os` | Access the operating system |
 | `Proc` | Start and control child processes |
+| `AppEvents` | Receive an application shutdown request |
 
 Process operations are described in [D453](decisions/04-effects.md#current-d453)
 and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
 signature uses the reserved effect name `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
+
+Under D492, `fs.open_input(path)` opens a regular file without following a final symlink.
+`Ports.stdin` takes the source for one `cmd.start_with(ports)`.
+The launch checks compatibility. Reuse the command with fresh resources.
+Custom `Fs` and `Proc` handlers must implement the new operations in D492.
+Existing calls to `cmd.start()` remain valid.
 
 ## Effects in function types
 

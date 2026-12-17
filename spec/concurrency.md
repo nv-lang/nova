@@ -41,6 +41,12 @@ Current implementations use `Finished(value)` and `Aborted` in the
 [prelude](../std/src/prelude/concurrency.nv#L144). D455 records that
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
+Under D92, set `shutdown = "managed"` in the root nova.toml `[runtime]` section
+to subscribe to SIGINT and SIGTERM before main on Linux. The sole receiver
+from `take_shutdown()` reads the first reason with `reason()` or awaits it with `wait()`.
+Repeated requests do not cancel work. The application closes admission.
+Cancelling a wait removes its registration under D442.
+
 ## Deadlines and scope outcomes
 
 Use `deadline:` with an absolute `Monotonic` time. Use `timeout:` with a

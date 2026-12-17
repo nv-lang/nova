@@ -30,6 +30,27 @@ module std.fs
 
 import std.io.{IoError, ErrorKind, SeekFrom}
 
+/// A single-use, regular child input. Only its origin can construct it.
+export type Input consume value priv { fd int }
+
+/// Open a regular file without following a final symlink. Trust parent directories.
+export fn open_input(path Path) Fs -> Result[Input, IoError] => Fs.input(path.os_bytes())
+
+fn real_input(path []u8) -> Result[Input, IoError] {
+    ro cp = c_path(path)?
+    ro fd = unsafe { proc_open_input(cp.ptr()) }
+    if fd == -95 { return Err(IoError.new(ErrorKind.Unsupported, "file stdin")) }
+    if fd < 0 { return Err(IoError.from_os(0 - fd, "open_input")) }
+    Ok(Input { fd })
+}
+
+/// Transfer the native descriptor to the launch adapter. The caller must close it once.
+export unsafe fn Input consume @into_input_fd() -> int => @fd
+
+export fn Input consume @cleanup(_outcome ScopeOutcome) -> () {
+    proc_close_input(@fd)
+}
+
 // EINVAL — returned by the real_fs handler when a path is rejected before the FFI
 // (interior NUL), mapping to ErrorKind.InvalidInput in the wrapper.
 const E_INVAL = 22
@@ -343,6 +364,7 @@ export fn File consume @cleanup(_outcome ScopeOutcome) Fs Fail[IoError] -> () {
 #default_handler
 export fn real_fs() -> Effect[Fs] {
     effect Fs {
+        input(path []u8) -> Result[Input, IoError] => real_input(path)
         open(path []u8, flags int, mode int) -> int {
             match c_path(path) { Ok(cp) => unsafe { fs_open(cp.ptr(), flags, mode) }, Err(_) => 0 - 22 }
         }
@@ -681,7 +703,7 @@ fn temp_name(path Path) -> str {
 #stable(since = "0.1")
 export fn write_atomic(path Path, data []u8) Fs -> Result[(), IoError] {
     ro tmp = temp_sibling(path)
-    mut f = OpenOptions.new().write(true).create_new(true).open(tmp)?
+    consume f = OpenOptions.new().write(true).create_new(true).open(tmp)?
     // (2) write all + (3) fsync — bail (removing temp) on any error.
     mut err Option[IoError] = None
     ro total = data.len()

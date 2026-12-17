@@ -473,7 +473,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors.push(Self::unknown_annotation_type_diag(name, span));
     }
 
-    /// Registry 221.1 №2347 (D478 rule 3): is `td` a sum the file `file` reads
+    /// Registry 221.1 №2347 (D478 rule 3): is `td` a type the file `file` reads
     /// in scope? By what the resolver made visible to THAT file, never by a
     /// name two files happen to share:
     /// * declared in the reading file;
@@ -495,7 +495,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// its own (`OnceState` of the builtin signatures) does not count: the
     /// checker has no visibility model for it and reads its name
     /// file-locally, as before this door.
-    fn sum_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
+    pub(super) fn type_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
         if td.span.file_id == file {
             return true;
         }
@@ -523,7 +523,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// written form -- a unit variant for a bare name, a tuple variant of
     /// `args.len()` fields for a call -- sorted by name and one per name: the
     /// file's own, the ones its imports name, its module's peers' and the
-    /// prelude's (`sum_in_scope_of`). Empty when the name is no variant or no
+    /// prelude's (`type_in_scope_of`). Empty when the name is no variant or no
     /// owner is in scope. One filter for the D478 rule 3 door
     /// (`shared_variant_sums`) and for the rule 1 reading of a bare name
     /// (`infer_expr_type`, №2391).
@@ -534,7 +534,7 @@ impl<'a> TypeCheckCtx<'a> {
             .into_iter()
             // D26 prelude (07-modules.md "Prelude — без `import`"): `Option`,
             // `Result`, `Some`, `None`, `Ok`, `Err` are in scope in every file.
-            .filter(|td| self.sum_in_scope_of(td, file) || is_prelude_sum(td))
+            .filter(|td| self.type_in_scope_of(td, file) || is_prelude_sum(td))
             .filter(|td| match &td.kind {
                 TypeDeclKind::Sum(variants) => variants.iter().any(|v| match (&v.kind, args) {
                     (SumVariantKind::Unit, None) => v.name == name,

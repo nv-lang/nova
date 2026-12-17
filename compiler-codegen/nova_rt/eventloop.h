@@ -74,7 +74,9 @@ bool nova_evloop_is_initialized(void);
 /* Introspection: количество активных libuv-handle'ов (для тестов). */
 int nova_evloop_active_handles(void);
 
-/* Plan 22 Ф.10: install SIGINT handler. Передаваем pointer на main-scope
+/* D92: a managed Linux executable subscribes to both INT and TERM
+ * before main. The receiver observes the first one without cancelling work.
+ * Default policy, Plan 22 Ф.10: install SIGINT handler. Передаваем pointer на main-scope
  * cancel-flag (NovaFiberQueue.cancel_requested) — handler ставит его в
  * true, fiber'ы на yield-point бросают "scope cancelled", defer'ы
  * отрабатывают, graceful shutdown.

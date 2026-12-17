@@ -42,6 +42,8 @@
 #include <sys/stat.h>
 #if !defined(_WIN32)
 #  include <fcntl.h>
+#  include <unistd.h>
+#  include <errno.h>
 #endif
 
 /* ─── UV error → POSIX errno (kind_from_errno-stable) ───────────────── */
@@ -278,6 +280,43 @@ nova_int fs_close(nova_int fd) {
     ssize_t r = _fs_wait(fr, rc);
     _fs_done(fr);
     return _fs_ret(r);
+}
+
+/* The open object, not its path, is checked. Never occupy a missing
+ * standard descriptor across spawn. A FIFO with no writer cannot park us. */
+nova_int proc_open_input(const uint8_t* path) {
+#ifdef __linux__
+    _NovaFsReq* fr = _fs_begin(NULL);
+    int rc = uv_fs_open(nova_current_loop(), &fr->req, (const char*)path,
+                        O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY, 0, _fs_cb);
+    ssize_t opened = _fs_wait(fr, rc);
+    _fs_done(fr);
+    if (opened < 0) return _fs_ret(opened);
+    int fd = (int)opened;
+    struct stat st;
+    int err = fstat(fd, &st) < 0 ? errno : (!S_ISREG(st.st_mode) ? EINVAL : 0);
+    if (!err && fcntl(fd, F_SETFL, 0) < 0) err = errno;
+    if (err) { close(fd); return -err; }
+    if (fd < 3) {
+        int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        err = errno;
+        close(fd);
+        return copy < 0 ? -err : copy;
+    }
+    return fd;
+#else
+    (void)path;
+    return -95; /* Unsupported */
+#endif
+}
+
+void proc_close_input(nova_int fd) {
+#ifdef __linux__
+    /* UV_FS_CLOSE is a protected operation in _fs_wait. */
+    if (fd >= 3) (void)fs_close(fd);
+#else
+    (void)fd;
+#endif
 }
 
 nova_int fs_read(nova_int fd, uint8_t* buf, nova_int len) {

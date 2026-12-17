@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT lifecycle ok
+// Run the Linux cases via scripts/guards/selftest/process-lifecycle.py.
+module standalone.process_lifecycle
+import std.os.{Command, Stdio, Ports, Proc, Tree, ExitStatus, Os, args, AppEvents, ShutdownReason, take_shutdown}
+import std.fs.{Fs, Path, open_input, MemFs, mock_fs, rename}
+import std.io.{ErrorKind}
+import std.time.duration
+
+fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoError] {
+    consume ports = Ports.new()
+    consume input = open_input(Path.from_bytes(path.bytes()))?
+    ports.stdin(input)?
+    if replace { rename(Path.from_bytes("new".bytes()), Path.from_bytes(path.bytes()))? }
+    consume child = cmd.start_with(ports)?
+    child.wait()
+}
+
+fn duplicate() Fs -> Result[(), IoError] {
+    consume ports = Ports.new()
+    consume first = open_input(Path.from_bytes("payload".bytes()))?
+    ports.stdin(first)?
+    consume second = open_input(Path.from_bytes("payload".bytes()))?
+    ports.stdin(second)?
+    Ok(())
+}
+
+fn fails(r Result[ExitStatus, IoError]) -> bool {
+    match r { Ok(_) => false, Err(_) => true }
+}
+
+fn files() Fs Proc Io -> () {
+    ro cmd = Command.new("/usr/bin/wc").arg("-c").stdout(Stdio.Inherit)
+    match launch(cmd, "before", true) { Ok(st) => assert(st.success()), Err(e) => panic("${e}") }
+    match launch(cmd, "before", false) { Ok(st) => assert(st.success()), Err(e) => panic("${e}") }
+    for path in ["link", "fifo", ".", "missing"] {
+        assert(fails(launch(cmd, path, false)))
+    }
+    mut mem = MemFs.new()
+    with Fs = mock_fs(mem) {
+        match launch(cmd, "payload", false) {
+            Err(e) => assert(e.kind == ErrorKind.Unsupported)
+            Ok(_) => panic("mock launched a real file")
+        }
+    }
+    ro conflict = Command.new("/bin/true").stdin(Stdio.Piped)
+    ro missing = Command.new("./no-such-program")
+    for i in 0..64 {
+        match duplicate() {
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+            Ok(_) => panic("duplicate accepted")
+        }
+        match launch(conflict, "payload", false) {
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+            Ok(_) => panic("conflict accepted")
+        }
+        match launch(missing, "payload", false) {
+            Err(e) => assert(e.kind == ErrorKind.NotFound)
+            Ok(_) => panic("missing program launched")
+        }
+    }
+    ro empty_cmd = Command.new("/bin/true")
+    consume empty = Ports.new()
+    consume plain = match empty_cmd.start_with(empty) {
+        Ok(consume c) => c
+        Err(e) => panic("${e}")
+    }
+    match plain.wait() { Ok(st) => assert(st.success()), Err(e) => panic("${e}") }
+    match temporary_receiver() {
+        Ok(st) => assert(st.success())
+        Err(e) => panic("${e}")
+    }
+    println("files ok")
+}
+
+fn temporary_receiver() Fs Proc -> Result[ExitStatus, IoError] {
+    consume ports = Ports.new()
+    consume input = open_input(Path.from_bytes("payload".bytes()))?
+    ports.stdin(input)?
+    consume child = Command.new("/bin/true").start_with(ports)?
+    child.wait()
+}
+
+fn cancelled() Fs Proc Time Io -> () {
+    ro cmd = Command.new("/bin/sh").arg("-c").arg("echo $$ > child.pid; sleep 15").tree(Tree.Group)
+    mut after = false
+    with Fail[TimeoutError] = |_e| { interrupt () } {
+        supervised(timeout: 350.to_millis()) {
+            ro _ = launch(cmd, "payload", false)
+            after = true
+        }
+    }
+    assert(!after)
+    println("cancel ok")
+}
+
+fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
+    consume receiver = take_shutdown()?
+    match take_shutdown() {
+        Ok(consume extra) => { extra.cleanup(ScopeOutcome.Success); panic("two owners") }
+        Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+    }
+    if mode == "retry" {
+        mut after = false
+        with Fail[TimeoutError] = |_e| { interrupt () } {
+            supervised(timeout: 50.to_millis()) {
+                ro _ = receiver.wait()
+                after = true
+            }
+        }
+        assert(!after)
+    }
+    println("ready")
+    if mode == "early" { 200.to_millis().sleep() }
+    ro reason ShutdownReason = receiver.wait()?
+    println("draining")
+    200.to_millis().sleep()
+    ro again = receiver.wait()?
+    match receiver.reason() {
+        Some(stored) => match stored {
+            ShutdownReason.Interrupt => match reason { ShutdownReason.Interrupt => (), _ => panic("lost TERM") }
+            ShutdownReason.Terminate => match reason { ShutdownReason.Terminate => (), _ => panic("lost INT") }
+        }
+        None => panic("lost reason")
+    }
+    match reason {
+        ShutdownReason.Interrupt => {
+            match again { ShutdownReason.Interrupt => (), _ => panic("lost INT") }
+            Ok(2)
+        }
+        ShutdownReason.Terminate => {
+            match again { ShutdownReason.Terminate => (), _ => panic("lost TERM") }
+            Ok(15)
+        }
+    }
+}
+
+fn main() Fs Proc Time Io Os AppEvents -> () {
+    ro argv = args()
+    if argv.len() < 2 { println("lifecycle ok"); return }
+    ro mode = argv[1]
+    if mode == "files" { files(); return }
+    if mode == "cancel" { cancelled(); return }
+    match listen(mode) {
+        Ok(code) => println(code)
+        Err(e) => if e.kind == ErrorKind.Unsupported { println("unsupported") } else { panic("${e}") }
+    }
+}
