@@ -32,70 +32,70 @@ const SKIP_REASON = "pseudo-terminal unavailable (Windows requires ConPTY / Wind
 
 // ─── Platform helpers ──
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn ps(script str) -> Command =>
     Command.new("powershell").arg("-NoProfile").arg("-NonInteractive").arg("-Command").arg(script)
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sh(script str) -> Command => Command.new("sh").arg("-c").arg(script)
 
 // Reads one line, prints it upper-cased between < and >.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn upper_cmd() -> Command => ps("$l=[Console]::ReadLine();[Console]::Out.Write('<'+$l.ToUpper()+'>')")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn upper_cmd() -> Command => sh("read l; printf '<%s>' \"$(printf %s \"$l\" | tr a-z A-Z)\"")
 
 // ESC[31m red ESC[0m ESC[2J end
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn colours_cmd() -> Command =>
     ps("$e=[char]27;[Console]::Out.Write($e+'[31mred'+$e+'[0m'+$e+'[2J'+'end')")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn colours_cmd() -> Command => sh("printf '\\033[31mred\\033[0m\\033[2Jend'")
 
 // On every Enter prints <rows x cols>; "q" + Enter ends it with 0.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn size_cmd() -> Command =>
     ps("while(($l=[Console]::ReadLine()) -ne 'q'){[Console]::Out.Write('<'+[Console]::WindowHeight+'x'+[Console]::WindowWidth+'>')}")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn size_cmd() -> Command => sh("while read l && [ \"$l\" != q ]; do set -- $(stty size); printf '<%sx%s>' $1 $2; done")
 
 // Prints "bye" and exits with 3 at once.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn bye_cmd() -> Command => ps("[Console]::Out.Write('bye');exit 3")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn bye_cmd() -> Command => sh("printf bye; exit 3")
 
 // Sleeps about 30 s, prints nothing.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn sleeper_cmd() -> Command => ps("Start-Sleep -Seconds 30")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sleeper_cmd() -> Command => sh("sleep 30")
 
 // Prints its start line (containing 127.0.0.1), then runs about 30 s unless Ctrl-C ends it.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn ctrl_c_cmd() -> Command => Command.new("ping").arg("-n").arg("30").arg("127.0.0.1")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn ctrl_c_cmd() -> Command => sh("echo 127.0.0.1; exec sleep 30")
 
 // Ended by Ctrl-C: Windows - STATUS_CONTROL_C_EXIT (0xC000013A) as the exit code, no signal;
 // POSIX - SIGINT.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn ended_by_ctrl_c(st ExitStatus) -> bool => st.code() == 3221225786 && st.signal() == None
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn ended_by_ctrl_c(st ExitStatus) -> bool => st.signal() == Some(2)
 
 // Signals the OS has no terminal form for.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn interrupt_kill_kind() -> Option[ErrorKind] => Some(ErrorKind.Unsupported)
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn interrupt_kill_kind() -> Option[ErrorKind] => None
 
 // ─── Helpers ──
@@ -392,7 +392,7 @@ fn Sweep consume @cleanup(_outcome ScopeOutcome) -> () {
 
 // True once the process `pid` is gone, looked for up to `secs`. The kill is asynchronous: a pid
 // that exists right after the scope says nothing about the reap.
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn reaped_within(pid int, secs int) -> bool {
     for _ in 0..(secs * 20) {
         match kill_pid(pid, Signal.Other(0), false) {      // signal 0 asks, it never kills
@@ -403,7 +403,7 @@ fn reaped_within(pid int, secs int) -> bool {
     false
 }
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn reaped_within(pid int, _secs int) -> bool {
     match kill_pid(pid, Signal.Kill, false) {
         Ok(_) => false

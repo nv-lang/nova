@@ -33,7 +33,7 @@ import std.os.{Command}
 import std.runtime.gc
 import std.time.duration
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn main() Proc Io Os Time -> () {
     mut ballast = []str.new()
     for i in 0..200000 {
@@ -74,7 +74,7 @@ fn main() Proc Io Os Time -> () {
     println("fork-gc-stop-world ok")
 }
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn main() Io -> () {
     println("fork-gc-stop-world ok")
 }

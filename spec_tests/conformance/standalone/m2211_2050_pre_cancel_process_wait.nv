@@ -24,10 +24,10 @@ module standalone.m2211_2050_pre_cancel_process_wait
 import std.os.{Command}
 import std.time.duration
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn sleeper() -> Command => Command.new("ping").arg("-n").arg("30").arg("127.0.0.1")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sleeper() -> Command => Command.new("sleep").arg("30")
 
 fn now_ms() -> int => Timestamp.now().unix_millis()

@@ -41,10 +41,10 @@ export type PathStyle enum
 // чистый .nv без FFI-хука. Платформа бинаря — НЕ эффект: неизменна за время
 // жизни процесса; тестовая вариативность — pin-конструкторами Path.posix /
 // Path.windows.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn host_style() -> PathStyle => Windows
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn host_style() -> PathStyle => Posix
 
 // Is `b` a separator under `style`?

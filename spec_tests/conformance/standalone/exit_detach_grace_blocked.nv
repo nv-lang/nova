@@ -22,16 +22,16 @@
 
 module standalone.exit_detach_grace_blocked
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 extern "C" fn Sleep(ms int) -> ()
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 extern "C" fn sleep(secs int) -> int
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn blocker() -> () { Sleep(30000) }
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn blocker() -> () { ro _ = sleep(30) }
 
 fn main() Io Detach -> () {

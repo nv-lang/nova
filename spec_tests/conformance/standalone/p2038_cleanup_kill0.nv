@@ -36,10 +36,10 @@ module standalone.p2038_cleanup_kill0
 import std.os.{Command, Tree, Signal, kill_pid}
 import std.time.duration
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn sleeper() -> Command => Command.new("ping").arg("-n").arg("30").arg("127.0.0.1")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sleeper() -> Command => Command.new("sleep").arg("30")
 
 fn main() Proc Io Os Time -> () {
