@@ -22,6 +22,8 @@ def limited():
 
 def expect(binary, cwd, args, expected):
     run = sp.run([binary, *args], cwd=cwd, capture_output=True, timeout=15,
+                 # Bound event-loop descriptors independently of host CPU count.
+                 env=dict(os.environ, NOVA_MAXPROCS="1"),
                  preexec_fn=limited, input=b"parent input\n")
     if run.returncode or run.stdout != expected:
         raise RuntimeError((args, run.returncode, run.stdout, run.stderr))
@@ -61,7 +63,7 @@ def runtime_proofs(build, binary, scratch):
             changed = changed.replace(anchor, replacement)
         path.write_text(changed)
         try:
-            sp.run(build, check=True, timeout=300, env=env)
+            sp.run(build, cwd=scratch, check=True, timeout=300, env=env)
         finally:
             path.write_text(source)
 
@@ -129,7 +131,7 @@ def runtime_proofs(build, binary, scratch):
     else:
         raise RuntimeError("late subscription mutant escaped")
     print("late subscription mutant detected", flush=True)
-    sp.run(build, check=True, timeout=300, env=env)
+    sp.run(build, cwd=scratch, check=True, timeout=300, env=env)
     signals(binary, scratch, "listen", 1, 2)
     signals(binary, scratch, "multi", 4, 15)
     (scratch / "new").write_bytes(b"xy\n")
@@ -141,8 +143,9 @@ def runtime_proofs(build, binary, scratch):
 
 
 def run(nova, source, scratch):
-    src = scratch / "src"
-    src.mkdir()
+    # Keep the parent component in module standalone.process_lifecycle (D78).
+    src = scratch / "src" / "standalone"
+    src.mkdir(parents=True)
     f = src / source.name
     manifest = scratch / "nova.toml"
     binary = scratch / "service"
@@ -152,7 +155,7 @@ def run(nova, source, scratch):
     if take not in code:
         raise RuntimeError("missing rejected file recovery")
     f.write_text(code.replace(take, take + "\n            consume again = rejected.into_file()\n            again.close()?", 1))
-    result = sp.run([nova, "check", f], capture_output=True, timeout=90)
+    result = sp.run([nova, "check", f], cwd=scratch, capture_output=True, timeout=90)
     if result.returncode != 1 or b"D131" not in result.stderr + result.stdout:
         raise RuntimeError(("reused rejection", result.stdout, result.stderr))
     for old, new, marker in [
@@ -163,13 +166,13 @@ def run(nova, source, scratch):
         if code.count(old) != 1:
             raise RuntimeError(old)
         f.write_text(code.replace(old, new))
-        result = sp.run([nova, "check", f], capture_output=True, timeout=90)
+        result = sp.run([nova, "check", f], cwd=scratch, capture_output=True, timeout=90)
         if result.returncode != 1 or marker.encode() not in result.stderr + result.stdout:
             raise RuntimeError((old, result.stdout, result.stderr))
     print("ownership negatives 4/4", flush=True)
     f.write_text(code)
     build = [nova, "build", "--toolchain", "clang", f, "-o", binary]
-    sp.run(build, check=True, timeout=300)
+    sp.run(build, cwd=scratch, check=True, timeout=300)
     expect(binary, scratch, ["listen"], b"ready\nunsupported\n")
     for workers in (1, 4):
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -177,7 +180,7 @@ def run(nova, source, scratch):
     print("lazy tokens 4/4", flush=True)
     expect(binary, scratch, ["local"], b"local ok\n")
     manifest.write_text(manifest.read_text() + '\n[runtime]\nshutdown = "managed"\n')
-    sp.run(build, check=True, timeout=300)
+    sp.run(build, cwd=scratch, check=True, timeout=300)
     expect(binary, scratch, [], b"lifecycle ok\n")
     for name in ("before", "payload"):
         with (scratch / name).open("wb") as stream:
