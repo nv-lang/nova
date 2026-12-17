@@ -474,14 +474,8 @@ fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow) -> () {
         if n.kind_of() == NodeKind.SupervisedStmt && named_arg_is(c, "cancel") {
             can_skip = true
         }
-        // D75 (#2492): arguments run on both paths. Only the body can be
-        // skipped, leaving ownership (including spawn consume) with the parent.
         if can_skip && c.kind_of() == NodeKind.Block {
-            mut entry = flow_states_copy(fl.state)
-            @flow_child(c, fl)
-            if !fl.stopped && !fl.dead { flow_join(entry, fl.state, 1) }
-            fl.state = entry
-            fl.dead = false
+            @flow_cancel_body(c, fl)
             continue
         }
         match c {

@@ -9,7 +9,7 @@
 //   shape lowered in the emitter instead of here), novac-tree-edges.py --split (the move's
 //   own criterion), lower_test.nv (the graph shapes), the corpus C diff.
 module novac.lower
-import ../tree.{Node, NodeKind, raw_node, assign_op_of}
+import ../tree.{Node, NodeKind, assign_op_of}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
 import ../diag.{ice_at}
@@ -488,7 +488,7 @@ fn Lowerer mut @lower_bind(st Node) -> () {
     if @out.cleanups.len() > 0 {
         mut gone = no_local()
         if @out.has_cond(st.id_of()) {
-            gone = @ir.local(@ctx.prims.int_id, LocalKind.Temp, "_novac_gone${raw_node(st.id_of())}")
+            gone = @ir.temp(@ctx.prims.int_id)
             @ir.declare_zeroed(gone)
         } else {
             // Cleaned unconditionally wherever it is cleaned: no flag.
