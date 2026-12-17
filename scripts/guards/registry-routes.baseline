@@ -1769,7 +1769,8 @@ no_caveat=0
 # RC8: D381 module identity and dispatch, 2490 and 2491.
 # RC8: supervised differential findings 2492 and 2493.
 # RC8: close 2491, 2492 and 2493 after integrated checks.
-blockers=137
+# RC8: close 2490 after checking both C paths.
+blockers=136
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
