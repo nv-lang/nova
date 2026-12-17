@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// D75 skips pre-bound cancellations (see d75_prebound_entry). Request
+// cancellation inside the block so the original wait/exit stays reachable.
 //
 // Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
 // BEFORE the body registered a wait was dropped, and the first wait then
@@ -11,7 +13,7 @@
 // cancellation lands on its first suspension point, and on every later
 // one while the block lives.
 //
-// Two nested blocks of one coroutine, both cancelled before entry: each
+// Two nested blocks of one coroutine, both cancelled before waiting: each
 // holds its own delivery on the same owner slot. The inner block'"'"'s exit
 // takes back exactly one — the outer block'"'"'s waits must still be
 // interrupted. Measured before the fix: 6.03 s (two full terms).
@@ -33,13 +35,13 @@ fn now_ms() -> int {
 fn main() {
     ro outer_tok = CancelToken.new()
     ro inner_tok = CancelToken.new()
-    outer_tok.cancel()
-    inner_tok.cancel()
     ro t0 = now_ms()
     mut trace = ""
     supervised(cancel: outer_tok) {
+        outer_tok.cancel()
         trace = "${trace}outer entered\n"
         supervised(cancel: inner_tok) {
+            inner_tok.cancel()
             3000.to_millis().sleep()
             trace = "${trace}BODY RAN PAST THE INNER WAIT\n"
         }

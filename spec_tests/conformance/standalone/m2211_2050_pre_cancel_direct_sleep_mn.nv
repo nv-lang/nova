@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// D75 skips pre-bound cancellations (see d75_prebound_entry). Request
+// cancellation inside the block so the original wait/exit stays reachable.
 //
 // Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
 // BEFORE the body registered a wait was dropped, and the first wait then
@@ -35,10 +37,10 @@ fn main() {
         spawn { 1.to_millis().sleep() }
     }
     ro tok = CancelToken.new()
-    tok.cancel()
     ro t0 = now_ms()
     mut trace = ""
     supervised(cancel: tok) {
+        tok.cancel()
         spawn { 3000.to_millis().sleep() }
         trace = "${trace}body entered\n"
         3000.to_millis().sleep()

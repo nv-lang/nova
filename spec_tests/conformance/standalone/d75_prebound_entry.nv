@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT D75 entry ok
+module standalone.d75_prebound_entry
+
+import std.runtime.sync.{AtomicIntCell}
+
+fn probe() -> () {
+    ro tok = CancelToken.new()
+    ro effects = AtomicIntCell.new(0)
+    ro cleaned = AtomicIntCell.new(0)
+    tok.cancel("first")
+    tok.cancel("later")
+    mut continued = 0
+    for i in 0..2 {
+        supervised(cancel: tok) {
+            effects.store(1)
+            defer { cleaned.store(1) }
+            spawn { effects.store(2) }
+        }
+        continued = continued + 1
+    }
+    assert(continued == 2)
+    assert(effects.load() == 0)
+    assert(cleaned.load() == 0)
+    match tok.reason() { Some(s) => assert(s == "first"), None => panic("missing reason") }
+    ro fresh = CancelToken.new()
+    supervised(cancel: fresh) {
+        effects.store(3)
+        defer { ro _ = cleaned.fetch_add(1) }
+        spawn { effects.store(4) }
+    }
+    assert(effects.load() == 4)
+    assert(cleaned.load() == 1)
+    supervised(cancel: fresh) {
+        defer { ro _ = cleaned.fetch_add(1) }
+        fresh.cancel("during")
+    }
+    assert(cleaned.load() == 2)
+    match fresh.reason() { Some(s) => assert(s == "during"), None => panic("lost reason") }
+}
+
+fn main() Io -> () {
+    probe()
+    supervised { spawn { probe() } }
+    println("D75 entry ok")
+}

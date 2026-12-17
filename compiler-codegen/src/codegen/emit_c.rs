@@ -16999,6 +16999,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             None
         };
 
+        // D75: bind first (the duplicate-live-binding check still applies).
+        // Skip all body setup, including defers and the tail, on a pending
+        // request. The common join still drains driver jobs and unbinds.
+        if let Some(tok) = &cancel_tok_var {
+            self.line(&format!("if (!nova_cancel_token_is_cancelled({tok})) {{"));
+            self.indent += 1;
+        }
+
         // Activate scope: spawn inside body routes into queue.
         let prev = std::mem::replace(&mut self.current_scope_queue, Some(queue_var.clone()));
 
@@ -17057,6 +17065,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         self.leave_defer_scope(block_id);
+        if cancel_tok_var.is_some() {
+            self.indent -= 1;
+            self.line("}");
+        }
 
         // Restore scope state.
         self.current_scope_queue = prev;
