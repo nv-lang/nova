@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 7
+module standalone.p2367_default_previous
+
+type Previous2367[T = int, U = T] { x T; y U }
+fn main() Io -> () {
+    ro p Previous2367[int, int] = { x: 7, y: 1 }
+    println(p.x)
+}

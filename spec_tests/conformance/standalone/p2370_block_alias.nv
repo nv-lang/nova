@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 7
+module standalone.p2370_block_alias
+
+fn value2370() -> int {
+    ro n = { ro a2370 = 7; ro b2370 int = a2370; b2370 }
+    n
+}
+fn main() Io -> () { println(value2370()) }

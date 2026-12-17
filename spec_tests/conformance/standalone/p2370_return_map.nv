@@ -1,0 +1,6 @@
+// EXPECT_STDOUT 1
+module standalone.p2370_return_map
+import std.collections.hash_map.{HashMap}
+
+fn produce2370() -> HashMap[str, int] { ["x": 7] }
+fn main() Io -> () { println(produce2370().len()) }

@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2418_tuple_scalar
+
+type PairSource2418 { n int }
+fn PairSource2418 @pair() -> (int, int) => (@n, @n)
+fn main() Io -> () {
+    ro source = PairSource2418 { n: 1 }
+    // nova:expect E7301
+    ro text str = source.pair()
+    println(text)
+}

@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_REQUIRED_POSITIONAL
+module neg.p1561_required_name
+
+fn calc64(x int, y int = 2) -> int => x + y
+fn main() Io -> () {
+    // nova:expect E_REQUIRED_POSITIONAL
+    println(calc64(x: 1))
+}

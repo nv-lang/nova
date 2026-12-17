@@ -7837,11 +7837,21 @@ impl<'a> TypeCheckCtx<'a> {
                 self.walk_typeref(d, &gs, errors);
             }
         }
-        // Параметры, return, эффекты.
-        for p in &fd.params {
+        // D102: defaults can read earlier parameters and module constants.
+        // Check the declaration even if all callers supply the argument.
+        for (index, p) in fd.params.iter().enumerate() {
             self.walk_typeref(&p.ty, &gs, errors);
             if let Some(dv) = &p.default {
                 self.walk_expr(dv, &gs, errors);
+                let mut free = HashSet::new();
+                crate::free_idents::collect_truly_free_idents(dv, &mut HashSet::new(), &mut free);
+                if let Some(later) = fd.params[index..].iter().find(|q|
+                    free.contains(&q.name) && !self.module_const_names.contains(&q.name))
+                {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_DEFAULT_PARAM_SCOPE] the default for `{}` cannot read `{}` before it is bound (D102). Only earlier parameters are available.",
+                        p.name, later.name), dv.span));
+                }
                 // №1014 (hunt 2026-09-07, probe p37, fixed 2026-11-14): the
                 // default value IS the argument when the caller omits it —
                 // judge it by the same door an explicit argument takes. It
@@ -18826,6 +18836,46 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// Registry 221.1 #2057: `42` or `-42` as a whole expression.
+    // D464 filter 2b. Unknown argument types stay undecided. Follow
+    // nested type sets with the declaring file's visibility (D310).
+    fn set_accepts(&self, bound: &TypeRef, concrete: &str, seen: &mut HashSet<String>) -> Option<bool> {
+        let TypeRef::Named { path, span, .. } = bound else { return None };
+        let name = path.last()?;
+        let td = self.types_get_for_file(name, span.file_id)?;
+        let TypeDeclKind::TypeSet(members) = &td.kind else { return None };
+        if !seen.insert(name.clone()) { return Some(false); }
+        Some(members.iter().any(|m| {
+            Self::typeref_named_base(m) == Some(concrete)
+                || self.set_accepts(m, concrete, seen) == Some(true)
+        }))
+    }
+
+    fn overload_set_match(&self, f: &FnDecl, args: &[CallArg], scope: &HashMap<String, TypeRef>)
+        -> Option<bool>
+    {
+        if f.generics.is_empty() { return None; }
+        let bindings = crate::argbind::bind_call_args(&f.params, args).ok()?;
+        let mut verdict = None;
+        for (param, binding) in f.params.iter().zip(bindings) {
+            let ai = match binding {
+                crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => i,
+                _ => continue,
+            };
+            let Some(gp) = f.generics.iter().find(|g| Self::typeref_named_base(&param.ty) == Some(g.name.as_str())) else { continue };
+            let expr = args[ai].expr();
+            let Some(ty) = BoundCtx::infer_arg_ty(expr, scope).or_else(|| self.infer_expr_type(expr, scope)) else { continue };
+            let Some(name) = Self::typeref_named_base(&ty) else { continue };
+            if !Self::is_primitive_type_name(name) && !self.type_defining_modules.contains_key(name) { continue; }
+            for bound in &gp.bounds {
+                if let Some(ok) = self.set_accepts(bound, name, &mut HashSet::new()) {
+                    if !ok { return Some(false); }
+                    verdict = Some(true);
+                }
+            }
+        }
+        verdict
+    }
+
     fn is_bare_int_literal(e: &Expr) -> bool {
         matches!(&e.kind, ExprKind::IntLit(_))
             || matches!(&e.kind, ExprKind::Unary { op: UnOp::Neg, operand } if matches!(operand.kind, ExprKind::IntLit(_)))
@@ -20522,6 +20572,18 @@ impl<'a> TypeCheckCtx<'a> {
                                 None => {}
                             }
                         }
+                        let mut set_matches = 0;
+                        let before_sets = compat.len();
+                        compat.retain(|f| match self.overload_set_match(f, args, scope) {
+                            Some(false) => false,
+                            Some(true) => { set_matches += 1; true }
+                            None => true,
+                        });
+                        if before_sets > 0 && compat.is_empty() {
+                            errors.push(Diagnostic::new(format!(
+                                "[E_NO_MATCHING_OVERLOAD] no overload of `{}` satisfies the type-set constraints (D464)", n), base.span));
+                            return;
+                        }
                         if any_arity && compat.is_empty() {
                             errors.push(Diagnostic::new(
                                 format!(
@@ -20613,6 +20675,14 @@ impl<'a> TypeCheckCtx<'a> {
                                                 // negative fixture's line pin).
                                                 func.span,
                                             ));
+                                            None
+                                        }
+                                        ModeAxisVerdict::NoVerdict if set_matches > 1 && set_matches == fns.len() => {
+                                            let candidates = fns.iter().map(|f| mode_axis_candidate_desc(f))
+                                                .collect::<Vec<_>>().join("; ");
+                                            errors.push(Diagnostic::new(format!(
+                                                "[E_OVERLOAD_AMBIGUOUS] no overload of `{}` dominates after checking type-set constraints (D464). Candidates: {}. Use a cast or explicit type arguments.",
+                                                n, candidates), base.span));
                                             None
                                         }
                                         ModeAxisVerdict::NoVerdict => None,
@@ -26864,6 +26934,15 @@ impl<'a> TypeCheckCtx<'a> {
             }
             matches!(ty, TypeRef::Tuple(_, _))
         });
+        // A tuple is represented as Any by the category comparison below.
+        // Preserve its known shape when checking a scalar destination.
+        if exp_rt.is_primitive_lowerable() && !matches!(exp_rt.peel_view(), ResolvedType::Unit)
+            && (inferred_tuple || matches!(expr.kind, ExprKind::TupleLit(_)))
+        {
+            let found = inferred.as_ref().map(typeref_display)
+                .unwrap_or_else(|| "a tuple literal".into());
+            return Compat::Bad { found };
+        }
         if inferred_tuple || inferred.is_none() {
             if let ResolvedType::Named { name, .. } = &exp_rt {
                 if self.types_get_here(name).is_some_and(|td| matches!(td.kind, TypeDeclKind::Record(_))) {
@@ -38028,8 +38107,16 @@ impl<'a> BoundCtx<'a> {
             return;
         }
         for (pi, binding) in bindings.iter().enumerate() {
-            let ArgBinding::Positional(ai) = binding else { continue; };
             let param = &effective_params[pi];
+            if let ArgBinding::Named(ai) = binding {
+                if param.default.is_none() {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_REQUIRED_POSITIONAL] required parameter `{}` must be passed positionally (D102). Remove the argument label.",
+                        param.name), args[*ai].expr().span));
+                }
+                continue;
+            }
+            let ArgBinding::Positional(ai) = binding else { continue; };
             if param.default.is_none() {
                 continue;
             }
@@ -53822,13 +53909,19 @@ fn chain_link_type(module: &Module, root_ty: Option<&str>, e: &Expr) -> Option<S
     }
 }
 
-fn chain_passes_mut_pointer(module: &Module, root_ty: Option<&str>, e: &Expr) -> bool {
-    matches!(chain_link(module, root_ty, e), ChainLink::MutPointer)
+fn chain_pointer_access(module: &Module, root_ty: Option<&str>, e: &Expr, method: &str) -> bool {
+    match chain_link(module, root_ty, e) {
+        ChainLink::MutPointer => true,
+        // D483 pointer reads do not mutate the containing record.
+        ChainLink::ReadPointer => matches!(method, "read" | "read_at" | "read_volatile" | "read_unaligned"),
+        _ => false,
+    }
 }
 
 enum ChainLink {
     Named(String),
     MutPointer,
+    ReadPointer,
     Unknown,
 }
 
@@ -53843,11 +53936,13 @@ fn chain_link(module: &Module, root_ty: Option<&str>, e: &Expr) -> ChainLink {
             ChainLink::Named(t) => match local_field_typeref(module, &t, name) {
                 Some(ty) => match ty.strip_readonly() {
                     TypeRef::Pointer(inner, _) if matches!(**inner, TypeRef::Mut(..)) => ChainLink::MutPointer,
+                    TypeRef::Pointer(..) => ChainLink::ReadPointer,
                     TypeRef::Named { path, .. } => path.last().cloned().map_or(ChainLink::Unknown, ChainLink::Named),
                     _ => ChainLink::Unknown,
                 },
                 None => ChainLink::Unknown,
             },
+            ChainLink::ReadPointer => ChainLink::Unknown,
             other => other,
         },
         ExprKind::Index { obj, .. } => match chain_link(module, root_ty, obj) {
@@ -54637,7 +54732,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             let link_ty = chain_link_type(ctx.module, recv_ty.as_deref(), obj);
                             let is_mut_method = chain_method_is_mut(ctx.reg, method, link_ty.as_deref())
                                 && !(method.as_str() == "copy_from" && args.len() == 2)
-                                && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
+                                && !chain_pointer_access(ctx.module, recv_ty.as_deref(), obj, method);
                             if is_mut_method {
                                 // Registry 221.1 #2040 (D175): a `ro field` is a full
                                 // freeze -- a mutating method reached THROUGH it is
@@ -54716,7 +54811,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
                             )
-                            && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
+                            && !chain_pointer_access(ctx.module, ctx.self_type.as_deref(), obj, method)
                             && chain_crosses_ro_field(ctx.module, ctx.self_type.as_deref(), obj).is_some()
                         {
                             // Registry 221.1 #2040 (D175): a `ro` field of the receiver is a
@@ -54738,7 +54833,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
                             )
-                            && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
+                            && !chain_pointer_access(ctx.module, ctx.self_type.as_deref(), obj, method)
                         {
                             // Registry 221.1 #1636: the chain's root is the receiver
                             // `@` -- a parameter of the method, bound `ro` unless the

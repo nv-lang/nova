@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 1
+module standalone.p2366_set_choice
+
+type First2366 set int | f64
+type Second2366 set str | bool
+fn pick2366[T First2366](x T, y int) -> int => 1
+fn pick2366[T Second2366](x int, y T) -> int => 2
+fn main() Io -> () { println(pick2366(7, 8)) }

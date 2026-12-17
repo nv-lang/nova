@@ -535,6 +535,7 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
     if fn_candidates.is_empty() && const_candidates.is_empty() {
         return DeadDecls::default();
     }
+
     // refs_of[name] — names referenced by candidate decl `name` (overloads /
     // same-named items are unioned — kept or dropped together).
     let mut refs_of: HashMap<String, HashSet<String>> = HashMap::new();
@@ -665,6 +666,15 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
     for item in &module.items {
         let mut refs: HashSet<String> = HashSet::new();
         crate::lints::collect_used_names(std::slice::from_ref(item), &mut refs);
+        // A live protocol's vtable references each slot, even if no call
+        // spells its selector. Follow the selector edges in the same closure
+        // as ordinary calls so method bodies keep their dependencies too.
+        if let Item::Type(t) = item {
+            if let TypeDeclKind::Protocol { methods, .. } = &t.kind {
+                refs_of.entry(t.name.clone()).or_default()
+                    .extend(methods.iter().map(|m| m.name.clone()));
+            }
+        }
         // Expand: any collected variant name also reaches its owning type.
         let owners: Vec<String> = refs
             .iter()
@@ -12265,6 +12275,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// handles empty `type_args` for the pre-non-generic-protocol-typedef
     /// pass) — this fn simply never surfaced that case to its callers.
     fn protocol_type_args(&self, ty: &TypeRef) -> Option<(String, Vec<String>)> {
+        // The readonly view changes access, not the protocol box ABI.
+        let ty = ty.strip_readonly();
         let proto_name = self.extract_protocol_type_name(ty)?;
         let TypeRef::Named { generics, .. } = ty else { return None; };
         if generics.is_empty() { return Some((proto_name, Vec::new())); }
@@ -67214,65 +67226,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // зеркало emit_if_expr (divergence + unit-domination) — падаем туда.
         }
         if let ExprKind::Block(b) = &expr.kind {
-            if let Some(e) = &b.trailing {
-                // channel_norm desugars fluent chains to Block { let _chain_root_N_F = expr; ...; _chain_root_N_F }
-                // infer_expr_c_type is called BEFORE emit_stmt registers the let, so var_types lacks the key.
-                // Scan stmts for a matching Let binding and infer from its value instead.
-                if let ExprKind::Ident(name) = &e.kind {
-                    if !self.var_types.contains_key(name.as_str()) {
-                        for s in &b.stmts {
-                            if let crate::ast::Stmt::Let(d) = s {
-                                if let crate::ast::Pattern::Ident { name: pname, .. } = &d.pattern {
-                                    if pname == name {
-                                        return self.infer_expr_c_type(&d.value);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // [M-d216-write-at-return-type-unknown-cc-panic] (2026-07-21): the
-                // trailing expr may reference the block's OWN top-level `let`/`mut`
-                // locals NESTED inside a larger expression, not just as a bare Ident
-                // (the narrow case above) — e.g. a method-call RECEIVER
-                // (`unsafe { mut q = buf.ptr(); q.write_at(1, 99) }` desugars to a
-                // `with unsafe_handler { … }` whose body is exactly this Block, `q`
-                // bound by a preceding top-level `let`, referenced as the receiver of
-                // the trailing `Member` call). Without pre-registering those locals,
-                // the nested Ident lookup inside `infer_call_ret_c`
-                // (`recv_c_type_materialized`) finds nothing at this probe-only call
-                // (`var_types` lacks the key — mirrors the RHS body-bearing overlay
-                // ~27805 / `emit_block_expr`'s identical overlay ~35148) → obj_ty=""
-                // → hits the final `[P67-LEGACY]` hard panic (found: `nova test`
-                // panicking on `spec_tests/conformance/d216_ptr_methods_174_5.nv`,
-                // `.write_at` call, backlog marker). Same overlay technique used at
-                // the other two sites, but through `pattern_binding_overrides`
-                // (RefCell) rather than `self.var_types` directly — this function is
-                // `&self` (mirrors the `Match`-arm `block_saved` seed ~55281 for the
-                // identical reason): pre-register every top-level `let`'s inferred
-                // type, probe the trailing expr, then restore — the real emission
-                // (`emit_stmt`) re-registers these locals authoritatively when it
-                // actually runs.
-                //
-                // UNCONDITIONAL override (no `!contains_key` guard, matching the
-                // ~27805 reference exactly): `var_types` is a flat, NOT block-scoped
-                // registry (§0 known debt — std/prelude functions leave their own
-                // params/locals in it permanently, e.g. some hash helper's own `d`/
-                // `s` params). A stale foreign entry for the SAME short name (`d`,
-                // `s`, …) can already be sitting in `var_types` from an unrelated
-                // std function compiled earlier in this same CU — a `!contains_key`
-                // guard would (wrongly) treat that stale entry as authoritative and
-                // skip installing the override, so the probe still resolves the
-                // WRONG (foreign) type for a name this block's OWN top-level `let`
-                // just rebound. `recv_c_type_materialized` checks
-                // `pattern_binding_overrides` BEFORE `var_types`, so an unconditional
-                // override here always wins for this probe regardless of what (if
-                // anything) `var_types` already holds; real emission is unaffected
-                // (it uses `var_types` directly, restored by its own proper block
-                // scope enter/exit, not this RefCell overlay).
-                return self.block_tail_c_type(b);
-            }
-            return "nova_unit".into();
+            // Even a bare tail identifier can be an alias of an earlier
+            // local (e.g. the typed rebind of a map literal). Probe in
+            // declaration order, with annotations and shadowing in scope.
+            return self.block_tail_c_type(b);
         }
         // Channel 6: enum variant constructor calls (Ok/Err/Some/None/user sum variants).
         // Mirrors the sum_schema_registry dispatch that lived in legacy. Needed for generic

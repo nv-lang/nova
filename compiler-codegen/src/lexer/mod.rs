@@ -429,6 +429,11 @@ impl<'a> Lexer<'a> {
     /// trailing `\n`).
     fn lex_doc_comment(&mut self, kind: DocCommentKind) -> Result<Token, Diagnostic> {
         let block_start = self.pos;
+        // A trailing field/variant doc ends on this line. Any following
+        // outer block has its own owner, even without a blank separator.
+        let trailing = self.bytes[..block_start].iter().rev()
+            .take_while(|&&b| b != b'\n')
+            .any(|b| !b.is_ascii_whitespace());
         let prefix_bytes: &[u8] = match kind {
             DocCommentKind::Outer => b"///",
             DocCommentKind::Inner => b"//!",
@@ -504,7 +509,7 @@ impl<'a> Lexer<'a> {
                 // Для Inner `//!` коллизии с `////` нет; `//!` уникальный.
                 DocCommentKind::Inner => false,
             };
-            if has_prefix && !is_overrun {
+            if !trailing && has_prefix && !is_overrun {
                 self.pos = peek_pos;
                 continue;
             }

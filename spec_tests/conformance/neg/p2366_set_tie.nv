@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_OVERLOAD_AMBIGUOUS
+module neg.p2366_set_tie
+
+type First2366 set int | f64
+type Second2366 set int | bool
+fn pick2366[T First2366](x T, y int) -> int => 1
+fn pick2366[T Second2366](x int, y T) -> int => 2
+// nova:expect E_OVERLOAD_AMBIGUOUS
+fn main() Io -> () { println(pick2366(7, 8)) }

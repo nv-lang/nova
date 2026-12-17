@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 7
+module standalone.p2072_vtable
+
+type Detailed2072 protocol { @size() -> int; @extra() -> int }
+type Box2072 { width int }
+fn Box2072 @size() -> int => @width
+fn hidden2072() -> int => 1
+fn Box2072 @extra() -> int => hidden2072()
+fn produce2072() -> Detailed2072 => Box2072 { width: 7 }
+fn accept2072(f fn() -> Detailed2072) -> int {
+    ro b = f()
+    b.size()
+}
+fn main() Io -> () { println(accept2072(produce2072)) }

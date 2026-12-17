@@ -1,0 +1,7 @@
+// EXPECT_RUNTIME_PANIC p2369_assert_site.nv:6 (throw site)
+module neg.p2369_assert_site
+
+fn main() Io -> () {
+    defer { println("cleanup") }
+    assert(false)
+}

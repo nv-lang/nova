@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 7
+module standalone.p2353_cfg_all
+
+#cfg(target_os = "linux")
+#cfg(target_os = "windows")
+fn unreachable2353() -> int => missing2353()
+
+#cfg(os.windows)
+#cfg(os.linux)
+fn unreachableReverse2353() -> int => missing2353()
+
+#cfg(target_os = "linux" || !(target_os = "linux"))
+#cfg(target_os = "windows" || !(target_os = "windows"))
+fn value2353() -> int => 7
+fn main() Io -> () { println(value2353()) }

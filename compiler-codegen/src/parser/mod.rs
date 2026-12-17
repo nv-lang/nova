@@ -720,6 +720,11 @@ impl Parser {
             if let Some(extra_inner) = self
                 .consume_doc_block_of_kind(crate::lexer::DocCommentKind::Inner)
             {
+                if !items.is_empty() || !inactive_functions.is_empty() {
+                    self.warnings.push(Diagnostic::new(
+                        "late-module-doc: place `//!` before the first declaration", extra_inner.span));
+                    continue;
+                }
                 module_doc = Some(match module_doc.take() {
                     None => extra_inner,
                     Some(prev) => crate::ast::DocBlock {
@@ -842,6 +847,13 @@ impl Parser {
         // one -- see `types/reserved_names.rs`.
         if let Some(d) = crate::types::reserved_names::check_parsed_module(&items, &self.tokens, &self.src, self.src_base) {
             return Err(d);
+        }
+        if let Some(doc) = &module_doc {
+            if all_attrs.iter().any(|a| matches!(&a.kind,
+                ModuleAttrKind::Doc(text) if text.trim() == doc.content.trim())) {
+                self.warnings.push(Diagnostic::new(
+                    "redundant-module-doc: module description repeats its summary", doc.span));
+            }
         }
         Ok(Module {
             name: module_name,
@@ -1128,7 +1140,14 @@ impl Parser {
             // `skip_newlines` отработали как раньше.
             self.pos = start_pos;
         }
-        accumulated
+        accumulated.filter(|doc| {
+            if !doc.content.trim().is_empty() {
+                return true;
+            }
+            self.warnings.push(Diagnostic::new(
+                "empty-doc: empty documentation block ignored", doc.span));
+            false
+        })
     }
 
     /// Plan 45 Ф.2: helper для случаев, когда doc-token попался в
@@ -1753,7 +1772,8 @@ impl Parser {
         // (the same no-silent-reattachment stance as E_DOC_BOTH_FORMS).
         if self.pos > 0
             && matches!(self.peek().kind, TokenKind::DocComment { kind: crate::lexer::DocCommentKind::Outer, .. })
-            && !matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semicolon)
+            && !matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semicolon
+                | TokenKind::DocComment { .. })
         {
             let sp = self.peek().span;
             return Err(Diagnostic::new(
@@ -1764,14 +1784,24 @@ impl Parser {
                 sp,
             ));
         }
+        let before_doc = self.pos;
         let pending_doc =
             self.consume_doc_block_of_kind(crate::lexer::DocCommentKind::Outer);
+
+        if pending_doc.is_some() || self.pos != before_doc {
+            if matches!(self.peek().kind, TokenKind::Eof) {
+                self.warnings.push(Diagnostic::new(
+                    "orphan-doc: no declaration follows this documentation", self.tokens[before_doc].span));
+                return Ok(None);
+            }
+        }
 
         // Plan 42.14 Ф.2: item-level `#cfg(...)`. Парсится ПЕРЕД
         // export/external/realtime/contract attrs. Если predicate inactive
         // для current target/features — item пропускается (return None),
         // но всё равно полностью парсится (для корректного advance токенов).
-        let item_cfg: Option<CfgPredicate> = if matches!(self.peek().kind, TokenKind::Hash)
+        let mut predicates = Vec::new();
+        while matches!(self.peek().kind, TokenKind::Hash)
             && matches!(
                 self.tokens.get(self.pos + 1).map(|t| &t.kind),
                 Some(TokenKind::Ident(name)) if name == "cfg"
@@ -1790,9 +1820,12 @@ impl Parser {
             }
             self.bump(); // )
             self.skip_newlines();
-            Some(pred)
-        } else {
-            None
+            predicates.push(pred);
+        }
+        let item_cfg = match predicates.len() {
+            0 => None,
+            1 => predicates.pop(),
+            _ => Some(CfgPredicate::All(predicates)),
         };
 
         // Plan 45 Ф.3 / D105: doc-атрибуты `#deprecated(...)`, `#since(...)`,
@@ -1877,6 +1910,7 @@ impl Parser {
         //   `priv`  (bare)     → error: bare top-level priv not supported (this plan)
         //   `priv(<other>)`    → error: E_PRIV_QUALIFIER (unknown qualifier)
         // `file` is NOT a keyword → matched as `Ident("file")` inside `priv(...)`.
+        let visibility_span = self.peek().span;
         let mut file_private = false;
         if matches!(self.peek().kind, TokenKind::KwPriv) {
             let priv_sp = self.peek().span;
@@ -2397,6 +2431,13 @@ impl Parser {
                 ));
             }
         };
+
+        if file_private && matches!(&parsed, Item::Fn(f) if f.receiver.is_some()) {
+            return Err(Diagnostic::new(
+                "[E_PRIV_QUALIFIER] `priv(file)` cannot qualify a method (D307). Remove the modifier.",
+                visibility_span,
+            ));
+        }
 
         // D495 keeps inactive functions with their predicate and file identity.
         if let Some(pred) = item_cfg {
@@ -8364,6 +8405,20 @@ impl Parser {
             }
             self.skip_newlines();
         }
+        // D72 allows forward references in bounds only. D88 defaults
+        // are evaluated in declaration order, including nested type arguments.
+        let mut later = std::collections::HashSet::new();
+        for p in params.iter().rev() {
+            if let Some(default) = &p.default {
+                if default.uses_any_type_param(&later) {
+                    return Err(Diagnostic::new(
+                        format!("[E_GENERIC_DEFAULT_FORWARD] the default for `{}` refers to a later type parameter. Declare the referenced parameter first (D88).", p.name),
+                        default.span(),
+                    ));
+                }
+            }
+            later.insert(p.name.clone());
+        }
         // D88 constraint: параметры с default'ом должны идти после
         // обязательных. Проверяем после сборки.
         let mut seen_default = false;
@@ -14063,6 +14118,24 @@ mod doc_attach_tests {
 
     fn parse_or_panic(src: &str) -> crate::ast::Module {
         super::parse(src).unwrap_or_else(|e| panic!("parse failed: {:?}", e))
+    }
+
+    #[test]
+    fn adjacent_module_and_item_docs_keep_their_owners() {
+        let m = parse_or_panic("module m\n//! Summary.\n/// A range.\ntype Span { lo int }\n");
+        assert_eq!(m.doc.as_ref().unwrap().content, "Summary.");
+        let Item::Type(t) = &m.items[0] else { panic!("expected a record") };
+        assert_eq!(t.doc.as_ref().unwrap().content, "A range.");
+    }
+
+    #[test]
+    fn trailing_variant_doc_ends_before_next_declaration() {
+        let m = parse_or_panic("module m\ntype Label enum\n    | Number(int)\n    | Text(str) /// Textual.\n/// Returns seven.\n/// Second line.\nfn answer() -> int => 7\n");
+        let Item::Type(t) = &m.items[0] else { panic!("expected a sum") };
+        let TypeDeclKind::Sum(variants) = &t.kind else { panic!("expected variants") };
+        assert_eq!(variants[1].doc.as_ref().unwrap().content, "Textual.");
+        let Item::Fn(f) = &m.items[1] else { panic!("expected a function") };
+        assert_eq!(f.doc.as_ref().unwrap().content, "Returns seven.\nSecond line.");
     }
 
     #[test]

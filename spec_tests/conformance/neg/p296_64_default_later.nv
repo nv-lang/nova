@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_DEFAULT_PARAM_SCOPE
+module neg.p296_64_default_later
+
+// nova:expect E_DEFAULT_PARAM_SCOPE
+fn calc64(x int = y + 1, y int = 3) -> int => x + y
+fn main() {}

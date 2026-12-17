@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_DUPLICATE_NAMED_ARGUMENT
+module neg.p296_64_repeated
+
+fn calc64(x int, y int = 2) -> int => x + y
+fn main() Io -> () {
+    // nova:expect E_DUPLICATE_NAMED_ARGUMENT
+    println(calc64(1, y: 4, y: 5))
+}

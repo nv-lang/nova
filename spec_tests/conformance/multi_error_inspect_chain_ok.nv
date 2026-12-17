@@ -10,5 +10,5 @@ test "MultiError chain inspection — primary + suppressed + fmt_chain" {
     assert(e.primary() == "primary error")
     assert(e.suppressed().len() == 3)
     ro s = e.fmt_chain()
-    assert(s == "primary error")
+    assert(s == "primary: primary error\n  suppressed: suppr1\n  suppressed: suppr2\n  suppressed: suppr3")
 }

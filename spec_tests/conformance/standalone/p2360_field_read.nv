@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 10
+module standalone.p2360_field_read
+
+type Viewer2360 { p *int }
+fn Viewer2360 @get() -> int => @p.read()
+fn peek2360(v Viewer2360) -> int => v.p.read()
+fn main() Io -> () {
+    mut n = 5
+    ro v = Viewer2360 { p: &n }
+    println(peek2360(v) + v.get())
+}

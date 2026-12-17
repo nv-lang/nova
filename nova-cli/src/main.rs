@@ -2471,8 +2471,7 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
     let path_str = path.to_string_lossy();
 
     // 1. parse
-    // The parser currently emits no warnings (Plan 118.5 / D216 V2).
-    let (mut module, _parser_warnings) =
+    let (mut module, parser_warnings) =
         match nova_codegen::parser::parse_collecting_warnings(&src) {
             Ok(pair) => pair,
             Err(d) => return CheckResult {
@@ -2680,6 +2679,10 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
     // Plan 210: embed_dir's W_EMBED_DIR_* (captured earlier, before
     // lint_warnings existed) join the same reported-warnings surface.
     lint_warnings.extend(embed_warnings);
+    for warning in parser_warnings {
+        let (line, col) = nova_codegen::diag::byte_to_line_col(&src, warning.span.start);
+        lint_warnings.push(format!("{}:{}:{}: {}", path.display(), line, col, warning.message));
+    }
 
     // 6. Plan 185: `--lint` — конвенционные W_*-правила поверх ТОГО ЖЕ
     // реестра, что и `nova lint`. Прогоняем по СВЕЖЕМУ per-file parse
@@ -2924,7 +2927,21 @@ fn cmd_lint(
         // Per-file parse без import-resolution: правила синтаксические,
         // span'ы file-local. Parse-fail → текст-правила всё равно работают.
         let module = match nova_codegen::parser::parse_collecting_warnings(&src) {
-            Ok((m, _)) => Some(m),
+            Ok((m, warnings)) => {
+                // Parser warnings are independent of the optional convention
+                // registry. A filtered lint run reports only requested rules.
+                if enabled.is_none() {
+                    for warning in warnings {
+                        let (line, col) = nova_codegen::diag::byte_to_line_col(&src, warning.span.start);
+                        let denied = matches!(deny_mode, DenyMode::All);
+                        if denied { deny_hits += 1; }
+                        findings += 1;
+                        let level = if denied { "error" } else { "warning" };
+                        println!("{}:{}:{}: {}: {}", f.display(), line, col, level, warning.message);
+                    }
+                }
+                Some(m)
+            }
             Err(d) => {
                 // Файл не парсится — это дело `nova check`, не lint.
                 // Прогоняем только текст-правила, прогон не валим.
@@ -3195,7 +3212,7 @@ fn cmd_doc(path: &Path, format: &str, json_schema: bool, include_private: bool, 
     }
     let src = read_file(path)?;
     let path_str = path.to_string_lossy();
-    let mut module = nova_codegen::parser::parse(&src)
+    let (mut module, parser_warnings) = nova_codegen::parser::parse_collecting_warnings(&src)
         .map_err(|d| anyhow!("{}", d.render(&src, &path_str)))?;
     check_module_path(path, &module, find_repo_root().ok().as_deref())?;
     // Plan 45 MVP: для single-file mode `nova doc <file>` НЕ резолвим
@@ -3216,6 +3233,12 @@ fn cmd_doc(path: &Path, format: &str, json_schema: bool, include_private: bool, 
     // fixture-detection lints. Без resolve_imports_inline peer_files empty.
     ensure_entry_peer_path(&mut module, path);
     let mut tree = nova_codegen::doc::build(&module);
+    for warning in parser_warnings {
+        let (rule, message) = warning.message.split_once(": ").unwrap_or(("parser", &warning.message));
+        tree.warnings.push(nova_codegen::doc::doctree::DocWarning {
+            rule: rule.into(), item_id: "<module>".into(), message: message.into(),
+        });
+    }
     // Plan 45 Ф.26.2 / Ф.23.4: populate handler matrix (Effect.handlers).
     nova_codegen::doc::populate_handler_matrix(&mut tree, &src);
     // Plan 45 Ф.22.3 / D107: source_root = parent dir файла, relative

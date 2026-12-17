@@ -38,6 +38,7 @@ pub enum BindError {
     UnknownParam { name: String, span: Span, suggestion: Option<String> },
     /// Параметр связан дважды (позиционно И по имени).
     DuplicateParam { name: String, span: Span },
+    RepeatedName { name: String, span: Span },
     /// Обязательный параметр (без default) не передан.
     MissingRequired { name: String },
     /// Именованный аргумент для variadic-параметра — D102 запрещает.
@@ -60,6 +61,8 @@ impl BindError {
                 };
                 format!("именованный аргумент `{}` — нет такого параметра{}", name, hint)
             }
+            BindError::RepeatedName { name, .. } =>
+                format!("[E_DUPLICATE_NAMED_ARGUMENT] named argument `{}` was supplied more than once (D102)", name),
             BindError::DuplicateParam { name, .. } =>
                 format!("параметр `{}` связан дважды (позиционно и по имени)", name),
             BindError::MissingRequired { name } =>
@@ -77,6 +80,7 @@ impl BindError {
         match self {
             BindError::PositionalAfterNamed { span }
             | BindError::UnknownParam { span, .. }
+            | BindError::RepeatedName { span, .. }
             | BindError::DuplicateParam { span, .. }
             | BindError::NamedForVariadic { span, .. }
             | BindError::TooManyPositional { span, .. }
@@ -133,8 +137,15 @@ pub fn bind_call_args(
     // --- Early unknown-named check: каждый именованный аргумент обязан
     // соответствовать имени какого-то параметра. Проверяем ДО missing-
     // required — unknown name более специфичная ошибка (D102 правило 5).
+    let mut supplied = std::collections::HashSet::new();
     for &ni in &named {
         let arg_name = args[ni].arg_name().unwrap_or("");
+        if !supplied.insert(arg_name) {
+            return Err(BindError::RepeatedName {
+                name: arg_name.to_string(),
+                span: args[ni].expr().span,
+            });
+        }
         if !params.iter().any(|p| p.name == arg_name) {
             // Plan 50 Ф.6.1: closest match через Levenshtein для "did you mean".
             let suggestion = closest_param_name(arg_name, params);

@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_PRIV_QUALIFIER
+module neg.p2359_file_static
+
+type Counter2359 { n int }
+// nova:expect E_PRIV_QUALIFIER
+priv(file) fn Counter2359.new(n int) -> Counter2359 => { n }
+fn main() {}
