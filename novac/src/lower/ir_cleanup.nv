@@ -51,7 +51,12 @@ export type CleanupCall value {
 /// remembered, so an exit below can name it (the same linear table `hoisted_at` is --
 /// a body binds few such values).
 fn FnBuilder mut @remember_binding(bind NodeId, l Local, gone Local) -> () {
-    @bound_at.push(raw_node(bind))
+    @remember_raw_binding(raw_node(bind), l, gone)
+}
+
+/// Keep the three columns aligned for both local and inherited bindings.
+fn FnBuilder mut @remember_raw_binding(bind int, l Local, gone Local) -> () {
+    @bound_at.push(bind)
     @bound_to.push(l)
     @bound_gone.push(gone)
 }
@@ -63,10 +68,8 @@ fn FnBuilder mut @inherit_drop_flags(from FnBuilder) -> () {
         ro flag = from.bound_gone[i]
         if flag == no_local() { continue }
         ro d = from.decl_of(flag)
-        @bound_at.push(from.bound_at[i])
-        @bound_to.push(no_local())
         ro inherited = @local(d.ty, d.kind, d.name)
-        @bound_gone.push(inherited)
+        @remember_raw_binding(from.bound_at[i], no_local(), inherited)
     }
 }
 
