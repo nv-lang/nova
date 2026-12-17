@@ -1259,3 +1259,11 @@ fn main() Io -> () {
     println(counted.count)
 }
 ```
+
+## Extending a vector
+
+For `v.extend(src)`, the compiler infers the source type `S` and its
+iterator type `I`. The source supplies `iter() -> I`. The iterator supplies
+`next() -> Option[T]`, where `T` is the element type of `v`.
+The method appends the elements in iteration order.
+[D264](decisions/02-types.md#current-d264)

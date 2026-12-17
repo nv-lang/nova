@@ -167,6 +167,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D232](02-types.md#current-d232) | — | — |
 | [D238](03-syntax.md#current-d238) | [D470](03-syntax.md#current-d470) | — |
 | [D246](02-types.md#current-d246) | — | — |
+| [D264](02-types.md#current-d264) | — | — |
 | [D299](02-types.md#current-d299) | — | — |
 | [D310](02-types.md#current-d310) | — | — |
 | [D326](02-types.md#current-d326) | — | — |

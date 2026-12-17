@@ -16490,6 +16490,8 @@ Tuple-PRESERVING-адаптер сразу после `enumerate` — `[M-153.2-
 - Plan 153.2 — план; `vec_seq.nv` / `vec_lazy.nv` — реализация.
 
 ## D264. Vec-протоколы: `Hash` + FromIterator / collect-target (Plan 153.6)
+<a name="current-d264"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **Статус:** ✅ IMPLEMENTED — `Hash` (2026-06-13) + FromIterator/collect-target (2026-06-14).
 
@@ -16524,9 +16526,11 @@ Option[T]` итерируем; `Next[T]`/`Iter[I]` — протоколы), по
    `HashMap[K, V].from(pairs.collect())`. `Set.from_iter([]T)` и `HashMap.from([](K,V))`
    уже принимают собранный `Vec` (под D239 `[]T ≡ Vec[T]`).
 4. **FromIterator из произвольного `Iter`-источника (без ленивой стадии):**
-   `Vec[T].new().extend(src)` — instance-метод `@extend[S Iter[T]]` (`mutate.nv`)
-   мономорфизируется корректно для любого `S` (Range/VecIter/Vec). Прямой call-site
-   идиом — НЕ требует обёртки.
+   Метод `Vec[T] mut @extend[S Iter[I], I Next[T]](items S) -> @` добавляет
+   элементы источника в порядке обхода. По [D58](03-syntax.md#d58-range-литерал-itert-protocol-for-x-in-c-implicit-iter)
+   метод `iter()` источника `S` возвращает итератор `I`, а его `next()`
+   возвращает `Option[T]`. При вызове `v.extend(src)` компилятор выводит
+   оба параметра метода из типов получателя и источника.
 
 ### Gated (compiler-gaps, не упрощение)
 
