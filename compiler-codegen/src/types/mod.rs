@@ -37228,12 +37228,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// EVERY nesting level automatically — no separate nested-generic case
     /// needed.
     ///
-    /// Best-effort, matching every other path in this checker: an arity
-    /// mismatch against `td.generics.len()` is silently skipped (that is
-    /// `E_TYPE_ARITY_MISMATCH`'s job, in `TypeCheckCtx::walk_typeref` — a
-    /// separate pass this checker cannot call into, see `type_decls`'s field
-    /// doc); a name absent from `type_decls` (unresolved / not a generic
-    /// type) is skipped too.
+    /// This pass checks bounds only when the declaration is known and
+    /// each generic parameter has a corresponding argument.
     ///
     /// Call sites (the actual "instantiation surfaces" for a WRITTEN
     /// TypeRef): `let`/`ro`/`mut` annotations, fn param/return types, and
