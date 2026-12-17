@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_METHOD_TYPE_UNINFERRED
+module neg.p296_106_missing
+
+type D119Box[T] { inner T }
+fn D119Box[T].new(v T) -> D119Box[T] => { inner: v }
+fn D119Box[T] @count[U]() -> Option[U] => None
+
+fn main() Io -> () {
+    ro w = D119Box[int].new(5)
+    // nova:expect E_METHOD_TYPE_UNINFERRED
+    ro b = w.count()
+    println(7)
+}

@@ -10620,7 +10620,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_shared_variant_unqualified(e, scope, errors);
             }
             Stmt::Let(d) => {
-                self.f1_expr(&d.value, gs, scope, errors);
+                self.f1_expr_expected(&d.value, gs, scope, errors, d.ty.as_ref());
                 self.f4_check_value(&d.value, scope, errors);
                 // №2357 (D87): the name a handler literal is bound to.
                 self.note_handler_binding(d, scope, errors);
@@ -10988,7 +10988,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 };
                                 self.check_instance_overload(
                                     obj, "index", &args, None, gs, scope, target.span,
-                                    errors, target.id,
+                                    errors, target.id, None,
                                 );
                             }
                         }
@@ -11637,8 +11637,19 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &mut HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        self.f1_expr_expected(e, gs, scope, errors, None);
+    }
+
+    fn f1_expr_expected(
+        &self,
+        e: &Expr,
+        gs: &GenericScope,
+        scope: &mut HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+        expected: Option<&TypeRef>,
+    ) {
         // Run the full checker walk first (unchanged behavior).
-        self.f1_expr_inner(e, gs, scope, errors);
+        self.f1_expr_inner(e, gs, scope, errors, expected);
         // Plan 104.10 Ф.2 (D379): opt-in IDE per-expression type recording. ZERO overhead
         // when off (single predictable branch, no per-node inference). POST-ORDER — the inner
         // walk has finished, so the semantic `resolved_types_buf` channel this node depends on
@@ -11717,6 +11728,7 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &mut HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
+        expected: Option<&TypeRef>,
     ) {
         // W6 (№705): файл берётся из САМОГО ВЫРАЖЕНИЯ, а не из того,
         // кто запустил обход. Проходов по модулю несколько, и
@@ -12686,7 +12698,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // Registry 221.1 №971: the name a constructor call builds.
                 self.check_ctor_callee_declared(e, gs, scope, errors);
                 self.f1_check_call(
-                    func, args, trailing.is_some(), gs, scope, errors, e.id,
+                    func, args, trailing.is_some(), gs, scope, errors, e.id, expected,
                 );
                 if let Some(trailing) = trailing {
                     self.resolve_lock_trailing_callback(e, func, args, trailing, gs, scope);
@@ -14515,7 +14527,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     let args = [CallArg::Item((**index).clone())];
                                     self.check_instance_overload(
                                         obj, "index", &args, None, gs, scope, e.span, errors,
-                                        e.id,
+                                        e.id, None,
                                     );
                                     // Registry #628, the checker's own half of the
                                     // codegen defect. Having RESOLVED the overload we
@@ -19436,6 +19448,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
         // Plan 172.1 U.4.3 (stage c1): call-site `ExprId` — key for the resolved-callee channel.
         call_id: crate::ast::ExprId,
+        expected: Option<&TypeRef>,
     ) {
         // [M-samename-extension-method-recv-type-collision] (№92, channel-first
         // fix per Plan 196 doctrine — owner/integrator correction 2026-07-25):
@@ -20034,6 +20047,60 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 let callee_gs: GenericScope =
                     f.generics.iter().map(|g| (g.name.clone(), g.clone())).collect();
+                // D119 / D499: a parameter used only in the result cannot
+                // come from an argument. Try the binding annotation and D88
+                // defaults before diagnosing it, even for an unused result.
+                if any_arity && !f.generics.is_empty() {
+                    let mut contextual = HashMap::new();
+                    if let (Some(ret), Some(ann)) = (&f.return_type, expected) {
+                        let pattern = subst_typeref(ret, &subst);
+                        if crate::const_fn_trampoline::unify_type(
+                            &pattern, &self.spell_through_aliases(ann), &callee_gs, &mut contextual,
+                        ).is_err() {
+                            contextual.clear();
+                        }
+                    }
+                    let mut seeded = false;
+                    for g in &f.generics {
+                        if subst.contains_key(&g.name) || g.effects_bound || !g.forbid.is_empty() {
+                            continue;
+                        }
+                        let one = HashSet::from([g.name.clone()]);
+                        if !f.return_type.as_ref().is_some_and(|t| typeref_mentions_any(t, &one))
+                            || f.params.iter().any(|p| typeref_mentions_any(&p.ty, &one)
+                                || matches!(&p.ty, TypeRef::Func { effects, .. }
+                                    if effects.iter().any(|e| typeref_mentions_any(e, &one))))
+                            || f.generics.iter().any(|other| other.bounds.iter().any(|b| typeref_mentions_any(b, &one)))
+                        {
+                            continue;
+                        }
+                        if let Some(ty) = contextual.get(&g.name).or(g.default.as_ref()) {
+                            subst.insert(g.name.clone(), ty.clone());
+                            seeded = true;
+                        } else {
+                            errors.push(Diagnostic::new(format!(
+                                "[E_METHOD_TYPE_UNINFERRED] cannot infer method-level type argument `{}` for `{}.{}` from the result alone. Specify the method type arguments or annotate the binding",
+                                g.name, type_name, method_name,
+                            ), span).with_note_at("type parameter declared here", g.span));
+                            return;
+                        }
+                    }
+                    if seeded {
+                        let names: Vec<_> = f.generics.iter().map(|g| g.name.clone()).collect();
+                        let hints: Vec<_> = names.iter().filter_map(|n| subst.get(n).cloned()).collect();
+                        if let (Some(recv), Some(ret)) = (&f.receiver, &f.return_type) {
+                            if hints.len() == names.len() {
+                                if let Some((rt, bindings)) = self.resolve_return_channel(
+                                    recv, rt, ret, &names.iter().cloned().collect(), &names,
+                                    &f.params, Some((args, scope)), Some(&hints),
+                                ) {
+                                    self.resolved_types_buf.borrow_mut().insert(call_id, rt);
+                                    self.node_substs.borrow_mut().insert(call_id, bindings);
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Ok(bindings) = crate::argbind::bind_call_args(&f.params, args) {
                     for (pi, binding) in bindings.iter().enumerate() {
                         let ai = match binding {
@@ -20337,7 +20404,7 @@ impl<'a> TypeCheckCtx<'a> {
         let mut normalized = args.to_vec();
         normalized.push(CallArg::Item(Expr::new(closure, trailing.span())));
         let mut diagnostics = Vec::new();
-        self.f1_check_call(callee, &normalized, false, gs, scope, &mut diagnostics, id);
+        self.f1_check_call(callee, &normalized, false, gs, scope, &mut diagnostics, id, None);
         if !diagnostics.is_empty() {
             self.resolved_callees.borrow_mut().remove(&id);
             return;
@@ -20369,6 +20436,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
         // Plan 172.1 U.3.4: call-site `ExprId` — key for the resolved-callee channel.
         call_id: crate::ast::ExprId,
+        expected: Option<&TypeRef>,
     ) {
         // Trailing-форма перепривязывает последний param — пропускаем
         // (редко, и codegen всё равно проверяет).
@@ -20920,7 +20988,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // 707K corpus calls (62K resolved-ok), catches the crafted mismatch.
                 self.check_instance_overload(
                     obj, name, args, explicit_type_args.map(Vec::as_slice),
-                    gs, scope, func.span, errors, call_id,
+                    gs, scope, func.span, errors, call_id, expected,
                 );
                 self.check_sum_method_exists(obj, name, scope, func.span, errors); // #1456
                 let ExprKind::Ident(prefix) = &obj.kind else { return; };

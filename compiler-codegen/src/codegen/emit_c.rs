@@ -27991,25 +27991,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     })
                     .collect();
                 if positions.is_empty() {
-                    // [M-exp-promotion-blockers: retry] `collect_typeref_names`
-                    // deliberately does not descend into a `Fail[E]` effect's
-                    // OWN generic arg (it routes the effect NAME to the
-                    // vtable-name set, not the value-type set) — so an empty
-                    // `positions` here means the typevar is referenced ONLY
-                    // inside an effect-clause (`Fail[E]`), not "nowhere"/"only
-                    // in return type" as the pre-existing message assumed.
-                    // Step 3 above already tried to bind it from a thrown
-                    // value; reaching here means the closure body genuinely
-                    // never throws (e.g. `policy.execute(|| 42)` with no
-                    // `Fail` handler in scope) — the effect branch is
-                    // unreachable dead code for THIS call, so any concrete
-                    // C type is functionally safe to pick (the `Option[E]`
-                    // last-error slot never gets constructed with real data).
-                    // Default to `nova_str` (the overwhelmingly common
-                    // Nova error-payload shape) rather than a hard error —
-                    // requiring an explicit turbofish on every non-throwing
-                    // callback would be an ergonomics regression for a
-                    // dead-code-only ambiguity, not a real inference failure.
+                    // D119: only an unreachable callback Fail[E] payload
+                    // admits the retry fallback. A result-only U has no
+                    // representation until the caller supplies its type.
+                    let fail_payload = fn_decl.params.iter().any(|p| {
+                        matches!(&p.ty, crate::ast::TypeRef::Func { effects, .. }
+                            if effects.iter().any(|e| matches!(e,
+                                crate::ast::TypeRef::Named { path, generics, .. }
+                                if path.last().map(String::as_str) == Some("Fail")
+                                    && matches!(generics.as_slice(), [crate::ast::TypeRef::Named { path, .. }]
+                                        if path.last() == Some(name)))))
+                    });
+                    if !fail_payload {
+                        return Err(format!(
+                            "cannot infer method-level type argument `{name}` for `{diag_context}` — specify the method type arguments"
+                        ));
+                    }
                     *resolved = Some("nova_str".to_string());
                     continue;
                 }
