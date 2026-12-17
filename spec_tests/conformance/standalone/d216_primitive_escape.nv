@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT primitive escape ok
+// D216 §4 (#2486): each invocation owns one cell, including through aliases.
+module standalone.d216_primitive_escape
+
+fn explicit_mut(n int) -> *mut int {
+    mut x = n
+    return &x
+}
+fn tail_mut(n int) -> *mut int {
+    mut x = n
+    (&x)
+}
+fn explicit_ro(n int) -> *int {
+    ro x = n
+    return &x
+}
+fn tail_ro(n int) -> *int {
+    ro x = n
+    (&x)
+}
+fn through_alias(n int) -> *mut int {
+    mut x = n
+    ro p = &x
+    x = n + 1
+    ro q = &x
+    assert(p.read() == n + 1)
+    unsafe { q.write_at(0, 77) }
+    assert(x == 77)
+    p
+}
+fn borrow(mut x int) -> *mut int => &x
+
+fn copy_local(mut x int) -> *mut int {
+    mut y = x
+    return &y
+}
+
+fn main() Io -> () {
+    mut original = 5
+    ro shared = borrow(original)
+    ro independent = copy_local(original)
+    unsafe { shared.write_at(0, 7) }
+    assert(original == 7)
+    assert(independent.read() == 5)
+
+    ro a = explicit_mut(11)
+    ro b = explicit_mut(33)
+    ro c = tail_mut(41)
+    ro d = explicit_ro(13)
+    ro e = tail_ro(59)
+    ro f = through_alias(5)
+    assert(a.read() == 11)
+    unsafe { a.write_at(0, 42) }
+    assert(b.read() == 33)
+    assert(c.read() == 41)
+    assert(d.read() == 13)
+    assert(e.read() == 59)
+    assert(f.read() == 77)
+    assert(a.read() == 42)
+    println("primitive escape ok")
+}
