@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d119_bound_call_source_neg
+
+import std.collections.vec_seq.{map}
+
+fn encode(text str) -> []u8 => text.bytes().clone()
+
+fn main() -> () {
+    ro records []str = ["one", "three"]
+    mut chunks []str = []
+    // nova:expect E_BOUND_NOT_SATISFIED -- map returns byte arrays, not strings
+    chunks.extend(records.map{|r| encode(r)})
+    mut wide [][]u16 = []
+    // nova:expect E_BOUND_NOT_SATISFIED -- D239 preserves the nested element width
+    wide.extend(records.map{|r| encode(r)})
+}

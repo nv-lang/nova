@@ -1778,7 +1778,8 @@ fn check_module_impl(
     let bound_ctx = BoundCtx::build(module, &sig);
     bound_ctx.check_module(module, &mut errors);
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
-    let method_witnesses = bound_ctx.method_witnesses.into_inner();
+    let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
+    let pending_bounds = bound_ctx.pending_bounds.into_inner();
 
     // Plan 16 (D63 forbid + D64 realtime): capability enforcement.
     //
@@ -1968,6 +1969,25 @@ fn check_module_impl(
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
     type_check_ctx.check_module(module, &mut errors);
+    // Only unresolved dependent bounds need the inner call's full type.
+    if !pending_bounds.is_empty() {
+        let bound_ctx = BoundCtx::build(module, &sig);
+        for mut pending in pending_bounds {
+            let types = type_check_ctx.resolved_types_buf.borrow();
+            for (name, id) in pending.operands {
+                if let Some(ty) = types.get(&id)
+                    .and_then(|rt| TypeCheckCtx::resolved_to_typeref_tp(rt, pending.span))
+                {
+                    pending.bindings.insert(name, ty);
+                }
+            }
+            bound_ctx.current_fn_gs.replace(pending.scope);
+            bound_ctx.finish_call_bounds(
+                pending.callee, &pending.callee.name, pending.id, pending.span, pending.bindings, &mut errors,
+            );
+        }
+        method_witnesses.extend(bound_ctx.method_witnesses.into_inner());
+    }
     check_consume(
         module,
         &type_check_ctx,
@@ -35607,6 +35627,17 @@ impl<'a> BoundProtocols<'a> {
     }
 }
 
+/// A method argument whose type depends on typing an inner call's closure.
+/// Keep the declaration and argument identities, never a cloned call tree.
+struct PendingBounds<'a> {
+    callee: &'a FnDecl,
+    id: crate::ast::ExprId,
+    span: Span,
+    bindings: HashMap<String, TypeRef>,
+    operands: Vec<(String, crate::ast::ExprId)>,
+    scope: GenericScope,
+}
+
 /// Plan 15 (D72): registry для bound enforcement.
 ///
 /// `protocol_specs`: для каждого `type Foo protocol { ... }` — список
@@ -35617,7 +35648,8 @@ impl<'a> BoundProtocols<'a> {
 ///
 /// `method_table`: для каждого concrete-типа — методы (по имени), для
 /// проверки "type T satisfies protocol P".
-struct BoundCtx<'a> {
+struct BoundCtx<'a, 'sig> {
+    pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
@@ -35637,7 +35669,7 @@ struct BoundCtx<'a> {
     /// `self.sig.fn_decls` / `self.sig.method_table` (same nested shapes, base only).
     /// D84 overload semantics unchanged: `Vec<&FnDecl>` per name; bound-checker
     /// checks structural signatures, codegen does full type-based resolve.
-    sig: &'a crate::sig_registry::SigRegistry<'a>,
+    sig: &'sig crate::sig_registry::SigRegistry<'a>,
     /// Plan 53: имена sum-variant'ов (для refutability check let-pattern).
     /// `type Color | Red | Green` → {"Red", "Green"}. Рспользуется чтобы
     /// отличить `let Color.Red { x } = obj` (refutable, error) от
@@ -35764,7 +35796,7 @@ struct BoundCtx<'a> {
 /// a method that IS really synth-derivable), never less conservative, so it
 /// carries no risk of masking a real gap the way the old unconditional
 /// `default_body.is_some() => satisfied` did.
-impl<'a> DefaultBodyProbe for BoundCtx<'a> {
+impl<'a, 'sig> DefaultBodyProbe for BoundCtx<'a, 'sig> {
     fn provides_method(&self, tname: &str, name: &str) -> bool {
         self.sig.methods_of(tname)
             .map_or(false, |m| m.keys().any(|k| k.trim_start_matches('@') == name))
@@ -35790,8 +35822,8 @@ impl<'a> DefaultBodyProbe for BoundCtx<'a> {
     }
 }
 
-impl<'a> BoundCtx<'a> {
-    fn build(module: &'a Module, sig: &'a crate::sig_registry::SigRegistry<'a>) -> Self {
+impl<'a, 'sig> BoundCtx<'a, 'sig> {
+    fn build(module: &'a Module, sig: &'sig crate::sig_registry::SigRegistry<'a>) -> Self {
         // U.2.3.2: fn_decls/method_table no longer built here — read from `sig`.
         let mut sum_variant_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -36016,7 +36048,7 @@ impl<'a> BoundCtx<'a> {
             }
         }
 
-        BoundCtx { method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -36356,17 +36388,7 @@ impl<'a> BoundCtx<'a> {
                 // best-effort skip as `check_typeref_bounds`.
                 if let Some(name) = Self::turbofish_base_name(base) {
                     if let Some(td) = self.type_decls.get(name.as_str()) {
-                        if td.generics.len() == type_args.len() {
-                            let gs = self.current_fn_gs.borrow();
-                            for (gp, concrete) in td.generics.iter().zip(type_args.iter()) {
-                                if gp.bounds.is_empty() || Self::is_passthrough_typevar(concrete, &gs) {
-                                    continue;
-                                }
-                                for bound in &gp.bounds {
-                                    self.check_satisfaction(concrete, bound, &gp.name, name.as_str(), e.span, errors);
-                                }
-                            }
-                        }
+                        self.check_decl_arguments(td, type_args, e.span, errors);
                     }
                     for t in type_args {
                         self.check_typeref_bounds(t, errors);
@@ -37089,18 +37111,7 @@ impl<'a> BoundCtx<'a> {
                     return;
                 }
                 let Some(td) = self.type_decls.get(name.as_str()) else { return; };
-                if td.generics.len() != generics.len() {
-                    return; // arity mismatch — E_TYPE_ARITY_MISMATCH's job, not ours.
-                }
-                let gs = self.current_fn_gs.borrow();
-                for (gp, concrete) in td.generics.iter().zip(generics.iter()) {
-                    if gp.bounds.is_empty() || Self::is_passthrough_typevar(concrete, &gs) {
-                        continue;
-                    }
-                    for bound in &gp.bounds {
-                        self.check_satisfaction(concrete, bound, &gp.name, name, *span, errors);
-                    }
-                }
+                self.check_decl_arguments(td, generics, *span, errors);
             }
             TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => {
                 self.check_typeref_bounds(inner, errors);
@@ -37152,10 +37163,9 @@ impl<'a> BoundCtx<'a> {
             return;
         }
         let TypeDeclKind::Record(field_decls) = &td.kind else { return; };
+        // A later field can fix a parameter used in an earlier bound.
+        let mut bindings = HashMap::new();
         for gp in &td.generics {
-            if gp.bounds.is_empty() {
-                continue;
-            }
             // Concrete type-arg for this generic param = inferred type of the
             // field literal whose DECLARED type is exactly this bare param
             // (same match `TypeCheckCtx::f1_expr_inner`'s `gen_args` uses).
@@ -37170,13 +37180,48 @@ impl<'a> BoundCtx<'a> {
                 }
                 None
             });
-            let Some(concrete) = concrete else { continue }; // not inferable — best-effort skip.
-            if Self::is_passthrough_typevar(&concrete, &self.current_fn_gs.borrow()) {
-                continue; // abstract param of the CURRENT decl — see doc on `is_passthrough_typevar`.
+            if let Some(ty) = concrete {
+                bindings.insert(gp.name.clone(), ty);
             }
-            for bound in &gp.bounds {
-                self.check_satisfaction(&concrete, bound, &gp.name, last, span, errors);
+        }
+        self.check_decl_bindings(td, &bindings, span, errors);
+    }
+
+    fn check_decl_arguments(
+        &self, td: &TypeDecl, args: &[TypeRef], span: Span, errors: &mut Vec<Diagnostic>,
+    ) {
+        if td.generics.len() != args.len() || td.generics.iter().all(|g| g.bounds.is_empty()) {
+            return;
+        }
+        let bindings = td.generics.iter().zip(args)
+            .map(|(gp, ty)| (gp.name.clone(), ty.clone())).collect();
+        self.check_decl_bindings(td, &bindings, span, errors);
+    }
+
+    fn check_decl_bindings(
+        &self, td: &TypeDecl, bindings: &HashMap<String, TypeRef>,
+        span: Span, errors: &mut Vec<Diagnostic>,
+    ) {
+        let gs = self.current_fn_gs.borrow();
+        for gp in &td.generics {
+            if bindings.get(&gp.name).is_some_and(|ty| Self::is_passthrough_typevar(ty, &gs)) {
+                continue;
             }
+            self.check_parameter_bounds(gp, bindings, &td.name, span, errors);
+        }
+    }
+
+    /// Instantiate the entire bound in the callee's scope. For example,
+    /// Filt[Self, U] binds both I = Self and T = U in I Next[T].
+    fn check_parameter_bounds(
+        &self, gp: &GenericParam, bindings: &HashMap<String, TypeRef>,
+        owner: &str, span: Span, errors: &mut Vec<Diagnostic>,
+    ) {
+        let Some(concrete) = bindings.get(&gp.name) else { return };
+        for bound in &gp.bounds {
+            self.check_satisfaction(
+                concrete, &subst_typeref(bound, bindings), &gp.name, owner, span, errors,
+            );
         }
     }
 
@@ -37300,7 +37345,7 @@ impl<'a> BoundCtx<'a> {
     /// Receiver arguments are fixed before inferring method parameters.
     fn check_generic_bounds_for_call(
         &self,
-        callee: &FnDecl,
+        callee: &'a FnDecl,
         callee_name: &str,
         type_args: &[TypeRef],
         args: &[CallArg],
@@ -37318,6 +37363,7 @@ impl<'a> BoundCtx<'a> {
                 }
             }
         }
+        let mut operands = Vec::new();
         for (i, param) in callee.params.iter().enumerate() {
             let Some(call_arg) = args.get(i) else { continue; };
             let arg_expr = call_arg.expr();
@@ -37346,31 +37392,42 @@ impl<'a> BoundCtx<'a> {
                     let arg_ty = self.bound_operand_type(arg_expr, scope);
                     if let Some(arg_ty) = arg_ty {
                         bindings.insert(t_name, arg_ty);
+                    } else if callee.receiver.is_some() && call.id.is_set() && arg_expr.id.is_set()
+                        && matches!(arg_expr.kind, ExprKind::Call { .. })
+                        && callee.generics.iter().any(|g| g.name == t_name && g.bounds.iter().any(|b|
+                            matches!(b, TypeRef::Named { generics, .. } if !generics.is_empty())))
+                    {
+                        operands.push((t_name, arg_expr.id));
                     }
                 }
             }
         }
+        operands.retain(|(name, _)| !bindings.contains_key(name));
+        if !operands.is_empty() {
+            self.pending_bounds.borrow_mut().push(PendingBounds {
+                callee, id: call.id, span: call.span, bindings, operands,
+                scope: self.current_fn_gs.borrow().clone(),
+            });
+            return;
+        }
+        self.finish_call_bounds(callee, callee_name, call.id, call.span, bindings, errors);
+    }
+
+    fn finish_call_bounds(
+        &self, callee: &FnDecl, callee_name: &str, id: crate::ast::ExprId, span: Span,
+        mut bindings: HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+    ) {
         // Для каждого bounded generic — проверить.
         // Plan 101.3: multi-bound `[T A + B]` — ALL bounds должны быть
         // satisfied (conjunction). check_satisfaction вызывается на
         // каждом bound отдельно — каждый missing-метод выдаст diagnostic.
         let missing: Vec<_> = callee.generics.iter()
-            .filter(|g| callee.receiver.is_some() && call.id.is_set() && !bindings.contains_key(&g.name))
+            .filter(|g| callee.receiver.is_some() && id.is_set() && !bindings.contains_key(&g.name))
             .collect();
         let before = errors.len();
         self.infer_bound_arguments(callee, &mut bindings);
         for gp in &callee.generics {
-            if gp.bounds.is_empty() { continue; }
-            let Some(concrete) = bindings.get(&gp.name) else {
-                // Inference не удалась — пропускаем (best-effort).
-                // Strict-mode мог бы требовать explicit turbofish.
-                continue;
-            };
-            for bound in &gp.bounds {
-                self.check_satisfaction(
-                    concrete, &subst_typeref(bound, &bindings), &gp.name, callee_name, call.span, errors,
-                );
-            }
+            self.check_parameter_bounds(gp, &bindings, callee_name, span, errors);
         }
         // Only previously unbound parameters can have been solved by a
         // witness. Keep the actual type (e.g. VecIter[int]), including
@@ -37382,7 +37439,7 @@ impl<'a> BoundCtx<'a> {
                 Some((g.name.clone(), TypeCheckCtx::mark_type_params(ty, &*gs)))
             }).collect();
             if !witnesses.is_empty() {
-                self.method_witnesses.borrow_mut().insert(call.id, witnesses);
+                self.method_witnesses.borrow_mut().insert(id, witnesses);
             }
         }
     }
@@ -37792,10 +37849,7 @@ impl<'a> BoundCtx<'a> {
             any_shape_matched = true;
             let mut cand_errors: Vec<Diagnostic> = Vec::new();
             for cb in &recv.carrier_bounds {
-                let Some(concrete) = subst.get(&cb.name) else { continue; };
-                for bound in &cb.bounds {
-                    self.check_satisfaction(concrete, bound, &cb.name, method_name, span, &mut cand_errors);
-                }
+                self.check_parameter_bounds(cb, &subst, method_name, span, &mut cand_errors);
             }
             if cand_errors.is_empty() {
                 satisfied_any = true;
@@ -44473,6 +44527,12 @@ fn type_refs_equiv_modulo_self(a: &TypeRef, b: &TypeRef, recv_name: &str) -> boo
                 && ga.iter().zip(gb.iter())
                     .all(|(x, y)| type_refs_equiv_modulo_self(x, y, recv_name))
         }
+        // D239 applies recursively, e.g. Next[[]u8] and a mapped
+        // sequence whose result has been normalized to Option[Vec[u8]].
+        (TypeRef::Array(item, _), TypeRef::Named { path, generics, .. })
+        | (TypeRef::Named { path, generics, .. }, TypeRef::Array(item, _))
+            if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 =>
+            type_refs_equiv_modulo_self(item, &generics[0], recv_name),
         (TypeRef::Array(ia, _), TypeRef::Array(ib, _)) =>
             type_refs_equiv_modulo_self(ia, ib, recv_name),
         (TypeRef::FixedArray(na, ia, _), TypeRef::FixedArray(nb, ib, _)) =>

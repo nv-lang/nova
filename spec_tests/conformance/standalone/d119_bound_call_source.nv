@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 2 3 5
+module standalone.d119_bound_call_source
+
+import std.collections.vec_seq.{map}
+
+type Record { text str }
+fn encode(text str) -> []u8 => text.bytes().clone()
+
+fn main() Io -> () {
+    ro records []Record = [Record { text: "one" }, Record { text: "three" }]
+    mut chunks [][]u8 = []
+    chunks.extend(records.map{|r| encode(r.text)})
+    println("${chunks.len()} ${chunks[0].len()} ${chunks[1].len()}")
+}
