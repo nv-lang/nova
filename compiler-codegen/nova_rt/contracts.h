@@ -149,12 +149,13 @@ static inline void nova_contract_violation_dyn(
  * point altogether. `fn_name` is printed here and only here -- in the
  * location-less doors it stays unprinted (Plan 140.1).
  *
- * The buffer is larger than the location-less doors' on purpose: truncation
- * cuts the END, and the end is where the second place lives. A message long
- * enough to reach the limit still loses it, but only past 1023 characters
- * instead of 511. `caller_file` is a `nova_str` (not NUL-terminated); it is
- * rendered into a stack buffer here, inside the snprintf call, so nothing
- * outlives this frame. */
+ * The buffer is larger than the location-less doors', and the tail is
+ * KEPT: the head is limited to leave room and `nova_append_tail` puts the
+ * tail after it: a message long enough to reach the limit is cut short,
+ * the tail stays (registry #2384 -- a 1100-character
+ * message used to push the tail out of the buffer entirely). `caller_file`
+ * is a `nova_str` (not NUL-terminated); it is rendered into a stack buffer
+ * here, inside the snprintf call, so nothing outlives this frame. */
 static inline void nova_contract_violation_s(
     NovaContractKind kind,
     const char* fn_name,
@@ -167,20 +168,24 @@ static inline void nova_contract_violation_s(
 {
     char fbuf[260];
     char buf[1024];
+    char tail[640];
+    size_t tail_len = nova_place_tail(tail, sizeof(tail), fn_name, site_file, site_line);
     const char* kind_str =
         (kind == NOVA_CONTRACT_PRE)  ? "requires" :
         (kind == NOVA_CONTRACT_POST) ? "ensures"  :
                                        "invariant";
     if (user_msg) {
-        snprintf(buf, sizeof(buf),
-            "%s:%d: %s failed: %s (%s) [in %s at %s:%d]",
+        nova_head_utf8_align(buf, sizeof(buf) - tail_len, snprintf(buf, sizeof(buf) - tail_len,
+            "%s:%d: %s failed: %s (%s)",
             nova_loc_cstr(caller_file, fbuf, sizeof(fbuf)), caller_line, kind_str,
-            user_msg, contract_src, fn_name, site_file, site_line);
+            user_msg, contract_src));
+        nova_append_tail(buf, sizeof(buf), tail, tail_len);
     } else {
-        snprintf(buf, sizeof(buf),
-            "%s:%d: %s failed: %s [in %s at %s:%d]",
+        nova_head_utf8_align(buf, sizeof(buf) - tail_len, snprintf(buf, sizeof(buf) - tail_len,
+            "%s:%d: %s failed: %s",
             nova_loc_cstr(caller_file, fbuf, sizeof(fbuf)), caller_line, kind_str,
-            contract_src, fn_name, site_file, site_line);
+            contract_src));
+        nova_append_tail(buf, sizeof(buf), tail, tail_len);
     }
     nova_contract_fail(buf);
 }
@@ -201,11 +206,13 @@ static inline void nova_contract_violation_dyn_s(
         (kind == NOVA_CONTRACT_PRE)  ? "requires" :
         (kind == NOVA_CONTRACT_POST) ? "ensures"  :
                                        "invariant";
-    snprintf(buf, sizeof(buf),
-        "%s:%d: %s failed: %.*s (%s) [in %s at %s:%d]",
+    char tail[640];
+    size_t tail_len = nova_place_tail(tail, sizeof(tail), fn_name, site_file, site_line);
+    nova_head_utf8_align(buf, sizeof(buf) - tail_len, snprintf(buf, sizeof(buf) - tail_len,
+        "%s:%d: %s failed: %.*s (%s)",
         nova_loc_cstr(caller_file, fbuf, sizeof(fbuf)), caller_line, kind_str,
-        (int)user_msg.len, (const char*)user_msg.ptr, contract_src,
-        fn_name, site_file, site_line);
+        (int)user_msg.len, (const char*)user_msg.ptr, contract_src));
+    nova_append_tail(buf, sizeof(buf), tail, tail_len);
     nova_contract_fail(buf);
 }
 

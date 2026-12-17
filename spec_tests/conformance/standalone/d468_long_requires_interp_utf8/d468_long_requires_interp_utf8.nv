@@ -1,0 +1,21 @@
+// EXPECT_RUNTIME_PANIC d468_long_requires_interp_utf8.nv:20: requires failed:
+// EXPECT_STDERR d468_long_requires_interp_utf8.nv:20:
+// EXPECT_STDERR requires failed:
+// EXPECT_STDERR [in interp at
+// EXPECT_STDERR callee.nv:5]
+// Registry #2384 (D468, "the message carries both places"). The tail naming
+// the check point used to be printed LAST into a fixed 1024-byte buffer, so
+// a long message pushed it out: a message of 1100 characters left only the
+// caller's place. The tail is now reserved at the end of the buffer and the
+// MESSAGE is what gives way. Declaration and call are in different files, so
+// each file coordinate can fail on its own; each coordinate has its own
+// marker.
+//
+// An interpolated message whose cut falls INSIDE a two-byte character: the head must back off to a character boundary, not print a broken byte.
+module standalone.d468_long_requires_interp_utf8
+
+import ./callee.{interp}
+
+fn main() Io -> () {
+    println(interp(-1))
+}
