@@ -56321,17 +56321,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let src = self.emit_expr(source)?;
             let struct_ty = self.var_types.get(&src).cloned()
                 .unwrap_or_else(|| self.infer_expr_c_type(source));
-            // struct_ty is like "Nova_Point*" — strip the "*" to get struct name
-            let struct_name = struct_ty.trim_end_matches('*').trim().to_string();
-            if !struct_ty.ends_with('*') || struct_name == "void" || struct_name.is_empty() {
-                return Err(format!(
-                    "cannot determine type for spread `{{...{}}}` — add explicit type annotation",
-                    src
-                ));
-            }
-            self.line(&format!("{struct_name}* {tmp} = ({struct_name}*)nova_alloc(sizeof({struct_name}));",
-                struct_name = struct_name, tmp = tmp));
-            self.line(&format!("*{tmp} = *{src};", tmp = tmp, src = src));
+            // D60: copy the source before applying overrides. A value
+            // record is already inline and has no pointer to dereference.
+            let access = if struct_ty.starts_with("NovaValue_") && !struct_ty.ends_with('*') {
+                self.line(&format!("{struct_ty} {tmp} = {src};"));
+                "."
+            } else {
+                let struct_name = struct_ty.trim_end_matches('*').trim();
+                if !struct_ty.ends_with('*') || struct_name == "void" || struct_name.is_empty() {
+                    return Err(format!(
+                        "cannot determine type for spread `{{...{}}}` — add explicit type annotation",
+                        src
+                    ));
+                }
+                self.line(&format!("{struct_name}* {tmp} = ({struct_name}*)nova_alloc(sizeof({struct_name}));"));
+                self.line(&format!("*{tmp} = *{src};"));
+                "->"
+            };
+            self.var_types.insert(tmp.clone(), struct_ty);
             for f in fields {
                 if !f.is_spread {
                     let val = if let Some(v) = &f.value {
@@ -56339,7 +56346,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         self.field_pun_c(&f.name) // #1498: a pun reads the local through the door
                     };
-                    self.line(&format!("{tmp}->{name} = {val};",
+                    self.line(&format!("{tmp}{access}{name} = {val};",
                         tmp = tmp, name = Self::mangle_field_name(&f.name), val = val));
                 }
             }
