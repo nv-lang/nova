@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_CONST_FN_DIV_ZERO
+module neg.d199_cli_div
+
+// nova:expect E_CONST_FN_DIV_ZERO
+fn divide(const n int) -> const int => 7 / n
+fn main() Io -> () { println(divide(0)) }

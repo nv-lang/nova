@@ -2422,6 +2422,22 @@ struct CheckResult {
     elapsed_ms: u64,
 }
 
+/// D199 validation is part of rewriting. Keep the same order as test-build
+/// and avoid planning layouts for units without any const functions.
+fn lower_const_functions(
+    module: &mut nova_codegen::ast::Module,
+    env: &nova_codegen::types::ModuleEnv,
+) -> Result<(), Vec<nova_codegen::diag::Diagnostic>> {
+    if !module.items.iter().any(|item| matches!(item,
+        nova_codegen::ast::Item::Fn(f) if f.return_is_const || f.params.iter().any(|p| p.is_const)
+    )) {
+        return Ok(());
+    }
+    let plan = nova_codegen::codegen::CEmitter::plan_value_sums(module, &env.resolved_types);
+    let errors = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(module, &plan);
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
 /// Single-file check — full pipeline (Plan 36 Ф.0 correctness fix).
 /// Phases:
 ///   1. parse
@@ -2597,20 +2613,24 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
         Some(sig_table) => nova_codegen::types::check_module_with_sig_table(&module, sig_table),
         None => nova_codegen::types::check_module(&module),
     };
-    if let Err(errs) = check_result {
-        // Plan 81 Ф.8.1: cross-file рендер — ошибка из импортированного
-        // модуля показывается в правильном файле (через SourceMap по
-        // file_id), а не byte-offset'ом в entry-исходнике.
-        let smap = build_source_map(&module, &src, path);
-        let msgs: Vec<String> =
-            errs.iter().map(|d| d.render_with_map(&smap)).collect();
-        return CheckResult {
-            file: path.to_path_buf(),
-            error: Some(msgs.join("\n")),
-            warnings: Vec::new(),
-            elapsed_ms: measure(t0),
-        };
-    }
+    // Lint the original source before dropping const declarations.
+    let check_env = match check_result {
+        Ok(env) => env,
+        Err(errs) => {
+            // Plan 81 Ф.8.1: cross-file рендер — ошибка из импортированного
+            // модуля показывается в правильном файле (через SourceMap по
+            // file_id), а не byte-offset'ом в entry-исходнике.
+            let smap = build_source_map(&module, &src, path);
+            let msgs: Vec<String> =
+                errs.iter().map(|d| d.render_with_map(&smap)).collect();
+            return CheckResult {
+                file: path.to_path_buf(),
+                error: Some(msgs.join("\n")),
+                warnings: Vec::new(),
+                elapsed_ms: measure(t0),
+            };
+        }
+    };
 
     // 4. infer_effects (D28) — fills in inferred effects on private fn.
     nova_codegen::types::infer_effects(&mut module);
@@ -2676,9 +2696,13 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
         }
     }
 
+    let error = lower_const_functions(&mut module, &check_env).err().map(|errs| {
+        let smap = build_source_map(&module, &src, path);
+        errs.iter().map(|d| d.render_with_map(&smap)).collect::<Vec<_>>().join("\n")
+    });
     CheckResult {
         file: path.to_path_buf(),
-        error: None,
+        error,
         warnings: lint_warnings,
         elapsed_ms: measure(t0),
     }
@@ -5420,6 +5444,11 @@ fn cmd_build_oracle(
                     }
                 }
             }
+            lower_const_functions(&mut module, &build_env).map_err(|errs| {
+                let smap = build_source_map(&module, &src, &path);
+                anyhow!("{}", errs.iter().map(|d| d.render_with_map(&smap))
+                    .collect::<Vec<_>>().join("\n"))
+            })?;
             // Plan 126.2 Ф.2 (bugfix A-Q3, 2026-07-21): inject the NON-serde
             // synthesized built-in protocol methods (Equal/Hash/Clone/Compare/
             // Display/Debug) into module.items so codegen emits real C bodies
