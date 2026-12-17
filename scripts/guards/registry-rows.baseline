@@ -2713,8 +2713,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2486-2486 record RC8 acceptance findings and regression coverage.
 # Rows 2487-2487 record RC8 acceptance findings and regression coverage.
 # Rows 2488-2488 record RC8 acceptance findings and regression coverage.
-rows=2396
-max=2488
+# Rows 2489-2489 record RC8 acceptance findings and regression coverage.
+rows=2397
+max=2489
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
