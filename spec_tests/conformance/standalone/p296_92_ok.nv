@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 2 3 7
+module standalone.p296_92_ok
+
+fn main() {
+    ro src = [1, 2]
+    ro dst []int = [0, ...src]
+    ro a [2]int = [5, 7]
+    ro b [2]int = a
+    println("${dst[2]} ${dst.len()} ${b[1]}")
+}

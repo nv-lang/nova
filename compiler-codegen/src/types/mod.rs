@@ -10660,6 +10660,23 @@ impl<'a> TypeCheckCtx<'a> {
                 // (`enforce_binding_rest = true`) — only `ro`/`mut` bindings
                 // (this is the `Stmt::Let` walk), not match-arms/for-loops.
                 let scrut_ty = self.infer_expr_type(&d.value, scope);
+                // No declared slot: D60 still applies to every spread.
+                if d.ty.is_none() {
+                    if let ExprKind::ArrayLit(items) = &d.value.kind {
+                        let inferred = scrut_ty.clone().or_else(|| items.iter().find_map(|el| {
+                            let ArrayElem::Spread(src) = el else { return None };
+                            self.infer_expr_type(src, scope)
+                        }));
+                        if let Some(dst) = inferred {
+                            if let Some(found) = self.array_mismatch_found(&d.value, &dst, gs, gs, scope) {
+                                errors.push(Diagnostic::new(
+                                    format!("[E7301] incompatible array spread of type `{found}`"),
+                                    d.value.span,
+                                ));
+                            }
+                        }
+                    }
+                }
                 self.check_priv_pattern_recursive_inner(
                     &d.pattern, scrut_ty.as_ref(), true, errors,
                 );
@@ -25341,17 +25358,7 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(found) = self.mono_mismatch_found(expr, expected, expr_gs, exp_gs, scope) {
                 return Compat::Bad { found };
             }
-            // Registry 221.1 TBD-1 (nova-alula survey item 128
-            // `fixarr_to_vec_arg`, task 150, 2026-11-15): a fixed array and a
-            // slice are DIFFERENT C representations (a by-value
-            // `_NovaFixArr_N_T` struct vs a `Nova_Vec__T*` pointer) — passing
-            // one where the other is declared is a CC-FAIL inside generated
-            // C with a coordinate useless to the Nova author. The implicit
-            // [N]T -> []T conversion is a LANGUAGE question (needs its own
-            // D-block), so the door refuses by name until that decision:
-            // the diagnostic names the fix (a fresh-slice copy or an [N]T
-            // parameter).
-            if let Some(found) = self.fixarr_slice_mismatch_found(expr, expected, scope) {
+            if let Some(found) = self.array_mismatch_found(expr, expected, expr_gs, exp_gs, scope) {
                 return Compat::Bad { found };
             }
         }
@@ -25405,40 +25412,43 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// TBD-1: `Some(found-type)` when the value is a FIXED ARRAY and the
-    /// slot a SLICE, or the reverse — the two never reinterpret safely (a
-    /// struct by value vs a heap Vec pointer). The directional conversion
-    /// is a language decision pending its D-block; until then the door
-    /// refuses with the fix spelled out.
-    fn fixarr_slice_mismatch_found(
+    /// D500: fixed arrays and Vecs have different representations.
+    /// D60: a spread must supply a Vec of the destination element type.
+    fn array_mismatch_found(
         &self,
         expr: &Expr,
         expected: &TypeRef,
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<String> {
-        // An ARRAY LITERAL in a fixed slot is a legitimate BUILD (a_q3's
-        // `mut out [3]Holder2 = [...]`): only a TYPED slice value reaching a
-        // fixed slot (or a typed fixed reaching a slice) is the boundary
-        // refusal.
-        if matches!(expr.kind, ExprKind::ArrayLit(_)) {
+        let expected = self.spell_through_aliases(expected);
+        let dst = array_elem_type(&expected)?;
+        if let ExprKind::ArrayLit(items) = &expr.kind {
+            // D60: each spread reads an existing Vec. The first ordinary
+            // item cannot establish the representation of any spread.
+            for item in items {
+                let ArrayElem::Spread(src) = item else { continue };
+                let Some(ty) = self.infer_expr_type(src, scope) else { continue };
+                let ty = self.spell_through_aliases(&ty);
+                if matches!(ty, TypeRef::FixedArray(..)) {
+                    return Some(Self::typeref_display(&ty));
+                }
+                if let Some(from) = array_elem_type(&ty) {
+                    if distinct_mono(
+                        &self.resolved_cat_of(dst, exp_gs),
+                        &self.resolved_cat_of(from, expr_gs),
+                    ) {
+                        return Some(Self::typeref_display(&ty));
+                    }
+                }
+            }
             return None;
         }
-        let found_tr = self.infer_expr_type(expr, scope)?;
-        let kind_of = |t: &TypeRef| match t {
-            TypeRef::FixedArray(..) => Some("fixed"),
-            TypeRef::Array(..) => Some("slice"),
-            _ => None,
-        };
-        // `Compat::Bad.found` is the FOUND-TYPE string: the callers spell
-        // their own E7301 around it (same convention as the №1015 mono
-        // door); the representation reasoning lives in the fixtures and the
-        // registry row.
-        match (kind_of(&found_tr), kind_of(expected)) {
-            // ONLY the cross pair refuses: slice->slice and fixed->fixed are
-            // legitimate (the kind_of arms above are exact matches).
-            (Some(k), Some(e)) if k != e => Some(Self::typeref_display(&found_tr)),
-            _ => None,
-        }
+        let found = self.spell_through_aliases(&self.infer_expr_type(expr, scope)?);
+        array_elem_type(&found)?;
+        (matches!(expected, TypeRef::FixedArray(..)) != matches!(found, TypeRef::FixedArray(..)))
+            .then(|| Self::typeref_display(&found))
     }
 
     fn mono_mismatch_found(
