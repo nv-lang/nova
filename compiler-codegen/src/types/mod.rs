@@ -35340,6 +35340,78 @@ fn walk_default_body_expr(e: &Expr, tname: &str, ok: &mut bool, probe: &dyn Defa
     }
 }
 
+/// D72/D145. A protocol name can refer to distinct declarations in
+/// different modules. Select the declaration at the bound, then use that
+/// same declaration for both its parameters and its flattened methods.
+struct BoundProtocols<'a> {
+    module: &'a Module,
+    declarations: HashMap<String, Vec<&'a TypeDecl>>,
+    methods: HashMap<Span, Vec<EffectMethod>>,
+}
+
+impl<'a> BoundProtocols<'a> {
+    fn new(module: &'a Module) -> Self {
+        let mut registry = Self {
+            module,
+            declarations: HashMap::new(),
+            methods: HashMap::new(),
+        };
+        for item in &module.items {
+            if let Item::Type(td) = item {
+                if matches!(td.kind, TypeDeclKind::Protocol { .. }) {
+                    registry.declarations.entry(td.name.clone()).or_default().push(td);
+                }
+            }
+        }
+        for td in registry.declarations.values().flatten() {
+            let mut methods = Vec::new();
+            registry.flatten(td, &mut HashSet::new(), &mut methods);
+            registry.methods.insert(td.span, methods);
+        }
+        registry
+    }
+
+    fn resolve(&self, bound: &TypeRef) -> Option<&'a TypeDecl> {
+        let TypeRef::Named { path, span, .. } = bound else { return None };
+        let candidates = self.declarations.get(path.last()?)?;
+        if candidates.len() > 1 {
+            if let Some(td) = candidates.iter().find(|t| t.span.file_id == span.file_id) {
+                return Some(*td);
+            }
+            // Same precedence as TypeCheckCtx::types_get_for_file.
+            let peers = &self.module.peer_files;
+            if let Some(file) = peers.iter().find(|f| f.file_id == span.file_id) {
+                for import in &file.imports {
+                    for td in candidates {
+                        if peers.iter().any(|f| f.file_id == td.span.file_id
+                            && TypeCheckCtx::path_matches_import(&f.path, &import.path))
+                        {
+                            return Some(*td);
+                        }
+                    }
+                }
+            }
+        }
+        candidates.last().copied()
+    }
+
+    fn flatten(&self, td: &TypeDecl, seen: &mut HashSet<Span>, out: &mut Vec<EffectMethod>) {
+        if !seen.insert(td.span) { return; }
+        let TypeDeclKind::Protocol { methods, embeds } = &td.kind else { return };
+        out.extend(methods.iter().cloned());
+        for embed in embeds {
+            if let Some(child) = self.resolve(embed) {
+                self.flatten(child, seen, out);
+            }
+        }
+    }
+
+    fn get(&self, bound: &TypeRef) -> Option<(&'a TypeDecl, &[EffectMethod])> {
+        let td = self.resolve(bound)?;
+        Some((td, self.methods.get(&td.span)?))
+    }
+}
+
 /// Plan 15 (D72): registry для bound enforcement.
 ///
 /// `protocol_specs`: для каждого `type Foo protocol { ... }` — список
@@ -35359,7 +35431,7 @@ struct BoundCtx<'a> {
     /// direct + recursive embedded protocol methods. Поэтому owned `Vec`,
     /// а не borrow в AST (синтетическая копия после embed-expansion).
     /// Flatten построен в `BoundCtx::build` через DFS с cycle-protection.
-    protocol_specs: HashMap<String, Vec<EffectMethod>>,
+    protocol_specs: BoundProtocols<'a>,
     /// Plan 15 D53 strict: effect-kind типы. Рспользуется для
     /// дифференциированного error-сообщения, если их пытаются
     /// использовать как bound («`Db` is an effect, not a protocol»).
@@ -35524,9 +35596,6 @@ impl<'a> DefaultBodyProbe for BoundCtx<'a> {
 
 impl<'a> BoundCtx<'a> {
     fn build(module: &'a Module, sig: &'a crate::sig_registry::SigRegistry<'a>) -> Self {
-        // Plan 101.4: direct = name → (own methods, embed-typerefs).
-        // Используется для flatten DFS ниже.
-        let mut direct: HashMap<String, (Vec<EffectMethod>, Vec<TypeRef>)> = HashMap::new();
         // U.2.3.2: fn_decls/method_table no longer built here — read from `sig`.
         let mut sum_variant_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -35694,12 +35763,6 @@ impl<'a> BoundCtx<'a> {
                     // bound (D72); effect-kind → отдельный registry для
                     // диагностики «used as bound but it's an effect».
                     match &t.kind {
-                        TypeDeclKind::Protocol { methods, embeds } => {
-                            direct.insert(
-                                t.name.clone(),
-                                (methods.clone(), embeds.clone()),
-                            );
-                        }
                         TypeDeclKind::Effect(_) => {
                             effect_decls.insert(t.name.clone(), t);
                         }
@@ -35716,40 +35779,7 @@ impl<'a> BoundCtx<'a> {
             }
         }
 
-        // Plan 101.4 flatten: для каждого protocol'а собираем полный
-        // список методов = direct ∪ recursively-embedded. Cycle-protection
-        // через `seen` — если протокол повторно встречается в DFS, его
-        // методы НЕ добавляются повторно (silent skip; error diagnostic —
-        // в `check_protocol_embeds` отдельно). Duplicate-method конфликты
-        // тоже только в check_protocol_embeds; здесь — bag-union.
-        fn flatten_dfs(
-            name: &str,
-            direct: &HashMap<String, (Vec<EffectMethod>, Vec<TypeRef>)>,
-            seen: &mut std::collections::HashSet<String>,
-            out: &mut Vec<EffectMethod>,
-        ) {
-            if !seen.insert(name.to_string()) {
-                return;
-            }
-            let Some((methods, embeds)) = direct.get(name) else { return; };
-            for m in methods {
-                out.push(m.clone());
-            }
-            for e in embeds {
-                if let TypeRef::Named { path, .. } = e {
-                    if let Some(emb_name) = path.last() {
-                        flatten_dfs(emb_name, direct, seen, out);
-                    }
-                }
-            }
-        }
-        let mut protocol_specs: HashMap<String, Vec<EffectMethod>> = HashMap::new();
-        for name in direct.keys() {
-            let mut out = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            flatten_dfs(name, &direct, &mut seen, &mut out);
-            protocol_specs.insert(name.clone(), out);
-        }
+        let protocol_specs = BoundProtocols::new(module);
 
         // Plan 162 Ф.3: build type_defining_modules and type_method_map for BoundCtx.
         // Same logic as TypeCheckCtx.build; BoundCtx needs them for is_inherent_method
@@ -36554,7 +36584,7 @@ impl<'a> BoundCtx<'a> {
             Some(n) => n.clone(),
             None => return,
         };
-        let Some(spec_methods) = self.protocol_specs.get(&name) else {
+        let Some((_, spec_methods)) = self.protocol_specs.get(&TypeRef::Named { path: proto_name.to_vec(), generics: vec![], span }) else {
             // Unknown protocol — diagnostic с hint'ом про D142.
             // Permissive если effect (effect-литерал, не protocol-литерал).
             if !self.effect_decls.contains_key(&name) {
@@ -36679,7 +36709,7 @@ impl<'a> BoundCtx<'a> {
             _ => return,
         };
         // Skip non-protocol type bindings.
-        let Some(spec_methods) = self.protocol_specs.get(&proto_name) else { return; };
+        let Some((_, spec_methods)) = self.protocol_specs.get(&obj_ty) else { return; };
         // Method обязан быть в protocol-spec.
         let known: bool = spec_methods.iter().any(|m| m.name == method_name);
         if known { return; }
@@ -37034,10 +37064,7 @@ impl<'a> BoundCtx<'a> {
                 let Some(methods) = carrier.and_then(|n| self.sig.method_table.get(n)) else { continue };
                 for bound in &gp.bounds {
                     if !typeref_mentions_any(bound, &unknown) { continue; }
-                    let TypeRef::Named { path, .. } = bound else { continue };
-                    let Some(name) = path.last() else { continue };
-                    let Some(td) = self.type_decls.get(name) else { continue };
-                    let Some(required) = self.protocol_specs.get(name) else { continue };
+                    let Some((td, required)) = self.protocol_specs.get(bound) else { continue };
                     for req in required {
                         let Some(overloads) = methods.get(&req.name) else { continue };
                         let args = protocol_arguments(td, &subst_typeref(bound, bindings));
@@ -38738,12 +38765,12 @@ impl<'a> BoundCtx<'a> {
     /// free; no NEW hierarchy notion is invented here. If either name is not a
     /// registered protocol (an effect, a type-set, or simply unknown), only the
     /// exact-name match above can succeed — no guessing at unregistered shapes.
-    fn generic_bound_covers(&self, have: &str, want: &str) -> bool {
-        if have == want {
-            return true;
+    fn generic_bound_covers(&self, have: &TypeRef, want: &TypeRef) -> bool {
+        let Some((want_td, want_spec)) = self.protocol_specs.get(want) else { return false };
+        let Some((have_td, have_spec)) = self.protocol_specs.get(have) else { return false };
+        if have_td.name == want_td.name {
+            return have_td.span == want_td.span;
         }
-        let Some(want_spec) = self.protocol_specs.get(want) else { return false; };
-        let Some(have_spec) = self.protocol_specs.get(have) else { return false; };
         want_spec.iter().all(|req| {
             have_spec.iter().any(|m| m.name == req.name && m.params.len() == req.params.len())
                 || req.default_body.is_some()
@@ -38894,7 +38921,7 @@ impl<'a> BoundCtx<'a> {
         if let Some(gp) = self.current_fn_gs.borrow().get(&concrete_name) {
             let covered = gp.bounds.iter().any(|b| {
                 let TypeRef::Named { path: bpath, .. } = b else { return false };
-                bpath.len() == 1 && self.generic_bound_covers(&bpath[0], &bound_name)
+                bpath.len() == 1 && self.generic_bound_covers(b, bound)
             });
             if covered {
                 return;
@@ -38935,7 +38962,7 @@ impl<'a> BoundCtx<'a> {
             // check below — same path every non-primitive concrete type
             // takes for a non-builtin bound.
         }
-        let Some(spec_methods) = self.protocol_specs.get(&bound_name) else {
+        let Some((td, spec_methods)) = self.protocol_specs.get(bound) else {
             // Bound — не зарегистрирован ни как protocol, ни как effect.
             // Может быть type alias / record / unknown. Пока пропускаем —
             // formal check'а не делаем (best-effort permissive).
@@ -38944,9 +38971,8 @@ impl<'a> BoundCtx<'a> {
         // Plan 97 Ф.2: shared satisfaction-логика с anon-вариантом.
         self.check_satisfaction_against_methods(
             concrete,
-            spec_methods.as_slice(),
-            &self.type_decls.get(&bound_name)
-                .map(|td| protocol_arguments(td, bound)).unwrap_or_default(),
+            spec_methods,
+            &protocol_arguments(td, bound),
             Some(&bound_name),
             type_param_name,
             fn_name,
