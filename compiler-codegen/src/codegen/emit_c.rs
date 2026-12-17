@@ -15133,7 +15133,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 HandlerMethodBody::Block(b) => {
+                    // #2467: only a block has a D432 parameter cleanup scope.
+                    // Use the caller's effect-qualified transfer positions with
+                    // the implementation's local names and resolved C types.
+                    let op = self.decl_consume_modes.effects.operation(&eff, &m.name);
+                    let cleanups: Vec<_> = method_param_types.iter().enumerate()
+                        .filter(|(i, (_, ty))| op.is_some_and(|op| op.transfers.contains(i))
+                            && self.auto_cleanup_pure_types.contains(&self.auto_cleanup_type_name(ty)))
+                        .map(|(_, param)| param.clone())
+                        .collect();
+                    let owns_params = !cleanups.is_empty();
+                    let saved = std::mem::replace(&mut self.pending_param_cleanups, cleanups);
                     let hm_block_id = self.enter_defer_scope(b, false);
+                    self.pending_param_cleanups = saved;
                     self.emit_stmts_nested(b)?;
                     let last_is_return = b.stmts.last()
                         .map(|s| matches!(s, Stmt::Return { .. }))
@@ -15142,6 +15154,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         if ret_ty != "nova_unit" { self.mark_return_branches(trailing); }
                         let v = self.emit_expr_nested(trailing)?;
                         self.disarm_returned_value(trailing, ret_ty == "nova_unit");
+                        // The C expression can still read a parameter. Finish
+                        // evaluating it before running that parameter's cleanup.
+                        let v = if owns_params && v != "NOVA_UNIT" {
+                            if ret_ty == "nova_unit" {
+                                self.line(&format!("(void)({v});"));
+                                "NOVA_UNIT".to_string()
+                            } else {
+                                let result = self.fresh_tmp();
+                                self.line(&format!("{ret_ty} {result} = {v};"));
+                                result
+                            }
+                        } else { v };
                         self.leave_defer_scope(hm_block_id);
                         if ret_ty == "nova_unit" {
                             self.line(&format!("(void)({}); return NOVA_UNIT;", v));

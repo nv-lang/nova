@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.r2467_handler_arrow
+
+type Ticket consume { tag int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
+type Sink effect { fn take(consume t Ticket) -> int }
+
+fn main() -> () {
+    ro h = effect Sink {
+        // nova:expect D133-not-consumed -- an expression body has no cleanup scope under D432
+        take(x Ticket) -> int => x.tag
+    }
+}
