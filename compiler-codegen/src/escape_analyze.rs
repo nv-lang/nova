@@ -541,7 +541,9 @@ fn analyze_fn(
     result: &mut EscapeResult,
 ) {
     let key = fn_id(fd);
+    let escaped = collect_escaped_idents(fd);
     let mut ctx = EscapeCtx {
+        escaped: &escaped,
         value_records,
         resolved_types,
         scopes: vec![Scope::default()],
@@ -561,7 +563,6 @@ fn analyze_fn(
     }
     // Plan 172.14 (sret/_out §3): независимый ident-эскейп walker (по имени,
     // любые типы) для placement-предиката стек-слота видов.
-    let escaped = collect_escaped_idents(fd);
     if !escaped.is_empty() {
         result.ident_escapes_per_fn.insert(key, escaped);
     }
@@ -965,6 +966,7 @@ fn ie_expr(e: &Expr, esc: bool, out: &mut HashSet<String>, sink: ArgSink) {
 
 /// Per-fn analysis context — scope stack + accumulator.
 struct EscapeCtx<'a> {
+    escaped: &'a HashSet<String>,
     value_records: &'a HashSet<String>,
     /// Channel 196 (#450): the checker's type for every expression id.
     /// Empty for `analyze_module` (no channel) -- the shape rules then
@@ -1003,8 +1005,7 @@ struct Scope {
     /// Key: binding name; value: source TypeDecl name (informational).
     value_record_locals: HashMap<String, String>,
     /// Locals declared in this scope that are bound to a primitive scalar type.
-    /// Key: binding name; value: primitive type name (e.g. "int", "f64").
-    primitive_locals: HashMap<String, String>,
+    primitive_locals: HashSet<String>,
 }
 
 impl<'a> EscapeCtx<'a> {
@@ -1033,27 +1034,11 @@ impl<'a> EscapeCtx<'a> {
         }
     }
 
-    /// True if `name` is currently bound to a primitive-scalar local.
-    fn lookup_primitive_local(&self, name: &str) -> Option<&str> {
-        for s in self.scopes.iter().rev() {
-            if let Some(tname) = s.primitive_locals.get(name) {
-                return Some(tname.as_str());
-            }
-        }
-        None
-    }
-
-    fn register_primitive_local(&mut self, binding: &str, type_name: &str) {
-        if let Some(top) = self.scopes.last_mut() {
-            top.primitive_locals.insert(binding.to_string(), type_name.to_string());
-        }
-    }
-
     /// Mark `name` as promoted (escape detected).
     /// Accepts both value-record locals AND primitive-scalar locals.
     fn mark_promoted(&mut self, name: &str) {
         if self.lookup_value_record_local(name).is_some()
-            || self.lookup_primitive_local(name).is_some()
+            || self.scopes.iter().rev().any(|s| s.primitive_locals.contains(name))
         {
             self.promoted.insert(name.to_string());
         }
@@ -1200,24 +1185,41 @@ impl<'a> EscapeCtx<'a> {
     fn walk_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let(decl) => {
-                // Side-effects in RHS — walk first (not return position).
-                self.walk_expr(&decl.value);
-                // Register binding if it's a simple Ident pattern AND type
-                // resolves to a value-record.
+                // A pointer returned via a local alias retains the original
+                // cell. Reuse the identifier sink walk, before binding the name.
+                if matches!(&decl.pattern, Pattern::Ident { name, .. } if self.escaped.contains(name))
+                    && matches!(decl.value.kind, ExprKind::Unary { op: UnOp::AddrOf, .. })
+                {
+                    self.walk_expr_in_escape(&decl.value);
+                } else {
+                    self.walk_expr(&decl.value);
+                }
                 if let Pattern::Ident { name, .. } = &decl.pattern {
                     let resolved = decl.ty.as_ref()
                         .and_then(|t| self.resolve_value_record_type(t))
                         .or_else(|| self.infer_value_record_from_expr(&decl.value));
                     if let Some(type_name) = resolved {
                         self.register_value_record_local(name, &type_name);
-                    } else if let Some(prim_name) = decl.ty.as_ref().and_then(|t| {
-                        if let TypeRef::Named { path, .. } = t {
-                            path.last().and_then(|n| {
-                                if is_primitive_for_escape(n) { Some(n.clone()) } else { None }
-                            })
-                        } else { None }
-                    }) {
-                        self.register_primitive_local(name, &prim_name);
+                    } else {
+                        // D216 §4: an inferred scalar owns storage just like an
+                        // annotated one. Only register local declarations here,
+                        // never the parameter or receiver supplying the value.
+                        use crate::types::ResolvedType as R;
+                        let primitive = match &decl.ty {
+                            Some(TypeRef::Named { path, .. }) =>
+                                path.last().is_some_and(|n| is_primitive_for_escape(n)),
+                            Some(_) => false,
+                            None => match self.resolved_types.get(&decl.value.id) {
+                                Some(R::Scalar { .. } | R::Float { .. } | R::Bool) => true,
+                                Some(R::Named { name, .. }) => is_primitive_for_escape(name),
+                                _ => false,
+                            },
+                        };
+                        if primitive {
+                            if let Some(scope) = self.scopes.last_mut() {
+                                scope.primitive_locals.insert(name.clone());
+                            }
+                        }
                     }
                 }
             }
@@ -1776,6 +1778,44 @@ mod tests {
     fn analyze(src: &str) -> EscapeResult {
         let module = parse(src).expect("parse");
         analyze_module(&module)
+    }
+
+    #[test]
+    fn inferred_primitive_escape_uses_owned_storage() {
+        let mut module = parse(r#"
+module esc.primitive
+fn direct(n int) -> *mut int {
+    mut x = n
+    return &x
+}
+fn tail(n bool) -> *bool {
+    ro x = n
+    (&x)
+}
+fn via_alias(n f64) -> *f64 {
+    ro x = n
+    ro p = &x
+    p
+}
+fn borrow(mut x int) -> *mut int => &x
+fn local(n int) -> int {
+    ro x = n
+    ro p = &x
+    x + 1
+}
+"#).expect("parse");
+        crate::number_exprs::number_exprs(&mut module);
+        // The debug checker needs more than the default test thread stack.
+        let r = std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(move || {
+            let env = crate::types::check_module(&module).expect("check");
+            analyze_module_with_types(&module, &env.resolved_types, &env.resolved_callees)
+        }).unwrap().join().unwrap();
+        for f in ["direct", "tail", "via_alias"] {
+            assert!(r.is_promoted(f, "x"), "{f}");
+            assert!(!r.is_promoted(f, "n"), "{f}");
+        }
+        assert!(!r.is_promoted("borrow", "x"));
+        assert!(!r.is_promoted("local", "x"));
     }
 
     #[test]
