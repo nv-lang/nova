@@ -366,7 +366,7 @@ fn HashMap[str, V Deserialize].deserialize[D Deserializer](mut d D) -> Result[Ha
 #unstable
 export type IntString value { ro value int }
 
-fn IntString @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
+export fn IntString @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
 
 export fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] {
     ro text = d.deser_str()?
@@ -380,7 +380,7 @@ export fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, De
 #unstable
 export type U64String value { ro value u64 }
 
-fn U64String @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
+export fn U64String @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
 
 export fn U64String.deserialize[D Deserializer](mut d D) -> Result[U64String, DeError] {
     ro text = d.deser_str()?

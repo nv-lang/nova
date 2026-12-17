@@ -23,6 +23,8 @@ test "D346: an imported schema combines numeric and decimal string fields" {
 test "decimal wrappers remain available for standalone and array values" {
     ro max = U64String{ value: u64.MAX }
     assert(json_encode(max)!! == "\"18446744073709551615\"")
+    ro delta = IntString{ value: -7 }
+    assert(json_encode(delta, safe_integers: true)!! == "\"-7\"")
     ro numbers []IntString = [IntString{ value: -7 }, IntString{ value: 42 }]
     ro wire = json_encode(numbers)!!
     assert(wire == "[\"-7\",\"42\"]")

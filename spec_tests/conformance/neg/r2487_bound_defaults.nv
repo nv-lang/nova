@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.r2487_bound_defaults
+
+type Measured protocol { @size() -> int }
+type Plain { n int }
+type Sample { n int }
+fn Sample @size() -> int => @n
+type Meter { base int }
+
+fn measure[T Measured](x T, offset int = 0, scale int = 1) -> int => x.size() * scale + offset
+fn Meter @read[T Measured](x T, offset int = 0) -> int => @base + x.size() + offset
+fn choose(x str) -> int => x.byte_len()
+fn choose[T Measured](x T, scale int = 1) -> int => x.size() * scale
+
+fn probe[T Measured](fallback Sample, offset int = 0, x T = fallback) -> int => x.size() + offset
+
+fn main() Io -> () {
+    ro p = Plain { n: 7 }
+    ro meter = Meter { base: 1 }
+    // nova:expect E_BOUND_NOT_SATISFIED -- both defaults omitted
+    println(measure(p))
+    // nova:expect E_BOUND_NOT_SATISFIED -- skip the first default
+    println(measure(p, scale: 2))
+    // nova:expect E_BOUND_NOT_SATISFIED -- explicit type argument
+    println(measure[Plain](p))
+    // nova:expect E_BOUND_NOT_SATISFIED -- method-level generic
+    println(meter.read(p))
+    // nova:expect E_BOUND_NOT_SATISFIED -- the exact-arity sibling requires str
+    println(choose(p))
+    // nova:expect E_BOUND_NOT_SATISFIED -- full call with reordered named arguments
+    println(measure(p, scale: 2, offset: 1))
+    // nova:expect E_BOUND_NOT_SATISFIED -- x supplies T across a skipped default
+    println(probe(Sample { n: 9 }, x: p))
+}
