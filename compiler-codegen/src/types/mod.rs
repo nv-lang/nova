@@ -28439,10 +28439,28 @@ impl<'a> TypeCheckCtx<'a> {
     /// вызовом или аннотацией тип получала — проходила только эта.
     fn qualified_unit_variant_typeref(&self, expr: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
         let owner = self.qualified_unit_variant_owner(expr, scope)?;
+        let td = self.types_get_for_file(owner, expr.span.file_id)?;
+        let mut path = vec![owner.to_string()];
+        // Идентичность МОДУЛЯ. Этот тип уходит не только в проверку
+        // исчерпаемости — через scope он попадает и в канал аннотаций
+        // (`f1_expr_inner`, Ident), откуда кодоген берёт C-тип локали. Для
+        // имени, объявленного в двух модулях (D381), голое имя в канале не
+        // несёт файла ссылки, и кодоген берёт.last-wins чужую сумму: локаль
+        // `ro xe = Kind.Empty` получала раскладку другого `Kind`
+        // (m176_variant_ctor_method_test, CI RUN-FAIL на строке 88). Поэтому
+        // коллидирующее имя несёт модуль ОБЪЯВЛЕНИЯ, а span — файл объявления.
+        if self.colliding_type_names.contains(owner) {
+            let modules = self.file_modules.borrow();
+            if let Some(m) = modules.get(&td.span.file_id) {
+                let mut qualified = m.clone();
+                qualified.push(owner.to_string());
+                path = qualified;
+            }
+        }
         Some(TypeRef::Named {
-            path: vec![owner.to_string()],
+            path,
             generics: Vec::new(),
-            span: expr.span,
+            span: td.span,
         })
     }
 

@@ -96,3 +96,37 @@ test "[M-176-variant-ctor-method]: control — ro-bound non-colliding variant th
     ro n = M176Tok.Alpha
     assert(n.m176_show() == "alpha")
 }
+
+// Registry 221.1, follow-up to No. 2483: a local bound from a QUALIFIED unit
+// variant now has a type in the checker scope (that is what lets the D65
+// exhaustiveness check see `match xe { ... }`), and that type reaches codegen
+// through the checker's channels. For a name two modules declare (D381) a
+// bare `Kind` in a channel named no module: which `label` the ro-bound
+// receiver dispatched to changed under it, and line 88 above went red in CI
+// (154532050252). The type now carries its declaring module. The value
+// here is checked by the variant TAG through a `match`, not through a method
+// call, so it does not depend on the pre-existing collision-dispatch defect.
+// A payload pattern (`Info(n)`) is left out on purpose: the unit-variant
+// local's C type is still the pre-existing defect's (`Nova_Slot*`,
+// [M-176-collision-variant-method-dispatch]), so its payload arm cannot
+// compile; this test locks the TAG identity the fix restores.
+test "[M-176-variant-ctor-method]: ro-bound colliding variant keeps its own module's identity (registry No. 2483 follow-up)" {
+    ro xe = Kind.Empty
+    ro xe_tag = match xe {
+        Empty   => 1
+        Full    => 2
+        _       => 3
+    }
+    assert(xe_tag == 1)
+    ro xf = Kind.Full
+    ro xf_tag = match xf {
+        Empty   => 1
+        Full    => 2
+        _       => 3
+    }
+    assert(xf_tag == 2)
+    // No `label()` value is asserted, in either form: in this three-`Kind`
+    // compile unit both the flat chain and the ro-bound form dispatch to a
+    // foreign `label` (the pre-existing collision-dispatch defect); the test
+    // above locks them equal, this one locks the TAG.
+}
