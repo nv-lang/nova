@@ -44,7 +44,7 @@
 записано это расхождение. [Статус реализации](decisions/README.md#consolidation-pilot).
 
 На Linux по D92 цель задаёт `shutdown = "managed"` в корневой секции `[runtime]` до запуска.
-**Эксперимент D75/D92 вне RC4.** В Linux с managed и Boehm GC каждый
+**Токены завершения (D75/D92, 0.1.19 RC5).** В Linux с managed и Boehm GC каждый
 вызов `AppEvents.shutdown_token()?` возвращает новый токен. Остальные
 конфигурации возвращают Unsupported. `token.wait()` ожидает запроса без
 привязки области. Локальная отмена действует только на этот токен и его

@@ -42,7 +42,7 @@ Current implementations use `Finished(value)` and `Aborted` in the
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
 On Linux set `shutdown = "managed"` in the root `[runtime]` section before startup (D92).
-**Experimental branch only (D75/D92, outside RC4).** Each
+**Shutdown tokens (D75/D92, 0.1.19 RC5).** Each
 `AppEvents.shutdown_token()?` returns a fresh token on managed Linux with
 Boehm GC. Other configurations return Unsupported. `token.wait()` waits for
 a request without binding a scope. Local cancellation affects only this

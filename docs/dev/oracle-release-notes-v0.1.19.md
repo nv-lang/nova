@@ -42,7 +42,19 @@ on Linux. Existing applications keep the default signal policy.
   work, drain active jobs or cancel them. Repeated signals do not escalate.
   Unsupported targets reject managed shutdown before entering main.
 
+- On Linux with managed shutdown and Boehm GC, each call to
+  `AppEvents.shutdown_token()?` returns a fresh token. Call `token.wait()`
+  to wait for a signal or a local cancellation request. The first request
+  wins. A local reason can also be spelled `SIGINT` or `SIGTERM`. Use
+  `AppEvents.shutdown_reason()` to identify the actual process signal.
+  For graceful shutdown, keep this token separate from the token used to
+  cancel active work.
+
 ## Fixed
+
+- A cancellation requested before `supervised(cancel: token)` skips the
+  entire body, including synchronous effects and child launches. Rebinding
+  the same cancelled token after the scope exits also skips the body.
 
 - Native builds retain implicit `exit_timeout_ms()` calls and their callees.
 - An unimported record type no longer hides a visible nullary variant.

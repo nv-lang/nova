@@ -43,7 +43,7 @@
 | D89 | 09-tooling.md | Test-tooling конвенции — `EXPECT_*` маркеры для negative-тестов |
 | D90 | 03-syntax.md | `defer` — scope-level cleanup statement (`errdefer` ретрактнут D189; замена — `defer(o ScopeOutcome)`, D314) |
 | D91 | 06-concurrency.md | Channel revision — capability-split на `ChanWriter` / `ChanReader` |
-| D92 | 06-concurrency.md | Top-level `main` как implicit supervised scope Режим [runtime] shutdown = "managed" доставляет первую причину через AppEvents.wait_shutdown_request() всем ожидающим (эксперимент D75/D92 вне RC4 добавляет shutdown_token и CancelToken.wait) без захвата владельца, с независимой отменой. |
+| D92 | 06-concurrency.md | Top-level `main` как implicit supervised scope Режим [runtime] shutdown = "managed" доставляет первую причину через AppEvents.wait_shutdown_request() всем ожидающим (в RC5 доступны также shutdown_token и CancelToken.wait по D75/D92) без захвата владельца, с независимой отменой. |
 | D93 | 06-concurrency.md | Park/wake — нормативный runtime primitive для блокирующих операций |
 | D94 | 03-syntax.md | `select { ... }` — multiplexed channel operations |
 | D95 | 09-tooling.md | CLI path конвенции — `nova check <path>` / `nova test <path>` |
