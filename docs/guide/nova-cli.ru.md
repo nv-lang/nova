@@ -106,6 +106,20 @@ cargo build --release --manifest-path nova-cli/Cargo.toml --features z3-backend
 
 ## Глобальные флаги
 
+Для перехода на Oracle 0.1.19 обновите условия в своих исходниках и зависимостях. Сначала просмотрите изменения, затем примените их и проверьте результат. Команды выполняются из репозитория Nova. Замените `path/to/src` путём к исходникам.
+
+| Прежняя запись | Замена |
+|---|---|
+| `#cfg(target_os = "linux")` | `#cfg(os.linux)` |
+| `#cfg(!feature = "tls")` | `#cfg(!feature.tls)` |
+| `#cfg(feature = "http-2")` | `#cfg(feature."http-2")` |
+
+```sh
+python scripts/tools/migrate-cfg-dotted.py -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
+```
+
 Применяются ко всем подкомандам:
 
 | Флаг | Значения | Описание |

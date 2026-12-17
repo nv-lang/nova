@@ -5,6 +5,20 @@ on Linux. The default SIGINT policy changes in this alpha.
 
 ## Upgrading
 
+For Oracle 0.1.19, update conditional compilation in your sources and dependencies. From the Nova checkout, replace `path/to/src` with your source directory. Preview the changes, apply them, then verify the result.
+
+| Previous syntax | Replacement |
+|---|---|
+| `#cfg(target_os = "linux")` | `#cfg(os.linux)` |
+| `#cfg(!feature = "tls")` | `#cfg(!feature.tls)` |
+| `#cfg(feature = "http-2")` | `#cfg(feature."http-2")` |
+
+```sh
+python scripts/tools/migrate-cfg-dotted.py -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
+```
+
 - Replace the compiler, standard library and native runtime together. Rebuild
   native dependencies. Keep projects that still use the old effect contracts
   pinned to the complete 0.1.18 toolchain until their handlers are updated.

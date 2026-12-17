@@ -305,10 +305,7 @@ pub enum ModuleAttrKind {
     /// `#forbid X, Y` — все functions module не могут использовать
     /// эти effects (compile error через capability check).
     Forbid,
-    /// Plan 42.12 Ф.2: `#cfg(feature = "X")` или `#cfg(target_os = "Y")` —
-    /// module/peer активен только при matching condition.
-    /// Поскольку filename suffix (Ф.1) покрывает 90% target_os кейсов,
-    /// `#cfg(target_os)` рекомендуется только для item-level (Ф.3).
+    /// D99: a module or peer is active when its configuration predicate holds.
     Cfg(CfgPredicate),
     /// Plan 42.11: `#doc "..."` — module-level documentation line.
     /// Multi-peer merging: все `#doc` строки из всех peers concat'аются
@@ -381,10 +378,9 @@ pub enum ModuleAttrKind {
 /// Plan 42.14: добавлены `any/all/not` композиции (Rust-style).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CfgPredicate {
-    /// `#cfg(feature = "X")` — active если feature `X` в `nova.toml [features]`
-    /// AND enabled через `--features` CLI flag.
+    /// `#cfg(feature.tls)` checks the effective feature set (D99).
     Feature(String),
-    /// `#cfg(target_os = "Y")` — active если current target matches.
+    /// `#cfg(os.linux)` checks the compilation target.
     TargetOs(String),
     /// Plan 42.14 Ф.1: `#cfg(any(P1, P2, ...))` — active если хоть один.
     Any(Vec<CfgPredicate>),

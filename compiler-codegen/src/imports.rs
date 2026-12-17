@@ -4229,7 +4229,7 @@ mod entry_folder_module_tests {
             let src = "module client\nimport dep.{provide}\nfn main() -> int => provide()\n";
             write_file(&app, src);
             write_file(&root.join("dep/_module.nv"),
-                &format!("#cfg(target_os = \"{os}\")\nmodule {name}\n"));
+                &format!("#cfg(os.{os})\nmodule {name}\n"));
             write_file(&root.join("dep/core.nv"), "module dep\nexport fn provide() -> int => 7\n");
             let mut module = parser::parse(src).unwrap();
             let result = resolve_imports_inline(&app, &mut module, &root, &root.join("no_stdlib"));
