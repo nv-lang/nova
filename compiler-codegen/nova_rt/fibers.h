@@ -3937,7 +3937,8 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
     const char* atomic_err = (const char*)nova_aptr_load(&q->first_error_atomic);
     const char* err = q->first_error ? q->first_error : atomic_err;
     if (err) {
-        fprintf(stderr, "nova: detach-fiber error after main: %s\n", err);
+        fprintf(stderr, _ods_is_orphan ? "nova: detach-fiber error after main: %s\n"
+                                       : "nova: main scope error: %s\n", err);
     }
     q->count = 0;
 }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Linux D92 branch experiment. Arguments: compiler, session scratch directory."""
+"""Linux D92 and #2431 regression. Arguments: compiler, session scratch directory."""
 import os
 from pathlib import Path
 import select
@@ -8,6 +8,7 @@ import signal
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 
 def run(binary, mode, workers, sig, ignored=False, boundary=False):
@@ -27,6 +28,8 @@ def run(binary, mode, workers, sig, ignored=False, boundary=False):
         try:
             if mode == "before":
                 line(b"before")
+                # #2431: interrupt the 400 ms sleep, without a detach task.
+                time.sleep(0.08)
                 p.send_signal(sig)
                 out, err = p.communicate(timeout=4)
                 expected = (0, b"unchanged\n", b"") if ignored else (-sig, b"", b"")
@@ -95,7 +98,19 @@ static int lazy_activate(int* replay) {
     if ((attempts == 1 && getenv("ROLLBACK_TEST")) ||
         sigaction(SIGTERM, &sa, &saved_term)) {"""))
     env = dict(os.environ, NOVA_CACHE="0", NOVA_RT_DIR=str(rt), NOVA_CG_INCLUDE=str(rt.parent))
+    # #2431: force an error in the actual main queue independently of
+    # signal policy. Leave queue identity and error selection intact.
+    header = rt / "fibers.h"
+    body = header.read_text()
+    site = "    /* Plan 44.5 Layer 5: cross-worker first_error_atomic check. */"
+    assert body.count(site) == 1
+    header.write_text(body.replace(site, site + """
+    if (getenv("TEST_MAIN_ERROR")) q->first_error = "test error";"""))
     sp.run(build, cwd=scratch, check=True, env=env, timeout=240)
+    main_error = sp.run([binary], env=dict(env, TEST_MAIN_ERROR="1"),
+                        capture_output=True, timeout=6)
+    assert main_error.stderr == b"nova: main scope error: test error\n", main_error
+    print("main queue diagnostic passed", flush=True)
     run(binary, "waiting", 4, 2, boundary=True)
     gap = sp.run([binary, "waiting"], env=dict(os.environ, GAP_TERM="1"), capture_output=True, timeout=5)
     assert gap.returncode == -15, gap
