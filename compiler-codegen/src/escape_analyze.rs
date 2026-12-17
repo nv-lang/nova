@@ -1804,9 +1804,16 @@ fn local(n int) -> int {
     x + 1
 }
 "#).expect("parse");
-        crate::number_exprs::number_exprs(&mut module);
         // The debug checker needs more than the default test thread stack.
         let r = std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(move || {
+            let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            // The in-memory module has no source peers or imports.
+            crate::check_pipeline::prepare_module_for_check(
+                &repo.join("esc/primitive.nv"), &mut module, repo, &repo.join("std/src"), false,
+            ).unwrap_or_else(|err| match err {
+                crate::check_pipeline::PrepareError::Import(e) => panic!("import: {e}"),
+                crate::check_pipeline::PrepareError::Embed(e) => panic!("embed: {e:?}"),
+            });
             let env = crate::types::check_module(&module).expect("check");
             analyze_module_with_types(&module, &env.resolved_types, &env.resolved_callees)
         }).unwrap().join().unwrap();
