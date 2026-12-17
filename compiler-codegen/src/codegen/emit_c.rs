@@ -789,7 +789,13 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
 
 /// Only bindings local to an emitted function belong here. Free function
 /// signatures remain visible during nested code generation.
-struct LocalCallables {
+struct LocalBindings {
+    // D216/D228: promotion is keyed by local name. A late specialization
+    // must not dereference a parameter just because main promoted a namesake.
+    fn_id: Option<String>,
+    promoted_records: HashSet<String>,
+    promoted_scalars: HashSet<String>,
+    pending_record: Option<String>,
     params: HashMap<String, (Vec<String>, String)>,
     arrays: HashMap<String, (Vec<String>, String)>,
     light: HashMap<String, (Vec<String>, Expr)>,
@@ -28882,18 +28888,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // restore at function end. Same pattern as `emit_lambda_body`
         // (line ~23846).
         let saved_var_boxed = std::mem::take(&mut self.var_boxed);
-        // Registry 221.1 (AtomicPtrCell mono leak, 2026-12-06): the ident
-        // arms consult `promoted_primitive_locals`/`promoted_value_record_locals`
-        // to emit `(*name)`, and `emit_fn_scoped_inner` scopes both around a
-        // regular body -- but THIS path did not, so a caller-side promotion
-        // (`mut a int = ..; &a` in main) leaked into every mono body emitted
-        // after it: a Vec[T] @equal closure parameter that happened to share
-        // the promoted NAME came out as `(*a)` against a by-value `a` (CC-FAIL
-        // "indirection requires pointer operand"). Take/restore mirrors
-        // `emit_fn_scoped_inner` (the race-198 discipline: per-function state
-        // never crosses a body boundary, whichever door the body came through).
-        let saved_promoted_value_locals = std::mem::take(&mut self.promoted_value_record_locals);
-        let saved_promoted_prim_locals = std::mem::take(&mut self.promoted_primitive_locals);
         self.indent = 0;
         let signature = format!("{} {}({})", ret_c, mono_name, params_str);
         let storage = if self.program_units.is_some() { "static " } else { self.top_level_storage() };
@@ -29445,8 +29439,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (paired with `take` at line ~11055). Same pattern as
         // `emit_lambda_body` (line ~23890).
         self.var_boxed = saved_var_boxed;
-        self.promoted_value_record_locals = saved_promoted_value_locals;
-        self.promoted_primitive_locals = saved_promoted_prim_locals;
         let fn_body = std::mem::replace(&mut self.out, saved_out);
         self.indent = saved_indent;
         if !self.lambda_forward_decls.is_empty() {
@@ -31090,13 +31082,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         HashMap<String, String>,
         HashMap<String, String>,
         (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
-        LocalCallables,
+        LocalBindings,
     ) {
         (
             std::mem::take(self.closure_param_type_overrides.get_mut()),
             std::mem::take(self.pattern_binding_overrides.get_mut()),
             self.swap_exit_scopes(Default::default()),
-            LocalCallables {
+            LocalBindings {
+                fn_id: self.current_fn_id.take(),
+                promoted_records: std::mem::take(&mut self.promoted_value_record_locals),
+                promoted_scalars: std::mem::take(&mut self.promoted_primitive_locals),
+                pending_record: self.pending_value_record_heap_promote.take(),
                 params: std::mem::take(&mut self.fn_param_sigs),
                 arrays: std::mem::take(&mut self.array_param_fn_sigs),
                 light: std::mem::take(&mut self.unanno_light_clos),
@@ -31118,7 +31114,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             HashMap<String, String>,
             HashMap<String, String>,
             (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
-            LocalCallables,
+            LocalBindings,
         ),
         emitted_ok: bool,
     ) {
@@ -31145,6 +31141,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         *self.closure_param_type_overrides.borrow_mut() = saved.0;
         *self.pattern_binding_overrides.borrow_mut() = saved.1;
         self.swap_exit_scopes(saved.2);
+        self.current_fn_id = saved.3.fn_id;
+        self.promoted_value_record_locals = saved.3.promoted_records;
+        self.promoted_primitive_locals = saved.3.promoted_scalars;
+        self.pending_value_record_heap_promote = saved.3.pending_record;
         self.fn_param_sigs = saved.3.params;
         self.array_param_fn_sigs = saved.3.arrays;
         self.unanno_light_clos = saved.3.light;
@@ -31745,8 +31745,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             f.name.clone()
         });
-        let prev_promoted_locals = std::mem::take(&mut self.promoted_value_record_locals);
-        let prev_promoted_prim_locals = std::mem::take(&mut self.promoted_primitive_locals);
         // D432 rev-2: the body's own `enter_defer_scope` reads this. Set here,
         // after the contract prologue (an expression there may open scopes of
         // its own) and cleared in `emit_fn`, so no stale list outlives the fn.
@@ -31863,10 +31861,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 113 (D172): restore in_realtime / in_blocking after fn body.
         self.in_realtime = prev_in_realtime;
         self.in_blocking = prev_in_blocking;
-        // Plan 127 Ф.3: restore prev fn-id + promoted-locals after fn body.
+        // Plan 127 Ф.3: restore prev fn-id after fn body.
         self.current_fn_id = prev_fn_id;
-        self.promoted_value_record_locals = prev_promoted_locals;
-        self.promoted_primitive_locals = prev_promoted_prim_locals;
         self.expected_record_type = saved_expected;
         // Plan 72 P0: restore protocol_vars after fn body (clear param-registered entries).
         self.protocol_vars = saved_protocol_vars_fn;
@@ -70875,6 +70871,32 @@ mod plan127_promoted_member_access_tests {
     use super::CEmitter;
     use crate::ast::{Expr, ExprKind};
     use crate::diag::Span;
+
+    #[test]
+    fn promotion_state_is_private_to_each_emitted_body() {
+        // A debug CEmitter exceeds the default Rust test thread stack.
+        std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
+            let mut e = CEmitter::new();
+            e.current_fn_id = Some("outer".into());
+            e.promoted_primitive_locals.insert("amount".into());
+            e.promoted_value_record_locals.insert("point".into());
+            e.pending_value_record_heap_promote = Some("Point".into());
+            for ok in [true, false] {
+                let saved = e.override_maps_scope_enter();
+                assert_eq!(e.emit_expr(&ident("amount")).unwrap(), "amount");
+                assert!(e.current_fn_id.is_none());
+                assert!(e.promoted_value_record_locals.is_empty());
+                assert!(e.pending_value_record_heap_promote.is_none());
+                e.promoted_primitive_locals.insert("inner".into());
+                e.override_maps_scope_exit(saved, ok);
+                assert_eq!(e.emit_expr(&ident("amount")).unwrap(), "(*amount)");
+                assert_eq!(e.emit_expr(&ident("inner")).unwrap(), "inner");
+                assert_eq!(e.current_fn_id.as_deref(), Some("outer"));
+                assert!(e.promoted_value_record_locals.contains("point"));
+                assert_eq!(e.pending_value_record_heap_promote.as_deref(), Some("Point"));
+            }
+        }).unwrap().join().unwrap();
+    }
 
     fn ident(name: &str) -> Expr {
         Expr { kind: ExprKind::Ident(name.to_string()), span: Span::dummy(), id: crate::ast::ExprId::UNSET, debug_only: false }
