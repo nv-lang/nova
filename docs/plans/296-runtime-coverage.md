@@ -394,3 +394,52 @@ SHA-256 бинарника совпал с журналом сборки —
 коммита `24f0ed6d3` не найден код `E_CONSUME_PROTOCOL_BORROW`.
 Поиск строки не доказывает принятие программы. Реализация ограничения
 и диагностика остаются за пределами этого прогона (№572).
+
+## Волна 56. Внешние вызовы и дескрипторы
+
+[D82](../../spec/decisions/08-runtime.md#L3159),
+[D214](../../spec/decisions/02-types.md#L9797),
+[D282](../../spec/decisions/08-runtime.md#current-d282) и
+[D424](../../spec/decisions/02-types.md#L11388).
+[RU](../../spec/runtime.ru.md#внешние-вызовы) · [EN](../../spec/runtime.md#external-calls).
+Oracle 0.1.18 Linux x86_64, исходники `24f0ed6d3bc88a801b9f497b14ef4a74513f265a`,
+SHA-256 бинарника `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7`.
+Clang, Dev, `NOVA_MULTI_TU=1`, до двух заданий под `nova-heavy-slot`.
+
+Двенадцать отдельных запусков `nova test spec_tests/conformance/<путь>.nv --jobs 2 --full --toolchain clang`
+дали по одному PASS на файл. Для отрицательных примеров проверен ожидаемый отказ.
+
+| Файлы в релизе | Граница |
+|---|---|
+| `d214_opaque_ptr_handle`, `standalone/t3_handle_pattern_ok`, `v3_user_generic_newtype_ok` | Обёртка, извлечение адреса, параметры типа |
+| `neg/t1_ptr_removed_neg`, `neg/v3_generic_newtype_inner_uses_param_neg` | Снятый тип `ptr` и зависимость внутреннего типа от параметра |
+| `t2_external_fn_tuple_ok` | Возврат двух и трёх компонентов через ABI рантайма |
+| `d282_ffi_abi`, `neg/d282_option_nonptr_neg` | Сигнатуры для C, отказ для `Option[int]` |
+| `d424_rawptr_unsafe/d424_rawptr_unsafe_pos`, `neg/d424_rawptr_extern_tuple_return_unwrapped_neg` | Вызов функции C, указатель в результате-кортеже без `unsafe` |
+| `d141_ptr_read_write_unaligned` | Чтение и запись по типизированному указателю |
+| `neg/v2_external_fn_retract_neg` | Отказ для старого объявления внешней функции |
+
+В отдельных программах сравнивались коды `nova check`, `nova build --toolchain clang`
+и запуска. Прочерк означает пропуск стадии.
+
+- [Находка 107](296-spec-findings.md#107-старая-форма-внешнего-объявления).
+  Старая форма дала 1/–/–. У `extern "nova" fn p115_ptr_to_int` добавление
+  тела `=> 7` также дало 1/–/– с сообщением `cannot have a body`.
+- [Находка 108](296-spec-findings.md#108-аргумент-типа-непрозрачного-дескриптора).
+  В C вызов `nova_fn_p115_make_pair` вернул структуру
+  `_NovaTuple_2_6_void_p_8_nova_int`. Поле `f0` прочитано как `void*`,
+  `f1` как `nova_int`. Обёртка `SqHandle` сохранила `void*`.
+  Эти наблюдения не проверяют компоновку произвольной внешней библиотеки
+  или возврат структур на других платформах.
+- При `type Hnd(*int)`, `ro x = 300`, `ro b = Hnd(&x)` и
+  `println((b.0) as int)` получены 0/1/–. Clang сообщает
+  `member reference base type 'const nova_int' ... is not a structure or union`.
+  С `println((b as *int) as int)` получены 0/0/0 и числовой адрес.
+  Это повтор записи 221.1 «`.0` на newtype над указателем».
+  Проверка `h.0 == p` для `Hnd(*int)` дала тот же отказ Clang, а для
+  `Hnd(*())` дала 0/0/0 и `true`.
+- Для `mut y int = 3` внутри `unsafe` запись через `ro q = &y`
+  с помощью `q.write(7)` дала 0/0/0, после блока выведено 7.
+  Через `(&y) as *int` запись отклонена с `E_POINTER_RO_ASSIGN`.
+  Избыточное приведение `(&y) as *mut int` отклонено раньше,
+  на самом приведении с `E_POINTER_OP_USE_METHOD`.

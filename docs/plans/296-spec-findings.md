@@ -3683,3 +3683,65 @@ Clang отклоняет передачу `const nova_str` в параметр `
 
 В 105 тип указан, в 106 он отсутствует. Общая причина не установлена.
 Номера общего реестра назначает интегратор.
+
+## 107. Старая форма внешнего объявления
+
+Вопрос владельцу по [D82](../../spec/decisions/08-runtime.md#L3159) и
+[D282](../../spec/decisions/08-runtime.md#L8702). В D282 написано
+«`external fn` — legacy alias для `extern "nova" fn`, остаётся валидным».
+[Парсер Oracle 0.1.18](https://github.com/nv-lang/nova/blob/24f0ed6d3bc88a801b9f497b14ef4a74513f265a/compiler-codegen/src/parser/mod.rs#L1942)
+сообщает «`external fn` syntax was removed». Отказ закреплён в
+[отрицательной фикстуре](https://github.com/nv-lang/nova/blob/24f0ed6d3bc88a801b9f497b14ef4a74513f265a/spec_tests/conformance/neg/v2_external_fn_retract_neg.nv).
+
+В окружении [волны 56](296-runtime-coverage.md#волна-56-внешние-вызовы-и-дескрипторы)
+замена `extern "nova" fn` на `external fn` для `p115_make_pair` и
+`p115_ptr_to_int` даёт `E_EXTERNAL_FN_RETRACTED` уже в `nova check`.
+С исходной записью и параметром `SqHandle` программа печатает 298 и 84.
+Какой текст изменить, в этой сверке не решалось.
+
+## 108. Аргумент типа непрозрачного дескриптора
+
+[D214](../../spec/decisions/02-types.md#L10065) требует различать
+дескрипторы с разными параметрами типа при одинаковом представлении.
+Oracle 0.1.18 Linux x86_64, Clang, `NOVA_MULTI_TU=1`, исходники
+`24f0ed6d3bc88a801b9f497b14ef4a74513f265a`, SHA-256 бинарника
+`68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7`.
+
+В пакете `p296` из каталога `functions` выполнены `nova check z56badgeneric.nv`,
+`nova build --toolchain clang z56badgeneric.nv -o <программа>` и запуск.
+Все три кода равны нулю, вывод — 298 и 84.
+
+```nova
+module functions.z56badgeneric
+type SqHandle(*())
+type PngHandle(*())
+type Region[T](*())
+extern "nova" fn p115_make_pair(seed int) -> (*(), int)
+extern "nova" fn p115_ptr_to_int(p *()) -> int
+fn inspect(h Region[int]) -> int => unsafe { p115_ptr_to_int(h.0) }
+fn main() Io -> () {
+ ro (raw, code) = unsafe { p115_make_pair(42) }
+ ro h = Region[str](raw)
+ println(inspect(h))
+ println(code)
+}
+```
+
+Контроль с `Region[int](raw)` также даёт 298 и 84. При параметре
+`SqHandle` конструктор `SqHandle(raw)` даёт те же числа, а
+`PngHandle(raw)` и сам `raw` отклоняются с `E7301`. В C параметр
+`inspect` имеет тип `void*`. Это ожидаемое представление. Расхождение
+с D214 относится к допуску вызова с разными аргументами типа.
+Связь с исправленной в `d91d4f919` генерацией общего typedef не установлена.
+
+Дополнительные контроли для параметра `h Region[int]`:
+
+| Способ передачи | Проверка, сборка, запуск | Результат |
+|---|---|---|
+| `inspect(Region[str](raw))` | 0/0/0 | 298 и 84 |
+| `ro h Region[int] = Region[str](raw)`, затем `inspect(h)` | 0/0/0 | 298 и 84 |
+| `ro h Region[int] = Region[int](raw)`, затем `inspect(h)` | 0/0/0 | 298 и 84 |
+| `ro h Region[str] = Region[str](raw)`, затем `inspect(h)` | 1/–/– | `E7301` на аргументе вызова |
+
+При явном типе локальной переменной `Region[str]` проверка параметра
+работает. Вывод о потере аргумента типа на всех путях был бы неверным.

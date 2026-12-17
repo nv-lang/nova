@@ -325,6 +325,12 @@ the Nova runtime. `extern "C"` uses the C symbol name without a prefix.
 Use a raw pointer `*T` or `*mut T` to pass an address. A reference
 `ref T` is not an external parameter type.
 
+Put `export` before `extern` to expose a declaration outside its module.
+An explicit `unsafe` goes between the ABI string and `fn`. For a runtime
+function named `foo`, `extern "nova" fn` selects `nova_fn_foo`.
+D82 used `external fn` for this interface. D282 retains it as an alias,
+but Oracle 0.1.18 rejects it with `E_EXTERNAL_FN_RETRACTED`.
+
 A raw pointer in a parameter or result, including `CStr`, makes an
 external function implicitly unsafe. Call it inside `unsafe { }` to
 avoid `E_UNSAFE_CALL_REQUIRES_WRAP`. This check also looks inside tuples
@@ -361,6 +367,37 @@ For a C string, `s.to_cstr()` allocates a copy, appends a zero byte and
 panics on an embedded zero. With a writable buffer and positive size,
 `s.to_cstr(buf, size)` copies at most `size - 1` bytes and appends a zero.
 This form can truncate the data and does not check for embedded zeros.
+
+### Opaque handles and tuple results
+
+Use `*()` for an opaque address (D214). It corresponds to C `void*`.
+The built-in type `ptr` was removed. Use `Option[*()]` when the address
+can be absent. For a known target type, `*T` permits reading and
+`*mut T` also permits writing.
+
+Declare `type SqHandle(*())` to distinguish a handle from a raw address
+and from other handle types. Construct it with `SqHandle(raw)` and
+extract the address with `h.0`. The wrapper preserves the pointer ABI.
+It does not manage the lifetime of the external resource.
+
+In `type Region[T](*())`, the type parameter distinguishes handles at
+compile time. A parameter of type `Region[int]` cannot take a
+`Region[str]`. The wrapped type must be independent of the parameter.
+Use a generic record if the stored value itself has type `T`
+(`E_GENERIC_NEWTYPE_INNER_USES_PARAM` for `type Wrap[T](T)`).
+
+A function returning `(*(), int)` returns one struct by value. For
+example, `ro (raw, code) = unsafe { p115_make_pair(42) }` unpacks the
+address and integer from a runtime test function. Match the field order,
+alignment and padding on the C side. The target ABI determines how
+the struct is returned.
+
+In Oracle 0.1.18, passing `Region[str](raw)` directly or through an
+unannotated binding to a parameter of type `Region[int]` succeeded.
+With the binding explicitly typed as `Region[str]`, the call failed
+with `E7301`. Extracting `.0` from a wrapper around `*int` passed checking
+but failed to compile in C. The same access worked with `*()`
+(plan 296, wave 56).
 
 ## Value placement and passing
 

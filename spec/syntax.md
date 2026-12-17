@@ -1961,7 +1961,7 @@ An `assert_static` condition is an intermediate proof obligation (D111).
 An `assume` condition supplies a fact without proof and warrants a
 `trust-introduced` warning outside a `#trusted` function. Both conditions
 are checked at runtime in debug builds. Release builds erase assumptions
-and proven assertions. An `external fn` with contracts requires `#trusted`.
+and proven assertions. An external function with contracts requires `#trusted`.
 Callers may assume its postconditions without proof.
 
 Use bounded quantifiers such as `forall i in 0..xs.len() : xs[i] >= 0`
