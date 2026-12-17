@@ -6,6 +6,32 @@ module concurrency.retry_test
 
 import std.concurrency.retry.{RetryPolicy, Backoff, Jitter}
 import std.testing.handlers as th
+import std.time.duration
+
+// Observe the actual sleep requested by execute, preserving sub-ms jitter.
+fn observed_delay(policy RetryPolicy, retry_number int) Random Fail[str] -> Duration {
+    mut attempts = 0
+    mut sleeps = 0
+    mut last = 0.to_millis()
+    with Time = effect Time {
+        sleep(d Duration) -> () {
+            sleeps += 1
+            last = d
+        }
+        now() -> Timestamp => 0.to_unix_millis()
+        now_monotonic() -> Monotonic => 0.to_monotonic_nanos()
+        local_offset_sec() -> int => 0
+    } {
+        ro completed = policy.execute(|| {
+            attempts += 1
+            if attempts <= retry_number { throw "transient" }
+            attempts
+        })
+        assert(completed == retry_number + 1)
+        assert(sleeps == retry_number)
+        last
+    }
+}
 
 test "execute: первая попытка успешна" {
     ro policy = RetryPolicy.exponential(3)
@@ -57,10 +83,10 @@ test "exponential backoff: правильные delay'и" {
     )
     // attempt 1: 100ms, 2: 200ms, 3: 400ms, 4: 800ms
     with Random = th.seeded(0) {
-        assert(policy.compute_delay(1) == 100.to_millis())
-        assert(policy.compute_delay(2) == 200.to_millis())
-        assert(policy.compute_delay(3) == 400.to_millis())
-        assert(policy.compute_delay(4) == 800.to_millis())
+        assert(observed_delay(policy, 1) == 100.to_millis())
+        assert(observed_delay(policy, 2) == 200.to_millis())
+        assert(observed_delay(policy, 3) == 400.to_millis())
+        assert(observed_delay(policy, 4) == 800.to_millis())
     }
 }
 
@@ -76,14 +102,14 @@ test "max_delay ограничивает exponential" {
     )
     with Random = th.seeded(0) {
         // attempt 5: 1*10^4 = 10000s ≫ 30s, должен capped
-        assert(policy.compute_delay(5) == 30.to_seconds())
+        assert(observed_delay(policy, 5) == 30.to_seconds())
     }
 }
 
 test "jitter детерминистичен через seeded Random" {
     ro policy = RetryPolicy.custom(3, Fixed { delay: 1.to_seconds() }, FullJitter)
-    ro d1 = with Random = th.seeded(42) { policy.compute_delay(1) }
-    ro d2 = with Random = th.seeded(42) { policy.compute_delay(1) }
+    ro d1 = with Random = th.seeded(42) { observed_delay(policy, 1) }
+    ro d2 = with Random = th.seeded(42) { observed_delay(policy, 1) }
     assert(d1 == d2)                               // тот же seed → тот же jitter
 }
 
