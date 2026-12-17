@@ -17,7 +17,7 @@ fn probe() -> () {
             defer { cleaned.store(1) }
             spawn { effects.store(2) }
         }
-        continued = continued + 1
+        continued += 1
     }
     assert(continued == 2)
     assert(effects.load() == 0)

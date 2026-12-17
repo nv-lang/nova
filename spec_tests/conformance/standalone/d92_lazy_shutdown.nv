@@ -6,10 +6,7 @@ import std.os.{AppEvents, ShutdownReason, args}
 import std.time.duration
 
 fn subscribe() AppEvents -> CancelToken {
-    match AppEvents.shutdown_token() {
-        Ok(t) => t
-        Err(_) => panic("activation failed")
-    }
+    AppEvents.shutdown_token() ?? panic("activation failed")
 }
 
 fn child() Io AppEvents -> () {
