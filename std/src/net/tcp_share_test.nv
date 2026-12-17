@@ -13,6 +13,8 @@
 
 module std.net
 
+import std.concurrency.nvchan.{Chan}
+
 test "tcp/share: rc-семантика — share() инкрементит, закрывает последний" {
     with Net = mock_net() {
         mut s = must(TcpStream.connect(SocketAddr.loopback(0)))
@@ -28,7 +30,7 @@ test "tcp/share: rc-семантика — share() инкрементит, за�
 
 test "tcp/share: real loopback — копия живёт после close оригинала" {
     with Net = real_net() {
-        ro ch = Channel[int].new(1)   // server port → client
+        ro ch = Chan[int].new(1)   // server port → client
         supervised {
             spawn {
                 ro port = match ch.rx.recv() { Some(x) => x, None => 0 }
@@ -70,7 +72,7 @@ test "tcp/share: real loopback — копия живёт после close ори
 
 test "tcp/share: конкурентные share-копии per-fiber, авто-cleanup закрывает долю" {
     with Net = real_net() {
-        ro ch = Channel[int].new(1)
+        ro ch = Chan[int].new(1)
         supervised {
             spawn {
                 ro port = match ch.rx.recv() { Some(x) => x, None => 0 }

@@ -5,10 +5,11 @@
 // a mocking framework — the same `aggregate`/`fetch_one` code that runs
 // under `real_net()` (Live). Budgets are small (tens of ms) so the suite
 // stays fast. Tests that verify `Emit` events use an inline handler literal
-// draining a `Channel` (since `lane_*` ops fire from worker fibers).
+// draining a `Chan` (since `lane_*` ops fire from worker fibers).
 
 module app
 
+import std.concurrency.nvchan.{Chan}
 import ../domain.{Source, TaskResult, TaskStatus, Report}
 import std.net.{mock_net}
 import std.runtime.fibers
@@ -181,7 +182,7 @@ test "aggregate: 0 fiber-slot leak after cascading cancellation" {
 // ── Emit: handler substitution (NOT a mocking library) ─────────────────────
 //
 // Each test installs its own inline `effect Emit { ... }` literal that
-// funnels events into a `Channel` (integer-coded event tags — workaround
+// funnels events into a `Chan` (integer-coded event tags — workaround
 // for a codegen issue with `Channel[str]` receive-side type inference).
 // Int literals are used instead of named `const`s (workaround for a
 // handler-literal capture defect). Draining the channel only after
@@ -191,7 +192,9 @@ test "aggregate: 0 fiber-slot leak after cascading cancellation" {
 // ── POS: a start event fires for every source, exactly once each ─────────
 
 test "aggregate: Emit fires lane_started exactly once per source" {
-    ro { tx, rx } = Channel[int].new(16)
+    ro channel = Chan[int].new(16)
+    ro tx = channel.tx
+    ro rx = channel.rx
     with Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () { ro _ = tx.try_send(1) }
@@ -218,7 +221,9 @@ test "aggregate: Emit fires lane_started exactly once per source" {
 // ── POS: per-lane terminal events tally exactly like the settled Report ───
 
 test "aggregate: Emit lane outcomes tally exactly like the settled Report" {
-    ro { tx, rx } = Channel[int].new(16)
+    ro channel = Chan[int].new(16)
+    ro tx = channel.tx
+    ro rx = channel.rx
     with Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () {}
@@ -294,7 +299,9 @@ test "aggregate: Emit swarm_done matches the returned Report, fires once" {
 // ── NEG: a cancelled lane fires lane_cancelled, not lane_done/lane_failed ─
 
 test "aggregate: source past deadline fires lane_cancelled, nothing else" {
-    ro { tx, rx } = Channel[int].new(4)
+    ro channel = Chan[int].new(4)
+    ro tx = channel.tx
+    ro rx = channel.rx
     with Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () {}

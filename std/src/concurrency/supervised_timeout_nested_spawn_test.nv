@@ -14,19 +14,22 @@
 // №457 registry's own required matrix ("операция × размещение", positive
 // AND negative on each cell).
 //
-// Uses `Channel.recv()` (never sent to) as the blocking operation instead
+// Uses `ChanRx.recv()` (never sent to) as the blocking operation instead
 // of a network read — same structural shape (a park-until-woken op inside
 // a child fiber), no `std/src/net/**` dependency.
 
 module concurrency.supervised_timeout_nested_spawn_test
 
+import std.concurrency.nvchan.{Chan}
 import std.time.duration
 
 // 1. NEGATIVE (no false positive): body nested one level inside a `spawn`
 //    finishes well within the budget — `timeout:` must NOT fire.
 
 test "no false positive: fast op nested in child spawn body completes within budget" {
-    ro (tx, rx) = Channel[bool].new(1)
+    ro channel = Chan[bool].new(1)
+    ro tx = channel.tx
+    ro rx = channel.rx
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
@@ -49,7 +52,8 @@ test "no false positive: fast op nested in child spawn body completes within bud
 //    `timeout:` — this is the literal shape №457 describes.
 
 test "timeout fires through a blocking recv nested in ONE child spawn" {
-    ro (_tx, rx) = Channel[bool].new(1) // never sent to — rx.recv() blocks forever
+    ro blocked_channel = Chan[bool].new(1) // never sent to — rx.recv() blocks forever
+    ro rx = blocked_channel.rx
     mut caught = AtomicBool.new(false)
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
@@ -79,8 +83,10 @@ test "timeout fires through a blocking recv nested in ONE child spawn" {
 //    kept here as a permanent, cheap (no network) regression probe for it.
 
 test "timeout fires through two sibling spawns, each blocked on its own recv" {
-    ro (_txA, rxA) = Channel[bool].new(1)
-    ro (_txB, rxB) = Channel[bool].new(1)
+    ro channel_a = Chan[bool].new(1)
+    ro rxA = channel_a.rx
+    ro channel_b = Chan[bool].new(1)
+    ro rxB = channel_b.rx
     mut caught = AtomicBool.new(false)
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
