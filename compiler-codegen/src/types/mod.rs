@@ -1778,6 +1778,7 @@ fn check_module_impl(
     let bound_ctx = BoundCtx::build(module, &sig);
     bound_ctx.check_module(module, &mut errors);
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
+    let method_witnesses = bound_ctx.method_witnesses.into_inner();
 
     // Plan 16 (D63 forbid + D64 realtime): capability enforcement.
     //
@@ -2301,6 +2302,16 @@ fn check_module_impl(
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
     env.node_substs = type_check_ctx.node_substs.take();
+    // D119: complete the call substitution with the bound checker's
+    // witnesses. Preserve explicit and contextually resolved arguments.
+    for (id, witnesses) in method_witnesses {
+        let slots = env.node_substs.entry(id).or_default();
+        for (name, ty) in witnesses {
+            if !slots.iter().any(|(n, _)| n == &name) {
+                slots.push((name, ty));
+            }
+        }
+    }
     // Plan 172.1 U.4.4(b): lift the checker-side resolved-type channel; the pipeline merges
     // it OVER the number_exprs seed (main.rs / test_runner).
     env.resolved_types = type_check_ctx.resolved_types_buf.take();
@@ -30033,6 +30044,54 @@ impl<'a> TypeCheckCtx<'a> {
         // Single overload only — ≥2 is permissive (codegen / hardcode fallback handle it,
         // byte-identical for the Self-returning ctor case).
         let [f] = overloads.as_slice() else { return None; };
+        let (out, subst, carrier_names) =
+            Self::generic_static_result(f, tyname, type_args, span)?;
+        // [M-196.5-node-substs] Producer C (Stage-B4): the turbofish `type_args` themselves
+        // ARE the subst — read directly off `subst`, no inference (unlike Producer A's
+        // args-based `unify_type` or Producer B's constraint solver). Declaration order =
+        // `carrier_names` then `f.generics` (method-level) — but `subst` only HAS carrier
+        // bindings (this AST shape has one bracket, on the TYPE; a static method's OWN
+        // generics are never turbofish-supplied here). Same whole-map completeness gate as
+        // Stage-A (`ordered.len() == decl_order.len()`): the map only reaches full
+        // decl-order length when `f.generics` is empty — a static method that ALSO
+        // declares method-level generics leaves the channel unwritten for this call-site
+        // (genuine gap: filling it needs arg-based inference, out of THIS producer's
+        // scope — mirrors the erased/partial-caller "stays unwritten" contract).
+        let decl_order: Vec<&String> =
+            carrier_names.iter().chain(f.generics.iter().map(|g| &g.name)).collect();
+        let ordered: Vec<(String, ResolvedType)> = decl_order
+            .iter()
+            .filter_map(|n| {
+                subst.get(n.as_str()).map(|ta| ((*n).clone(), ResolvedType::from_type_ref(ta)))
+            })
+            .collect();
+        // [M-196-ch-widen] SHADOW-ICE fix (see `rt_is_closed` doc): `type_args` is the
+        // CALL-SITE's own turbofish literal (`Vec[K].new()`) — this fn has no `gs`
+        // (enclosing FnDecl's generic scope) to check against, so a turbofish written
+        // INSIDE a still-generic body (`Vec[K].new()` where `K` is the ENCLOSING
+        // method's own abstract carrier, e.g. `Lru[K,V]`'s own body) would otherwise
+        // materialize `K` as if concrete — the SAME hazard `resolve_return_channel`
+        // had (Producer B). Same registry-based closedness gate, same degrade-to-
+        // unwritten contract.
+        let ordered = if !decl_order.is_empty()
+            && ordered.len() == decl_order.len()
+            && ordered.iter().all(|(_, v)| self.rt_is_closed(v))
+        {
+            ordered
+        } else {
+            Vec::new()
+        };
+        Some((out, ordered, f.span))
+    }
+
+    /// Share the receiver substitution with bound checking for locals
+    /// initialized by an explicit generic static call, e.g. Meter[str].new().
+    fn generic_static_result(
+        f: &FnDecl,
+        tyname: &str,
+        type_args: &[TypeRef],
+        span: Span,
+    ) -> Option<(TypeRef, HashMap<String, TypeRef>, Vec<String>)> {
         let recv = f.receiver.as_ref()?;
         if !matches!(recv.kind, ReceiverKind::Static) {
             return None;
@@ -30081,42 +30140,7 @@ impl<'a> TypeCheckCtx<'a> {
         if !unbound.is_empty() && typeref_mentions_any(&out, &unbound) {
             return None;
         }
-        // [M-196.5-node-substs] Producer C (Stage-B4): the turbofish `type_args` themselves
-        // ARE the subst — read directly off `subst`, no inference (unlike Producer A's
-        // args-based `unify_type` or Producer B's constraint solver). Declaration order =
-        // `carrier_names` then `f.generics` (method-level) — but `subst` only HAS carrier
-        // bindings (this AST shape has one bracket, on the TYPE; a static method's OWN
-        // generics are never turbofish-supplied here). Same whole-map completeness gate as
-        // Stage-A (`ordered.len() == decl_order.len()`): the map only reaches full
-        // decl-order length when `f.generics` is empty — a static method that ALSO
-        // declares method-level generics leaves the channel unwritten for this call-site
-        // (genuine gap: filling it needs arg-based inference, out of THIS producer's
-        // scope — mirrors the erased/partial-caller "stays unwritten" contract).
-        let decl_order: Vec<&String> =
-            carrier_names.iter().chain(f.generics.iter().map(|g| &g.name)).collect();
-        let ordered: Vec<(String, ResolvedType)> = decl_order
-            .iter()
-            .filter_map(|n| {
-                subst.get(n.as_str()).map(|ta| ((*n).clone(), ResolvedType::from_type_ref(ta)))
-            })
-            .collect();
-        // [M-196-ch-widen] SHADOW-ICE fix (see `rt_is_closed` doc): `type_args` is the
-        // CALL-SITE's own turbofish literal (`Vec[K].new()`) — this fn has no `gs`
-        // (enclosing FnDecl's generic scope) to check against, so a turbofish written
-        // INSIDE a still-generic body (`Vec[K].new()` where `K` is the ENCLOSING
-        // method's own abstract carrier, e.g. `Lru[K,V]`'s own body) would otherwise
-        // materialize `K` as if concrete — the SAME hazard `resolve_return_channel`
-        // had (Producer B). Same registry-based closedness gate, same degrade-to-
-        // unwritten contract.
-        let ordered = if !decl_order.is_empty()
-            && ordered.len() == decl_order.len()
-            && ordered.iter().all(|(_, v)| self.rt_is_closed(v))
-        {
-            ordered
-        } else {
-            Vec::new()
-        };
-        Some((out, ordered, f.span))
+        Some((out, subst, carrier_names))
     }
 
     /// [реестр 221.1 №126, `[M-static-generic-method-path-call-p67-panic]`] Sibling of
@@ -35595,6 +35619,7 @@ impl<'a> BoundProtocols<'a> {
 /// проверки "type T satisfies protocol P".
 struct BoundCtx<'a> {
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
+    method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
     ///
@@ -35991,7 +36016,7 @@ impl<'a> BoundCtx<'a> {
             }
         }
 
-        BoundCtx { method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -37185,7 +37210,7 @@ impl<'a> BoundCtx<'a> {
         // проверялись НИКОГДА (не «расхождение check/build», а полное
         // отсутствие механизма).
         if let ExprKind::Member { obj, name: method_name } = &base.kind {
-            self.check_method_call_bounds(obj, method_name, args, e.span, scope, errors);
+            self.check_method_call_bounds(obj, method_name, type_args, args, e, scope, errors);
             return;
         }
         let fn_name = match &base.kind {
@@ -37207,7 +37232,7 @@ impl<'a> BoundCtx<'a> {
             _ => return, // нет однозначной overload по arity — пропускаем
         };
         self.check_generic_bounds_for_call(
-            callee, &fn_name, type_args, args, HashMap::new(), e.span, scope, errors,
+            callee, &fn_name, type_args, args, HashMap::new(), e, scope, errors,
         );
     }
 
@@ -37280,7 +37305,7 @@ impl<'a> BoundCtx<'a> {
         type_args: &[TypeRef],
         args: &[CallArg],
         mut bindings: HashMap<String, TypeRef>,
-        span: Span,
+        call: &Expr,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
@@ -37330,6 +37355,10 @@ impl<'a> BoundCtx<'a> {
         // Plan 101.3: multi-bound `[T A + B]` — ALL bounds должны быть
         // satisfied (conjunction). check_satisfaction вызывается на
         // каждом bound отдельно — каждый missing-метод выдаст diagnostic.
+        let missing: Vec<_> = callee.generics.iter()
+            .filter(|g| callee.receiver.is_some() && call.id.is_set() && !bindings.contains_key(&g.name))
+            .collect();
+        let before = errors.len();
         self.infer_bound_arguments(callee, &mut bindings);
         for gp in &callee.generics {
             if gp.bounds.is_empty() { continue; }
@@ -37340,8 +37369,21 @@ impl<'a> BoundCtx<'a> {
             };
             for bound in &gp.bounds {
                 self.check_satisfaction(
-                    concrete, &subst_typeref(bound, &bindings), &gp.name, callee_name, span, errors,
+                    concrete, &subst_typeref(bound, &bindings), &gp.name, callee_name, call.span, errors,
                 );
+            }
+        }
+        // Only previously unbound parameters can have been solved by a
+        // witness. Keep the actual type (e.g. VecIter[int]), including
+        // enclosing generic parameters for later monomorphization.
+        if errors.len() == before && !missing.is_empty() {
+            let gs = self.current_fn_gs.borrow();
+            let witnesses: Vec<_> = missing.into_iter().filter_map(|g| {
+                let ty = ResolvedType::from_type_ref(bindings.get(&g.name)?);
+                Some((g.name.clone(), TypeCheckCtx::mark_type_params(ty, &*gs)))
+            }).collect();
+            if !witnesses.is_empty() {
+                self.method_witnesses.borrow_mut().insert(call.id, witnesses);
             }
         }
     }
@@ -37362,8 +37404,9 @@ impl<'a> BoundCtx<'a> {
         &self,
         obj: &Expr,
         method_name: &str,
+        type_args: &[TypeRef],
         args: &[CallArg],
-        span: Span,
+        call: &Expr,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
@@ -37475,7 +37518,7 @@ impl<'a> BoundCtx<'a> {
         };
         bindings.extend(recv_binding);
         self.check_generic_bounds_for_call(
-            callee, method_name, &[], args, bindings, span, scope, errors,
+            callee, method_name, type_args, args, bindings, call, scope, errors,
         );
     }
 
@@ -38605,6 +38648,15 @@ impl<'a> BoundCtx<'a> {
             return None;
         }
         let ExprKind::Call { func, .. } = &e.kind else { return None };
+        if let Some((owner, method)) = generic_static_receiver(func) {
+            let ExprKind::Member { obj, .. } = &func.kind else { return None };
+            if let ExprKind::TurboFish { type_args, .. } = &obj.kind {
+                let overloads = self.sig.method_overloads(&owner, &method)?;
+                let [f] = overloads.as_slice() else { return None };
+                let (ty, _, _) = TypeCheckCtx::generic_static_result(f, &owner, type_args, e.span)?;
+                return Some(ty);
+            }
+        }
         // Реестр №941, вторая названная форма: СТАТИЧЕСКИЙ МЕТОД в позиции
         // аргумента. `Box.new()` парсится как `Call { func: Path(["Box","new"]) }`
         // (парсер узнаёт имя типа и выдаёт `Path`, а не `Member` — то же

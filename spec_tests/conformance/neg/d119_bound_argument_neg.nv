@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d119_bound_argument_neg
+
+import std.collections.range.{RangeIter}
+import std.collections.vec.{Vec, VecIter}
+
+fn main() -> () {
+    mut acc []int = []int.new()
+    mut words []str = []str.new()
+    ro src Vec[int] = [1, 2]
+    // nova:expect E_BOUND_NOT_SATISFIED -- RangeIter yields int but src.iter() does not return it
+    acc.extend[Vec[int], RangeIter](src)
+    // nova:expect E_BOUND_NOT_SATISFIED -- an explicit iterator must match src.iter()
+    words.extend[Vec[int], VecIter[str]](src)
+    // nova:expect E_BOUND_NOT_SATISFIED -- the inferred iterator must yield int
+    acc.extend[Vec[str]](["bad"])
+    // nova:expect E_BOUND_NOT_SATISFIED -- even a matching explicit iterator must yield int
+    acc.extend[Vec[str], VecIter[str]](["bad"])
+}
