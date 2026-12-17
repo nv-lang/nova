@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_IMPLICIT_NARROWING
+module neg.p296_105_chain
+
+type D119Box[T] { inner T }
+fn D119Box[T].new(v T) -> D119Box[T] => { inner: v }
+fn D119Box[T] @replace[U](v U) -> D119Box[U] => D119Box[U].new(v)
+fn number() -> int => 257
+
+fn main() Io -> () {
+    ro w = D119Box[int].new(5)
+    // nova:expect E_IMPLICIT_NARROWING
+    ro b = w.replace(7).replace[u8](number())
+    println(7)
+}
