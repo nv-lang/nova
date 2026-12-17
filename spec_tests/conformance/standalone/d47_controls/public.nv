@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 7 7 7 7
+module d47_controls.public
+import d47_store.api.{Session, Ticket, open_session, local_finish}
+
+type Reader protocol { @read_public() -> int }
+fn read[T Reader](x T) -> int => x.read_public()
+
+fn main() Io -> () {
+    consume s = open_session()
+    ro t = Ticket { token: 7 }
+    ro picked = t.pick("ok")
+    println("${s.close()} ${local_finish()} ${read(t)} ${picked}")
+}

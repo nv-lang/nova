@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module d47_client.via
+import d47_store.api.{Ticket}
+
+fn main() Io -> () {
+    ro t = Ticket { token: 7 }
+    // nova:expect E_UNKNOWN_METHOD -- re-export preserves module privacy
+    println(t.read_private())
+    // nova:expect E_NO_MATCHING_OVERLOAD -- only the string overload is public
+    println(t.pick(1))
+}

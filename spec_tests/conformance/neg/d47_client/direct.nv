@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module d47_client.direct
+import d47_store.items.{Session, open_session}
+
+fn main() Io -> () {
+    consume s = open_session()
+    // nova:expect E_UNKNOWN_METHOD -- a consume receiver grants no visibility
+    println(s.finish())
+}

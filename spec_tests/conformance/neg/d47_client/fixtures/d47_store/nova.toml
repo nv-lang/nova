@@ -1,0 +1,6 @@
+[package]
+name = "d47_store"
+version = "4.5.6"
+
+[lib]
+src = "."

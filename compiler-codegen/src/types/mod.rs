@@ -19585,10 +19585,12 @@ impl<'a> TypeCheckCtx<'a> {
                     .filter(|t| {
                         // A chained instance call also needs the D119 checks.
                         // Preserve the existing dispatch for unrelated methods.
-                        let generic = Self::typeref_named_base(t)
+                        let needs_check = Self::typeref_named_base(t)
                             .and_then(|n| self.method_overloads(n, method_name))
-                            .is_some_and(|fs| fs.iter().any(|f| !f.generics.is_empty()));
-                        generic || self.has_recv_consume_pair(t, method_name)
+                            .is_some_and(|fs| fs.iter().any(|f| {
+                                !f.generics.is_empty() || !self.sig.method_visible_from(f, span.file_id)
+                            }));
+                        needs_check || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
             }
@@ -19794,6 +19796,15 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(ov) = self.sig.method_table.get(array_key.as_str())
                 .and_then(|m| m.get(method_name))
             {
+                let visible = self.sig.visible_methods(ov, span);
+                let ov = visible.as_ref();
+                if ov.is_empty() {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{array_key}`"),
+                        span,
+                    ));
+                    return;
+                }
                 let mut compat: Vec<crate::diag::Span> = Vec::new();
                 for f in ov {
                     if let Some(true) = self.overload_applicability(f, args, gs, scope) {
@@ -19886,6 +19897,15 @@ impl<'a> TypeCheckCtx<'a> {
             }
             return;
         };
+        let visible = self.sig.visible_methods(overloads, span);
+        let overloads = visible.as_ref();
+        if overloads.is_empty() {
+            errors.push(Diagnostic::new(
+                format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{type_name}`"),
+                span,
+            ));
+            return;
+        }
         // Plan 172.1 U.4.3 (c1/c2): record the chosen INSTANCE callee into the
         // resolved-callee channel — substrate for codegen consume (§0/§7.7: the checker
         // CHOOSES the overload by arg type, codegen lowers its own view by `FnDecl.span`).
@@ -20792,9 +20812,16 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::Path(parts) if parts.len() == 2 => {
-                let overloads = self
-                    .method_overloads(&parts[0], &parts[1])
-                    .map(|v| v.as_slice());
+                let visible = self.method_overloads(&parts[0], &parts[1])
+                    .map(|fs| self.sig.visible_methods(fs, base.span));
+                let overloads = visible.as_deref();
+                if let Some([]) = overloads {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`", parts[0], parts[1]),
+                        base.span,
+                    ));
+                    return;
+                }
                 // Plan 91.8a.2 followup 2026-05-29: для receiver-types,
                 // у которых ЧАСТЬ overload'ов лежит вне method_table
                 // (external fn в другом stdlib-модуле, codegen builtins,
@@ -21965,7 +21992,21 @@ impl<'a> TypeCheckCtx<'a> {
                 ));
                 return;
             }
-            // Unbound Type.@method — fall through, normal checks apply.
+            // D47 also covers taking a method as an unbound value.
+            let ty = match &obj.kind {
+                ExprKind::Ident(n) => n,
+                ExprKind::Path(parts) => &parts[0],
+                _ => return,
+            };
+            if let Some(fs) = self.method_overloads(ty, &name[1..]) {
+                let visible = self.sig.visible_methods(fs, span);
+                if visible.is_empty() {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_METHOD] no visible method `{}` on type `{ty}`", &name[1..]),
+                        span,
+                    ));
+                }
+            }
             return;
         }
         let Some(obj_tr) = self.infer_expr_type(obj, scope) else { return; };
@@ -28898,7 +28939,7 @@ impl<'a> TypeCheckCtx<'a> {
                             && (self.is_known_type(tn) || Self::is_primitive_type_name(tn))
                         {
                             if let Some(f) = self.method_overloads(tn, method_bare)
-                                .and_then(|overloads| overloads.first())
+                                .and_then(|fs| fs.iter().find(|f| self.sig.method_visible_from(f, expr.span.file_id)))
                             {
                                 if let Some(recv) = &f.receiver {
                                     let recv_ty = recv.receiver_ty.clone().unwrap_or_else(|| {
@@ -37507,7 +37548,8 @@ impl<'a> BoundCtx<'a> {
             // KNOWN argument type. A second overload used to switch the bound
             // check off for every call of the name (m381 / p386 fixtures).
             let applicable: Vec<&FnDecl> = overloads.iter().copied().filter(|f| {
-                f.params.len() == args.len()
+                self.sig.method_visible_from(f, call.span.file_id)
+                    && f.params.len() == args.len()
                     && f.params.iter().zip(args.iter()).all(|(p, a)| {
                         let generic = |n: &str| f.generics.iter().any(|g| g.name == n)
                             || f.receiver.as_ref().map_or(false, |r| r.generics.iter().any(|t|
@@ -37599,7 +37641,8 @@ impl<'a> BoundCtx<'a> {
         let Some(base) = path.last() else { return; };
         let Some(methods_for_recv) = self.sig.method_table.get(base) else { return; };
         let Some(overloads) = methods_for_recv.get(method_name) else { return; };
-        let callee: &FnDecl = match overloads.as_slice() {
+        let visible = self.sig.visible_methods(overloads, span);
+        let callee: &FnDecl = match visible.as_ref() {
             [single] => single,
             _ => return, // ambiguous by arity — codegen/other paths resolve, not this gate
         };
@@ -37753,7 +37796,8 @@ impl<'a> BoundCtx<'a> {
         // bound are in scope — a plain nominal method (no bound) has
         // nothing for this check to enforce.
         let candidates: Vec<&FnDecl> = overloads.iter()
-            .map(|f| *f)
+            .copied()
+            .filter(|f| self.sig.method_visible_from(f, span.file_id))
             .filter(|f| f.receiver.as_ref().map_or(false, |r| {
                 matches!(r.kind, ReceiverKind::Instance) && !r.carrier_bounds.is_empty()
             }))
@@ -38563,6 +38607,9 @@ impl<'a> BoundCtx<'a> {
                     let type_name = &path[0];
                     if let Some(methods) = self.sig.method_table.get(type_name) {
                         if let Some(overloads) = methods.get(method_name) {
+                            let visible = self.sig.visible_methods(overloads, obj.span);
+                            let overloads = visible.as_ref();
+                            if overloads.is_empty() { return None; }
                             // Plan 162 Ф.3: prefer inherent overloads over
                             // extension overloads when receiver type is known.
                             // Inherent = declared in same module as the type.
@@ -38587,8 +38634,8 @@ impl<'a> BoundCtx<'a> {
                             // Either 0 inherent (all extension) or >1 inherent
                             // (overloaded inherent). Fall through to non-inherent
                             // single-overload path.
-                            if let [single] = overloads.as_slice() {
-                                return Some(single);
+                            if let [single] = overloads {
+                                return Some(*single);
                             }
                         }
                     }
@@ -38609,6 +38656,7 @@ impl<'a> BoundCtx<'a> {
         for (type_name, methods) in &self.sig.method_table {
             if let Some(overloads) = methods.get(method_name) {
                 for f in overloads {
+                    if !self.sig.method_visible_from(f, obj.span.file_id) { continue; }
                     if f.params.len() != arg_count_hint { continue; }
                     let inherent = self.is_inherent_method(type_name, &f.name);
                     if inherent {
@@ -39356,7 +39404,8 @@ impl<'a> BoundCtx<'a> {
         for req in required {
             let found = concrete_methods.get(&req.name).map(|fns| {
                 fns.iter().any(|f| {
-                    structural_method_matches(f, req, concrete, protocol_args)
+                    self.sig.method_visible_from(f, span.file_id)
+                        && structural_method_matches(f, req, concrete, protocol_args)
                 })
             }).unwrap_or(false);
             if !found {
@@ -40868,6 +40917,7 @@ impl<'a> CapabilityCtx<'a> {
             if let Some(methods) = self.sig.method_table.get(&path[0]) {
                 if let Some(fns) = methods.get(&path[1]) {
                     for callee in fns {
+                        if !self.sig.method_visible_from(callee, e.span.file_id) { continue; }
                         if !cap_call_arity_matches(callee, args) {
                             continue;
                         }

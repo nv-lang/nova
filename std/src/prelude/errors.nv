@@ -182,16 +182,16 @@ export type MultiError {
 /// Returns primary (root cause) error — what was originally thrown before
 /// cleanup chain fired.
 #stable(since = "0.1")
-fn MultiError @primary() -> str => @primary
+export fn MultiError @primary() -> str => @primary
 
 /// Returns chain of suppressed errors (cleanup-fail during propagation),
 /// in LIFO order of firing (most-recently-fired first).
 #stable(since = "0.1")
-fn MultiError @suppressed() -> []str => @suppressed
+export fn MultiError @suppressed() -> []str => @suppressed
 
 /// Render suppressed errors in storage order. A single error keeps its message.
 #stable(since = "0.1")
-fn MultiError @fmt_chain() -> str {
+export fn MultiError @fmt_chain() -> str {
     if @suppressed.len() == 0 { return @primary }
     consume result = StringBuilder.new().append("primary: ").append(@primary)
     for message in @suppressed {
@@ -208,7 +208,7 @@ fn MultiError @fmt_chain() -> str {
 /// (primary first, then suppressed[0], suppressed[1], ...).
 /// Returns []str — an array of all messages.
 #stable(since = "0.1")
-fn MultiError @walk() -> []str {
+export fn MultiError @walk() -> []str {
     mut result []str = []str.new(cap: @suppressed.len() + 1)
     result.push(@primary)
     for s in @suppressed {
@@ -221,7 +221,7 @@ fn MultiError @walk() -> []str {
 /// Bootstrap: searches the "panic:" prefix in messages — full typed panic
 /// discrimination after the `any` payload migration ([M-110-multierror-any]).
 #stable(since = "0.1")
-fn MultiError @find_first_panic() -> Option[str] {
+export fn MultiError @find_first_panic() -> Option[str] {
     if @primary.starts_with("panic:") {
         return Some(@primary)
     }

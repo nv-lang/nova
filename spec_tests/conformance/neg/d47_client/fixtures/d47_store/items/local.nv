@@ -1,0 +1,6 @@
+module d47_store.items
+
+export fn local_finish() -> int {
+    consume s = open_session()
+    return s.finish()
+}
