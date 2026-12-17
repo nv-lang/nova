@@ -1,0 +1,32 @@
+// EXPECT_COMPILE_ERROR E_MATCH_NON_EXHAUSTIVE
+//
+// Registry 221.1 No. 2488, a USER generic sum: the same carrier as the
+// Option fixture, over `Box[T]`. Both placements of the constructor: in a
+// local and directly in the scrutinee. The diagnostic must name `Empty`
+// and sit on each `match` line.
+
+module neg.d65_match_non_exhaustive_generic_ctor_user_sum_neg
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+type Box[T] enum
+    | Empty
+    | Full(T)
+
+fn show() Io -> () {
+    ro c = Full(Color.Blue)
+    // nova:expect E_MATCH_NON_EXHAUSTIVE -- the scrutinee is a local bound from a user generic sum constructor; `Empty` is not covered (registry No. 2488)
+    match c {
+        Full(x) => println("full")
+    }
+    // nova:expect E_MATCH_NON_EXHAUSTIVE -- the constructor stands directly in the scrutinee; `Empty` is not covered (registry No. 2488)
+    match Box.Full(Color.Green) {
+        Full(x) => println("full")
+    }
+}
+
+fn main() Io -> () {
+    show()
+}

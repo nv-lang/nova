@@ -1,0 +1,31 @@
+// EXPECT_COMPILE_ERROR E_MATCH_NON_EXHAUSTIVE
+//
+// Registry 221.1 No. 2488 (generic branch of No. 706): a constructor of a
+// GENERIC sum whose payload argument is a qualified unit variant --
+// `ro c = Some(Color.Blue)` -- was left untyped. The generic-sum typing reads
+// the payload's type through `infer_expr_type`, which has no `Path` arm, so
+// the local had no type and the `match` over it left the exhaustiveness check
+// silently. The annotated, call-typed and parameter forms of `Option[Color]`
+// were typed and rejected; only the constructor literal escaped.
+//
+// The diagnostic must name `None` and sit on the `match` line.
+
+module neg.d65_match_non_exhaustive_generic_ctor_local_neg
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn show() Io -> () {
+    ro c = Some(Color.Blue)
+    // nova:expect E_MATCH_NON_EXHAUSTIVE -- the scrutinee is a local bound from `Some(Color.Blue)`; `None` is not covered (registry No. 2488)
+    match c {
+        Some(x) => println("some")
+    }
+    println("after")
+}
+
+fn main() Io -> () {
+    show()
+}

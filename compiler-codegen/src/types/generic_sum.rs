@@ -59,7 +59,14 @@ impl<'a> TypeCheckCtx<'a> {
             if !typeref_mentions_any(field, &params) {
                 continue;
             }
-            let at = ResolvedType::from_type_ref(&self.infer_expr_type(e, scope)?);
+            // Реестр 221.1 №2488: аргумент — КВАЛИФИЦИРОВАННЫЙ единичный вариант
+            // (`Some(Color.Blue)`); у `Path` нет arm'а в `infer_expr_type`, и без
+            // этой поправки конструктор оставался нетипизированным — локаль из него
+            // не получала тип, и `match` по ней уходил из проверки исчерпаемости (№703/№706).
+            let at = ResolvedType::from_type_ref(
+                &self.infer_expr_type(e, scope)
+                    .or_else(|| self.qualified_unit_variant_typeref(e, scope))?,
+            );
             if !self.rt_is_closed(&at) {
                 return None;
             }
