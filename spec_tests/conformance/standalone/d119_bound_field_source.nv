@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 2 17 23
+module standalone.d119_bound_field_source
+
+type Batch[T] { ro values []T }
+
+fn gather(parts []Batch[int]) -> []int {
+    mut result []int = []int.new()
+    mut i = 0
+    while i < parts.len() {
+        result.extend(parts[i].values)
+        i += 1
+    }
+    result
+}
+
+fn main() Io -> () {
+    ro first Batch[int] = { values: [17] }
+    ro second Batch[int] = { values: [23] }
+    ro items = gather([first, second])
+    println("${items.len()} ${items[0]} ${items[1]}")
+}

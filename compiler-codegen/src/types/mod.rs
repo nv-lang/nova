@@ -37343,8 +37343,7 @@ impl<'a> BoundCtx<'a> {
                     // Порядок именно такой (сначала лёгкая проба): она дешевле и уже
                     // покрывает подавляющее большинство аргументов, а полный вывод зовётся
                     // только там, где раньше была дыра.
-                    let arg_ty = Self::infer_arg_ty(arg_expr, scope)
-                        .or_else(|| self.call_return_ty(arg_expr));
+                    let arg_ty = self.bound_operand_type(arg_expr, scope);
                     if let Some(arg_ty) = arg_ty {
                         bindings.insert(t_name, arg_ty);
                     }
@@ -37385,6 +37384,34 @@ impl<'a> BoundCtx<'a> {
             if !witnesses.is_empty() {
                 self.method_witnesses.borrow_mut().insert(call.id, witnesses);
             }
+        }
+    }
+
+    // Preserve the type of a projected source while solving dependent
+    // bounds. Indexing a sequence reaches its element, then a field lookup
+    // must substitute the record's own parameters before solving Iter[I].
+    fn bound_operand_type(&self, e: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
+        if let Some(ty) = Self::infer_arg_ty(e, scope).or_else(|| self.call_return_ty(e)) {
+            return Some(ty);
+        }
+        match &e.kind {
+            ExprKind::Index { obj, index } if !matches!(index.kind, ExprKind::Range { .. }) => {
+                match self.bound_operand_type(obj, scope)? {
+                    TypeRef::Array(item, _) | TypeRef::FixedArray(_, item, _) => Some(*item),
+                    TypeRef::Named { path, mut generics, .. }
+                        if path.last().is_some_and(|n| n == "Vec") && generics.len() == 1 => generics.pop(),
+                    _ => None,
+                }
+            }
+            ExprKind::Member { obj, name } => {
+                let owner = self.bound_operand_type(obj, scope)?;
+                let TypeRef::Named { path, .. } = &owner else { return None };
+                let decl = self.type_decls.get(path.last()?.as_str())?;
+                let TypeDeclKind::Record(fields) = &decl.kind else { return None };
+                let field = fields.iter().find(|f| &f.name == name)?;
+                Some(subst_typeref(&field.ty, &protocol_arguments(decl, &owner)))
+            }
+            _ => None,
         }
     }
 

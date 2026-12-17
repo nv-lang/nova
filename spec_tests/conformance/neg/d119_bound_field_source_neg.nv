@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d119_bound_field_source_neg
+
+type Batch[T] { ro values []T }
+
+fn gather(parts []Batch[int]) -> []str {
+    mut result []str = []str.new()
+    // nova:expect E_BOUND_NOT_SATISFIED -- the projected iterator yields int, not str
+    result.extend(parts[0].values)
+    result
+}
+
+fn main() -> () {}
