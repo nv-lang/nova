@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_D432_CLEANUP_EFFECT_NOT_DECLARED
+module neg.r2427_loop_live_neg
+
+type Token consume { id int }
+fn Token consume @cleanup(_outcome ScopeOutcome) Io -> () { print("cleanup") }
+fn Token consume @release() -> () {}
+
+fn probe(count int) -> () {
+    consume held = Token { id: 1 }
+    for i in 0..count {
+        if i < 0 {
+            // nova:expect E_D432_CLEANUP_EFFECT_NOT_DECLARED
+            panic("negative")
+        }
+    }
+    held.release()
+}
+
+fn main() -> () { probe(2) }
