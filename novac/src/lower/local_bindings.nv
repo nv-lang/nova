@@ -186,6 +186,7 @@ type InheritedBinding value {
 /// the enclosure's identity->C-name decisions over, including those IT inherited:
 /// a value body inside a value body must see the whole chain.
 export fn FnBuilder mut @inherit_source_bindings(from FnBuilder) -> () {
+    @inherit_drop_flags(from)
     for p in from.source_parameters {
         @inherit_source_binding(p.identity, p.c_name)
     }
@@ -216,7 +217,7 @@ export fn FnBuilder @binding_c_name(identity int) -> str {
     }
     ro h = @inherited_rows.find(identity)
     if h >= 0 { return @inherited_bindings[h].name }
-    ice_at("novac/src/lower/local_bindings.nv:219", "lower: asking the C name of an unrecorded source binding")
+    ice_at("novac/src/lower/local_bindings.nv:220", "lower: asking the C name of an unrecorded source binding")
 }
 
 /// Select the earliest recorded definition, bounded to this site or pattern tree.
@@ -251,7 +252,7 @@ fn Lowerer @source_binding(site Node, name str, nested bool) -> int {
     ro source_name_id = @out.source_name_id(name)
     ro at = @source_binding_at(site, source_name_id, nested)
     if at >= 0 { return at }
-    ice_at("novac/src/lower/local_bindings.nv:254", "lower: a source binding has no exported identity")
+    ice_at("novac/src/lower/local_bindings.nv:255", "lower: a source binding has no exported identity")
 }
 
 /// Associate the site chain and nested pattern sites with the allocated local.
@@ -336,4 +337,12 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
             // A body binding gets its local when lowered, not a reserved formal name.
         }
     }
+}
+
+/// Nested builders restart local numbering, but an inherited drop flag
+/// still names the outer cell. A new temporary must never shadow it.
+fn FnBuilder @available_temp_name(base str) -> str {
+    mut name = base
+    while @binding_name_taken(name) { name = "${name}_" }
+    name
 }

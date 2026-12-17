@@ -543,6 +543,16 @@ fn Checker mut @flow_loop(n Node, mut fl ConsumeFlow) -> () {
     @flow_come_out(fl, exits, exit_paths, start)
 }
 
+/// D75 (#2492): arguments run on both paths. Skipping the body leaves
+/// ownership with the parent, even if the body would have moved a resource.
+fn Checker mut @flow_cancel_body(body Node, mut fl ConsumeFlow) -> () {
+    mut entry = flow_states_copy(fl.state)
+    @flow_child(body, fl)
+    if !fl.stopped && !fl.dead { flow_join(entry, fl.state, 1) }
+    fl.state = entry
+    fl.dead = false
+}
+
 /// A copy of a state vector: each arm starts from its own.
 fn flow_states_copy(v []VarState) -> []VarState {
     mut out = []VarState.new()

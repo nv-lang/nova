@@ -468,8 +468,16 @@ fn Checker @is_tracked_name(c Node, fl ConsumeFlow) -> bool =>
 fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow) -> () {
     ro was_dead = fl.dead
     fl.depth += 1
+    mut can_skip = false
     for c in branch_children(n) {
         if fl.stopped || fl.dead { break }
+        if n.kind_of() == NodeKind.SupervisedStmt && named_arg_is(c, "cancel") {
+            can_skip = true
+        }
+        if can_skip && c.kind_of() == NodeKind.Block {
+            @flow_cancel_body(c, fl)
+            continue
+        }
         match c {
             Leaf(_) => {}
             Branch { .. } => @flow_child(c, fl)
