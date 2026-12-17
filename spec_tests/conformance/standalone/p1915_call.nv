@@ -1,0 +1,22 @@
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 12
+module standalone.p1915_call
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @extra() -> int; @size() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn produce(x Detailed) -> ro Detailed => x
+fn read(f fn(Detailed) -> ro Measured, x Detailed) -> int => f(x).size()
+
+fn size(x Measured) -> int => x.size()
+fn invoke(f fn(Detailed) -> int, x Detailed) -> int => f(x) + x.extra()
+fn outer(f fn(fn(Measured) -> int, Detailed) -> int, x Detailed) -> int => f(size, x)
+
+fn main() Io -> () {
+    ro box = Box { width: 7 }
+    println(read(produce, box))
+    println(outer(invoke, box))
+}
