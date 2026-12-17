@@ -27,6 +27,7 @@ mod mono_nominal; // registry 221.1 #895, see its doc
 mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
 mod self_value; // #1395: `Self` by position, see its doc
 mod opt_eq_split; // #1405: `nova_opt_eq` body late, see its doc
+mod protocol_callback;
 mod decl_module_symbol; // #1097: free-fn symbol by declaring module (D134), see its doc
 mod generic_overload_mono; // #1343: generic free-fn monomorph by declaration, see its doc
 mod method_key; mod default_dispatch; mod consume_disarm_resolved; // #1413 method key; #1414 value default method; #1100 disarm by resolved callee
@@ -534,11 +535,6 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
     if fn_candidates.is_empty() && const_candidates.is_empty() {
         return DeadDecls::default();
     }
-    // Union view for the closure membership test.
-    let is_candidate = |name: &str| -> bool {
-        fn_candidates.contains(name) || const_candidates.contains(name)
-    };
-
     // refs_of[name] — names referenced by candidate decl `name` (overloads /
     // same-named items are unioned — kept or dropped together).
     let mut refs_of: HashMap<String, HashSet<String>> = HashMap::new();
@@ -657,6 +653,15 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
     for pf in &module.peer_files {
         seed_variants(&pf.items_here);
     }
+    // A reachable protocol value takes the address of every vtable
+    // entry, even when the caller only projects a subset of its methods.
+    for item in module.items.iter().chain(module.peer_files.iter().flat_map(|pf| &pf.items_here)) {
+        if let Item::Type(t) = item {
+            if let TypeDeclKind::Protocol { methods, .. } = &t.kind {
+                refs_of.entry(t.name.clone()).or_default().extend(methods.iter().map(|m| m.name.clone()));
+            }
+        }
+    }
     for item in &module.items {
         let mut refs: HashSet<String> = HashSet::new();
         crate::lints::collect_used_names(std::slice::from_ref(item), &mut refs);
@@ -724,10 +729,8 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
             if !reachable.insert(name.clone()) {
                 continue;
             }
-            if is_candidate(&name) {
-                if let Some(refs) = refs_of.get(&name) {
-                    worklist.extend(refs.iter().cloned());
-                }
+            if let Some(refs) = refs_of.get(&name) {
+                worklist.extend(refs.iter().cloned());
             }
         }
         // Fire any method whose receiver type AND name are now both reachable.
@@ -1644,6 +1647,9 @@ pub struct CEmitter {
     /// `user_fn_sigs` consumer (thunk emission, HOF param inference, arity
     /// checks) stays byte-identical.
     free_fn_ret_by_arity: HashMap<String, Vec<(usize, String)>>,
+    /// Full declaration shapes for D497. Lowered signatures erase nested functions.
+    callback_types: HashMap<String, Vec<TypeRef>>,
+    callback_return: Option<TypeRef>,
     /// Bidirectional inference: maps (callee_name, param_index) → inner closure
     /// signature (param_types, ret_type) when the HOF parameter at that position
     /// has type `fn(T...) -> R`. Populated during register_fn pass; consulted in
@@ -3193,6 +3199,8 @@ impl CEmitter {
             array_param_fn_sigs: HashMap::new(),
             user_fn_sigs: HashMap::new(),
             free_fn_ret_by_arity: HashMap::new(),
+            callback_types: HashMap::new(),
+            callback_return: None,
             hof_param_fn_sigs: HashMap::new(),
             user_fn_variadic: HashSet::new(),
             suppress_variadic_routing: false,
@@ -12350,6 +12358,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             || self.external_registry.by_key.contains_key(&free_key)
     }
 
+    /// A local left in the flat type table by an earlier body cannot
+    /// shadow a free function. Keep mixed reads and captures conservative.
+    fn shadows_free_function(&self, name: &str) -> bool {
+        self.var_types.contains_key(name)
+            && (self.module_value_tys.contains_key(name)
+                || !self.user_fn_sigs.contains_key(name)
+                || self.local_frames.iter().any(|(bound, _)| bound.contains(name))
+                || !self.local_frames.iter().any(|(_, free)| free.contains(name)))
+    }
+
     /// Registry 221.1 (plan 279 P14): `(param C types, return C type)` of a
     /// LOCAL callable, read from the resolved type of the callee expression
     /// (`emit_call`'s `local fn value` arm). `None` when the expression is not
@@ -13503,6 +13521,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// type, wrap a concrete return value `val` (source expression `val_expr`)
     /// into a `NovaBox_*` fat pointer. No-op for ordinary return types.
     fn wrap_protocol_return(&mut self, val: String, val_expr: &Expr) -> String {
+        if let Some(slot) = self.callback_return.clone() {
+            return self.adapt_callback_value(val_expr, &slot, val);
+        }
         let Some((proto, type_args)) = self.current_fn_returns_protocol.clone() else {
             return val;
         };
@@ -13765,12 +13786,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn emit_clos_call_dispatch(
         &mut self,
         callee_str: &str,
+        callee: Option<&Expr>,
         param_tys: &[String],
         ret_ty: &str,
         args: &[CallArg],
     ) -> Result<String, String> {
         let mut arg_strs = Vec::new();
-        for (i, a) in args.iter().enumerate() { arg_strs.push(self.emit_sum_closure_argument(a, param_tys.get(i))?); }
+        let shape = callee.and_then(|expr| self.callback_expr_type(expr));
+        for (i, a) in args.iter().enumerate() {
+            let value = self.emit_sum_closure_argument(a, param_tys.get(i))?;
+            let slot = match &shape {
+                Some(TypeRef::Func { params, .. }) => params.get(i).and_then(|t| self.resolve_fn_typeref(t)),
+                _ => None,
+            };
+            arg_strs.push(match slot {
+                Some(slot) => self.adapt_callback_value(a.expr(), &slot, value),
+                None => value,
+            });
+        }
         let macro_name = Self::clos_call_macro(param_tys, ret_ty);
         match macro_name {
             Some(m) => {
@@ -16410,7 +16443,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 };
                 let v = self.emit_expr_direct(body)?;
                 if let Some(ret_c) = callable_ret {
-                    let call = self.emit_clos_call_dispatch(&v, &[], &ret_c, &[])?;
+                    let call = self.emit_clos_call_dispatch(&v, None, &[], &ret_c, &[])?;
                     self.line(&format!("(void)({});", call));
                 } else {
                     emit_parfor_send(self, &v);
@@ -19624,6 +19657,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     &e,
                 )))
                 .collect::<Result<Vec<_>, _>>()?;
+            self.register_callback_type(f);
             self.user_fn_sigs.insert(f.name.clone(), (param_c_tys, ret.clone()));
             // [M-196-freefn-arity-overload-default-ret-mismatch] fix: additively
             // record THIS overload's own arity alongside the last-wins entry
@@ -31357,6 +31391,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 72 P3-B return: protocol return type (`-> Iter[int]`) → the C
         // function returns a `NovaBox_*` fat pointer; trailing/explicit return
         // values are boxed (see `wrap_protocol_return`).
+        let callback_return = f.return_type.as_ref().and_then(|t| self.resolve_fn_typeref(t));
+        let saved_callback_return = std::mem::replace(&mut self.callback_return, callback_return);
         let saved_fn_returns_protocol = self.current_fn_returns_protocol.take();
         if let Some((proto, type_args)) = self.protocol_box_return_type_info(f) {
             if let Some(box_ty) = self.emit_protocol_box_typedef(&proto, &type_args) {
@@ -31858,6 +31894,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 72 P3-B: restore protocol_var_vtable after fn body.
         self.protocol_var_vtable = saved_protocol_var_vtable_fn;
         // Plan 72 P3-B return: restore protocol-return state.
+        self.callback_return = saved_callback_return;
         self.current_fn_returns_protocol = saved_fn_returns_protocol;
         // Plan 174.3: restore any-return state.
         self.current_fn_returns_any = saved_fn_returns_any;
@@ -35702,6 +35739,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.sret_out_dest = Some((format!("(&{})", slot), decl.value.id));
                 }
                 let val = self.emit_expr_with_target_type(&decl.value, &ty_c)?;
+                let adapted = decl.ty.as_ref()
+                    .and_then(|t| self.resolve_fn_typeref(t))
+                    .and_then(|slot| {
+                        let adapter = self.adapter_for_slot(&decl.value, &slot)?;
+                        Some((slot, adapter))
+                    });
+                let val = match &adapted {
+                    Some((_, adapter)) => self.wrap_callback(adapter, val),
+                    None => val,
+                };
                 // Безусловный сброс: непотреблённый armed не должен пережить RHS.
                 self.sret_out_dest = None;
                 self.sret_out_dest_struct = None;
@@ -36481,6 +36528,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             }
                         }
                     }
+                }
+                // Call the adapted value through its declared signature.
+                if let Some((TypeRef::Func { params, return_type, .. }, _)) = adapted {
+                    let params = params.iter().map(|t| self.type_ref_to_c(t)).collect::<Result<Vec<_>, _>>()?;
+                    let ret = return_type.as_deref().map(|t| self.type_ref_to_c(t))
+                        .transpose()?.unwrap_or_else(|| "nova_unit".into());
+                    self.fn_param_sigs.insert(binding.clone(), (params, ret));
                 }
             }
             Stmt::Expr(e) => {
@@ -38486,9 +38540,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some(qualifier) = self.lazy_const_sym(expr.span.file_id, name) {
                     return Ok(format!("_nova_const_{}_value", qualifier));
                 }
-                let is_local_var = self.var_types.contains_key(name);
                 let is_user_fn = self.var_types.contains_key(&format!("fn_ret_{}", name));
-                if is_user_fn && !is_local_var {
+                if is_user_fn && !self.shadows_free_function(name) {
                     self.refuse_unresolved_fn_value(name, expr.id)?; // #1097
                     if let Some(closure_value) = self.emit_free_fn_value(name, expr.id) {
                         return Ok(closure_value);
@@ -42975,6 +43028,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         })
     }
 
+    fn emit_box_method(&mut self, vn: &str, method: &str, args: &[CallArg]) -> Result<String, String> {
+        // Plan 91.8a.2 followup 2026-05-29: if arg is itself a
+        // NovaBox (e.g. `ea.equals(eb)` where eb: NovaBox_Equatable),
+        // unwrap to `.data` so it matches the vtable signature
+        // (Self-typed params lowered to void* в struct).
+        let mut extra_args = String::new();
+        for a in args {
+            let arg_expr = a.expr();
+            let arg_c = self.emit_expr(arg_expr)?;
+            let arg_ty = self.infer_expr_c_type(arg_expr);
+            extra_args.push_str(", ");
+            if arg_ty.starts_with("NovaBox_") {
+                extra_args.push_str(&format!("({}).data", arg_c));
+            } else {
+                extra_args.push_str(&arg_c);
+            }
+        }
+        Ok(format!(
+            "{vn}.vtable->{method}({vn}.data{extra})", // #1440: both names through the door
+            method = Self::mangle_field_name(method), extra = extra_args
+        ))
+    }
+
+
     fn emit_call(&mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId) -> Result<String, String> {
         // [M-176-xmod-payload-variant-ctor]: a nullary-variant method chain
         // collapsed by the parser into a flat 3-part Path
@@ -43733,7 +43810,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         Some(rt) => self.type_ref_to_c(rt).map_err(|e| self.err_no_int_fallback("fn-newtype self-call: return type", &e))?,
                         None => "nova_unit".to_string(),
                     };
-                    return self.emit_clos_call_dispatch("(*nova_self)", &param_tys, &ret_ty, args);
+                    return self.emit_clos_call_dispatch("(*nova_self)", Some(func), &param_tys, &ret_ty, args);
                 }
             }
         }
@@ -43781,7 +43858,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let callee_val = self.emit_expr(func)?;
                 let tmp = self.fresh_tmp();
                 self.line(&format!("void* {} = (void*)({});", tmp, callee_val));
-                return self.emit_clos_call_dispatch(&tmp, &param_tys, &ret_ty, args);
+                return self.emit_clos_call_dispatch(&tmp, Some(func), &param_tys, &ret_ty, args);
             }
         }
 
@@ -43848,7 +43925,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 let callee_expr = self.spawn_capture_access(name);
                 let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
-                return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
+                return self.emit_clos_call_dispatch(callee_str, Some(func), &param_tys, &ret_ty, args);
             }
             // Registry 221.1 (plan 279 P14), second carrier: a LOCAL fn value
             // that no `let` registered — a payload bound by a pattern
@@ -43867,7 +43944,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some((param_tys, ret_ty)) = self.local_fn_value_sig(func.id) {
                     let callee_expr = self.spawn_capture_access(name);
                     let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());
-                    return self.emit_clos_call_dispatch(callee_str, &param_tys, &ret_ty, args);
+                    return self.emit_clos_call_dispatch(callee_str, Some(func), &param_tys, &ret_ty, args);
                 }
             }
         }
@@ -44173,6 +44250,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // pointer receivers when current_receiver_type is not set (e.g.
                 // inside a closure that captures self from an outer method).
                 if matches!(obj.kind, ExprKind::SelfAccess) {
+                    // A default synthesized for a projected protocol must
+                    // resolve sibling calls on that same projected receiver.
+                    if self.var_types.get("nova_self").is_some_and(|ty| ty.starts_with("NovaBox_")) {
+                        return self.emit_box_method("nova_self", method.trim_start_matches('@'), args);
+                    }
                     // Determine the Nova type name used as the method_overloads key.
                     // Prefer current_receiver_type (holds the Nova type name exactly,
                     // e.g. "Counter", "str", "int") over parsing var_types["nova_self"]
@@ -47303,38 +47385,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
 
-                // Plan 72 P0/P3-B: detect method call on a protocol-typed variable.
-                // Fat-pointer dispatch (box): var_types contains NovaBox_* → use .vtable field.
-                // Companion dispatch (legacy, dead after P3-B fat-pointer): protocol_var_vtable.
-                // Otherwise emit E7201 (P0) instead of silent NULL.
-                if let ExprKind::Ident(var_name) = &obj.kind {
-                    // Plan 72 P3-B fat pointer: a `NovaBox_*` binding dispatches via
-                    // its `.vtable` field. Such bindings come from `let x Iter[int] = c`
-                    // OR from a function with a protocol return type — the latter is
-                    // intentionally NOT registered in `protocol_vars`.
-                    let var_c_ty = self.var_types.get(var_name.as_str()).cloned().unwrap_or_default();
-                    if var_c_ty.starts_with("NovaBox_") {
-                        // Plan 91.8a.2 followup 2026-05-29: if arg is itself a
-                        // NovaBox (e.g. `ea.equals(eb)` where eb: NovaBox_Equatable),
-                        // unwrap to `.data` so it matches the vtable signature
-                        // (Self-typed params lowered to void* в struct).
-                        let mut extra_args = String::new();
-                        for a in args {
-                            let arg_expr = a.expr();
-                            let arg_c = self.emit_expr(arg_expr)?;
-                            let arg_ty = self.infer_expr_c_type(arg_expr);
-                            extra_args.push_str(", ");
-                            if arg_ty.starts_with("NovaBox_") {
-                                extra_args.push_str(&format!("({}).data", arg_c));
-                            } else {
-                                extra_args.push_str(&arg_c);
-                            }
-                        }
-                        return Ok(format!(
-                            "{vn}.vtable->{method}({vn}.data{extra})", // #1440: both names through the door
-                            vn = Self::mangle_field_name(var_name), method = Self::mangle_field_name(method), extra = extra_args
-                        ));
+                // A protocol result has the same fat pointer as a binding.
+                // Evaluate the receiver once before reading its vtable and data.
+                let box_receiver = match &obj.kind {
+                    ExprKind::Ident(name) => self.var_types.get(name.as_str())
+                        .filter(|ty| ty.starts_with("NovaBox_"))
+                        .map(|_| Self::mangle_field_name(name)),
+                    _ if obj_ty.starts_with("NovaBox_") => {
+                        let value = self.emit_expr(obj)?;
+                        let tmp = self.fresh_tmp();
+                        self.line(&format!("{obj_ty} {tmp} = {value};"));
+                        Some(tmp)
                     }
+                    _ => None,
+                };
+                if let Some(vn) = box_receiver {
+                    return self.emit_box_method(&vn, method, args);
+                }
+                if let ExprKind::Ident(var_name) = &obj.kind {
                     if let Some(proto_name) = self.protocol_vars.get(var_name.as_str()).cloned() {
                         // P3-B legacy companion (kept for backward compat, normally unreachable).
                         if let Some(vt_companion) = self.protocol_var_vtable.get(var_name.as_str()).cloned() {
@@ -50751,6 +50819,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut arg_strs = Vec::new();
         for (arg_idx, a) in args.iter().enumerate() {
             let a: &CallArg = a;
+            if let Some(callee) = &callee_name_for_hof {
+                if let Some(adapter) = self.callback_adapter(callee, call_id, arg_idx, a.expr()) {
+                    let value = self.emit_expr(a.expr())?;
+                    arg_strs.push(self.wrap_callback(&adapter, value));
+                    continue;
+                }
+            }
             // Bidirectional inference: if this arg is an untyped ClosureLight,
             // look up the HOF's declared parameter type at this position and
             // pass it as context_param_tys to emit_lambda so `|x| x + 1` infers

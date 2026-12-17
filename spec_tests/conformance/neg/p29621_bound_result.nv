@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p29621_bound_result
+
+type Measured protocol { @size(v int) -> int }
+type Box { width int }
+fn Box @size(v int) -> str => "bad"
+fn measure[T Measured](x T) -> int {
+    mut v = 1
+    return x.size(v)
+}
+
+fn main() Io -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED -- incompatible method result
+    println(measure(Box { width: 7 }))
+}
