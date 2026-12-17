@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p1915_result
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @size() -> int; @extra() -> int }
+
+fn produce(x Measured) -> ro Measured => x
+fn accept(f fn(Measured) -> ro Detailed, x Measured) -> int => f(x).extra()
+
+type Box { width int }
+fn Box @size() -> int => @width
+
+fn main() Io -> () {
+    // nova:expect E7301 -- the result does not provide extra
+    println(accept(produce, Box { width: 7 }))
+}

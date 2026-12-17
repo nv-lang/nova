@@ -27605,6 +27605,11 @@ impl<'a> TypeCheckCtx<'a> {
         }
         match (exp_ret.as_deref(), found_ret.as_deref()) {
             (Some(er), Some(fr)) => {
+                // D497 §8: the caller consumes the result. The actual return
+                // provides the methods promised by the expected return.
+                if let Some(c) = self.fn_param_protocol_door(fr, er, &found_display, false) {
+                    return Some(c);
+                }
                 let ecat = self.resolved_cat_of(er, exp_gs);
                 let fcat = self.resolved_cat_of(fr, expr_gs);
                 if !cat_compatible_rt(&fcat, &ecat) {
