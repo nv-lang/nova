@@ -192,6 +192,12 @@ fn main() Io -> () {
 
 ## Panic and process exit
 
+An ordinary `assert(condition)` runs in both contract modes. For a
+development check, use `#debug assert(condition)` (D81, D421).
+It runs in `checked` mode and is omitted in `optimized` mode, the
+release default. Keep required work outside the condition.
+The old `debug_assert(condition)` spelling has been withdrawn.
+
 `panic` and `assert` are available in every module. A failing
 assertion raises a panic. Scope cleanup runs while panic unwinds.
 [D13](decisions/08-runtime.md#current-d13) · [D314](decisions/03-syntax.md#current-d314)
@@ -454,7 +460,7 @@ expression refers to the call site. To preserve that location through
 wrappers, pass the record explicitly to the next function.
 
 If a function has one `CallerLoc` parameter, diagnostics for `requires`,
-`assert`, `debug_assert`, `panic` and `throw` default to that location.
+`assert`, `#debug assert`, `panic` and `throw` default to that location.
 Two such parameters cause `E_AMBIGUOUS_CALLER_LOC`. An `ensures` failure
 points to the function whose result the postcondition checks.
 Without a `CallerLoc` parameter, a contract reports its declaration

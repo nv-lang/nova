@@ -539,6 +539,14 @@ and `AtomicUint`.
 
 ## Thread pool limits
 
+The fiber arena is per worker (D233). In the `[runtime]` section of
+`nova.toml`, `fiber_stack` sets the stack size per fiber and
+`fibers_per_worker` sets the slot count per worker. The defaults are
+4 MiB and 16,384 slots on 64-bit targets (64 slots on 32-bit targets). At startup `NOVA_FIBER_STACK` and
+`NOVA_FIBERS_PER_WORKER` override the corresponding build settings.
+Stack sizes round up to pages and slot counts to multiples of 64.
+Values outside the supported range are clamped with a warning.
+
 The M:N scheduler is enabled before `main` by default (D138).
 Set `NOVA_AUTOARM=0` for cooperative scheduling until an explicit
 `runtime.init(n)`. Under D137, `runtime.is_initialized()` indicates
