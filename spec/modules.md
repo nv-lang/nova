@@ -149,6 +149,12 @@ or changes its mutability (D224).
 
 ## Module value initialization
 
+A static function belongs to a type's namespace (D41). Even inside
+`fn Box.read()`, call another static function as `Box.first()`.
+A type has no mutable static fields or static initializer. Associate
+module values with a type using `const Box.NAME` or `ro Box.NAME`
+under D184. Use an effect handler for shared mutable state.
+
 At module scope, `mut` and `consume` bindings are invalid. They raise
 `E_MUT_AT_MODULE_LEVEL` and `E_CONSUME_AT_MODULE_LEVEL`, respectively.
 
