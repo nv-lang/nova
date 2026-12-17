@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_CONST_FN_EVAL_DEPTH_EXCEEDED
+module neg.d199_cli_depth
+
+#fn_eval_max_depth(4)
+// nova:expect E_CONST_FN_EVAL_DEPTH_EXCEEDED
+fn down(const n int) -> const int => if n <= 0 { 0 } else { down(n - 1) }
+fn main() Io -> () { println(down(9)) }

@@ -432,7 +432,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// so `Box(300)` and `Box[int](300)` with no `type Box` anywhere passed
     /// `check` and died in the C compiler on an undeclared identifier. The
     /// callee is an annotation position like any other (#971's own test,
-    /// `annotation_type_name_visible`) unless it is a function or a local
+    /// `annotation_type_name_visible`) unless it is a function or a visible
     /// value the call goes through.
     pub(super) fn check_ctor_callee_declared(
         &self,
@@ -466,6 +466,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         if self.sig.fn_decls.contains_key(name)
             || scope.contains_key(name)
+            || matches!(self.module_value_ident_type(name, span), Some(TypeRef::Func { .. }))
             || self.annotation_type_name_visible(name, gs)
         {
             return;

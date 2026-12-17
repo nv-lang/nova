@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 63
+module standalone.d199_cli_plain
+
+fn scale(x int) -> int => x * 3
+fn previous(scale int) -> int => scale
+fn apply_i(f fn(int) -> int, x int) -> int => f(x)
+fn main() Io -> () {
+    ro f = scale
+    ro g fn(int) -> int = scale
+    println(f(previous(7)) + g(7) + apply_i(scale, 7))
+}

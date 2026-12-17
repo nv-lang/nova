@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_CONST_FN_NON_CONST_ARG
+module neg.d199_cli_full
+
+fn scale(const x int) -> const int => x * 3
+// nova:expect E_CONST_FN_NON_CONST_ARG
+fn run(n int) -> int => scale(n)
+fn main() Io -> () { println(run(7)) }

@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 84
+module standalone.d199_cli_fold
+
+fn scale(const x int) -> const int => x * 3
+const RESULT = scale(7)
+fn read_value(n int = scale(7)) -> int => n
+fn main() Io -> () {
+    const LOCAL = scale(7)
+    println(RESULT + LOCAL + read_value() + scale(7))
+}
