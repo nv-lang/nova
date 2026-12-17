@@ -57662,7 +57662,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     };
                     if scr_has_variant {
                         scr_tag_base
-                    } else if let Some(checker_sum) = self.pattern_variant_types.get(span) { checker_sum.clone() // №279: scr_ty heuristic missed
+                    } else if let Some(checker_sum) = self.pattern_variant_types.get(span) {
+                        // №279: scr_ty heuristic missed. A COLLIDING name arrives bare
+                        // from the checker (the channel carries a sum name, no file):
+                        // qualify it by this file's resolution, exactly as the explicit
+                        // `Sum.Variant` path above does. Byte-identical otherwise.
+                        self.channel_checker_sum_base(checker_sum)
                     } else {
                         // Plan 62.A.bis Ф.2.1: registry-driven lookup. Fallback when
                         // the scrutinee type is unknown / not a sum declaring this
@@ -58099,7 +58104,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // `pattern_cond` already reads it for the TAG. Without it a nested
                                 // bare `Ok(Other(t))` got the right tag but the payload type of
                                 // another sum's same-name variant (first-wins below).
-                                checker_sum.clone()
+                                self.channel_checker_sum_base(checker_sum)
                             } else {
                                 // Plan 62.A.bis Ф.2.3: registry-driven variant resolution.
                                 self.variant_sum_by_name(&variant_name)
@@ -62027,6 +62032,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// №696: `debt_strip_recv_c_prefix` + D381 — коллидирующий тип зарегистрирован
     /// под квалифицированной базой, таблицы методов под голой; сверка вперёд по
     /// `qualify_type_base` (не разбор назад, D464). Некоридирующие — байт в байт.
+    /// The checker's bare sum name (№279 pattern channel) as the C base this
+    /// file resolves it to. Only a name two modules declare (D381) changes --
+    /// the bare name named no module, and the tag came out as an undeclared
+    /// `NOVA_TAG_Kind_…` beside the declared `NOVA_TAG_<qualified>_…`.
+    fn channel_checker_sum_base(&self, checker_sum: &str) -> String {
+        if self.colliding_type_names.contains(checker_sum) {
+            self.ref_type_base(checker_sum, &[])
+        } else {
+            checker_sum.to_string()
+        }
+    }
+
     fn recv_key_from_c(&self, obj_ty: &str) -> String {
         let stripped = Self::debt_strip_recv_c_prefix(obj_ty);
         if self.colliding_type_names.is_empty() { return stripped; }
