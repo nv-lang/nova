@@ -5350,10 +5350,12 @@ impl CEmitter {
         variant: &str,
         args: &[CallArg],
         call_id: Option<crate::ast::ExprId>,
+        head_at: crate::diag::Span,
     ) -> Result<Option<String>, String> {
         // Collision-aware sum base: mirrors the ctor DEFINITION prefix
         // (`nova_make_<base>_<variant>`), qualified per module for colliding sums.
-        let sum_base = self.ref_type_base(recv_type, &[]);
+        // №2495: a head written through an import alias carries its own module.
+        let sum_base = self.qualified_base_at_ref(recv_type, head_at);
         // Generic sums own their mono ctor path — do not intercept... but the
         // mono path itself used to leave the QUALIFIED ctor form
         // (`Output.Send("x")` on `type Output[I] enum | Send(I) | Log(str)`)
@@ -7078,7 +7080,10 @@ impl CEmitter {
                             let selects = match &imp.items {
                                 None => true, // whole-module import
                                 Some(items) => items.iter().any(|it| {
-                                    it.name == *name
+                                    // №2495: an ALIASED item (`{Kind as KbKind}`) does not
+                                    // introduce the bare name here: it must not make the
+                                    // file's own unaliased `Kind` look ambiguous.
+                                    (it.alias.is_none() && it.name == *name)
                                         || it.alias.as_deref() == Some(name.as_str())
                                 }),
                             };
@@ -7126,7 +7131,8 @@ impl CEmitter {
                                     let selects = match &imp.items {
                                         None => true,
                                         Some(items) => items.iter().any(|it| {
-                                            it.name == *name
+                                            // №2495: as above -- an aliased item is not the bare name.
+                                            (it.alias.is_none() && it.name == *name)
                                                 || it.alias.as_deref() == Some(name.as_str())
                                         }),
                                     };
@@ -38729,7 +38735,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // this branch only ever yields the same empty key as before).
                         // File-context-free fallback: recover the qualified sum from
                         // the registry via the (unique) variant name.
-                        let q = self.ref_type_base(type_name_raw, &[]);
+                        let q = self.qualified_base_at_ref(type_name_raw, expr.span);
                         if self.sum_schemas.contains_key(q.as_str()) {
                             q
                         } else if self.colliding_type_names.contains(type_name_raw.as_str()) {
@@ -40415,7 +40421,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // дошёл сюда с `inferred_map_v: Some(_)` без desugar — это bug,
                 // но codegen консервативно идёт обычным record-path (упадёт на
                 // mismatch'е полей если так).
-                let lit = self.emit_record_lit(type_name.as_deref(), fields)?;
+                let lit = self.emit_record_lit(type_name.as_deref(), fields, expr.span)?;
                 // Plan 33.3 Ф.9.2 (D24): record invariant auto-enforce.
                 // Если у type есть invariants — wrap'нуть конструкцию
                 // в runtime-check (in debug). Используем statement-expression
@@ -49378,7 +49384,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         && matches!(&obj.kind, ExprKind::Ident(_) | ExprKind::Path(_))
                     {
                         if let Some(call) =
-                            self.try_emit_explicit_variant_ctor(&type_name, method, args, Some(call_id))?
+                            self.try_emit_explicit_variant_ctor(&type_name, method, args, Some(call_id), obj.span)?
                         {
                             return Ok(call);
                         }
@@ -50204,7 +50210,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // the `nova_make_<Sum>_<Variant>` ctor is emitted). The
                     // variant belongs unambiguously to its sum, so the ctor wins.
                     if let Some(call) =
-                        self.try_emit_explicit_variant_ctor(&recv_seg, method_name, args, Some(call_id))?
+                        self.try_emit_explicit_variant_ctor(&recv_seg, method_name, args, Some(call_id), func.span)?
                     {
                         return Ok(call);
                     }
@@ -55938,6 +55944,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         &mut self,
         type_name: Option<&[String]>,
         fields: &[RecordLitField],
+        at: crate::diag::Span,
     ) -> Result<String, String> {
         let tmp = self.fresh_tmp();
 
@@ -56055,7 +56062,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // [M-sync-crossmodule…] (D381): a colliding sum referenced by its
                 // bare name in `Type.Variant{…}` must resolve to its module-
                 // qualified registry base (byte-identical for non-colliding).
-                let sum_part = self.ref_type_base(sum_part_raw, &[]);
+                // №2495: голова могла быть алиасом импорта -- база по записи ссылки.
+                let sum_part = self.qualified_base_at_ref(sum_part_raw, at);
                 if self.sum_schemas.contains_key(sum_part.as_str())
                     || self.sum_schema_registry.lookup_sum_schema(&sum_part).is_some()
                 {
@@ -62033,6 +62041,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// №696: `debt_strip_recv_c_prefix` + D381 — коллидирующий тип зарегистрирован
     /// под квалифицированной базой, таблицы методов под голой; сверка вперёд по
     /// `qualify_type_base` (не разбор назад, D464). Некоридирующие — байт в байт.
+    /// No. 2495: the C base of a bare colliding type name written at `at`.
+    /// A head the import-alias pass rewrote (`Kind as KbKind`) carries its
+    /// module in `type_ref_span_modules` (plan 279 P35); any other reference
+    /// is resolved by the emitting file, as before.
+    pub(super) fn qualified_base_at_ref(&self, name: &str, at: crate::diag::Span) -> String {
+        match self.type_ref_span_modules.get(&at) {
+            Some(m) => self.qualify_type_base(name, m),
+            None => self.ref_type_base(name, &[]),
+        }
+    }
+
     /// The checker's bare sum name (№279 pattern channel) as the C base this
     /// file resolves it to. Only a name two modules declare (D381) changes --
     /// the bare name named no module, and the tag came out as an undeclared
@@ -66574,7 +66593,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // static methods (resolved via `fn_ret_*` above) are unaffected.
                             // [M-sync-crossmodule…] (D381): qualify a colliding sum's
                             // bare path name to its module base (byte-identical else).
-                            let eff_q = self.ref_type_base(eff, &[]);
+                            // №2495: голова могла быть алиасом импорта -- база по записи ссылки.
+                            let eff_q = self.qualified_base_at_ref(eff, func.span);
                             if self
                                 .sum_schemas
                                 .get(eff_q.as_str())
@@ -67475,7 +67495,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if name.len() == 2 {
                         let (sum_part, _var_part) = (&name[0], &name[1]);
                         // №696: colliding sum is registered under `ref_type_base`.
-                        let sum_base = self.ref_type_base(sum_part, &[]);
+                        // №2495: a head written through an import alias names its own module.
+                        let sum_base = self.qualified_base_at_ref(sum_part, expr.span);
                         if self.sum_schemas.contains_key(sum_base.as_str())
                             || self.sum_schemas.contains_key(sum_part.as_str())
                             || self.sum_schema_registry.lookup_sum_schema(&sum_base).is_some()
@@ -68249,7 +68270,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // `ro xe = Kind.Empty` came out as an untyped slot and the
                     // match over it lost tag and payload (registry No. 2490).
                     if self.colliding_type_names.contains(type_part.as_str()) {
-                        let base = self.ref_type_base(type_part, &[]);
+                        let base = self.qualified_base_at_ref(type_part, expr.span);
                         if base != *type_part && known_sum(&base) {
                             return self.a4_sum_c_type(&base);
                         }
