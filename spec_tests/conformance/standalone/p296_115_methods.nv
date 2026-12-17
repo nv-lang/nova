@@ -1,0 +1,8 @@
+// EXPECT_STDOUT true
+module standalone.p296_115_methods
+
+fn main() Io -> () {
+    ro a = 5
+    println(a.eq(5) && a.lt(7) && a.hash() == a.hash() && a.compare(7) < 0
+        && "ok".equal("ok") && (1.0 as f64).is_finite())
+}
