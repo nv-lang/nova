@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p264_bound_witness_neg
+
+type Sample[T] protocol {
+    @generate() -> T
+    @shrink(value T) -> []T
+}
+type Mixed { seed int }
+fn Mixed @generate() -> int => @seed
+fn Mixed @shrink(value str) -> []str => [value]
+fn sample[G Sample[T], T](gen G) -> () {}
+fn fixed[S Iter[int]](source S) -> () {}
+
+fn main() -> () {
+    mut acc []int = []int.new()
+    // nova:expect E_BOUND_NOT_SATISFIED -- the iterator must yield the receiver element type
+    acc.extend(["bad"])
+    // nova:expect E_BOUND_NOT_SATISFIED -- Iter expects the iterator type itself
+    fixed([1, 2])
+    // nova:expect E_BOUND_NOT_SATISFIED -- both methods must agree on T
+    sample(Mixed { seed: 1 })
+}

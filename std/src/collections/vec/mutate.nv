@@ -389,21 +389,19 @@ export fn Vec[T] mut @resize_with(n int, f fn() -> T) -> @
 
 /// Append every element of any iterable source `S` that yields `T`.
 ///
-/// The source is a generic `Iter[T]`-bounded type parameter `S` (instance
-/// method-level generic) rather than a distinct built-in `[]T`. It accepts a
-/// built-in array literal, a `Vec[T]`, a `RangeIter`, or any other type that
-/// satisfies `Iter[T]` — and keeps compiling unchanged where `[]T` ≡ `Vec[T]`.
+/// The source produces an iterator `I` whose `next` yields `T` (D58).
+/// This accepts array literals, vectors, ranges and user-defined sources.
 ///
-/// No `reserve` pre-pass: a generic `Iter[T]` has no `len()` in general, so
+/// No `reserve` pre-pass: a generic `Iter[I]` has no `len()` in general, so
 /// each element is appended via `@push` (amortised ×2 growth).
 ///
 /// Returns `@` for fluent chaining — but NOTE: because `@extend` is a
-/// *method-level generic* (`[S Iter[T]]`), the `@` return is not yet inferred
+/// *method-level generic* (`[S Iter[I], I Next[T]]`), the `@` return is not yet inferred
 /// through the generic-method emission path. A *chained* result
 /// (`v.extend(xs).push(y)`) currently mis-types the receiver to `void*`.
 /// Statement-form (`v.extend(xs)`, return discarded) works correctly; chained
 /// use is gated on a codegen fix.
-export fn Vec[T] mut @extend[S Iter[T]](items S) -> @ {
+export fn Vec[T] mut @extend[S Iter[I], I Next[T]](items S) -> @ {
     for x in items {
         @push(x)
     }

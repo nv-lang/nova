@@ -35511,6 +35511,78 @@ fn walk_default_body_expr(e: &Expr, tname: &str, ok: &mut bool, probe: &dyn Defa
     }
 }
 
+/// D72/D145. A protocol name can refer to distinct declarations in
+/// different modules. Select the declaration at the bound, then use that
+/// same declaration for both its parameters and its flattened methods.
+struct BoundProtocols<'a> {
+    module: &'a Module,
+    declarations: HashMap<String, Vec<&'a TypeDecl>>,
+    methods: HashMap<Span, Vec<EffectMethod>>,
+}
+
+impl<'a> BoundProtocols<'a> {
+    fn new(module: &'a Module) -> Self {
+        let mut registry = Self {
+            module,
+            declarations: HashMap::new(),
+            methods: HashMap::new(),
+        };
+        for item in &module.items {
+            if let Item::Type(td) = item {
+                if matches!(td.kind, TypeDeclKind::Protocol { .. }) {
+                    registry.declarations.entry(td.name.clone()).or_default().push(td);
+                }
+            }
+        }
+        for td in registry.declarations.values().flatten() {
+            let mut methods = Vec::new();
+            registry.flatten(td, &mut HashSet::new(), &mut methods);
+            registry.methods.insert(td.span, methods);
+        }
+        registry
+    }
+
+    fn resolve(&self, bound: &TypeRef) -> Option<&'a TypeDecl> {
+        let TypeRef::Named { path, span, .. } = bound else { return None };
+        let candidates = self.declarations.get(path.last()?)?;
+        if candidates.len() > 1 {
+            if let Some(td) = candidates.iter().find(|t| t.span.file_id == span.file_id) {
+                return Some(*td);
+            }
+            // Same precedence as TypeCheckCtx::types_get_for_file.
+            let peers = &self.module.peer_files;
+            if let Some(file) = peers.iter().find(|f| f.file_id == span.file_id) {
+                for import in &file.imports {
+                    for td in candidates {
+                        if peers.iter().any(|f| f.file_id == td.span.file_id
+                            && TypeCheckCtx::path_matches_import(&f.path, &import.path))
+                        {
+                            return Some(*td);
+                        }
+                    }
+                }
+            }
+        }
+        candidates.last().copied()
+    }
+
+    fn flatten(&self, td: &TypeDecl, seen: &mut HashSet<Span>, out: &mut Vec<EffectMethod>) {
+        if !seen.insert(td.span) { return; }
+        let TypeDeclKind::Protocol { methods, embeds } = &td.kind else { return };
+        out.extend(methods.iter().cloned());
+        for embed in embeds {
+            if let Some(child) = self.resolve(embed) {
+                self.flatten(child, seen, out);
+            }
+        }
+    }
+
+    fn get(&self, bound: &TypeRef) -> Option<(&'a TypeDecl, &[EffectMethod])> {
+        let td = self.resolve(bound)?;
+        Some((td, self.methods.get(&td.span)?))
+    }
+}
+
 /// Plan 15 (D72): registry для bound enforcement.
 ///
 /// `protocol_specs`: для каждого `type Foo protocol { ... }` — список
@@ -35530,7 +35602,7 @@ struct BoundCtx<'a> {
     /// direct + recursive embedded protocol methods. Поэтому owned `Vec`,
     /// а не borrow в AST (синтетическая копия после embed-expansion).
     /// Flatten построен в `BoundCtx::build` через DFS с cycle-protection.
-    protocol_specs: HashMap<String, Vec<EffectMethod>>,
+    protocol_specs: BoundProtocols<'a>,
     /// Plan 15 D53 strict: effect-kind типы. Рспользуется для
     /// дифференциированного error-сообщения, если их пытаются
     /// использовать как bound («`Db` is an effect, not a protocol»).
@@ -35695,9 +35767,6 @@ impl<'a> DefaultBodyProbe for BoundCtx<'a> {
 
 impl<'a> BoundCtx<'a> {
     fn build(module: &'a Module, sig: &'a crate::sig_registry::SigRegistry<'a>) -> Self {
-        // Plan 101.4: direct = name → (own methods, embed-typerefs).
-        // Используется для flatten DFS ниже.
-        let mut direct: HashMap<String, (Vec<EffectMethod>, Vec<TypeRef>)> = HashMap::new();
         // U.2.3.2: fn_decls/method_table no longer built here — read from `sig`.
         let mut sum_variant_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -35865,12 +35934,6 @@ impl<'a> BoundCtx<'a> {
                     // bound (D72); effect-kind → отдельный registry для
                     // диагностики «used as bound but it's an effect».
                     match &t.kind {
-                        TypeDeclKind::Protocol { methods, embeds } => {
-                            direct.insert(
-                                t.name.clone(),
-                                (methods.clone(), embeds.clone()),
-                            );
-                        }
                         TypeDeclKind::Effect(_) => {
                             effect_decls.insert(t.name.clone(), t);
                         }
@@ -35887,40 +35950,7 @@ impl<'a> BoundCtx<'a> {
             }
         }
 
-        // Plan 101.4 flatten: для каждого protocol'а собираем полный
-        // список методов = direct ∪ recursively-embedded. Cycle-protection
-        // через `seen` — если протокол повторно встречается в DFS, его
-        // методы НЕ добавляются повторно (silent skip; error diagnostic —
-        // в `check_protocol_embeds` отдельно). Duplicate-method конфликты
-        // тоже только в check_protocol_embeds; здесь — bag-union.
-        fn flatten_dfs(
-            name: &str,
-            direct: &HashMap<String, (Vec<EffectMethod>, Vec<TypeRef>)>,
-            seen: &mut std::collections::HashSet<String>,
-            out: &mut Vec<EffectMethod>,
-        ) {
-            if !seen.insert(name.to_string()) {
-                return;
-            }
-            let Some((methods, embeds)) = direct.get(name) else { return; };
-            for m in methods {
-                out.push(m.clone());
-            }
-            for e in embeds {
-                if let TypeRef::Named { path, .. } = e {
-                    if let Some(emb_name) = path.last() {
-                        flatten_dfs(emb_name, direct, seen, out);
-                    }
-                }
-            }
-        }
-        let mut protocol_specs: HashMap<String, Vec<EffectMethod>> = HashMap::new();
-        for name in direct.keys() {
-            let mut out = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            flatten_dfs(name, &direct, &mut seen, &mut out);
-            protocol_specs.insert(name.clone(), out);
-        }
+        let protocol_specs = BoundProtocols::new(module);
 
         // Plan 162 Ф.3: build type_defining_modules and type_method_map for BoundCtx.
         // Same logic as TypeCheckCtx.build; BoundCtx needs them for is_inherent_method
@@ -36725,7 +36755,7 @@ impl<'a> BoundCtx<'a> {
             Some(n) => n.clone(),
             None => return,
         };
-        let Some(spec_methods) = self.protocol_specs.get(&name) else {
+        let Some((_, spec_methods)) = self.protocol_specs.get(&TypeRef::Named { path: proto_name.to_vec(), generics: vec![], span }) else {
             // Unknown protocol — diagnostic с hint'ом про D142.
             // Permissive если effect (effect-литерал, не protocol-литерал).
             if !self.effect_decls.contains_key(&name) {
@@ -36850,7 +36880,7 @@ impl<'a> BoundCtx<'a> {
             _ => return,
         };
         // Skip non-protocol type bindings.
-        let Some(spec_methods) = self.protocol_specs.get(&proto_name) else { return; };
+        let Some((_, spec_methods)) = self.protocol_specs.get(&obj_ty) else { return; };
         // Method обязан быть в protocol-spec.
         let known: bool = spec_methods.iter().any(|m| m.name == method_name);
         if known { return; }
@@ -37177,53 +37207,85 @@ impl<'a> BoundCtx<'a> {
             _ => return, // нет однозначной overload по arity — пропускаем
         };
         self.check_generic_bounds_for_call(
-            callee, &fn_name, type_args, args, None, e.span, scope, errors,
+            callee, &fn_name, type_args, args, HashMap::new(), e.span, scope, errors,
         );
     }
 
-    /// №383 (Plan p383-bounds, единый вход): проверка bound'ов generic
-    /// type-param'ов на call-site — ОБЩАЯ для свободной функции
-    /// (`check_call_bounds`) и метода (`check_method_call_bounds`).
-    /// Владелец: «метод это та же функция» — до этого фикса это было
-    /// технически ДВЕ реализации (свободная функция делала turbofish +
-    /// arg-based inference по `args`; метод делал ТОЛЬКО receiver-
-    /// substitution первого generic'а и `args` даже не получал), т.е.
-    /// фактический `if is_method {...} else {...}`, просто разнесённый по
-    /// разным функциям вместо явного if. Теперь обе формы проходят один и
-    /// тот же bindings-цикл; единственная асимметрия — `recv_binding`,
-    /// которым МОЖЕТ (но не обязан) воспользоваться вызывающий, когда у
-    /// callee есть receiver-linked typevar (Plan 101 `fn[T Bound] []T
-    /// @method`/`fn[T Bound] T @method`); метод-OWN generics (`fn Recv
-    /// @method[S Bound](args)`, №383 Корень А) — как и generics свободной
-    /// функции — связываются исключительно arg-based inference'ом ниже,
-    /// receiver в этом не участвует вообще.
+    /// Infer sibling parameters from concrete protocol witnesses. For
+    /// S Iter[I], I Next[T], the declaration of S.iter determines I. Its
+    /// next method can then determine T unless the receiver already did.
+    /// Each successful step binds a previously unknown declaration parameter.
+    fn infer_bound_arguments(
+        &self,
+        callee: &FnDecl,
+        bindings: &mut HashMap<String, TypeRef>,
+    ) {
+        let mut unknown: HashSet<_> = callee.generics.iter()
+            .filter(|g| !bindings.contains_key(&g.name))
+            .map(|g| g.name.clone()).collect();
+        while !unknown.is_empty() {
+            let before = unknown.len();
+            for gp in &callee.generics {
+                let Some(concrete) = bindings.get(&gp.name).cloned() else { continue };
+                let carrier = match concrete.strip_modifiers() {
+                    TypeRef::Named { path, .. } => path.last().map(String::as_str),
+                    TypeRef::Array(..) => Some("Vec"),
+                    _ => None,
+                };
+                let Some(methods) = carrier.and_then(|n| self.sig.method_table.get(n)) else { continue };
+                for bound in &gp.bounds {
+                    if !typeref_mentions_any(bound, &unknown) { continue; }
+                    let Some((td, required)) = self.protocol_specs.get(bound) else { continue };
+                    for req in required {
+                        let Some(overloads) = methods.get(&req.name) else { continue };
+                        let args = protocol_arguments(td, &subst_typeref(bound, bindings));
+                        let mut candidates = overloads.iter().filter_map(|f| {
+                            let recv = f.receiver.as_ref()?;
+                            let carrier_args = build_recv_subst(recv, &concrete);
+                            let mut inferred = HashMap::new();
+                            let pairs = req.params.iter().map(|p| &p.ty).zip(f.params.iter().map(|p| &p.ty))
+                                .chain(req.return_type.iter().zip(f.return_type.iter()));
+                            for (expected, actual) in pairs {
+                                let pattern = subst_typeref(expected, &args);
+                                if typeref_mentions_any(&pattern, &unknown) {
+                                    let actual = subst_typeref(actual, &carrier_args);
+                                    crate::const_fn_trampoline::unify_type(
+                                        &pattern, &actual, &unknown, &mut inferred,
+                                    ).ok()?;
+                                }
+                            }
+                            if inferred.is_empty() { return None; }
+                            let resolved = args.iter().map(|(n, t)| (n.clone(), subst_typeref(t, &inferred))).collect();
+                            structural_method_matches(f, req, &concrete, &resolved).then_some(inferred)
+                        });
+                        // Never select an overload by declaration order.
+                        if let (Some(inferred), None) = (candidates.next(), candidates.next()) {
+                            for (key, ty) in inferred {
+                                if unknown.remove(&key) { bindings.insert(key, ty); }
+                            }
+                        }
+                    }
+                }
+            }
+            if unknown.len() == before { break; }
+        }
+    }
+
+    /// Shared call-site bound check for free functions and methods (#383).
+    /// Receiver arguments are fixed before inferring method parameters.
     fn check_generic_bounds_for_call(
         &self,
         callee: &FnDecl,
         callee_name: &str,
         type_args: &[TypeRef],
         args: &[CallArg],
-        recv_binding: Option<(String, TypeRef)>,
+        mut bindings: HashMap<String, TypeRef>,
         span: Span,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
         // Bounds присутствуют?
         if !callee.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
-        // Сматчим concrete-тип для каждого typevar'а. Источники (по
-        // приоритету — первый выигрывает, дальнейшие не перезаписывают):
-        //   1. receiver-linked substitution (только методы с Plan 101
-        //      receiver-формой — `recv_binding`, если передан).
-        //   2. turbofish — explicit type_args[i] для callee.generics[i].
-        //   3. simple inference: для каждого param с TypeRef::Named{path:[T]}
-        //      где T — generic-param, тип arg'а на той же позиции = concrete T
-        //      (работает одинаково для свободной функции И метода — тот же
-        //      цикл по `callee.params`/`args`, включая method-own generics
-        //      вроде `S` в `@combine[S Clone](other S)`).
-        let mut bindings: HashMap<String, TypeRef> = HashMap::new();
-        if let Some((name, ty)) = recv_binding {
-            bindings.insert(name, ty);
-        }
         if !type_args.is_empty() {
             for (i, gp) in callee.generics.iter().enumerate() {
                 if let Some(t) = type_args.get(i) {
@@ -37268,6 +37330,7 @@ impl<'a> BoundCtx<'a> {
         // Plan 101.3: multi-bound `[T A + B]` — ALL bounds должны быть
         // satisfied (conjunction). check_satisfaction вызывается на
         // каждом bound отдельно — каждый missing-метод выдаст diagnostic.
+        self.infer_bound_arguments(callee, &mut bindings);
         for gp in &callee.generics {
             if gp.bounds.is_empty() { continue; }
             let Some(concrete) = bindings.get(&gp.name) else {
@@ -37277,7 +37340,7 @@ impl<'a> BoundCtx<'a> {
             };
             for bound in &gp.bounds {
                 self.check_satisfaction(
-                    concrete, bound, &gp.name, callee_name, span, errors,
+                    concrete, &subst_typeref(bound, &bindings), &gp.name, callee_name, span, errors,
                 );
             }
         }
@@ -37395,16 +37458,11 @@ impl<'a> BoundCtx<'a> {
         }
         let Some((recv_key, callee)) = hit else { return; };
         if !callee.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
-        // Receiver-linked binding — ТОЛЬКО для Plan 101 prefix-generic форм
-        // (recv_key == "[]T"/"T" sentinels): parser кладёт receiver-typevar
-        // ПЕРВЫМ в `callee.generics` (parser/mod.rs — `fn[T]`-prefix generics
-        // prepended перед receiver/method generics). Для "Vec"/facade/
-        // номинальных ключей receiver — НЕ typevar (это конкретный/carrier
-        // тип), никакого receiver-binding нет; все generics callee —
-        // method-own, они связываются arg-based inference'ом внутри
-        // `check_generic_bounds_for_call` (тот же путь, что и у свободной
-        // функции — №383, единый вход) — именно так `@append[S
-        // AsSlice[T]]`'s `S` и `@combine[S Clone]`'s `S` теперь связываются.
+        // A nominal carrier can constrain a method bound even when its
+        // parameters are absent from the method's own generic list.
+        let mut bindings = callee.receiver.as_ref()
+            .map(|recv| build_recv_subst(recv, peeled)).unwrap_or_default();
+        // Prefix-generic sentinels bind the first declared parameter.
         let recv_binding: Option<(String, TypeRef)> = match recv_key {
             "[]T" => match peeled {
                 TypeRef::Array(inner, _) => {
@@ -37415,8 +37473,9 @@ impl<'a> BoundCtx<'a> {
             "T" => callee.generics.first().map(|g| (g.name.clone(), peeled.clone())),
             _ => None,
         };
+        bindings.extend(recv_binding);
         self.check_generic_bounds_for_call(
-            callee, method_name, &[], args, recv_binding, span, scope, errors,
+            callee, method_name, &[], args, bindings, span, scope, errors,
         );
     }
 
@@ -38885,12 +38944,12 @@ impl<'a> BoundCtx<'a> {
     /// free; no NEW hierarchy notion is invented here. If either name is not a
     /// registered protocol (an effect, a type-set, or simply unknown), only the
     /// exact-name match above can succeed — no guessing at unregistered shapes.
-    fn generic_bound_covers(&self, have: &str, want: &str) -> bool {
-        if have == want {
-            return true;
+    fn generic_bound_covers(&self, have: &TypeRef, want: &TypeRef) -> bool {
+        let Some((want_td, want_spec)) = self.protocol_specs.get(want) else { return false };
+        let Some((have_td, have_spec)) = self.protocol_specs.get(have) else { return false };
+        if have_td.name == want_td.name {
+            return have_td.span == want_td.span;
         }
-        let Some(want_spec) = self.protocol_specs.get(want) else { return false; };
-        let Some(have_spec) = self.protocol_specs.get(have) else { return false; };
         want_spec.iter().all(|req| {
             have_spec.iter().any(|m| m.name == req.name && m.params.len() == req.params.len())
                 || req.default_body.is_some()
@@ -39041,7 +39100,7 @@ impl<'a> BoundCtx<'a> {
         if let Some(gp) = self.current_fn_gs.borrow().get(&concrete_name) {
             let covered = gp.bounds.iter().any(|b| {
                 let TypeRef::Named { path: bpath, .. } = b else { return false };
-                bpath.len() == 1 && self.generic_bound_covers(&bpath[0], &bound_name)
+                bpath.len() == 1 && self.generic_bound_covers(b, bound)
             });
             if covered {
                 return;
@@ -39082,7 +39141,7 @@ impl<'a> BoundCtx<'a> {
             // check below — same path every non-primitive concrete type
             // takes for a non-builtin bound.
         }
-        let Some(spec_methods) = self.protocol_specs.get(&bound_name) else {
+        let Some((td, spec_methods)) = self.protocol_specs.get(bound) else {
             // Bound — не зарегистрирован ни как protocol, ни как effect.
             // Может быть type alias / record / unknown. Пока пропускаем —
             // formal check'а не делаем (best-effort permissive).
@@ -39091,9 +39150,8 @@ impl<'a> BoundCtx<'a> {
         // Plan 97 Ф.2: shared satisfaction-логика с anon-вариантом.
         self.check_satisfaction_against_methods(
             concrete,
-            spec_methods.as_slice(),
-            &self.type_decls.get(&bound_name)
-                .map(|td| protocol_arguments(td, bound)).unwrap_or_default(),
+            spec_methods,
+            &protocol_arguments(td, bound),
             Some(&bound_name),
             type_param_name,
             fn_name,
