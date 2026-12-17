@@ -60015,7 +60015,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Plan 177 Ф.3 [E_UNKNOWN_METHOD] — checker-side EXISTENCE oracle for INSTANCE
     /// methods on a PRIMITIVE receiver (`is_primitive_recv_name`) whose method set is
     /// (partly) HARDCODED in codegen — the D109 `prim_builtin_method` (hash/eq/ord/clone),
-    /// the `nova_str` intrinsic list, and the Plan 55 Ф.4 protocol-name whitelist —
+    /// and the `nova_str` intrinsic list —
     /// rather than living in the checker's `method_table`. Returns `true` when `method`
     /// IS a known builtin instance method on the Nova primitive `prim`. The checker
     /// consults this (in addition to `method_table` user/prelude methods + prefix-
@@ -60049,21 +60049,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// checker false-positive (a regression). A genuinely-missing method name resolves
     /// to `false` → clean `[E_UNKNOWN_METHOD]`.
     ///
-    /// SINGLE SOURCE for the primitive-intrinsic NAME set. The two return-TYPE copies in
-    /// `infer_expr_c_type` (the `nova_str` block + the protocol-whitelist `match`, near
-    /// this file's ~39670 / ~43063) map the SAME names to C-types; the `prim_builtin_method`
-    /// family is reused directly. If a primitive intrinsic NAME is added in codegen, add
-    /// it here (existence) too.
+    /// Protocol names alone do not establish method availability. The
+    /// checker resolves declarations and blanket methods separately.
     pub(crate) fn primitive_instance_method_known(prim: &str, method: &str) -> bool {
-        // Plan 55 Ф.4 protocol-name whitelist — matched for ANY receiver in codegen
-        // (after the prim/str blocks), so it applies to every primitive here.
-        if matches!(
-            method,
-            "equal" | "is_zero" | "is_positive" | "is_negative"
-                | "is_nan" | "is_finite" | "is_infinite" | "hash"
-        ) {
-            return true;
-        }
         // Plan 206 Ф.1 (D423): `@overflowing_add/_sub/_mul` — pure compiler
         // intrinsic (needs a HW overflow flag, cannot be a `.nv` body) on any
         // `Ints` primitive receiver (protocols.nv `type Ints set …`). D109-class
