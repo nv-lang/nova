@@ -119,3 +119,11 @@ failure points to the function whose result it checks.
 [D468](decisions/08-runtime.md#current-d468)
 
 [Caller location test](../spec_tests/conformance/standalone/m280_e1_caller_loc_here.nv).
+
+## External functions
+
+Use `extern "nova" fn` for a function provided by the Nova runtime.
+Use `extern "C" fn` to refer to a C symbol by its literal name.
+Both declarations omit the body. The compiler rejects the former
+spelling `external fn` with `E_EXTERNAL_FN_RETRACTED`.
+[D82](decisions/08-runtime.md#current-d82) → [D282](decisions/08-runtime.md#current-d282)

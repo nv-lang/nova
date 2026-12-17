@@ -122,3 +122,11 @@ fn main() Io -> () {
 функцию, результат которой проверяет постусловие. [D468](decisions/08-runtime.md#current-d468)
 
 [Проверка мест вызова](../spec_tests/conformance/standalone/m280_e1_caller_loc_here.nv).
+
+## Внешние функции
+
+Функцию рантайма Nova объявляют через `extern "nova" fn`.
+Для обращения к символу C по его точному имени пишут `extern "C" fn`.
+Обе формы записывают без тела. Прежнюю запись `external fn`
+компилятор отклоняет с `E_EXTERNAL_FN_RETRACTED`.
+[D82](decisions/08-runtime.md#current-d82) → [D282](decisions/08-runtime.md#current-d282)
