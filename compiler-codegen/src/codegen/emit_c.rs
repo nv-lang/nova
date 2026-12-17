@@ -534,10 +534,6 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
     if fn_candidates.is_empty() && const_candidates.is_empty() {
         return DeadDecls::default();
     }
-    // Union view for the closure membership test.
-    let is_candidate = |name: &str| -> bool {
-        fn_candidates.contains(name) || const_candidates.contains(name)
-    };
 
     // refs_of[name] — names referenced by candidate decl `name` (overloads /
     // same-named items are unioned — kept or dropped together).
@@ -660,6 +656,15 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
     for item in &module.items {
         let mut refs: HashSet<String> = HashSet::new();
         crate::lints::collect_used_names(std::slice::from_ref(item), &mut refs);
+        // A live protocol's vtable references each slot, even if no call
+        // spells its selector. Follow the selector edges in the same closure
+        // as ordinary calls so method bodies keep their dependencies too.
+        if let Item::Type(t) = item {
+            if let TypeDeclKind::Protocol { methods, .. } = &t.kind {
+                refs_of.entry(t.name.clone()).or_default()
+                    .extend(methods.iter().map(|m| m.name.clone()));
+            }
+        }
         // Expand: any collected variant name also reaches its owning type.
         let owners: Vec<String> = refs
             .iter()
@@ -724,10 +729,8 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
             if !reachable.insert(name.clone()) {
                 continue;
             }
-            if is_candidate(&name) {
-                if let Some(refs) = refs_of.get(&name) {
-                    worklist.extend(refs.iter().cloned());
-                }
+            if let Some(refs) = refs_of.get(&name) {
+                worklist.extend(refs.iter().cloned());
             }
         }
         // Fire any method whose receiver type AND name are now both reachable.
