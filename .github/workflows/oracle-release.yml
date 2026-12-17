@@ -34,7 +34,7 @@ name: oracle-release
 # workflow fails. Even a green draft remains unpublished for final review.
 on:
   workflow_run:
-    workflows: [oracle-release-linux, windows-oracle-package]
+    workflows: [oracle-release-linux, windows-oracle-package, oracle-release-macos]
     types: [completed]
 
 permissions:
@@ -47,7 +47,7 @@ concurrency:
 
 jobs:
   attach-and-publish:
-    name: One draft with both archives and versioned notes, guard on the draft
+    name: One draft with the three platform archives and versioned notes, guard on the draft
     if: github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'oracle-v')
     runs-on: ubuntu-22.04
     timeout-minutes: 150
@@ -78,9 +78,11 @@ jobs:
           printf '%s\n' "$out"
           linux=$(printf '%s\n' "$out" | sed -n 's/^oracle-release-linux=//p')
           windows=$(printf '%s\n' "$out" | sed -n 's/^windows-oracle-package=//p')
-          test -n "$linux" && test -n "$windows"
+          macos=$(printf '%s\n' "$out" | sed -n 's/^oracle-release-macos=//p')
+          test -n "$linux" && test -n "$windows" && test -n "$macos"
           echo "linux=$linux" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
 
       - name: Download the Linux archive and the sources
         uses: actions/download-artifact@v4
@@ -98,6 +100,15 @@ jobs:
           path: dist/release
           github-token: ${{ github.token }}
           run-id: ${{ steps.runs.outputs.windows }}
+          merge-multiple: true
+
+      - name: Download the macOS archive
+        uses: actions/download-artifact@v4
+        with:
+          pattern: macos-arm64-*
+          path: dist/release
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.runs.outputs.macos }}
           merge-multiple: true
 
       - name: One draft, common SHA256SUMS and notes, guard on the draft

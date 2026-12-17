@@ -76,8 +76,13 @@
 """Release chain for oracle-v* tags: both archives and a common SHA256SUMS into
 one draft release, the release-platforms guard on the real draft, publication
 only on green. Plan: docs/plans/221-release-v0-1.md, registry 221.1 No.2192;
-the comment header says how the two packaging runs meet and what rights the
-job needs."""
+the comment header says how the packaging runs meet and what rights the job
+needs.
+
+Since Oracle 0.1.19 a release carries three platforms: Linux, Windows and
+macOS ARM64 (nova-oracle-<ver>-macos-arm64.tar.gz, built by
+oracle-release-macos.yml). A tag whose macOS package did not build has no
+draft: `wait` stops on any packaging run that is not green."""
 
 import argparse
 import hashlib
@@ -100,6 +105,7 @@ NAME = "oracle-release"
 API = "https://api.github.com"
 LINUX_WORKFLOW = "oracle-release-linux.yml"
 WINDOWS_WORKFLOW = "windows-oracle-package.yml"
+MACOS_WORKFLOW = "oracle-release-macos.yml"
 GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-platforms.py"
 NOTES_GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-note-links.py"
 TAG_PREFIX = "oracle-v"
@@ -165,7 +171,7 @@ def sleep(seconds):
     time.sleep(POLL_SECONDS_OVERRIDE if POLL_SECONDS_OVERRIDE is not None else seconds)
 
 
-# ── wait: both packaging runs of this commit are complete and successful ───
+# ── wait: every packaging run of this commit is complete and successful ──
 
 def run_of(workflow, sha, event="push"):
     """The newest run of `workflow` for `sha`, or None."""
@@ -175,7 +181,7 @@ def run_of(workflow, sha, event="push"):
 
 
 def wait(repo, sha, skip_run=None):
-    """Block until both packaging runs of `sha` completed; Stopped if one did not succeed."""
+    """Block until every packaging run of `sha` completed; Stopped if one did not succeed."""
     global REPO
     REPO = repo
     deadline = time.monotonic() + WAIT_MINUTES * 60
@@ -201,11 +207,12 @@ def wait(repo, sha, skip_run=None):
     return runs
 
 
-# ── attach: one draft, three archives, common sums, the guard, publication ─
+# ── attach: one draft, every archive, common sums, the guard, publication ─
 
 def archives(version, directory):
     return [directory / ("nova-oracle-%s-linux-x86_64.tar.gz" % version),
             directory / ("nova-oracle-%s-windows-x86_64.zip" % version),
+            directory / ("nova-oracle-%s-macos-arm64.tar.gz" % version),
             directory / ("nova-oracle-%s-src.tar.gz" % version)]
 
 
@@ -392,11 +399,11 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
     if code != 0:
         raise Stopped("%s is published, and the guard on the PUBLISHED release gave exit %d: "
                       "read its lines above" % (tag, code))
-    print("%s ok: %s is published with both archives and a common %s, guard green on the "
-          "published release" % (NAME, tag, SUMS))
+    print("%s ok: %s is published with all %d archives and a common %s, guard green on the "
+          "published release" % (NAME, tag, len(files), SUMS))
 
 
-PACKAGING = (LINUX_WORKFLOW, WINDOWS_WORKFLOW)
+PACKAGING = (LINUX_WORKFLOW, WINDOWS_WORKFLOW, MACOS_WORKFLOW)
 REPO = "nv-lang/nova"
 
 
@@ -420,7 +427,8 @@ def main():
             runs = wait(args.repo, args.sha)
             for workflow, run in runs.items():
                 print("%s=%s" % (workflow.replace(".yml", "").replace("-workflow", ""), run["id"]))
-            print("%s ok: both packaging runs of %s completed successfully" % (NAME, args.sha[:9]))
+            print("%s ok: all %d packaging runs of %s completed successfully"
+                  % (NAME, len(runs), args.sha[:9]))
             return 0
         if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):
             raise Stopped("'%s' is not an %sX.Y.Z tag" % (args.tag, TAG_PREFIX))
