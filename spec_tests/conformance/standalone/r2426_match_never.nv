@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 11
+module standalone.r2426_match_never
+import std.runtime.sync.{AtomicIntCell}
+
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+
+fn exercise(hits AtomicIntCell, flag bool) -> () {
+    consume first = match flag {
+        false => panic("unexpected")
+        true => Ticket { hits }
+    }
+    first.release()
+    consume second = match flag {
+        true => Ticket { hits }
+        false => panic("unexpected")
+    }
+    assert(second.hits.load() == 1)
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    exercise(hits, true)
+    print("${hits.load()}")
+}

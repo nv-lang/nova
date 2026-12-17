@@ -48791,6 +48791,10 @@ impl<'a> ConsumeCtx<'a> {
         }
     }
 
+    fn infer_branch_type(&self, tail: &Expr) -> Option<String> {
+        self.infer_value_type(tail).filter(|ty| ty != "never")
+    }
+
     /// Best-effort тип выражения — только синтаксически очевидные формы.
     fn infer_value_type(&self, e: &Expr) -> Option<String> {
         match &e.kind {
@@ -48994,24 +48998,22 @@ impl<'a> ConsumeCtx<'a> {
             // every arm and populated `var_types` for arm-bound names (e.g.
             // `l` → `"TcpListener"`) — so recursing here through the existing
             // `Ident` arm below resolves the pass-through for free. Best-effort:
-            // first arm whose tail resolves to a known type wins (a
-            // well-typed match's arms all agree on one type anyway); a
-            // diverging arm (`panic(..)`, unresolvable call) yields `None` and
-            // is skipped in favor of the next arm.
+            // D26: a diverging tail can resolve to `never`, but cannot
+            // supply a value. Look for a returning arm in either order.
             ExprKind::Match { arms, .. } => arms.iter().find_map(|arm| {
                 let tail: Option<&Expr> = match &arm.body {
                     MatchArmBody::Expr(e) => Some(e),
                     MatchArmBody::Block(b) => b.trailing.as_deref(),
                 };
-                tail.and_then(|t| self.infer_value_type(t))
+                tail.and_then(|t| self.infer_branch_type(t))
             }),
             ExprKind::IfLet { then, else_, .. } => {
                 let then_ty = then.trailing.as_deref()
-                    .and_then(|t| self.infer_value_type(t));
+                    .and_then(|t| self.infer_branch_type(t));
                 then_ty.or_else(|| match else_ {
                     Some(ElseBranch::Block(b)) => b.trailing.as_deref()
-                        .and_then(|t| self.infer_value_type(t)),
-                    Some(ElseBranch::If(e)) => self.infer_value_type(e),
+                        .and_then(|t| self.infer_branch_type(t)),
+                    Some(ElseBranch::If(e)) => self.infer_branch_type(e),
                     None => None,
                 })
             }
