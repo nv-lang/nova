@@ -68233,10 +68233,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // declare `v` as `nova_int`, which then breaks `v->tag` in match arms.
                 if parts.len() == 2 {
                     let (type_part, _variant_part) = (&parts[0], &parts[1]);
-                    if self.sum_schemas.contains_key(type_part.as_str())
-                        || self.sum_schema_registry.lookup_sum_schema(type_part).is_some()
-                    {
-                        return self.a4_sum_c_type(&type_part);
+                    let known_sum = |name: &str| {
+                        self.sum_schemas.contains_key(name)
+                            || self.sum_schema_registry.lookup_sum_schema(name).is_some()
+                    };
+                    if known_sum(type_part) {
+                        return self.a4_sum_c_type(type_part);
+                    }
+                    // D381: a sum two modules declare is registered (and defined)
+                    // under its module-qualified base, never under the bare name.
+                    // Resolve the bare segment the way this file sees it, as
+                    // `ref_type_base` does for a written type reference. Without
+                    // this the Path fell to the `nova_int` default: the local
+                    // `ro xe = Kind.Empty` came out as an untyped slot and the
+                    // match over it lost tag and payload (registry No. 2490).
+                    if self.colliding_type_names.contains(type_part.as_str()) {
+                        let base = self.ref_type_base(type_part, &[]);
+                        if base != *type_part && known_sum(&base) {
+                            return self.a4_sum_c_type(&base);
+                        }
                     }
                 }
                 // Plan 127.1 Ф.1: mirror emit_expr Path branch — when parser
