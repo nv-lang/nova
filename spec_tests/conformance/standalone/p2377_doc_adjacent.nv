@@ -1,0 +1,6 @@
+// EXPECT_STDOUT 7
+module standalone.p2377_doc_adjacent
+//! Module summary.
+/// A range.
+type Span2377 { lo int }
+fn main() Io -> () { println(7) }

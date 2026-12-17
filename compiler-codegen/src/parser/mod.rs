@@ -1753,7 +1753,8 @@ impl Parser {
         // (the same no-silent-reattachment stance as E_DOC_BOTH_FORMS).
         if self.pos > 0
             && matches!(self.peek().kind, TokenKind::DocComment { kind: crate::lexer::DocCommentKind::Outer, .. })
-            && !matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semicolon)
+            && !matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semicolon
+                | TokenKind::DocComment { .. })
         {
             let sp = self.peek().span;
             return Err(Diagnostic::new(
@@ -14074,6 +14075,14 @@ mod doc_attach_tests {
 
     fn parse_or_panic(src: &str) -> crate::ast::Module {
         super::parse(src).unwrap_or_else(|e| panic!("parse failed: {:?}", e))
+    }
+
+    #[test]
+    fn adjacent_module_and_item_docs_keep_their_owners() {
+        let m = parse_or_panic("module m\n//! Summary.\n/// A range.\ntype Span { lo int }\n");
+        assert_eq!(m.doc.as_ref().unwrap().content, "Summary.");
+        let Item::Type(t) = &m.items[0] else { panic!("expected a record") };
+        assert_eq!(t.doc.as_ref().unwrap().content, "A range.");
     }
 
     #[test]
