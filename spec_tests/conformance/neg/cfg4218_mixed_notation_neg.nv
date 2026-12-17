@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR mixed #cfg notation: `target_os = "macos"` is the old form beside a dotted atom, write `os.macos`
+module neg.cfg4218_mixed_notation_neg
+
+// nova:expect mixed #cfg notation: `target_os = "macos"` is the old form beside a dotted atom, write `os.macos` -- one condition holds both notations
+#cfg(os.linux || target_os = "macos")
+fn gated() -> int => 1
+
+fn main() Io -> () { println(gated()) }

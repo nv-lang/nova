@@ -1607,7 +1607,7 @@ impl Parser {
         }
         let (key, start) = self.parse_ident()?;
         // D99: validate every atom before boolean evaluation, even in a
-        // short-circuited branch. Keep legacy input during migration.
+        // short-circuited branch.
         if matches!(self.peek().kind, TokenKind::Dot) {
             let dot = self.peek().span;
             self.bump();
@@ -1627,29 +1627,143 @@ impl Parser {
                 _ => Err(Diagnostic::new("unknown #cfg key, expected os or feature", start)),
             };
         }
+        // D99: `target_os` and `feature` are written `target.name` since
+        // 0.1.18; `key = "name"` is the notation that stopped being valid.
+        if matches!(key.as_str(), "target_os" | "feature") {
+            return Err(self.old_cfg_notation(&key, start));
+        }
         if !matches!(self.peek().kind, TokenKind::Eq) {
             return Err(Diagnostic::new(
-                format!("expected `=` after `{}` in #cfg predicate", key),
+                format!("expected `.` or `=` after `{}` in #cfg predicate", key),
                 self.peek().span));
         }
         self.bump(); // =
         let value_span = self.peek().span;
-        let value = if let TokenKind::Str(s) = &self.peek().kind {
-            let v = s.clone();
-            self.bump();
-            v
-        } else {
+        if !matches!(self.peek().kind, TokenKind::Str(_)) {
             return Err(Diagnostic::new(
                 "expected string literal in #cfg predicate", value_span));
-        };
-        match key.as_str() {
-            "feature" => Ok(CfgPredicate::Feature(value)),
-            "target_os" => Self::cfg_os(value, value_span),
-            other => Err(Diagnostic::new(
-                format!("unknown #cfg key `{}` — expected `feature` or `target_os` \
-                         (composition via `||` `&&` `!`)", other),
-                start)),
         }
+        Err(Diagnostic::new(
+            format!("unknown #cfg key `{key}` — expected `os` or `feature` \
+                     (composition via `||` `&&` `!`)"),
+            start,
+        ))
+    }
+
+    /// D99: a `target_os` / `feature` atom in the old notation. The message
+    /// shows the atom as written and the dotted form that replaces it, so
+    /// the fix is one edit; the span covers the whole atom. In an attribute
+    /// that already holds a dotted atom, the same atom is reported as a
+    /// mixing of the two notations.
+    fn old_cfg_notation(&self, key: &str, start: Span) -> Diagnostic {
+        let old = self.cfg_old_value();
+        let mixed = self.cfg_attr_has_dotted_atom();
+        let Some((value, end)) = old else {
+            let general = if key == "target_os" { "`os.<name>`" } else { "`feature.<name>` or `feature.\"<name>\"`" };
+            return Self::old_cfg_diagnostic(mixed, key, general, start);
+        };
+        let dotted = if key == "target_os" {
+            format!("os.{value}")
+        } else if Self::is_plain_ident(&value) {
+            format!("feature.{value}")
+        } else {
+            // Outside the identifier grammar, or a keyword: the literal
+            // stays, byte for byte.
+            format!("feature.\"{value}\"")
+        };
+        Self::old_cfg_diagnostic(mixed, &format!("{key} = \"{value}\""), &dotted, start.merge(end))
+    }
+
+    fn old_cfg_diagnostic(mixed: bool, written: &str, replacement: &str, span: Span) -> Diagnostic {
+        let message = if mixed {
+            format!("mixed #cfg notation: `{written}` is the old form beside a dotted atom, write {replacement}")
+        } else {
+            format!("old #cfg notation `{written}`, write {replacement}")
+        };
+        Diagnostic::new(message, span)
+    }
+
+    /// The string and span of `key = "value"`: the cursor is just past the
+    /// key, and `=` may sit on another line. `None` when the key
+    /// is bare or is not followed by `=` and a string.
+    fn cfg_old_value(&self) -> Option<(String, Span)> {
+        // `parse_ident` has consumed the key: the cursor is on what follows.
+        let eq = self.cfg_next_token(self.pos)?;
+        if !matches!(self.tokens[eq].kind, TokenKind::Eq) {
+            return None;
+        }
+        let val = self.cfg_next_token(eq + 1)?;
+        match &self.tokens[val].kind {
+            TokenKind::Str(s) => Some((s.clone(), self.tokens[val].span)),
+            _ => None,
+        }
+    }
+
+    /// The first token at or after `i` that is not a newline.
+    fn cfg_next_token(&self, i: usize) -> Option<usize> {
+        (i..self.tokens.len()).find(|&i| !matches!(self.tokens[i].kind, TokenKind::Newline))
+    }
+
+    /// Does the `#cfg(` attribute around the cursor hold a dotted atom
+    /// (`os.linux`, `feature."tls"`)? Then an old-form atom beside it is a
+    /// mixing of the two notations, not merely a file left behind.
+    fn cfg_attr_has_dotted_atom(&self) -> bool {
+        let Some(open) = self.cfg_attr_open() else { return false };
+        let mut i = open + 1;
+        let mut depth = 1usize;
+        while i + 1 < self.tokens.len() {
+            match &self.tokens[i].kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                TokenKind::Eof => return false,
+                TokenKind::Ident(k) if matches!(k.as_str(), "os" | "feature") => {
+                    if matches!(self.tokens[i + 1].kind, TokenKind::Dot) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Index of the `(` that opens the `#cfg` attribute the cursor is in.
+    fn cfg_attr_open(&self) -> Option<usize> {
+        let mut i = self.pos;
+        let mut depth = 0usize;
+        while i > 0 {
+            i -= 1;
+            match self.tokens[i].kind {
+                TokenKind::RParen => depth += 1,
+                TokenKind::LParen => {
+                    if depth == 0 {
+                        let is_cfg = i >= 2
+                            && matches!(self.tokens[i - 2].kind, TokenKind::Hash)
+                            && matches!(&self.tokens[i - 1].kind, TokenKind::Ident(k) if k == "cfg");
+                        return if is_cfg { Some(i) } else { None };
+                    }
+                    depth -= 1;
+                }
+                TokenKind::Eof => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// A name the lexer reads as one identifier: it can follow the dot bare.
+    fn is_plain_ident(name: &str) -> bool {
+        matches!(
+            crate::lexer::lex(name),
+            Ok(toks) if toks.iter().filter(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof)).count() == 1
+                && matches!(toks[0].kind, TokenKind::Ident(_))
+        )
     }
 
     // ─── imports ─────────────────────────────────────────────────────────

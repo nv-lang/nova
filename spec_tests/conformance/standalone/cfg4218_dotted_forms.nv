@@ -1,0 +1,31 @@
+// EXPECT_STDOUT 26
+module standalone.cfg4218_dotted_forms
+
+#cfg(os.linux)
+fn host() -> int => 1
+#cfg(!os.linux)
+fn host() -> int => 2
+
+#cfg(os.linux || os.macos)
+fn family() -> int => 3
+#cfg(!(os.linux || os.macos))
+fn family() -> int => 4
+
+#cfg(!os.windows && feature."http-2")
+fn capability() -> int => 5
+#cfg(!(!os.windows && feature."http-2"))
+fn capability() -> int => 6
+
+#cfg((os.linux || os.macos) && !feature.legacy)
+fn plain() -> int => 7
+#cfg(!((os.linux || os.macos) && !feature.legacy))
+fn plain() -> int => 8
+
+#cfg(os.linux)
+#cfg(!os.windows)
+fn chain() -> int => 9
+#cfg(os.windows)
+#cfg(os.linux)
+fn chain() -> int => missing4218()
+
+fn main() Io -> () { println(host() + family() + capability() + plain() + chain()) }
