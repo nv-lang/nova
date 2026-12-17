@@ -38012,8 +38012,16 @@ impl<'a> BoundCtx<'a> {
             return;
         }
         for (pi, binding) in bindings.iter().enumerate() {
-            let ArgBinding::Positional(ai) = binding else { continue; };
             let param = &effective_params[pi];
+            if let ArgBinding::Named(ai) = binding {
+                if param.default.is_none() {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_REQUIRED_POSITIONAL] required parameter `{}` must be passed positionally (D102). Remove the argument label.",
+                        param.name), args[*ai].expr().span));
+                }
+                continue;
+            }
+            let ArgBinding::Positional(ai) = binding else { continue; };
             if param.default.is_none() {
                 continue;
             }

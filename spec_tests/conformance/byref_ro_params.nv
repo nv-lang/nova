@@ -7,6 +7,7 @@ module spec_tests.conformance
 type BigPair value { ro name str, ro value str }
 
 fn bp_name(c BigPair) -> str => c.name
+fn bp_named(c BigPair = bp_make("default")) -> str => c.name
 fn bp_via(c BigPair) -> str => bp_name(c)
 fn bp_make(n str) -> BigPair => { name: n, value: "v" }
 fn bp_taker(c BigPair) -> str => c.value
@@ -35,7 +36,7 @@ test "сквозная передача by-ref параметра" {
 
 test "именованный аргумент" {
     ro c = BigPair { name: "nm", value: "x" }
-    assert(bp_name(c: c) == "nm")
+    assert(bp_named(c: c) == "nm")
 }
 
 test "fn-как-значение отравляет by-ref (вызов через fn-pointer)" {

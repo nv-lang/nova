@@ -30,7 +30,8 @@ fn z_make() -> ZRec => { n: 7 }
 
 fn z_take(b ZRec) -> int => b.n
 
-fn z_named(first int, b ZRec) -> int => b.n + first - 1
+fn z_default() -> ZRec => { n: 0 }
+fn z_named(first int, b ZRec = z_default()) -> int => b.n + first - 1
 
 fn z_chain(b ZRec) -> int => z_take(b)
 
