@@ -53668,13 +53668,19 @@ fn chain_link_type(module: &Module, root_ty: Option<&str>, e: &Expr) -> Option<S
     }
 }
 
-fn chain_passes_mut_pointer(module: &Module, root_ty: Option<&str>, e: &Expr) -> bool {
-    matches!(chain_link(module, root_ty, e), ChainLink::MutPointer)
+fn chain_pointer_access(module: &Module, root_ty: Option<&str>, e: &Expr, method: &str) -> bool {
+    match chain_link(module, root_ty, e) {
+        ChainLink::MutPointer => true,
+        // D483 pointer reads do not mutate the containing record.
+        ChainLink::ReadPointer => matches!(method, "read" | "read_at" | "read_volatile" | "read_unaligned"),
+        _ => false,
+    }
 }
 
 enum ChainLink {
     Named(String),
     MutPointer,
+    ReadPointer,
     Unknown,
 }
 
@@ -53689,11 +53695,13 @@ fn chain_link(module: &Module, root_ty: Option<&str>, e: &Expr) -> ChainLink {
             ChainLink::Named(t) => match local_field_typeref(module, &t, name) {
                 Some(ty) => match ty.strip_readonly() {
                     TypeRef::Pointer(inner, _) if matches!(**inner, TypeRef::Mut(..)) => ChainLink::MutPointer,
+                    TypeRef::Pointer(..) => ChainLink::ReadPointer,
                     TypeRef::Named { path, .. } => path.last().cloned().map_or(ChainLink::Unknown, ChainLink::Named),
                     _ => ChainLink::Unknown,
                 },
                 None => ChainLink::Unknown,
             },
+            ChainLink::ReadPointer => ChainLink::Unknown,
             other => other,
         },
         ExprKind::Index { obj, .. } => match chain_link(module, root_ty, obj) {
@@ -54483,7 +54491,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             let link_ty = chain_link_type(ctx.module, recv_ty.as_deref(), obj);
                             let is_mut_method = chain_method_is_mut(ctx.reg, method, link_ty.as_deref())
                                 && !(method.as_str() == "copy_from" && args.len() == 2)
-                                && !chain_passes_mut_pointer(ctx.module, recv_ty.as_deref(), obj);
+                                && !chain_pointer_access(ctx.module, recv_ty.as_deref(), obj, method);
                             if is_mut_method {
                                 // Registry 221.1 #2040 (D175): a `ro field` is a full
                                 // freeze -- a mutating method reached THROUGH it is
@@ -54564,7 +54572,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
                             )
-                            && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
+                            && !chain_pointer_access(ctx.module, ctx.self_type.as_deref(), obj, method)
                             && chain_crosses_ro_field(ctx.module, ctx.self_type.as_deref(), obj).is_some()
                         {
                             // Registry 221.1 #2040 (D175): a `ro` field of the receiver is a
@@ -54587,7 +54595,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
                             )
-                            && !chain_passes_mut_pointer(ctx.module, ctx.self_type.as_deref(), obj)
+                            && !chain_pointer_access(ctx.module, ctx.self_type.as_deref(), obj, method)
                         {
                             // Registry 221.1 #1636: the chain's root is the receiver
                             // `@` -- a parameter of the method, bound `ro` unless the

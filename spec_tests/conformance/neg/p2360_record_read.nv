@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_PARAM_NOT_MUT
+module neg.p2360_record_read
+
+type Cursor2360 { pos int }
+fn Cursor2360 mut @read() -> int { @pos += 1; @pos }
+type Holder2360 { cursor Cursor2360 }
+// nova:expect E_PARAM_NOT_MUT
+fn peek2360(h Holder2360) -> int => h.cursor.read()
+fn main() {}
