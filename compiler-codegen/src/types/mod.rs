@@ -21241,8 +21241,21 @@ impl<'a> TypeCheckCtx<'a> {
                     // a residual → skip → legacy (mirrors the concrete-caller invariant
                     // of the method-channel gs-gate).
                     let mut subst: HashMap<String, TypeRef> = HashMap::new();
-                    for (p, a) in callee.params.iter().zip(args.iter()) {
+                    for (i, (p, a)) in callee.params.iter().zip(args.iter()).enumerate() {
                         if p.is_variadic {
+                            // D69: an item supplies T, a spread supplies []T.
+                            if let Some(elem) = array_elem_type(&p.ty) {
+                                for arg in &args[i..] {
+                                    let Some(ty) = self.infer_expr_type(arg.expr(), scope) else { continue };
+                                    let actual = if arg.is_spread() {
+                                        let Some(inner) = array_elem_type(&ty) else { continue };
+                                        inner
+                                    } else { &ty };
+                                    let _ = crate::const_fn_trampoline::unify_type(
+                                        elem, actual, &callee_gs_inner, &mut subst,
+                                    );
+                                }
+                            }
                             break;
                         }
                         if let Some(a_ty) = self.infer_expr_type(a.expr(), scope) {
@@ -21432,15 +21445,15 @@ impl<'a> TypeCheckCtx<'a> {
                 // takes.
                 crate::argbind::ArgBinding::Variadic(indices) => {
                     let Some(param) = callee.params.get(pi) else { continue };
-                    let Some((_, va)) = generic_args(&param.ty) else { continue };
-                    let Some(elem) = va.first() else { continue };
-                    let elem: &TypeRef = elem;
+                    let packed = arg_subst.as_ref().map(|m| subst_typeref(&param.ty, m));
+                    let packed = packed.as_ref().unwrap_or(&param.ty);
+                    let Some(elem) = array_elem_type(packed) else { continue };
                     for &vi in indices {
                         let Some(arg) = args.get(vi) else { continue };
                         if arg.expr().span == crate::diag::Span::dummy() { continue; }
                         // A SPREAD argument packs a whole slice -- judged
                         // against the FULL `[]T` (a_q3/path_test regression).
-                        let against: &TypeRef = if arg.is_spread() { &param.ty } else { elem };
+                        let against: &TypeRef = if arg.is_spread() { packed } else { elem };
                         match self.assignable(arg.expr(), against, gs, &callee_gs, scope) {
                             Compat::Bad { found } => errors.push(
                                 Diagnostic::new(

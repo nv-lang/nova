@@ -43335,7 +43335,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // emit-flow.
         //
         // Если fn НЕ variadic, но args содержит `Spread` — compile error.
-        let variadic_arity: Option<usize> = self.debt_lookup_variadic_arity(func);
+        let variadic_arity: Option<usize> = self.debt_lookup_variadic_arity(func, call_id);
         // №726: подавление относится к решению ОДНОГО вызова, и снимается сразу
         // после того, как решение принято.
         //
@@ -50654,6 +50654,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     None => { self.fn_param_sigs.remove(&param_decl.name); }
                                 }
                                 arg_strs.push(v);
+                            } else if param_decl.is_variadic {
+                                // Empty packs have no first item to type them.
+                                let seed = self.subst_map_adopt_rt(&type_subst, &a1pp_slots);
+                                let saved = std::mem::replace(&mut self.current_type_subst, seed);
+                                let target = self.type_ref_to_c(&param_decl.ty);
+                                self.current_type_subst = saved;
+                                arg_strs.push(self.emit_expr_with_target_type(a.expr(), &target?)?);
                             } else {
                                 arg_strs.push(self.emit_expr(a.expr())?);
                             }
@@ -60512,18 +60519,33 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ///   - top-level user fn (по `user_fn_variadic` / `user_fn_sigs`);
     ///   - method calls (по `method_overloads` → `MethodSig.variadic_last`).
     /// Если variadic_last == true, regular_arity = total - 1.
-    /// Generic fn'ы / dynamically-resolved closure calls пропускаются.
-    fn debt_lookup_variadic_arity(&self, func: &Expr) -> Option<usize> {
+    /// Generic functions use the selected declaration. Dynamic closures are skipped.
+    fn debt_lookup_variadic_arity(&self, func: &Expr, call_id: crate::ast::ExprId) -> Option<usize> {
+        if self.suppress_variadic_routing { return None; }
+        // Generic declarations have no concrete user_fn_sigs entry.
+        // Resolve the same overload as the monomorphization path.
+        let base = match &func.kind {
+            ExprKind::TurboFish { base, .. } => base.as_ref(),
+            _ => func,
+        };
+        if let ExprKind::Ident(name) = &base.kind {
+            let fid = func.span.file_id;
+            if self.generic_fns.contains(name)
+                && !self.facetb_file_local_concrete_overload(fid, name)
+                && !self.resolved_callee_is_concrete(name, Some(call_id))
+            {
+                let decl = self.mono_fn_decl_for_call(fid, name, Some(call_id))?;
+                return decl.params.last()?.is_variadic.then(|| decl.params.len() - 1);
+            }
+        }
         // 1. Top-level user fn: `name(...)` где name — известный variadic.
         if let ExprKind::Ident(name) = &func.kind {
-            if self.suppress_variadic_routing { return None; }
             if self.user_fn_variadic.contains(name) {
                 let total = self.user_fn_sigs.get(name).map(|(p, _)| p.len())?;
                 return Some(total.saturating_sub(1));
             }
         }
         // 2. Method call: `obj.method(...)` или `Type.method(...)`.
-        if self.suppress_variadic_routing { return None; }
         let recv_method: Option<(String, String)> = match &func.kind {
             ExprKind::Path(parts) if parts.len() >= 2 => {
                 // Plan 63 Fix B: для cross-module path'ов (`module.SubMod.Type.method`)
