@@ -1,3 +1,4 @@
+// no-marker: helper imported and exercised by rc6_callback_tuple.nv
 module standalone.rc6_pair
 import std.encoding.json.{JsonObject}
 
