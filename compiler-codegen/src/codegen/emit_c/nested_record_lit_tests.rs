@@ -78,7 +78,7 @@ fn two_level_typed_allocates_per_field_type() {
     let fields = vec![field("c",
         typed_lit("C", vec![field("d",
             typed_lit("D", fields_d(0)))]))];
-    let tmp = e.emit_record_lit(Some(&["B".to_string()]), &fields)
+    let tmp = e.emit_record_lit(Some(&["B".to_string()]), &fields, span())
         .expect("emit ok");
     assert!(e.out.contains("Nova_B*"), "must alloc Nova_B: {}", e.out);
     assert!(e.out.contains("Nova_C*"), "must alloc Nova_C: {}", e.out);
@@ -93,7 +93,7 @@ fn three_level_typed_allocates_per_field_type() {
         typed_lit("B", vec![field("c",
             typed_lit("C", vec![field("d",
                 typed_lit("D", fields_d(7)))]))]))];
-    let _ = e.emit_record_lit(Some(&["A".to_string()]), &fields)
+    let _ = e.emit_record_lit(Some(&["A".to_string()]), &fields, span())
         .expect("emit ok");
     for t in ["Nova_A*", "Nova_B*", "Nova_C*", "Nova_D*"] {
         assert!(e.out.contains(t), "must alloc {}: {}", t, e.out);
@@ -109,7 +109,7 @@ fn four_level_typed_no_outer_type_duplication() {
         typed_lit("B", vec![field("c",
             typed_lit("C", vec![field("d",
                 typed_lit("D", fields_d(42)))]))]))];
-    let _ = e.emit_record_lit(Some(&["A".to_string()]), &fields)
+    let _ = e.emit_record_lit(Some(&["A".to_string()]), &fields, span())
         .expect("emit ok");
     for t in ["Nova_A*", "Nova_B*", "Nova_C*", "Nova_D*"] {
         let n = e.out.matches(&format!("({})nova_alloc", t)).count();
@@ -125,7 +125,7 @@ fn anonymous_nested_literal_uses_field_type_not_outer() {
     let fields = vec![field("c",
         anon_lit(vec![field("d",
             anon_lit(vec![field("value", int_lit(0))]))]))];
-    let _ = e.emit_record_lit(Some(&["B".to_string()]), &fields)
+    let _ = e.emit_record_lit(Some(&["B".to_string()]), &fields, span())
         .expect("emit ok");
     assert_eq!(e.out.matches("(Nova_B*)nova_alloc").count(), 1,
         "Nova_B allocated exactly once (no outer-type leak): {}", e.out);
@@ -142,7 +142,7 @@ fn field_name_collides_with_outer_type_name() {
     add_schema(&mut e, "B", &[("b", "Nova_Inner*")]);
     let fields = vec![field("b",
         anon_lit(vec![field("value", int_lit(5))]))];
-    let _ = e.emit_record_lit(Some(&["B".to_string()]), &fields)
+    let _ = e.emit_record_lit(Some(&["B".to_string()]), &fields, span())
         .expect("emit ok");
     assert_eq!(e.out.matches("(Nova_B*)nova_alloc").count(), 1,
         "outer Nova_B once: {}", e.out);
@@ -158,7 +158,7 @@ fn expected_record_type_restored_after_field_emit() {
         typed_lit("B", vec![field("c",
             typed_lit("C", vec![field("d",
                 typed_lit("D", fields_d(1)))]))]))];
-    let _ = e.emit_record_lit(Some(&["A".to_string()]), &fields)
+    let _ = e.emit_record_lit(Some(&["A".to_string()]), &fields, span())
         .expect("emit ok");
     assert!(e.expected_record_type.is_none(),
         "expected_record_type restored after nested emit");
