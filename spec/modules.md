@@ -136,12 +136,10 @@ D164 also specifies a marker in the symbol name for binary compatibility
 checks. Changing a published type's consumption requirement requires
 a new major package version.
 
-In Oracle 0.1.19 (`ccd406bf6`), another package could call both an
-unexported consuming method and an unexported ordinary method. A call
-to an unexported free function failed checking. For an unconsumed value,
-the diagnostic suggested the private method and omitted the package
-name and version, both on direct import and on re-export
-(plan 296, findings 116 and 117).
+A client cannot call an unexported method, even when the method consumes
+its receiver. For an unconsumed imported value, the diagnostic identifies
+the defining package and its version when available. It suggests only
+visible consuming methods, including when the type was re-exported.
 
 Exported functions, methods, constants and protocols, as well as public
 fields of exported records, cannot expose a type the module does not export. This

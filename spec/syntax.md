@@ -624,10 +624,9 @@ implement `Equal`, even though the integer test is spelled `eq`.
 `Display` and `Debug` take `mut f Fmt` in `@display` and `@debug`
 (D422). Domain-specific protocols such as `Consumable` can use other names.
 
-In Oracle 0.1.19 (`ccd406bf6`), `#impl(Hashable)` suggests `Hash`,
-but the bound `[T Hashable]` reports an unknown type. For `ro a = 5`,
-`a.equal(5)` passes checking and fails during code generation with
-`E_PRIMITIVE_NO_PROTOCOL_METHOD`. Use `a.eq(5)` (plan 296, findings 114 and 115).
+Oracle suggests `Hash` for the old name `Hashable` in both `#impl`
+and generic bounds. For `ro a = 5`, use `a.eq(5)`. The checker rejects
+`a.equal(5)` because `int` has no such method.
 
 For built-in protocols that support derivation, `#impl` requests a
 generated method when the type supplies none. Each field must support
@@ -834,11 +833,10 @@ Do not use them for other purposes.
   binding `consume out = consume s { … }` follow the
   [runtime cleanup conditions](runtime.md#memory-and-resource-ownership).
   D432 lists typed handler operations among the cleanup cases.
-  Oracle 0.1.19 (`ccd406bf6`) accepted `fn read(consume x int) -> int`
-  in the effect declaration with `read(x int) -> int { x }` in the
-  handler. With an ordinary parameter in the declaration, it rejected
-  `consume` in the handler parameter list during parsing. These probes
-  do not test resource cleanup.
+  The effect operation declaration determines ownership. For example,
+  given `fn take(consume t Ticket) -> int`, both `take(t Ticket)` and
+  `take(t)` receive ownership. Omit `consume` in the handler parameter
+  list. A handler cannot consume a borrowed argument.
   [D133](decisions/02-types.md#current-d133) →
   [D432](decisions/02-types.md#current-d432)
 - **Read-only access through an alias.** If a local binding refers to
@@ -1585,7 +1583,7 @@ A `*T` does not permit that write (D35, D133, D175, D246).
 ### Visibility and lookup
 
 A method or static function is visible in its module by default.
-Export both the type and the method for other packages. Oracle 0.1.19 (`ccd406bf6`) missed the method check (plan 296, finding 116).
+Export both the type and the method for other packages.
 An instance method cannot use `priv(file)`. Oracle 0.1.18 accepted such a
 declaration and allowed a call from another file of the same module
 (plan 296, finding 67).
