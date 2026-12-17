@@ -163,6 +163,20 @@ pub fn prepare_module_for_check_with(
     include_test_peers: bool,
     between_embed_and_rename: impl FnOnce(&mut Module),
 ) -> Result<PreparedModule, PrepareError> {
+    // When checking std's own peers, the entry package supplies the entire
+    // std graph, including prelude and signatures. A separately installed
+    // copy has distinct physical module keys even at the same version.
+    let entry_std = if include_test_peers {
+        crate::manifest::find_manifest(entry_path)
+            .filter(|m| m.package_name == "std")
+            .and_then(|m| crate::source_index::canonicalize(&m.source_root))
+            .filter(|root| crate::source_index::canonicalize(entry_path)
+                .is_some_and(|entry| entry.starts_with(root)))
+    } else {
+        None
+    };
+    let stdlib_dir = entry_std.as_deref().unwrap_or(stdlib_dir);
+
     crate::imports::resolve_imports_inline_ex(
         entry_path, module, repo, stdlib_dir, include_test_peers,
     )
