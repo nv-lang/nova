@@ -722,6 +722,13 @@ typedef struct { char _dummy; } nova_unit;
 /* ---- Plan 22 Ф.2: глобальный uv_loop_t lifecycle ---- */
 #include "eventloop.h"
 
+/* Exact ABI for the prelude and std.os callbacks. In particular MSVC
+ * returns a bool in AL, not the full int register of an implicit call. */
+nova_bool app_shutdown_subscribe(NovaCancelToken* token);
+nova_int app_shutdown_reason(void);
+nova_int app_shutdown_wait(void);
+void nova_request_wait(NovaCancelToken* token);
+
 /* ---- Plan 22 Ф.3 (D93): нормативный park/wake API ---- */
 /* После fibers.h (NovaFiberQueue полный тип). */
 #include "nova_sched.h"  /* renamed from sched.h to avoid Linux <sched.h> collision */
