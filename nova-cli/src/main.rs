@@ -21,6 +21,7 @@ mod build_cache;
 #[allow(dead_code)] // compatibility build path superseded by cmd_build_oracle (task 092); kept for reference
 mod carina_build;
 mod daemon;
+mod features_args;
 
 // ---------- Plan 36 R7: structured CLI error types ----------
 
@@ -87,6 +88,13 @@ struct Cli {
     #[arg(long, global = true, default_value = "auto",
           value_parser = ["auto", "always", "never"])]
     color: String,
+
+    /// D99 amendment 2026-12-15: the enabled feature set for `feature.<name>`
+    /// in `#cfg`. The list replaces `NOVA_FEATURES` outright -- it does not
+    /// add to it. Comma-separated; `--features=` is the empty set. Without the
+    /// flag the variable is used as inherited.
+    #[arg(long = "features", global = true, value_name = "LIST[,LIST...]")]
+    features: Vec<String>,
 
     /// Plan 197 (EXPERIMENTAL, owner-approved): opt-in strict effect
     /// checking. Adds one diagnostic on top of the normal checker:
@@ -7176,6 +7184,9 @@ fn run() -> ExitCode {
     // so codegen pipeline picks them up. CLI flags override env vars
     // when present.
     apply_field_cache_cli_flags(&cli);
+    // D99: one feature set for the parser, the import loader, the build
+    // cache key and every child process.
+    features_args::apply(&cli.features);
 
     // Plan 197 (EXPERIMENTAL, --strict-effects): translate to env var, same
     // idiom as the field-cache flags above — `nova-codegen::strict_effects`
