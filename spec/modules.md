@@ -82,6 +82,21 @@ no part in duplicate or coherence checks, shadowing or overload resolution.
 Two active functions with identical signatures cause a duplicate definition
 error. This rule does not apply to types or constants.
 
+### Prelude imports
+
+Place `#no_prelude` before `module` to disable automatic prelude imports.
+To select groups, use a nonempty list such as `#prelude(core, runtime)`.
+The available groups are `core`, `runtime`, `errors`, `collections`,
+`protocols` and `effects`. Unknown names and combining the two forms in
+one file are errors. A file inherits the choice from `_module.nv` unless
+it makes its own selection. The intrinsics `panic`, `assert` and
+`debug_assert` remain available in either case.
+
+A local type that shadows an imported generic type of a different arity
+does not inherit its methods. Placing `#allow(shadow)` before `module`
+suppresses `W_PRELUDE_SHADOW` without changing name resolution.
+D371 · [D13](decisions/08-runtime.md#current-d13)
+
 ## Visibility
 
 | Declaration | Where it is accessible |
@@ -168,6 +183,12 @@ A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`. Oracle
 can accept a `str` extension imported only indirectly.
 Oracle 0.1.18, plan 296, finding 39.
 
+You can add a method with a new name or a distinct overload. Repeating
+a method from another module with the same receiver type and mode,
+arity, parameter types and result type is an error
+(`E_METHOD_REDEFINITION`). A local type that shadows the entire imported
+type has its own methods. D267
+
 ## Package dependencies
 
 When importing a module from another package, declare that package
@@ -209,6 +230,13 @@ If the consumer and the target do not share a Git repository, Oracle
 rejects a direct `path` with `E_DEP_PATH_OUTSIDE_REPO`. For a local
 substitution outside the repository, use the root package's
 `nova.override.toml`. [D420](decisions/09-tooling.md#current-d420)
+
+For a package that links a C++ library, set `cxx = true` in the
+`[ffi]` section of `nova.toml`. The default is `false`. This selects
+`clang++` or `g++` for linking in place of `clang` or `gcc` respectively.
+A missing driver stops the build and the diagnostic names the driver.
+MSVC is unaffected. C shims still compile as C. This setting does not
+enable compilation of `.cpp` files. D471
 
 ## C build output
 

@@ -372,6 +372,13 @@ functions and primitives. Ordinary functions can call it. Adding
 not support a `region` block as an exception to this restriction.
 [D172](decisions/06-concurrency.md#current-d172) · [D6](decisions/05-memory.md#current-d6)
 
+When a `consume` value is boxed as a protocol value, the box takes
+ownership. The original is consumed and the box carries the cleanup
+obligation. D465 requires rejection of a borrowed box that could escape
+(`E_CONSUME_PROTOCOL_BORROW`). Do not rely on Oracle 0.1.18 to enforce
+this restriction (registry entry 572). A generic bound such as
+`[T Write]` does not create a protocol box.
+
 ## Caller location
 
 `caller_loc()` returns a read-only record of type `ro CallerLoc`.

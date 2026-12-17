@@ -158,3 +158,20 @@ nova test spec_tests/conformance/standalone/{cfg_target_os_item.nv,cfg_target_os
 `sha256sum *.c *.h` совпали для 31 файла C и `main_common.h`.
 Для трёх модулей пакета получены отдельные единицы трансляции.
 Вариант с квалификатором по умолчанию разобран в находке 41.
+
+## Сверка перед приёмкой на Oracle 0.1.18
+
+- [D371](../../spec/decisions/07-modules.md#L2383) и [D13](../../spec/decisions/08-runtime.md#current-d13).
+  [RU](../../spec/modules.ru.md#импорт-прелюдии) · [EN](../../spec/modules.md#prelude-imports).
+  Пройдены `d13_no_prelude_panic_assert_intrinsic`,
+  `d371_partial_prelude_collections` и отрицательная `prelude_suppressed_neg`.
+  Наследование настройки, конфликт атрибутов и подавление предупреждения
+  сверены по решению, отдельной пробы в этой серии не было.
+- [D267](../../spec/decisions/10-overloading.md#L483).
+  [RU](../../spec/modules.ru.md#методы-из-других-модулей) · [EN](../../spec/modules.md#methods-across-modules).
+  Пройдены `d267_method_coherence_extension` и `neg_override_str_to_lower`.
+  Затенение всего типа отдельно не проверялось.
+- [D471](../../spec/decisions/07-modules.md#L2934).
+  [RU](../../spec/modules.ru.md#зависимости-пакетов) · [EN](../../spec/modules.md#package-dependencies).
+  Выбор драйвера и отказ при его отсутствии сверены по решению.
+  Компоновку с C++ и поведение MSVC в этой серии не проверяли.

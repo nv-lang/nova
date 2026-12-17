@@ -388,6 +388,14 @@ can miss an integer condition. For `&&` and `||` the build can also
 accept an integer operand.
 [D54](decisions/03-syntax.md#current-d54) · [Probes](../docs/plans/296-spec-findings.md#35-целое-в-логической-позиции)
 
+Write a range test as `0 <= i && i < n`. Chaining comparisons at the
+same precedence, as in `0 <= i < n` or `a == b == c`, raises
+`E_CMP_CHAIN_UNSUPPORTED`. Ordering requires mutually ordered operands.
+For `bool` and `unit`, equality and inequality are valid, but ordering
+raises `E_RELATIONAL_OPERAND_NOT_ORDERED`. Numeric comparisons require
+the same concrete type after literal adaptation.
+D248 · [D405](decisions/02-types.md#current-d405)
+
 ## Implicit conversion with `#coerce`
 
 ### Function pairs ([D429](decisions/02-types.md#current-d429))

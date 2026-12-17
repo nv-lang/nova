@@ -205,3 +205,13 @@ Oracle 0.1.17, 2 из 2 отдельных запусков `nova test` прош
 `t44noimport` с `to_nfd()` отклонён на проверке и сборке (1, `E_UNKNOWN_METHOD`).
 Для `t44str` проверка прошла, сборка упала в Clang. Контроли `t44enc`
 и `t44text` выполнены успешно (находка 99, №2418).
+
+## Сверка перед приёмкой на Oracle 0.1.18
+
+[D248](../../spec/decisions/02-types.md#L16101) с уточнением D405.
+[RU](../../spec/conversions.ru.md#логические-условия) · [EN](../../spec/conversions.md#boolean-conditions).
+Положительные проверки — `p1_canonical_range`, `p4_bool_equality_legal`,
+`p5_paren_not_chain`. Отрицательные проверки — `n2_chain_lt_lt`,
+`n5_chain_equality`, `n7_bool_literal_relational`, `n8_bool_var_relational`.
+Все семь прошли. Операнды типа unit и пользовательский метод сравнения
+в эту серию не входили.
