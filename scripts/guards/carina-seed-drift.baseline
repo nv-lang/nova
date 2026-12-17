@@ -272,3 +272,7 @@ std/src/prelude/concurrency.nv # task 295 (Oracle 0.1.19, D75 cancellation waits
 std/src/prelude/errors.nv # task 2417 (D193, format suppressed errors in storage order)
 std/src/collections/vec_lazy/core.nv # task 2456 (D264, document the iterator and element bounds of Vec.extend, 4179e3297)
 std/src/testing/property.nv # task 2456 (D264, correct the Vec.extend example in ArrayGen documentation, 4179e3297)
+std/src/prelude/core.nv # task 295 (D47, explicit exports of prelude methods, d1f1a252a)
+std/src/runtime/char/core.nv # task 2480 (D54 and D82, private scalar encoding tests in runtime.char, 7dc2597e9)
+std/src/runtime/char/from_codepoint_invalid_test.nv # task 2480 (D54 and D82, private scalar encoding tests in runtime.char, 7dc2597e9)
+std/src/runtime/char/from_codepoint_test.nv # task 2480 (D54 and D82, private scalar encoding tests in runtime.char, 7dc2597e9)
