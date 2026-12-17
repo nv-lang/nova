@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT before
+// EXPECT_STDOUT after
+// scripts/guards/selftest/d92-main-drain.py also cancels main at the yield.
+module standalone.d92_main_yield
+
+fn main() Io -> () {
+    println("before")
+    runtime.yield()
+    println("after")
+}
