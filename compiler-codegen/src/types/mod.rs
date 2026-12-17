@@ -27231,6 +27231,23 @@ impl<'a> TypeCheckCtx<'a> {
         found_display: &str,
         fp_decl_mut: bool,
     ) -> Option<Compat> {
+        self.protocol_flow(ep, fp, found_display, fp_decl_mut, 0)
+    }
+
+    /// D497 §9. The provider supplies a value to the consumer. Each
+    /// callback argument reverses this flow, each result preserves it.
+    fn protocol_flow(
+        &self,
+        ep: &TypeRef,
+        fp: &TypeRef,
+        found_display: &str,
+        fp_decl_mut: bool,
+        depth: u32,
+    ) -> Option<Compat> {
+        // Recursive aliases can reintroduce themselves under a function.
+        if depth > 64 {
+            return None;
+        }
         fn peel(mut t: &TypeRef) -> &TypeRef {
             loop {
                 t = match t {
@@ -27269,6 +27286,25 @@ impl<'a> TypeCheckCtx<'a> {
         };
         let ep_peeled = peel(ep);
         let fp_peeled = peel(fp);
+        let provider = self.fn_alias_expand(ep_peeled, 0);
+        let consumer = self.fn_alias_expand(fp_peeled, 0);
+        if let (
+            TypeRef::Func { params: supplied, return_type: sr, .. },
+            TypeRef::Func { params: required, return_type: rr, .. },
+        ) = (provider.as_ref().unwrap_or(ep_peeled), consumer.as_ref().unwrap_or(fp_peeled)) {
+            if supplied.len() != required.len() {
+                return Some(Compat::Bad { found: found_display.to_owned() });
+            }
+            for (s, r) in supplied.iter().zip(required) {
+                if let Some(c) = self.protocol_flow(r, s, found_display, false, depth + 1) {
+                    return Some(c);
+                }
+            }
+            if let (Some(s), Some(r)) = (sr, rr) {
+                return self.protocol_flow(s, r, found_display, false, depth + 1);
+            }
+            return None;
+        }
         match (proto(ep_peeled), proto(fp_peeled)) {
             (Some(exp_td), Some(found_td)) => {
                 let mut seen = HashSet::new();
