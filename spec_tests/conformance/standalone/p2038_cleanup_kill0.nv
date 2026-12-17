@@ -45,31 +45,29 @@ fn sleeper() -> Command => Command.new("sleep").arg("30")
 fn main() Proc Io Os Time -> () {
     // ── Part 1: externally killed group leader + owner's cleanup ──
     supervised {
-        match sleeper().tree(Tree.Group).start() {
+        consume child = match sleeper().tree(Tree.Group).start() {
+            Ok(consume owned) => owned
             Err(e) => panic("p2038: start: ${e}")
-            Ok(consume owned) => {
-                consume child = owned
-                // Wait until the child leads its group (setsid happens
-                // between fork and exec), then kill the GROUP from outside
-                // the Child handle — the "внешний надзор" of the carrier.
-                mut killed = false
-                mut tries = 0
-                while !killed && tries < 100 {
-                    match kill_pid(child.pid(), Signal.Kill, true) {
-                        Ok(_) => { killed = true }
-                        Err(e) => { 10.to_millis().sleep(); tries += 1 }
-                    }
-                }
-                if !killed { panic("p2038: could not kill the group") }
-                match child.wait() {
-                    Ok(st) => ()
-                    Err(e) => panic("p2038: wait: ${e}")
-                }
-                // consume-cleanup runs at scope end on a reaped Tree.Group
-                // child whose pgid is already gone: it must signal NOTHING
-                // and this process must live to print.
+        }
+        // Wait until the child leads its group (setsid happens
+        // between fork and exec), then kill the GROUP from outside
+        // the Child handle — the "внешний надзор" of the carrier.
+        mut killed = false
+        mut tries = 0
+        while !killed && tries < 100 {
+            match kill_pid(child.pid(), Signal.Kill, true) {
+                Ok(_) => { killed = true }
+                Err(e) => { 10.to_millis().sleep(); tries += 1 }
             }
         }
+        if !killed { panic("p2038: could not kill the group") }
+        match child.wait() {
+            Ok(st) => ()
+            Err(e) => panic("p2038: wait: ${e}")
+        }
+        // consume-cleanup runs at scope end on a reaped Tree.Group
+        // child whose pgid is already gone: it must signal NOTHING
+        // and this process must live to print.
     }
     println("p2038 part1 ok")
 

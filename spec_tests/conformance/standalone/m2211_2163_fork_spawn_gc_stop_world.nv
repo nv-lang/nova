@@ -54,15 +54,13 @@ fn main() Proc Io Os Time -> () {
         for _ in 0..4 {
             spawn {
                 while Timestamp.now().unix_millis() < deadline {
-                    match Command.new("true").start() {
-                        Err(_) => { println("start failed") }
-                        Ok(consume owned) => {
-                            consume child = owned
-                            match child.wait() {
-                                Ok(_) => {}
-                                Err(_) => { println("wait failed") }
-                            }
-                        }
+                    consume child = match Command.new("true").start() {
+                        Ok(consume owned) => owned
+                        Err(_) => panic("start failed")
+                    }
+                    match child.wait() {
+                        Ok(_) => {}
+                        Err(_) => { println("wait failed") }
                     }
                 }
             }
