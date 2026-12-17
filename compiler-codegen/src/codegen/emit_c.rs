@@ -790,6 +790,7 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
 /// Only bindings local to an emitted function belong here. Free function
 /// signatures remain visible during nested code generation.
 struct LocalBindings {
+    literal_stack_bytes: usize,
     // D216/D228: promotion is keyed by local name. A late specialization
     // must not dereference a parameter just because main promoted a namesake.
     fn_id: Option<String>,
@@ -2308,6 +2309,8 @@ pub struct CEmitter {
     /// fn-forward-decl пасса. Источник для точного C-размера структуры
     /// (`value_struct_size_align`, layout идентичен эмитируемому C).
     value_struct_field_tys: HashMap<String, Vec<String>>,
+    /// C aggregate initialization order. Keep separate from comparison order.
+    value_record_fields: HashMap<String, Vec<String>>,
     /// Plan 172.14 Ф.1: free-fn имя → per-параметр `(имя, auto-by-ref)` для
     /// БОЛЬШИХ (>16Б по C-ABI, порог SysV владельца) read-only value-struct
     /// параметров. Такой параметр лоуерится в `const`-семантику `T*`:
@@ -2555,6 +2558,9 @@ pub struct CEmitter {
     /// `<recv_type>::<name>` for method). Set/cleared by emit_fn at
     /// body-emit boundary. None outside fn body emission.
     current_fn_id: Option<String>,
+    /// Additional automatic storage reserved by direct literal receivers.
+    literal_stack_bytes: usize,
+    std_vec_access: Option<crate::diag::FileId>,
     /// Plan 127 Ф.3: per-binding promoted-marker set, populated при
     /// emit_let when escape_result says the binding is promoted. Codegen
     /// downstream (Member access, prepare_method_recv) reads this к
@@ -3357,6 +3363,7 @@ impl CEmitter {
             mono_fn_decls: HashMap::new(), generic_overloads: Default::default(),
             free_fn_inout_params: HashMap::new(),
             value_struct_field_tys: HashMap::new(),
+            value_record_fields: HashMap::new(),
             free_fn_byref_params: HashMap::new(),
             recv_pinned_c: HashSet::new(),
             fluent_recv_fn_spans: HashSet::new(),
@@ -3417,6 +3424,8 @@ impl CEmitter {
             // Plan 127 Ф.2: escape analysis result populated на emit_module
             // entry. None при direct construction (unit tests).
             escape_result: None,
+            literal_stack_bytes: 0,
+            std_vec_access: None,
             current_fn_id: None,
             promoted_value_record_locals: HashSet::new(),
             promoted_primitive_locals: HashSet::new(),
@@ -6079,6 +6088,8 @@ impl CEmitter {
         // alpha_rename-computed span set so `Stmt::Let` can look up its own
         // span below.
         self.consume_reuse_spans = module.consume_reuse_spans.clone();
+        self.std_vec_access = module.stdlib_files.iter().find_map(|(id, path)|
+            (path == std::path::Path::new("collections/vec/access.nv")).then_some(*id));
         // Реестр 221.1 №942(б): `file_id → путь` для каждого пира. Заполняется
         // ЗДЕСЬ, потому что это единственное место, где эмиттер видит состав CU
         // целиком; тексты не читаются — их берёт `loc_for_span` лениво и только
@@ -20964,6 +20975,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 172.14 Ф.1: запомнить упорядоченные C-типы полей — точный
         // источник C-размера структуры для auto-by-ref классификации.
         // Пустой record эмитит char-маркер (size 1) — фиксируем его же.
+        self.value_record_fields.insert(
+            format!("NovaValue_{}", name), fields.iter().map(|f| f.name.clone()).collect(),
+        );
         self.value_struct_field_tys.insert(
             format!("NovaValue_{}", name),
             if fields.is_empty() {
@@ -31089,6 +31103,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             std::mem::take(self.pattern_binding_overrides.get_mut()),
             self.swap_exit_scopes(Default::default()),
             LocalBindings {
+                literal_stack_bytes: std::mem::take(&mut self.literal_stack_bytes),
                 fn_id: self.current_fn_id.take(),
                 promoted_records: std::mem::take(&mut self.promoted_value_record_locals),
                 promoted_scalars: std::mem::take(&mut self.promoted_primitive_locals),
@@ -31141,6 +31156,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         *self.closure_param_type_overrides.borrow_mut() = saved.0;
         *self.pattern_binding_overrides.borrow_mut() = saved.1;
         self.swap_exit_scopes(saved.2);
+        self.literal_stack_bytes = saved.3.literal_stack_bytes;
         self.current_fn_id = saved.3.fn_id;
         self.promoted_value_record_locals = saved.3.promoted_records;
         self.promoted_primitive_locals = saved.3.promoted_scalars;
@@ -48399,6 +48415,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // value) whenever the projection above did not fire.
                 let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
 
+                // #2478: a literal may be the first use of Vec[T] in this CU.
+                // Register its actual storage before looking up ANY method, just
+                // as a typed local would. Fixed arrays (#2479) are not Vecs.
+                if let ExprKind::ArrayLit(items) = &obj.kind {
+                    if self.generic_template("Vec").is_some() {
+                        let elem = self.literal_element_c(items);
+                        if obj_ty == format!("{}*", self.compute_generic_type_c_name("Vec", std::slice::from_ref(&elem))) {
+                            self.register_literal_vec(&elem);
+                        }
+                    }
+                }
+
                 // 5b. Plan 48 Ф.3: generic type instance method dispatch.
                 // If receiver type is a concrete generic instance (e.g. "Nova_HashMap____nova_str__nova_int*"),
                 // look up the method in generic_type_methods and emit a monomorphized instance.
@@ -48701,6 +48729,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     type_subst.iter().map(|(n, _)| n.clone()).collect();
                                 let full_rt_slots = self.rt_slots_from_call(
                                     call_id, fn_decl.params.iter().map(|p| &p.ty), args, &full_slot_names);
+                                // Materialize the receiver before argument lowering can
+                                // emit statements (including the needle's side effects).
+                                let literal_recv = if is_instance && base_name == "Vec"
+                                    && matches!(obj.kind, ExprKind::ArrayLit(_))
+                                    && method_stripped == "contains" && args.len() == 1 && type_args_c.len() == 1
+                                {
+                                    let elem = self.arg_c(&type_args_c[0]);
+                                    Some(match self.literal_contains_view(obj, &fn_decl, &elem, &obj_ty)? {
+                                        Some(view) => view,
+                                        None => self.emit_expr(obj)?,
+                                    })
+                                } else { None };
                                 let full_seeded = self.subst_map_adopt_rt(&type_subst, &full_rt_slots);
                                 #[cfg(debug_assertions)]
                                 self.shadow_check_node_substs(call_id, &type_subst);
@@ -48869,7 +48909,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 self.register_mono_method_instance(
                                     &fn_decl, type_subst, &method_c_name, &rt_trimmed);
                                 if is_instance {
-                                    let obj_c = self.emit_expr(obj)?;
+                                    let obj_c = match literal_recv {
+                                        Some(view) => view,
+                                        None => self.emit_expr(obj)?,
+                                    };
                                     // [M-vec-spelling-array-value-position-cap-collision]:
                                     // cast a remapped legacy `NovaArray_<elem>*` receiver to
                                     // the layout-identical `Nova_Vec____<elem>*` the mono
@@ -57001,19 +57044,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Returns `(mangled Vec type name WITHOUT trailing '*', static-ctor C fn
     /// name, push-method C fn name)`.
     fn vec_mono_ctor_push(&mut self, elem_c: &str) -> Result<(String, String, String), String> {
-        let type_args_c = vec![elem_c.to_string()];
-        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
-        if !self.emitted_generic_type_instances.contains(&mangled) {
-            let mut wl = self.generic_type_worklist.borrow_mut();
-            if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push(("Vec".to_string(), Self::args_lift(&type_args_c), mangled.clone()));
-            }
-        }
-        self.generic_type_instance_info
-            .borrow_mut()
-            .entry(mangled.clone())
-            .or_insert_with(|| ("Vec".to_string(), Self::args_lift(&type_args_c)));
-
+        let mangled = self.register_literal_vec(elem_c);
         let rt_trimmed = Self::debt_strip_nova_prefix(&mangled).to_string();
         let type_subst: Vec<(String, String)> = {
             let tmpl = self.generic_template("Vec");
@@ -57031,10 +57062,122 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok((mangled, ctor_c, push_c))
     }
 
-    fn try_emit_typed_vec_literal(
-        &mut self,
-        elems: &[ArrayElem],
+    // The only borrowed Vec here is a direct receiver of the audited,
+    // non-linear std method. It reads data and len and passes element copies
+    // to Equal. No view is returned, captured or exposed to the caller.
+    fn literal_contains_view(
+        &mut self, obj: &Expr, method: &FnDecl, elem: &str, vec_ty: &str,
     ) -> Result<Option<String>, String> {
+        let ExprKind::ArrayLit(items) = &obj.kind else { return Ok(None) };
+        if self.std_vec_access != Some(method.span.file_id)
+            || !method.receiver.as_ref().is_some_and(|r| !r.mutable && !r.consume
+                && !r.carrier_bounds.iter().any(|g| g.consume_bound))
+            || items.repeat.is_some() || items.is_empty()
+            || self.current_array_protocol_box.is_some() || self.current_array_elem_hint.is_some()
+            || items.iter().any(|e| matches!(e, ArrayElem::Spread(_)))
+        {
+            return Ok(None);
+        }
+        let Some(vec) = vec_ty.strip_suffix('*') else { return Ok(None) };
+        let scalar = Self::c_leaf_size_align(elem).filter(|_| !elem.ends_with('*'));
+        if scalar.is_none() && (!self.value_record_fields.contains_key(elem)
+            || self.recv_pinned_c.contains(elem))
+        {
+            return Ok(None);
+        }
+        let values = items.iter().map(|item| match item {
+            ArrayElem::Item(e) => self.literal_static_init(e, elem),
+            ArrayElem::Spread(_) => None,
+        }).collect::<Option<Vec<_>>>();
+        // Bound the aggregate additional frame cost, including nested calls.
+        // Allow one Vec header plus alignment slack. Mixed records must
+        // consist of plain scalar slots, with a known layout.
+        const FRAME_BUDGET: usize = 1024;
+        let n = items.len();
+        let mut bytes = 32;
+        if values.is_none() {
+            let layout = scalar.or_else(|| {
+                let fields = self.value_struct_field_tys.get(elem)?;
+                if fields.iter().any(|ty| ty.ends_with('*') || Self::c_leaf_size_align(ty).is_none()) {
+                    return None;
+                }
+                self.value_struct_size_align(elem, 0)
+            });
+            let Some((size, _)) = layout else { return Ok(None) };
+            bytes += n.saturating_mul(size as usize).min(FRAME_BUDGET);
+        }
+        if self.literal_stack_bytes + bytes > FRAME_BUDGET {
+            return Ok(None);
+        }
+        self.literal_stack_bytes += bytes;
+        let data = self.fresh_tmp();
+        let view = self.fresh_tmp();
+        if let Some(values) = values {
+            self.line(&format!("static const {elem} {data}[{n}] = {{ {} }};", values.join(", ")));
+        } else {
+            self.line(&format!("{elem} {data}[{n}];"));
+            for (i, item) in items.iter().enumerate() {
+                let ArrayElem::Item(e) = item else { unreachable!() };
+                let value = self.emit_expr_with_target_type(e, elem)?;
+                self.line(&format!("{data}[{i}] = {value};"));
+            }
+        }
+        // Vec has a mutable data pointer even for a read-only receiver.
+        self.line(&format!("{vec} {view} = {{ ({elem}*){data}, {n}, {n} }};"));
+        Ok(Some(format!("&{view}")))
+    }
+
+    // Only genuine C static initializers. Reuse the literal pool's bytes
+    // (a nova_str value from the pool is not itself a C constant expression).
+    fn literal_static_init(&mut self, e: &Expr, ty: &str) -> Option<String> {
+        match &e.kind {
+            ExprKind::StrLit(s) if ty == "nova_str" => {
+                let ptr = if s.is_empty() { "(const uint8_t*)\"\"".to_string() }
+                    else { format!("{}_buf", self.intern_str_literal(s)) };
+                Some(format!("{{ {ptr}, {} }}", s.len()))
+            }
+            ExprKind::Unary { op: UnOp::Neg, operand }
+                if (matches!(operand.kind, ExprKind::IntLit(n) if n >= 0) || matches!(operand.kind, ExprKind::FloatLit(_)))
+                    && matches!(ty, "nova_int" | "nova_f64") => self.emit_const_expr(e).ok(),
+            ExprKind::IntLit(_) | ExprKind::CharLit(_) | ExprKind::BoolLit(_)
+            | ExprKind::FloatLit(_) if Self::c_leaf_size_align(ty).is_some()
+                && ty != "nova_str" && !ty.ends_with('*') =>
+                    self.emit_const_expr_typed(e, Some(ty)).ok(),
+            ExprKind::RecordLit { fields, .. } if !self.recv_pinned_c.contains(ty) => {
+                let order = self.value_record_fields.get(ty)?.clone();
+                let types = self.value_struct_field_tys.get(ty)?.clone();
+                if fields.len() != order.len() || fields.len() != types.len() {
+                    return None;
+                }
+                let mut init = Vec::new();
+                for (key, field_ty) in order.iter().zip(types) {
+                    let field = fields.iter().find(|f| !f.is_spread && f.name == *key)?;
+                    init.push(self.literal_static_init(field.value.as_ref()?, &field_ty)?);
+                }
+                Some(format!("{{ {} }}", init.join(", ")))
+            }
+            _ => None,
+        }
+    }
+
+    fn register_literal_vec(&mut self, elem_c: &str) -> String {
+        let type_args_c = vec![elem_c.to_string()];
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
+        if !self.emitted_generic_type_instances.contains(&mangled) {
+            let mut wl = self.generic_type_worklist.borrow_mut();
+            if !wl.iter().any(|(_, _, m)| m == &mangled) {
+                wl.push(("Vec".to_string(), Self::args_lift(&type_args_c), mangled.clone()));
+            }
+        }
+        self.generic_type_instance_info
+            .borrow_mut()
+            .entry(mangled.clone())
+            .or_insert_with(|| ("Vec".to_string(), Self::args_lift(&type_args_c)));
+
+        mangled
+    }
+
+    fn literal_element_c(&self, elems: &[ArrayElem]) -> String {
         // 1) Resolve the element C type. Priority:
         //    a. first direct Item → its inferred C type;
         //    b. first Spread → element type of the spread source (Vec[T] /
@@ -57065,7 +57208,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 | "int8_t" | "int16_t" | "int32_t" | "int64_t"
                 | "uint8_t" | "uint16_t" | "uint32_t" | "uint64_t")
         };
-        let elem_c: String = if let Some(c) = elems.iter().find_map(|e| {
+        if let Some(c) = elems.iter().find_map(|e| {
             if let ArrayElem::Item(expr) = e {
                 Some(self.infer_expr_c_type(expr))
             } else { None }
@@ -57126,7 +57269,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 Some(h) if h != "void_p" => h,
                 _ => "nova_int".into(),
             }
-        };
+        }
+    }
+
+    fn try_emit_typed_vec_literal(
+        &mut self,
+        elems: &[ArrayElem],
+    ) -> Result<Option<String>, String> {
+        let elem_c = self.literal_element_c(elems);
         // void_p / closure element storage stays on the legacy path.
         if elem_c == "void*" || elem_c == "void_p" {
             return Ok(None);
@@ -57151,18 +57301,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // 2) Monomorphize `Vec[elem_c]`: compute the mangled C name and register
         //    the type instance (struct + methods) on the worklist — exactly the
         //    path `type_ref_to_c(TypeRef::Array)` uses.
-        let type_args_c = vec![elem_c.clone()];
-        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
-        if !self.emitted_generic_type_instances.contains(&mangled) {
-            let mut wl = self.generic_type_worklist.borrow_mut();
-            if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push(("Vec".to_string(), Self::args_lift(&type_args_c), mangled.clone()));
-            }
-        }
-        self.generic_type_instance_info
-            .borrow_mut()
-            .entry(mangled.clone())
-            .or_insert_with(|| ("Vec".to_string(), Self::args_lift(&type_args_c)));
+        let mangled = self.register_literal_vec(&elem_c);
 
         // 3) Register the mono method instances we are about to call
         //    (`new` static ctor, `push` and — for spread —
