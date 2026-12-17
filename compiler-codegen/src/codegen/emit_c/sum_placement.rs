@@ -670,12 +670,8 @@ impl CEmitter {
         variant: &str,
         expr_c_ty: &str,
     ) -> String {
-        if self.value_sum_names.contains(sum_key) {
-            return format!("nova_make_{}_{}()", ctor_prefix, variant);
-        }
-        let base = expr_c_ty.trim_end_matches('*').trim();
-        if expr_c_ty.ends_with('*')
-            && Self::debt_strip_nova_prefix(base).trim_end_matches('*') == sum_key
+        if self.value_sum_names.contains(sum_key)
+            || expr_c_ty.strip_suffix('*').and_then(Self::debt_strip_nova_prefix_opt) == Some(sum_key)
         {
             return format!("nova_make_{}_{}()", ctor_prefix, variant);
         }
