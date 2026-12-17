@@ -108,8 +108,8 @@ and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
 signature uses the reserved effect name `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
 
-Under D492, `fs.open_input(path)` opens a regular file without following a final symlink.
-`Ports.stdin` takes the source for one `cmd.start_with(ports)`.
+Use `OpenOptions.new().read(true).regular_no_follow(true).open(path)` for a protected File.
+`Ports.stdin` transfers its current offset or returns a RejectedFile with the original file.
 The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.
 Existing calls to `cmd.start()` remain valid.

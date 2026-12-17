@@ -2,7 +2,7 @@
 """Linux end-to-end checks for D92/D492. Pass the built CLI and a session scratchpad.
 
 Use NOVA_LIFECYCLE_PROOFS=1 to inject an expiry and two mutations into
-private runtime copies. Set NOVA_STD_DIR, NOVA_RT_DIR and NOVA_CG_INCLUDE
+private runtime copies. Set NOVA_STD_PATH, NOVA_RT_DIR and NOVA_CG_INCLUDE
 to the checkout under test when the CLI is outside that checkout.
 """
 import os
@@ -98,8 +98,19 @@ def runtime_proofs(build, binary, scratch):
     else:
         raise RuntimeError("last-signal-wins mutant escaped")
     print("signal overwrite mutant detected", flush=True)
+    instrument("eventloop.c", [("w = shutdown_waiters; w; w = w->next",
+                                "w = shutdown_waiters; w; w = NULL")])
+    try:
+        signals(binary, scratch, "multi", 4, 15)
+    except RuntimeError as err:
+        if err.args[0] != ("multi", 4, b"draining\n", None):
+            raise
+    else:
+        raise RuntimeError("single-wakeup mutant escaped")
+    print("single-wakeup mutant detected", flush=True)
     sp.run(build, check=True, timeout=300, env=env)
     signals(binary, scratch, "listen", 1, 2)
+    signals(binary, scratch, "multi", 4, 15)
     (scratch / "new").write_bytes(b"xy\n")
     shutil.copyfile(scratch / "payload", scratch / "before")
     expect(binary, scratch, ["files"], b"3145728\n3\nfiles ok\n")
@@ -115,7 +126,7 @@ def run(nova, source, scratch):
     manifest.write_text('[package]\nname = "standalone"\nversion = "0.1.0"\n')
     code = source.read_text()
     for old, new, marker in [
-        ("    if replace {", "    ports.stdin(input)?\n    if replace {", "D131"),
+        ("    if replace {", "    ro _ = ports.stdin(input)\n    if replace {", "D131"),
         ("    child.wait()\n}\n\nfn duplicate", "    ro _ = cmd.start_with(ports)\n    child.wait()\n}\n\nfn duplicate", "D131"),
         ("consume receiver =", "ro receiver =", "E_CONSUME_KEYWORD_MISSING"),
     ]:
@@ -139,6 +150,13 @@ def run(nova, source, scratch):
     (scratch / "new").write_bytes(b"xy\n")
     (scratch / "link").symlink_to("payload")
     os.mkfifo(scratch / "fifo")
+    (scratch / "cursor").write_bytes(b"abcdef\n")
+    expect(binary, scratch, ["cursor"], b"def\ncursor ok\n")
+    collision = sp.run(["/bin/sh", "-c", 'exec 4<cursor; exec "$1" collision', "sh", binary],
+                       cwd=scratch, capture_output=True, timeout=10)
+    if collision.returncode or collision.stdout != b"collision ok\n":
+        raise RuntimeError(("descriptor collision", collision))
+    print("cursor and virtual fd collision passed", flush=True)
     expect(binary, scratch, ["files"], b"3145728\n3\nfiles ok\n")
     expect(binary, scratch, ["cancel"], b"cancel ok\n")
     pid = int((scratch / "child.pid").read_text())
@@ -146,10 +164,10 @@ def run(nova, source, scratch):
         raise RuntimeError("child survived its owner")
     print("files, 40-fd limit, cancellation and reaping passed", flush=True)
     for workers in (1, 4):
-        for mode in ("listen", "early", "retry"):
+        for mode in ("listen", "early", "retry", "multi"):
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signals(binary, scratch, mode, workers, int(sig))
-    print("signals 12/12", flush=True)
+    print("signals 16/16", flush=True)
     if os.environ.get("NOVA_LIFECYCLE_PROOFS") == "1":
         runtime_proofs(build, binary, scratch)
 

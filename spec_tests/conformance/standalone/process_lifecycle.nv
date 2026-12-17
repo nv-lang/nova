@@ -3,14 +3,22 @@
 // Run the Linux cases via scripts/guards/selftest/process-lifecycle.py.
 module standalone.process_lifecycle
 import std.os.{Command, Stdio, Ports, Proc, Tree, ExitStatus, Os, args, AppEvents, ShutdownReason, take_shutdown}
-import std.fs.{Fs, Path, open_input, MemFs, mock_fs, rename}
-import std.io.{ErrorKind}
+import std.fs.{Fs, Path, OpenOptions, File, MemFs, mock_fs, rename, try_exists}
+import std.io.{ErrorKind, SeekFrom}
 import std.time.duration
 
 fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoError] {
     consume ports = Ports.new()
-    consume input = open_input(Path.from_bytes(path.bytes()))?
-    ports.stdin(input)?
+    consume input = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes(path.bytes()))?
+    match ports.stdin(input) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.recover()
+            returned.close()?
+            return Err(why)
+        }
+    }
     if replace { rename(Path.from_bytes("new".bytes()), Path.from_bytes(path.bytes()))? }
     consume child = cmd.start_with(ports)?
     child.wait()
@@ -18,15 +26,117 @@ fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoE
 
 fn duplicate() Fs -> Result[(), IoError] {
     consume ports = Ports.new()
-    consume first = open_input(Path.from_bytes("payload".bytes()))?
-    ports.stdin(first)?
-    consume second = open_input(Path.from_bytes("payload".bytes()))?
-    ports.stdin(second)?
+    consume first = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes("payload".bytes()))?
+    match ports.stdin(first) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.recover()
+            returned.close()?
+            return Err(why)
+        }
+    }
+    consume second = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes("payload".bytes()))?
+    match ports.stdin(second) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.recover()
+            returned.close()?
+            return Err(why)
+        }
+    }
     Ok(())
 }
 
 fn fails(r Result[ExitStatus, IoError]) -> bool {
     match r { Ok(_) => false, Err(_) => true }
+}
+
+fn check_rejection(consume file File) Fs -> Result[(), IoError] {
+    consume ports = Ports.new()
+    match ports.stdin(file) {
+        Ok(_) => panic("accepted an unprotected file")
+        Err(consume rejected) => {
+            assert(rejected.error.kind == ErrorKind.InvalidInput)
+            consume back = rejected.recover()
+            back.close()?
+        }
+    }
+    Ok(())
+}
+
+// The harness holds native fd 4, also the read-only handle after seeding MemFs.
+// Reject outside the virtual handler, then recover and close inside its owner.
+fn collision() Fs -> Result[(), IoError] {
+    mut world = MemFs.new()
+    ro path = Path.posix("/mock")
+    with Fs = mock_fs(world) {
+        consume seed = File.create(path)?
+        ro _ = seed.write("retained".bytes())?
+        seed.close()?
+    }
+    consume virtual = with Fs = mock_fs(world) {
+        File.open(path)?
+    }
+    consume ports = Ports.new()
+    consume returned File = match ports.stdin(virtual) {
+        Ok(_) => panic("accepted virtual fd")
+        Err(consume rejected) => rejected.recover()
+    }
+    with Fs = mock_fs(world) {
+        mut buf = "........".bytes().clone()
+        ro size = returned.read(buf)?
+        assert(size == 8 && buf.to_str_lossy() == "retained")
+        returned.close()?
+    }
+    ro alive = try_exists(Path.posix("/proc/self/fd/4"))?
+    assert(alive)
+    Ok(())
+}
+
+fn cursor() Fs Proc -> Result[ExitStatus, IoError] {
+    ro path = Path.posix("cursor")
+    consume ports = Ports.new()
+    consume source = OpenOptions.new().read(true).regular_no_follow(true).open(path)?
+    mut other = MemFs.new()
+    with Fs = mock_fs(other) {
+        ro _ = source.seek(SeekFrom.start(2))?
+        mut buf = "x".bytes().clone()
+        ro count = source.read(buf)?
+        assert(count == 1 && buf[0] == (99 as u8))
+    }
+    match ports.stdin(source) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            consume back = rejected.recover()
+            back.close()?
+            panic("native file rejected")
+        }
+    }
+    consume child = Command.new("/bin/cat").stdout(Stdio.Inherit).start_with(ports)?
+    child.wait()
+}
+
+fn check_files() Fs Proc -> Result[(), IoError] {
+    ro path = Path.posix("cursor")
+    ro bad = OpenOptions.new().read(true).regular_no_follow(true).write(true).truncate(true)
+    match bad.open(path) {
+        Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+        Ok(consume f) => { f.close()?; panic("write/truncate accepted") }
+    }
+    ro st = cursor()?
+    assert(st.success())
+    consume ordinary = File.open(path)?
+    check_rejection(ordinary)?
+    consume writable = OpenOptions.new().write(true).open(path)?
+    check_rejection(writable)?
+    mut world = MemFs.new()
+    with Fs = mock_fs(world) {
+        consume virtual = File.create(Path.posix("/mock"))?
+        check_rejection(virtual)?
+    }
+    Ok(())
 }
 
 fn files() Fs Proc Io -> () {
@@ -75,8 +185,16 @@ fn files() Fs Proc Io -> () {
 
 fn temporary_receiver() Fs Proc -> Result[ExitStatus, IoError] {
     consume ports = Ports.new()
-    consume input = open_input(Path.from_bytes("payload".bytes()))?
-    ports.stdin(input)?
+    consume input = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes("payload".bytes()))?
+    match ports.stdin(input) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.recover()
+            returned.close()?
+            return Err(why)
+        }
+    }
     consume child = Command.new("/bin/true").start_with(ports)?
     child.wait()
 }
@@ -92,6 +210,30 @@ fn cancelled() Fs Proc Time Io -> () {
     }
     assert(!after)
     println("cancel ok")
+}
+
+fn observe() AppEvents -> () {
+    match AppEvents.await_signal() {
+        Ok(_) => ()
+        Err(_) => panic("lost waiter")
+    }
+}
+
+fn concurrent_wait() AppEvents Time Io -> () {
+    supervised {
+        spawn { observe() }
+        spawn { observe() }
+        mut escaped = false
+        with Fail[TimeoutError] = |_e| { interrupt () } {
+            supervised(timeout: 100.to_millis()) {
+                ro _ = AppEvents.await_signal()
+                escaped = true
+            }
+        }
+        assert(!escaped)
+        println("ready")
+        observe()
+    }
 }
 
 fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
@@ -110,7 +252,7 @@ fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
         }
         assert(!after)
     }
-    println("ready")
+    if mode == "multi" { concurrent_wait() } else { println("ready") }
     if mode == "early" { 200.to_millis().sleep() }
     ro reason ShutdownReason = receiver.wait()?
     println("draining")
@@ -139,6 +281,14 @@ fn main() Fs Proc Time Io Os AppEvents -> () {
     ro argv = args()
     if argv.len() < 2 { println("lifecycle ok"); return }
     ro mode = argv[1]
+    if mode == "collision" {
+        match collision() { Ok(_) => println("collision ok"), Err(e) => panic("${e}") }
+        return
+    }
+    if mode == "cursor" {
+        match check_files() { Ok(_) => println("cursor ok"), Err(e) => panic("${e}") }
+        return
+    }
     if mode == "files" { files(); return }
     if mode == "cancel" { cancelled(); return }
     match listen(mode) {

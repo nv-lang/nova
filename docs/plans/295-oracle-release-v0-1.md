@@ -75,7 +75,7 @@ language surface and APIs may change, and compatibility is not guaranteed.»
 ## Подготовка Oracle 0.1.19
 
 Кандидат alpha от первого изменения политики после `oracle-v0.1.18`.
-Ветка `integrate/oracle-0.1.19`. В составе D92/D492, №2421–2424.
+Ветка `integrate/oracle-0.1.19`. В составе D92/D492, №2421–2425. В №2426 пока требуется явный тип результата match.
 [Переход](../dev/oracle-release-notes-v0.1.19.md#upgrading) затрагивает
 собственные обработчики Fs и Proc и привязки линейных результатов.
 

@@ -211,8 +211,15 @@ int nova_evloop_active_handles(void) {
  * in asynchronous signal context: libuv dispatches on the main loop. */
 static nova_atomic_int shutdown_reason;
 static nova_atomic_int shutdown_taken;
-static NovaIoWaitNode shutdown_waiter;
-static NovaIoOutcome shutdown_outcome;
+/* Stack-owned through unregister + unlink. All links are protected
+ * by shutdown_lock. Only the main loop thread changes the uv reference. */
+typedef struct ShutdownWait {
+    NovaIoWaitNode node;
+    NovaIoOutcome outcome;
+    struct ShutdownWait *next, **link;
+} ShutdownWait;
+static ShutdownWait* shutdown_waiters;
+static unsigned shutdown_main_refs;
 static uv_signal_t _sigint_handle;
 #if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
 static uv_signal_t shutdown_term;
@@ -222,8 +229,9 @@ static void shutdown_signal(uv_signal_t* handle, int sig) {
     uv_mutex_lock(&shutdown_lock);
     int32_t empty = 0;
     if (nova_aint_cas(&shutdown_reason, &empty, sig)) {
-        nova_io_publish_ready(&shutdown_outcome);
-        nova_wait_wake(&shutdown_waiter);
+        for (ShutdownWait* w = shutdown_waiters; w; w = w->next) {
+            if (nova_io_publish_ready(&w->outcome)) nova_wait_wake(&w->node);
+        }
     }
     uv_mutex_unlock(&shutdown_lock);
 }
@@ -272,21 +280,26 @@ nova_int app_shutdown_wait(void) {
         uv_mutex_unlock(&shutdown_lock);
         return previous;
     }
-    /* A cancelled wait can be retried by the original owner. */
-    nova_io_outcome_init(&shutdown_outcome);
-    /* Keep a lone main wait asleep in uv_run even with no other I/O. */
+    ShutdownWait w = {0};
+    nova_io_outcome_init(&w.outcome);
     int on_main = nova_current_loop() == nova_evloop();
-    if (on_main) uv_ref((uv_handle_t*)&_sigint_handle);
-    nova_wait_publish(&shutdown_waiter);
+    if (on_main && shutdown_main_refs++ == 0) uv_ref((uv_handle_t*)&_sigint_handle);
+    nova_wait_publish(&w.node);
+    w.next = shutdown_waiters;
+    w.link = &shutdown_waiters;
+    if (w.next) w.next->link = &w.next;
+    shutdown_waiters = &w;
     uv_mutex_unlock(&shutdown_lock);
-    nova_sched_register_pending(scope, slot, &shutdown_outcome, shutdown_stop);
-    nova_sched_park_until(scope, slot, shutdown_settled, &shutdown_outcome);
+    nova_sched_register_pending(scope, slot, &w.outcome, shutdown_stop);
+    nova_sched_park_until(scope, slot, shutdown_settled, &w.outcome);
     nova_sched_unregister_pending(scope, slot);
     uv_mutex_lock(&shutdown_lock);
-    nova_wait_retract(&shutdown_waiter);
+    nova_wait_retract(&w.node);
+    *w.link = w.next;
+    if (w.next) w.next->link = w.link;
+    if (on_main && --shutdown_main_refs == 0) uv_unref((uv_handle_t*)&_sigint_handle);
     uv_mutex_unlock(&shutdown_lock);
-    if (on_main) uv_unref((uv_handle_t*)&_sigint_handle);
-    if (nova_io_ready_won(&shutdown_outcome)) return app_shutdown_reason();
+    if (nova_io_ready_won(&w.outcome)) return app_shutdown_reason();
     if (!nova_cancel_mask_active()) nova_sched_note_set();
     return -1;
 }
@@ -398,7 +411,8 @@ void nova_evloop_install_sigint(struct NovaFiberQueue* main_scope) {
 #ifdef __linux__
     nova_aint_init(&shutdown_reason, 0);
     nova_aint_init(&shutdown_taken, 0);
-    nova_io_outcome_init(&shutdown_outcome);
+    shutdown_waiters = NULL;
+    shutdown_main_refs = 0;
     if (uv_mutex_init(&shutdown_lock) ||
         sigaction(SIGINT, NULL, &saved_int) || sigaction(SIGTERM, NULL, &saved_term) ||
         uv_signal_init(nova_evloop(), &_sigint_handle) ||

@@ -46,6 +46,7 @@ to subscribe to SIGINT and SIGTERM before main on Linux. The sole receiver
 from `take_shutdown()` reads the first reason with `reason()` or awaits it with `wait()`.
 Repeated requests do not cancel work. The application closes admission.
 Cancelling a wait removes its registration under D442.
+After acquisition, concurrent `AppEvents.await_signal()` calls wait independently. Late observers get the first reason immediately.
 
 ## Deadlines and scope outcomes
 

@@ -35,7 +35,7 @@ module std.os
 import std.io.{IoError, ErrorKind}
 import std.io.{read_to_end}
 import std.time.duration.{Duration}
-import std.fs.{Input}
+import std.fs.{File}
 
 // ─── Stdio selection ──
 
@@ -228,10 +228,21 @@ export type Ports consume value priv { input_fd int }
 
 export fn Ports.new() -> Ports => { input_fd: -1 }
 
-export fn Ports mut @stdin(consume source Input) -> Result[(), IoError] {
+export type RejectedFile consume {
+    error IoError
+    priv consume file File
+}
+
+export fn RejectedFile consume @recover() -> File => @file
+
+export fn Ports mut @stdin(consume source File) -> Result[(), RejectedFile] {
     if @input_fd >= 0 {
-        source.cleanup(ScopeOutcome.Success)
-        return Err(IoError.new(ErrorKind.InvalidInput, "duplicate stdin"))
+        return Err(RejectedFile { error: IoError.new(ErrorKind.InvalidInput, "duplicate stdin"), file: source })
+    }
+    ro prepared = unsafe { source.prepare_stdin() }
+    match prepared {
+        Err(e) => return Err(RejectedFile { error: e, file: source })
+        Ok(_) => ()
     }
     @input_fd = unsafe { source.into_input_fd() }
     Ok(())
