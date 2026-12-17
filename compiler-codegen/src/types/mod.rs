@@ -4559,6 +4559,8 @@ struct TypeCheckCtx<'a> {
     /// перечисленным types (escape hatch для unit tests + sibling helper
     /// fns). Cleared on fn exit. Combines с current_recv_type для allow-list.
     current_fn_test_access: std::cell::RefCell<Vec<String>>,
+    /// D341/D345 protocol operation implemented by the current synthesized body.
+    derived_serde_protocol: std::cell::Cell<Option<&'static str>>,
     /// Plan 124.8 (D175 amend): set of `ro`-bound identifier names в текущем
     /// scope. Когда target assignment пути starts с Ident name ∈ этого
     /// set'а — binding dominates даже над `mut field` markers.
@@ -5713,6 +5715,7 @@ impl<'a> TypeCheckCtx<'a> {
             current_fn_return_ty: std::cell::RefCell::new(None),
             current_fn_generics: std::cell::RefCell::new(Vec::new()),
             current_fn_test_access: std::cell::RefCell::new(Vec::new()),
+            derived_serde_protocol: std::cell::Cell::new(None),
             ro_binding_names: std::cell::RefCell::new(std::collections::HashSet::new()),
             ro_alias_names: std::cell::RefCell::new(std::collections::HashSet::new()),
             consume_binding_names: std::cell::RefCell::new(std::collections::HashSet::new()),
@@ -9921,12 +9924,49 @@ impl<'a> TypeCheckCtx<'a> {
     // inference, ненадёжной в bootstrap — их резолвит codegen.
     // ================================================================
 
+    /// D341 and D345 delegate field operations to the standard protocol.
+    /// This grants no method access to source calls, even in the same file.
+    fn derived_serde_protocol(fd: &FnDecl) -> Option<&'static str> {
+        use crate::protocols::auto_derive::{builtin_protocol_method, SERIALIZE, DESERIALIZE};
+        if !fd.compiler_generated { return None; }
+        [SERIALIZE, DESERIALIZE].into_iter()
+            .find(|p| builtin_protocol_method(p) == Some(fd.name.as_str()))
+    }
+
+    fn visible_call_methods<'b>(
+        &self, methods: &'b [&'a FnDecl], at: Span,
+    ) -> std::borrow::Cow<'b, [&'a FnDecl]> {
+        let visible = self.sig.visible_methods(methods, at);
+        if methods.is_empty() || !visible.is_empty() { return visible; }
+        let Some(protocol) = self.derived_serde_protocol.get() else { return visible };
+        let Some(td) = self.types_get_here(protocol) else { return visible };
+        if !self.stdlib_files.contains_key(&td.span.file_id) { return visible; }
+        let Some(op) = self.protocol_declared_method(td, &methods[0].name) else { return visible };
+        // Resolve only the protocol's own witnesses in its defining module.
+        // Leave the original call span intact for extension imports (#33).
+        std::borrow::Cow::Owned(methods.iter().copied().filter(|f| {
+            !f.file_private && f.name == op.name.trim_start_matches('@')
+                && self.stdlib_files.contains_key(&f.span.file_id)
+                && self.sig.method_visible_from(f, op.span.file_id)
+                && f.receiver.as_ref().is_some_and(|r|
+                    matches!(r.kind, ReceiverKind::Static) == op.is_static)
+                && check_receiver_mut_match(f, op, protocol, "").is_none()
+                && check_method_contract(f, op, type_refs_equiv_modulo_self).is_none()
+        }).collect())
+    }
+
     fn f1_check_fn(&self, fd: &FnDecl, errors: &mut Vec<Diagnostic>) {
         // W6 (№705): тело функции целиком лежит в одном файле — входим в него
         // на время проверки, чтобы разрешение одноимённых типов ниже
         // шло по импортам ИМЕННО этого файла. Страж снимает его на
         // ЛЮБОМ выходе — протухший файл был бы тем же дефектом.
         let _file_scope = self.enter_file(fd.span.file_id);
+        let saved = self.derived_serde_protocol.replace(Self::derived_serde_protocol(fd));
+        self.f1_check_fn_body(fd, errors);
+        self.derived_serde_protocol.set(saved);
+    }
+
+    fn f1_check_fn_body(&self, fd: &FnDecl, errors: &mut Vec<Diagnostic>) {
         if std::env::var_os("NOVA_F1_TRACE").is_some() {
             eprintln!("[F1] {}.{} fid={:?}", fd.receiver.as_ref().map(|r| r.type_name.as_str()).unwrap_or("-"), fd.name, fd.span.file_id);
         }
@@ -19904,7 +19944,7 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(ov) = self.sig.method_table.get(array_key.as_str())
                 .and_then(|m| m.get(method_name))
             {
-                let visible = self.sig.visible_methods(ov, span);
+                let visible = self.visible_call_methods(ov, span);
                 let ov = visible.as_ref();
                 if ov.is_empty() {
                     errors.push(Diagnostic::new(
@@ -20005,7 +20045,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             return;
         };
-        let visible = self.sig.visible_methods(overloads, span);
+        let visible = self.visible_call_methods(overloads, span);
         let overloads = visible.as_ref();
         if overloads.is_empty() {
             errors.push(Diagnostic::new(
@@ -20921,7 +20961,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::Path(parts) if parts.len() == 2 => {
                 let visible = self.method_overloads(&parts[0], &parts[1])
-                    .map(|fs| self.sig.visible_methods(fs, base.span));
+                    .map(|fs| self.visible_call_methods(fs, base.span));
                 let overloads = visible.as_deref();
                 if let Some([]) = overloads {
                     errors.push(Diagnostic::new(
