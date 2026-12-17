@@ -2697,8 +2697,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Entries 2421-2424: reporting, cleanup, consume extraction and variant visibility.
 # Entry 2425: independent shutdown wait registrations.
 # Entry 2426: divergent branch in a resource binding.
-rows=2334
-max=2426
+# Entry 2427: spurious cleanup effect at loop exit.
+rows=2335
+max=2427
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):

@@ -108,7 +108,8 @@ and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
 signature uses the reserved effect name `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
 
-Use `OpenOptions.new().read(true).regular_no_follow(true).open(path)` for a protected File.
+Use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)` for a protected File.
+Only both flags together enable stdin. With read-only access on Linux, regular alone follows final links to regular files. No-follow alone also admits directories for metadata. Checked opens never wait for a FIFO writer. Trust parent directories.
 `Ports.stdin` transfers its current offset or returns a RejectedFile with the original file.
 The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.

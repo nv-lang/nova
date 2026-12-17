@@ -495,7 +495,7 @@ fn child_name(childkey str, dirkey str) -> str {
 #stable(since = "0.1")
 export fn mock_fs(mut fs MemFs) -> Effect[Fs] {
     effect Fs {
-        open_regular(path []u8) -> Result[File, IoError] => Err(IoError.new(ErrorKind.Unsupported, "virtual input"))
+        open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError] => Err(IoError.new(ErrorKind.Unsupported, "virtual input"))
         open(path []u8, flags int, mode int) -> int => fs.mem_open(path, flags, mode)
         close(fd int) -> int => fs.mem_close(fd)
         read(fd int, mut buf []u8) -> int => fs.mem_read(fd, buf)

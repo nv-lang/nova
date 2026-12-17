@@ -41,12 +41,9 @@ Current implementations use `Finished(value)` and `Aborted` in the
 [prelude](../std/src/prelude/concurrency.nv#L144). D455 records that
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
-Under D92, set `shutdown = "managed"` in the root nova.toml `[runtime]` section
-to subscribe to SIGINT and SIGTERM before main on Linux. The sole receiver
-from `take_shutdown()` reads the first reason with `reason()` or awaits it with `wait()`.
-Repeated requests do not cancel work. The application closes admission.
-Cancelling a wait removes its registration under D442.
-After acquisition, concurrent `AppEvents.await_signal()` calls wait independently. Late observers get the first reason immediately.
+On Linux set `shutdown = "managed"` in the root `[runtime]` section before startup (D92).
+Tasks call `AppEvents.await_signal()` directly. Without managed delivery it returns Unsupported.
+Cancellation removes only that wait. The first reason remains available to late waiters and via `AppEvents.current()`. Repeated signals do not cancel work.
 
 ## Deadlines and scope outcomes
 

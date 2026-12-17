@@ -169,14 +169,11 @@ export fn Command mut @stderr(s Stdio) -> @ { @stderr_mode = s }
 #stable(since = "0.1")
 export fn Command @start() Proc -> Result[Child, IoError] => Proc.launch(@)
 
-/// Single owner of the application shutdown event. It does not own the signal handlers.
-export type Shutdown consume value priv { active bool }
 export type ShutdownReason enum
     | Interrupt | Terminate
 
 /// Application-level events are separate from authority to launch or kill a child.
 export type AppEvents effect {
-    fn acquire() -> Result[(), IoError]
     fn current() -> Option[ShutdownReason]
     fn await_signal() -> Result[ShutdownReason, IoError]
 }
@@ -192,36 +189,17 @@ fn shutdown_reason(code int) -> Option[ShutdownReason] {
 #default_handler
 export fn real_app_events() -> Effect[AppEvents] {
     effect AppEvents {
-        acquire() -> Result[(), IoError] {
-            match app_shutdown_take() {
-                0 => Ok(())
-                -95 => Err(IoError.new(ErrorKind.Unsupported, "managed shutdown"))
-                _ => Err(IoError.new(ErrorKind.InvalidInput, "shutdown already taken"))
-            }
-        }
         current() -> Option[ShutdownReason] => shutdown_reason(app_shutdown_reason())
         await_signal() -> Result[ShutdownReason, IoError] {
-            match shutdown_reason(app_shutdown_wait()) {
+            ro code = app_shutdown_wait()
+            if code == -95 { return Err(IoError.new(ErrorKind.Unsupported, "managed shutdown")) }
+            match shutdown_reason(code) {
                 Some(reason) => Ok(reason)
                 None => Err(IoError.new(ErrorKind.Interrupted, "shutdown wait"))
             }
         }
     }
 }
-
-/// Claim the application's only receiver. A second claim is rejected.
-export fn take_shutdown() AppEvents -> Result[Shutdown, IoError] {
-    AppEvents.acquire()?
-    Ok(Shutdown { active: true })
-}
-
-/// Return the first delivered request without consuming it.
-export fn Shutdown @reason() AppEvents -> Option[ShutdownReason] => AppEvents.current()
-
-/// Park the current fiber until the first request or structural cancellation.
-export fn Shutdown mut @wait() AppEvents -> Result[ShutdownReason, IoError] => AppEvents.await_signal()
-
-export fn Shutdown consume @cleanup(_outcome ScopeOutcome) -> () { () }
 
 /// One launch owns all attached endpoints. An empty set preserves Command defaults.
 export type Ports consume value priv { input_fd int }

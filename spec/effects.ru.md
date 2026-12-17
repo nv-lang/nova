@@ -108,7 +108,8 @@ fn main() Io -> () {
 эффектов используется зарезервированное имя `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
 
-Защищённый File открывает `OpenOptions.new().read(true).regular_no_follow(true).open(path)`.
+Защищённый File открывает `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`.
+Для stdin нужны оба флага. На Linux при чтении regular допускает последнюю ссылку на обычный файл. Один no_follow_final допускает и каталог для metadata. Проверяемое открытие FIFO не ждёт писателя. Родительские каталоги доверенные.
 `Ports.stdin` передаёт файл с текущей позиции либо возвращает RejectedFile с исходным файлом.
 Перед запуском проверяется совместимость. Для повторного запуска нужны новые ресурсы.
 Обработчики `Fs` и `Proc` должны реализовать новые операции из D492.

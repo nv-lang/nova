@@ -101,7 +101,6 @@ nova_int os_process_run(const uint8_t* program, nova_int program_len,
 #define NOVA_STDIO_INHERIT 1
 #define NOVA_STDIO_PIPED   2
 
-nova_int proc_open_input(const uint8_t* path);
 void proc_close_input(nova_int fd);
 
 /* input_fd is borrowed until uv_spawn returns (-1 uses the command modes).

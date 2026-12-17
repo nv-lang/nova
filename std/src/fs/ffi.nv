@@ -52,7 +52,7 @@ const KIND_OTHER = 0
 // NUL-terminated path (open/stat/...) or the raw byte buffer (read/write).
 
 // open: returns fd (>= 0) or -errno. `flags` is the portable OPEN_* bitset.
-extern "C" fn proc_open_input(path *u8) -> int
+extern "C" fn fs_open_checked(path *u8, regular bool, no_follow_final bool) -> int
 extern "C" fn fs_open(path *u8, flags int, mode int) -> int // [M-ffi-handle-newtype]
 // close: 0 or -errno.
 extern "C" fn fs_close(fd int) -> int

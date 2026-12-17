@@ -50,7 +50,7 @@ import std.time.duration.{Timestamp}
 #stable(since = "0.1")
 export type Fs effect {
     // File lifecycle + positioned/sequential I/O (n / fd / 0, or -errno).
-    fn open_regular(path []u8) -> Result[File, IoError]
+    fn open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError]
     fn open(path []u8, flags int, mode int) -> int
     fn close(fd int) -> int
     fn read(fd int, mut buf []u8) -> int

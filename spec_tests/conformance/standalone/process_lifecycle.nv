@@ -2,14 +2,14 @@
 // EXPECT_STDOUT lifecycle ok
 // Run the Linux cases via scripts/guards/selftest/process-lifecycle.py.
 module standalone.process_lifecycle
-import std.os.{Command, Stdio, Ports, Proc, Tree, ExitStatus, Os, args, AppEvents, ShutdownReason, take_shutdown}
+import std.os.{Command, Stdio, Ports, Proc, Tree, ExitStatus, Os, args, AppEvents, ShutdownReason}
 import std.fs.{Fs, Path, OpenOptions, File, MemFs, mock_fs, rename, try_exists}
 import std.io.{ErrorKind, SeekFrom}
 import std.time.duration
 
 fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoError] {
     consume ports = Ports.new()
-    consume input = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes(path.bytes()))?
+    consume input = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes(path.bytes()))?
     match ports.stdin(input) {
         Ok(_) => ()
         Err(consume rejected) => {
@@ -26,7 +26,7 @@ fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoE
 
 fn duplicate() Fs -> Result[(), IoError] {
     consume ports = Ports.new()
-    consume first = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes("payload".bytes()))?
+    consume first = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload".bytes()))?
     match ports.stdin(first) {
         Ok(_) => ()
         Err(consume rejected) => {
@@ -36,7 +36,7 @@ fn duplicate() Fs -> Result[(), IoError] {
             return Err(why)
         }
     }
-    consume second = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes("payload".bytes()))?
+    consume second = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload".bytes()))?
     match ports.stdin(second) {
         Ok(_) => ()
         Err(consume rejected) => {
@@ -98,7 +98,7 @@ fn collision() Fs -> Result[(), IoError] {
 fn cursor() Fs Proc -> Result[ExitStatus, IoError] {
     ro path = Path.posix("cursor")
     consume ports = Ports.new()
-    consume source = OpenOptions.new().read(true).regular_no_follow(true).open(path)?
+    consume source = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)?
     mut other = MemFs.new()
     with Fs = mock_fs(other) {
         ro _ = source.seek(SeekFrom.start(2))?
@@ -118,9 +118,47 @@ fn cursor() Fs Proc -> Result[ExitStatus, IoError] {
     child.wait()
 }
 
-fn check_files() Fs Proc -> Result[(), IoError] {
+fn open_flags() Fs -> Result[(), IoError] {
+    ro regular = OpenOptions.new().read(true).regular(true)
+    ro direct = OpenOptions.new().read(true).no_follow_final(true)
+    ro both = OpenOptions.new().read(true).no_follow_final(true).regular(true)
+    ro link = Path.posix("link")
     ro path = Path.posix("cursor")
-    ro bad = OpenOptions.new().read(true).regular_no_follow(true).write(true).truncate(true)
+    match direct.open(link) {
+        Ok(consume f) => { f.close()?; panic("followed final link") }
+        Err(_) => ()
+    }
+    match direct.open(Path.posix("fifo")) {
+        Ok(consume f) => { f.close()?; panic("FIFO accepted") }
+        Err(e) => assert(e.kind == ErrorKind.Unsupported)
+    }
+    for name in [".", "fifo"] {
+        match regular.open(Path.posix(name)) {
+            Ok(consume f) => { f.close()?; panic("not regular") }
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+        }
+    }
+    consume unguarded = OpenOptions.new().read(true).regular(true).no_follow_final(true).regular(false).no_follow_final(false).open(link)?
+    check_rejection(unguarded)?
+    consume followed = regular.open(link)?
+    check_rejection(followed)?
+    consume only_regular = regular.open(path)?
+    check_rejection(only_regular)?
+    consume only_direct = direct.open(path)?
+    check_rejection(only_direct)?
+    consume directory = direct.open(Path.posix("."))?
+    ro meta = directory.metadata()?
+    assert(meta.is_dir())
+    directory.close()?
+    consume protected = both.open(path)?
+    protected.close()?
+    Ok(())
+}
+
+fn check_files() Fs Proc -> Result[(), IoError] {
+    open_flags()?
+    ro path = Path.posix("cursor")
+    ro bad = OpenOptions.new().read(true).regular(true).no_follow_final(true).write(true).truncate(true)
     match bad.open(path) {
         Err(e) => assert(e.kind == ErrorKind.InvalidInput)
         Ok(consume f) => { f.close()?; panic("write/truncate accepted") }
@@ -185,7 +223,7 @@ fn files() Fs Proc Io -> () {
 
 fn temporary_receiver() Fs Proc -> Result[ExitStatus, IoError] {
     consume ports = Ports.new()
-    consume input = OpenOptions.new().read(true).regular_no_follow(true).open(Path.from_bytes("payload".bytes()))?
+    consume input = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload".bytes()))?
     match ports.stdin(input) {
         Ok(_) => ()
         Err(consume rejected) => {
@@ -237,16 +275,11 @@ fn concurrent_wait() AppEvents Time Io -> () {
 }
 
 fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
-    consume receiver = take_shutdown()?
-    match take_shutdown() {
-        Ok(consume extra) => { extra.cleanup(ScopeOutcome.Success); panic("two owners") }
-        Err(e) => assert(e.kind == ErrorKind.InvalidInput)
-    }
     if mode == "retry" {
         mut after = false
         with Fail[TimeoutError] = |_e| { interrupt () } {
             supervised(timeout: 50.to_millis()) {
-                ro _ = receiver.wait()
+                ro _ = AppEvents.await_signal()
                 after = true
             }
         }
@@ -254,11 +287,11 @@ fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
     }
     if mode == "multi" { concurrent_wait() } else { println("ready") }
     if mode == "early" { 200.to_millis().sleep() }
-    ro reason ShutdownReason = receiver.wait()?
+    ro reason ShutdownReason = AppEvents.await_signal()?
     println("draining")
     200.to_millis().sleep()
-    ro again = receiver.wait()?
-    match receiver.reason() {
+    ro again = AppEvents.await_signal()?
+    match AppEvents.current() {
         Some(stored) => match stored {
             ShutdownReason.Interrupt => match reason { ShutdownReason.Interrupt => (), _ => panic("lost TERM") }
             ShutdownReason.Terminate => match reason { ShutdownReason.Terminate => (), _ => panic("lost INT") }

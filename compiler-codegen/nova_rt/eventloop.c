@@ -210,7 +210,6 @@ int nova_evloop_active_handles(void) {
  * registration, never the signal handlers. No callback touches Nova code
  * in asynchronous signal context: libuv dispatches on the main loop. */
 static nova_atomic_int shutdown_reason;
-static nova_atomic_int shutdown_taken;
 /* Stack-owned through unregister + unlink. All links are protected
  * by shutdown_lock. Only the main loop thread changes the uv reference. */
 typedef struct ShutdownWait {
@@ -237,15 +236,6 @@ static void shutdown_signal(uv_signal_t* handle, int sig) {
 }
 #endif
 
-nova_int app_shutdown_take(void) {
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
-    int32_t empty = 0;
-    return nova_aint_cas(&shutdown_taken, &empty, 1) ? 0 : -1;
-#else
-    return -95;
-#endif
-}
-
 nova_int app_shutdown_reason(void) {
     return nova_aint_load(&shutdown_reason);
 }
@@ -262,7 +252,11 @@ static nova_bool shutdown_settled(void* ctx) {
 nova_int app_shutdown_wait(void) {
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
-    if (!scope || nova_aint_load(&shutdown_taken) != 1) return -95;
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+    if (!scope || !shutdown_installed) return -95;
+#else
+    return -95;
+#endif
     NovaFiberQueue* cancel = scope;
     mco_coro* co = mco_running();
     NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
@@ -410,7 +404,6 @@ void nova_evloop_install_sigint(struct NovaFiberQueue* main_scope) {
 #ifdef NOVA_MANAGED_SHUTDOWN
 #ifdef __linux__
     nova_aint_init(&shutdown_reason, 0);
-    nova_aint_init(&shutdown_taken, 0);
     shutdown_waiters = NULL;
     shutdown_main_refs = 0;
     if (uv_mutex_init(&shutdown_lock) ||

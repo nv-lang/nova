@@ -79,7 +79,7 @@ def runtime_proofs(build, binary, scratch):
         raise RuntimeError("unpublished child survived cancellation")
     print("expiry before Child delivery passed", flush=True)
 
-    instrument("fs.c", [("O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY",
+    instrument("fs.c", [("O_CLOEXEC | (no_follow_final ? O_NOFOLLOW : 0) | O_NONBLOCK | O_NOCTTY",
                          "O_CLOEXEC | O_NONBLOCK | O_NOCTTY")])
     (scratch / "new").write_bytes(b"xy\n")
     shutil.copyfile(scratch / "payload", scratch / "before")
@@ -128,7 +128,7 @@ def run(nova, source, scratch):
     for old, new, marker in [
         ("    if replace {", "    ro _ = ports.stdin(input)\n    if replace {", "D131"),
         ("    child.wait()\n}\n\nfn duplicate", "    ro _ = cmd.start_with(ports)\n    child.wait()\n}\n\nfn duplicate", "D131"),
-        ("consume receiver =", "ro receiver =", "E_CONSUME_KEYWORD_MISSING"),
+        ("    if replace {", "    ro _ = input.close()\n    if replace {", "D131"),
     ]:
         if code.count(old) != 1:
             raise RuntimeError(old)
@@ -140,7 +140,7 @@ def run(nova, source, scratch):
     f.write_text(code)
     build = [nova, "build", "--toolchain", "clang", f, "-o", binary]
     sp.run(build, check=True, timeout=300)
-    expect(binary, scratch, ["listen"], b"unsupported\n")
+    expect(binary, scratch, ["listen"], b"ready\nunsupported\n")
     manifest.write_text(manifest.read_text() + '\n[runtime]\nshutdown = "managed"\n')
     sp.run(build, check=True, timeout=300)
     expect(binary, scratch, [], b"lifecycle ok\n")

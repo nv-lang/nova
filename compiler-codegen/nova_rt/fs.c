@@ -284,17 +284,21 @@ nova_int fs_close(nova_int fd) {
 
 /* The open object, not its path, is checked. Never occupy a missing
  * standard descriptor across spawn. A FIFO with no writer cannot park us. */
-nova_int proc_open_input(const uint8_t* path) {
+nova_int fs_open_checked(const uint8_t* path, nova_bool regular, nova_bool no_follow_final) {
 #ifdef __linux__
     _NovaFsReq* fr = _fs_begin(NULL);
     int rc = uv_fs_open(nova_current_loop(), &fr->req, (const char*)path,
-                        O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY, 0, _fs_cb);
+                        O_RDONLY | O_CLOEXEC | (no_follow_final ? O_NOFOLLOW : 0) | O_NONBLOCK | O_NOCTTY, 0, _fs_cb);
     ssize_t opened = _fs_wait(fr, rc);
     _fs_done(fr);
     if (opened < 0) return _fs_ret(opened);
     int fd = (int)opened;
     struct stat st;
-    int err = fstat(fd, &st) < 0 ? errno : (!S_ISREG(st.st_mode) ? EINVAL : 0);
+    int err = fstat(fd, &st) < 0 ? errno : 0;
+    if (!err && !S_ISREG(st.st_mode)) {
+        if (regular) err = EINVAL;
+        else if (!S_ISDIR(st.st_mode)) err = ENOTSUP;
+    }
     if (!err && fcntl(fd, F_SETFL, 0) < 0) err = errno;
     if (err) { close(fd); return -err; }
     if (fd < 3) {
@@ -305,7 +309,7 @@ nova_int proc_open_input(const uint8_t* path) {
     }
     return fd;
 #else
-    (void)path;
+    (void)path; (void)regular; (void)no_follow_final;
     return -95; /* Unsupported */
 #endif
 }

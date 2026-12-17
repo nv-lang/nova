@@ -8,7 +8,7 @@ on Linux. Existing applications keep the default signal policy.
 - Replace the compiler, standard library and native runtime together. Rebuild
   native dependencies. Keep projects that still use the old effect contracts
   pinned to the complete 0.1.18 toolchain until their handlers are updated.
-- Custom `Fs` handlers now implement `open_regular(path []u8) -> Result[File, IoError]`.
+- Custom `Fs` handlers now implement `open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError]`.
   Import `File` from `std.fs`. Providers without OS file input return
   `Err` with `ErrorKind.Unsupported`.
 - Custom `Proc` handlers now implement `accepts_file_input() -> bool` and
@@ -23,17 +23,21 @@ on Linux. Existing applications keep the default signal policy.
 
 ## Added
 
-- On Linux use `OpenOptions.new().read(true).regular_no_follow(true).open(path)`
-  for child input. Trust parent directories. Passing a writable file, a regular
-  unprotected handle or a virtual handle to `ports.stdin(file)` is rejected.
+- On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
+  for child input. Trust parent directories. Without either flag the previous
+  open behavior is unchanged. Regular alone follows final links. No-follow
+  alone allows directory metadata but rejects special files. Checked opens
+  never wait for a FIFO writer. Only the combination is eligible for stdin.
+  `ports.stdin(file)` rejects writable, unprotected and virtual handles.
   On `Err(consume rejected)`, inspect `rejected.error` and call
   `rejected.recover()` to retrieve the file for closing under its original provider.
   Success transfers the file at its logical position. Pass the ports once
   to `Command.start_with` and open a fresh file for another launch.
 - Set `shutdown = "managed"` in the target manifest's `[runtime]` section
-  to receive SIGINT or SIGTERM via `AppEvents` and `std.os.take_shutdown()`.
-  After one acquisition, simultaneous `AppEvents.await_signal()` calls
-  observe the same first reason. Cancelling one wait leaves the others active. The application decides when to stop accepting
+  to receive SIGINT or SIGTERM via `AppEvents`.
+  Call `AppEvents.await_signal()` directly. All observers receive the first
+  reason. In default mode waiting returns `Unsupported`. Cancelling one wait
+  leaves the others active. The application decides when to stop accepting
   work, drain active jobs or cancel them. Repeated signals do not escalate.
   Unsupported targets reject managed shutdown before entering main.
 
