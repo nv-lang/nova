@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 3 7
+module standalone.p264_bound_witness
+
+type Provider[R] protocol { @result() -> R }
+type Sized protocol { @size() -> int }
+type Box { width int }
+type Source { width int }
+fn Box @size() -> int => @width
+fn Source @result() -> Box => { @width }
+
+fn measure[S Provider[R], R Sized](source S) -> int => source.result().size()
+fn main() Io -> () {
+    mut acc []int = []int.new()
+    acc.extend([1, 2, 3])
+    println("${acc.len()} ${measure(Source { width: 7 })}")
+}
