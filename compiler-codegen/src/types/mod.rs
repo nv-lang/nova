@@ -36356,17 +36356,7 @@ impl<'a> BoundCtx<'a> {
                 // best-effort skip as `check_typeref_bounds`.
                 if let Some(name) = Self::turbofish_base_name(base) {
                     if let Some(td) = self.type_decls.get(name.as_str()) {
-                        if td.generics.len() == type_args.len() {
-                            let gs = self.current_fn_gs.borrow();
-                            for (gp, concrete) in td.generics.iter().zip(type_args.iter()) {
-                                if gp.bounds.is_empty() || Self::is_passthrough_typevar(concrete, &gs) {
-                                    continue;
-                                }
-                                for bound in &gp.bounds {
-                                    self.check_satisfaction(concrete, bound, &gp.name, name.as_str(), e.span, errors);
-                                }
-                            }
-                        }
+                        self.check_decl_arguments(td, type_args, e.span, errors);
                     }
                     for t in type_args {
                         self.check_typeref_bounds(t, errors);
@@ -37089,18 +37079,7 @@ impl<'a> BoundCtx<'a> {
                     return;
                 }
                 let Some(td) = self.type_decls.get(name.as_str()) else { return; };
-                if td.generics.len() != generics.len() {
-                    return; // arity mismatch — E_TYPE_ARITY_MISMATCH's job, not ours.
-                }
-                let gs = self.current_fn_gs.borrow();
-                for (gp, concrete) in td.generics.iter().zip(generics.iter()) {
-                    if gp.bounds.is_empty() || Self::is_passthrough_typevar(concrete, &gs) {
-                        continue;
-                    }
-                    for bound in &gp.bounds {
-                        self.check_satisfaction(concrete, bound, &gp.name, name, *span, errors);
-                    }
-                }
+                self.check_decl_arguments(td, generics, *span, errors);
             }
             TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => {
                 self.check_typeref_bounds(inner, errors);
@@ -37152,10 +37131,9 @@ impl<'a> BoundCtx<'a> {
             return;
         }
         let TypeDeclKind::Record(field_decls) = &td.kind else { return; };
+        // A later field can fix a parameter used in an earlier bound.
+        let mut bindings = HashMap::new();
         for gp in &td.generics {
-            if gp.bounds.is_empty() {
-                continue;
-            }
             // Concrete type-arg for this generic param = inferred type of the
             // field literal whose DECLARED type is exactly this bare param
             // (same match `TypeCheckCtx::f1_expr_inner`'s `gen_args` uses).
@@ -37170,13 +37148,48 @@ impl<'a> BoundCtx<'a> {
                 }
                 None
             });
-            let Some(concrete) = concrete else { continue }; // not inferable — best-effort skip.
-            if Self::is_passthrough_typevar(&concrete, &self.current_fn_gs.borrow()) {
-                continue; // abstract param of the CURRENT decl — see doc on `is_passthrough_typevar`.
+            if let Some(ty) = concrete {
+                bindings.insert(gp.name.clone(), ty);
             }
-            for bound in &gp.bounds {
-                self.check_satisfaction(&concrete, bound, &gp.name, last, span, errors);
+        }
+        self.check_decl_bindings(td, &bindings, span, errors);
+    }
+
+    fn check_decl_arguments(
+        &self, td: &TypeDecl, args: &[TypeRef], span: Span, errors: &mut Vec<Diagnostic>,
+    ) {
+        if td.generics.len() != args.len() || td.generics.iter().all(|g| g.bounds.is_empty()) {
+            return;
+        }
+        let bindings = td.generics.iter().zip(args)
+            .map(|(gp, ty)| (gp.name.clone(), ty.clone())).collect();
+        self.check_decl_bindings(td, &bindings, span, errors);
+    }
+
+    fn check_decl_bindings(
+        &self, td: &TypeDecl, bindings: &HashMap<String, TypeRef>,
+        span: Span, errors: &mut Vec<Diagnostic>,
+    ) {
+        let gs = self.current_fn_gs.borrow();
+        for gp in &td.generics {
+            if bindings.get(&gp.name).is_some_and(|ty| Self::is_passthrough_typevar(ty, &gs)) {
+                continue;
             }
+            self.check_parameter_bounds(gp, bindings, &td.name, span, errors);
+        }
+    }
+
+    /// Instantiate the entire bound in the callee's scope. For example,
+    /// Filt[Self, U] binds both I = Self and T = U in I Next[T].
+    fn check_parameter_bounds(
+        &self, gp: &GenericParam, bindings: &HashMap<String, TypeRef>,
+        owner: &str, span: Span, errors: &mut Vec<Diagnostic>,
+    ) {
+        let Some(concrete) = bindings.get(&gp.name) else { return };
+        for bound in &gp.bounds {
+            self.check_satisfaction(
+                concrete, &subst_typeref(bound, bindings), &gp.name, owner, span, errors,
+            );
         }
     }
 
@@ -37360,17 +37373,7 @@ impl<'a> BoundCtx<'a> {
         let before = errors.len();
         self.infer_bound_arguments(callee, &mut bindings);
         for gp in &callee.generics {
-            if gp.bounds.is_empty() { continue; }
-            let Some(concrete) = bindings.get(&gp.name) else {
-                // Inference не удалась — пропускаем (best-effort).
-                // Strict-mode мог бы требовать explicit turbofish.
-                continue;
-            };
-            for bound in &gp.bounds {
-                self.check_satisfaction(
-                    concrete, &subst_typeref(bound, &bindings), &gp.name, callee_name, call.span, errors,
-                );
-            }
+            self.check_parameter_bounds(gp, &bindings, callee_name, call.span, errors);
         }
         // Only previously unbound parameters can have been solved by a
         // witness. Keep the actual type (e.g. VecIter[int]), including
@@ -37792,10 +37795,7 @@ impl<'a> BoundCtx<'a> {
             any_shape_matched = true;
             let mut cand_errors: Vec<Diagnostic> = Vec::new();
             for cb in &recv.carrier_bounds {
-                let Some(concrete) = subst.get(&cb.name) else { continue; };
-                for bound in &cb.bounds {
-                    self.check_satisfaction(concrete, bound, &cb.name, method_name, span, &mut cand_errors);
-                }
+                self.check_parameter_bounds(cb, &subst, method_name, span, &mut cand_errors);
             }
             if cand_errors.is_empty() {
                 satisfied_any = true;

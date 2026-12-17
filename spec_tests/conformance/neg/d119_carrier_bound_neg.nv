@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d119_carrier_bound_neg
+
+type Gives[V] protocol { @give() -> V }
+type Source { n int }
+fn Source @give() -> int => @n
+type Frame[A, B] { src A, fallback B }
+fn Frame[A Gives[B], B] @read() -> B => (@src).give()
+type Checked[A Gives[B], B] { src A, fallback B }
+fn Checked[A, B].new(a A, b B) -> Self => { src: a, fallback: b }
+
+fn main() Io -> () {
+    ro frame Frame[Source, str] = { src: Source { n: 7 }, fallback: "" }
+    // nova:expect E_BOUND_NOT_SATISFIED -- method requires Gives[str]
+    println(frame.read())
+    // nova:expect E_BOUND_NOT_SATISFIED -- declared second argument fixes the result
+    ro first Checked[Source, str] = { src: Source { n: 11 }, fallback: "" }
+    // nova:expect E_BOUND_NOT_SATISFIED -- inferred second argument fixes the result
+    ro second = Checked { src: Source { n: 13 }, fallback: "" }
+    // nova:expect E_BOUND_NOT_SATISFIED -- constructor arguments fix the result
+    ro third = Checked[Source, str].new(Source { n: 17 }, "")
+}
