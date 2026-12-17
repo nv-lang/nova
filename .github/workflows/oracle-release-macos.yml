@@ -24,6 +24,7 @@ name: oracle-release-macos
 # publishes; oracle-release.yml leaves a draft.
 
 on:
+  workflow_call:
   push:
     tags: ['oracle-v*']
 
@@ -103,7 +104,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#oracle-v}
+          if [[ "$GITHUB_REF" == refs/tags/oracle-v* ]]; then
+            version=${GITHUB_REF_NAME#oracle-v}
+          else
+            version=$("$NOVA_BIN" --version | awk '$1 == "nova" {print $2}')
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           bash scripts/release/package-macos.sh "$version" "$PWD/dist/macos-oracle"
           ls -la dist/macos-oracle
           tar -tzf "dist/macos-oracle/nova-oracle-$version-macos-arm64.tar.gz" |

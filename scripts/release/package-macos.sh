@@ -21,7 +21,8 @@
 set -euo pipefail
 
 version=$1
-output=$(realpath "$2")
+mkdir -p "$2"
+output=$(cd "$2" && pwd)
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${NOVA_BIN:-$root/nova-cli/target/release/nova}
 gc_root=${GC_ROOT:?GC_ROOT: the Boehm GC built from the pinned submodule (lib/libgc.a, include/)}
@@ -73,7 +74,7 @@ done
 for file in LICENSE README.md; do
     [ -f "$root/compiler-codegen/nova_rt/libuv/$file" ] && cp "$root/compiler-codegen/nova_rt/libuv/$file" "$notices/libuv-$file"
 done
-for notice in bdwgc-README.md libuv-LICENSE; do
+for notice in bdwgc-README.md libuv-LICENSE libatomic_ops-LICENSE libatomic_ops-COPYING; do
     [ -s "$notices/$notice" ] || { echo "package-macos: no $notice -- a program links it" >&2; exit 2; }
 done
 
@@ -103,7 +104,7 @@ mkdir "$scratch/install" "$scratch/project"
 tar -C "$scratch/install" -xzf "$archive"
 [ -x "$scratch/install/$name/nova" ] || { echo "package-macos: the archive has no nova" >&2; exit 1; }
 [ -s "$scratch/install/$name/gc/lib/libgc.a" ] || { echo "package-macos: the archive has no collector" >&2; exit 1; }
-for notice in bdwgc-README.md libuv-LICENSE; do
+for notice in bdwgc-README.md libuv-LICENSE libatomic_ops-LICENSE libatomic_ops-COPYING; do
     [ -s "$scratch/install/$name/THIRD-PARTY/$notice" ] || { echo "package-macos: the archive has no $notice" >&2; exit 1; }
 done
 cd "$scratch/project"
@@ -134,13 +135,16 @@ verify() {
     otool -L "$out" | grep -E 'homebrew|libgc' && {
         echo "package-macos: $out links the collector dynamically or from Homebrew" >&2; return 1; }
     # The collector is inside the program (a static archive is linked in).
-    nm "$out" | awk '$3 == "GC_get_version" && $2 ~ /^[Tt]$/ {found=1} END {exit !found}'
+    # Mach-O prefixes C symbols with an underscore. Dead stripping may
+    # remove unused version queries, so check the allocator actually used.
+    nm "$out" | awk '$3 == "_GC_malloc" && $2 ~ /^[Tt]$/ {found=1} END {exit !found}'
     return 0
 }
 lipo "$scratch/install/$name/nova" -verify_arch arm64
 otool -L "$scratch/install/$name/nova" | grep -E 'homebrew|libgc' && {
     echo "package-macos: the compiler links Homebrew or the collector dynamically" >&2; exit 1; }
-nm "$scratch/install/$name/nova" | awk '$3 == "GC_get_version" && $2 ~ /^[Tt]$/ {found=1} END {exit !found}'
+# The Rust compiler drives the linker. Its output programs use the collector.
+nm "$scratch/install/$name/gc/lib/libgc.a" | awk '$3 == "_GC_get_version" && $2 ~ /^[Tt]$/ {found=1} END {exit !found}'
 # The compiler runs on every macOS from the deployment target up: the
 # target of the build is the package's, not the runner's.
 ( vtool -show-build "$scratch/install/$name/nova" 2>/dev/null ||
