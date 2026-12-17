@@ -472,12 +472,12 @@ passed after the call parentheses, it exits that block. If the block
 consists solely of a `return` with a value, Oracle 0.1.16 can fail
 during C compilation (plan 296, finding 55).
 
-An expression body can infer its result type from the expression.
-A block without a result annotation declares `()`. A non-unit result
-requires `-> T`, even if every branch explicitly returns a value.
-Omitting the required type raises `E_MISSING_RETURN_TYPE`. Style
-conventions recommend explicit result types for exported functions.
-[D45](decisions/03-syntax.md#current-d45)
+An expression body can infer its result. An unannotated block returns `()`.
+For any other block result, write `-> T` even if all branches return
+explicitly. Omitting it raises `E_MISSING_RETURN_TYPE`. Prefer explicit
+result types for exports. [D45](decisions/03-syntax.md#current-d45)
+Returning a closure literal explicitly or implicitly where the function
+declares a scalar result raises `E_CLOSURE_SCALAR_RETURN` (D417).
 
 If an expression body constructs a record, spell its type once.
 With an explicit result `-> Point`, write `=> { x, y }`.

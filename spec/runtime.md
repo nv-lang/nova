@@ -325,6 +325,13 @@ the Nova runtime. `extern "C"` uses the C symbol name without a prefix.
 Use a raw pointer `*T` or `*mut T` to pass an address. A reference
 `ref T` is not an external parameter type.
 
+A raw pointer in a parameter or result, including `CStr`, makes an
+external function implicitly unsafe. Call it inside `unsafe { }` to
+avoid `E_UNSAFE_CALL_REQUIRES_WRAP`. This check also looks inside tuples
+and fixed arrays. A signature containing only scalars or opaque handles
+does not by itself require the wrapper. An unnecessary wrapper is an
+error (`E_UNSAFE_UNUSED`, D424).
+
 The following types are valid for `extern "C"` parameters and results.
 
 - Integer types, `f32`, `f64`, `bool`, `char`, raw pointers and `CStr`.
@@ -344,6 +351,16 @@ Casting a free Nova function to a `*extern "C" fn` pointer requires
 a C-compatible signature, no captures and an empty effect row.
 All effects, including `Fail`, are forbidden.
 [D282](decisions/08-runtime.md#current-d282) · [D353](decisions/08-runtime.md#current-d353)
+
+For a C interface that accepts a pointer and a byte count, Oracle 0.1.18
+provides `s.ptr()` and `s.byte_len()`. D294 calls the read-only pointer
+method `as_ptr()`. A string or slice need not end in a zero byte.
+Do not read past its length to look for one (D418).
+
+For a C string, `s.to_cstr()` allocates a copy, appends a zero byte and
+panics on an embedded zero. With a writable buffer and positive size,
+`s.to_cstr(buf, size)` copies at most `size - 1` bytes and appends a zero.
+This form can truncate the data and does not check for embedded zeros.
 
 ## Value placement and passing
 

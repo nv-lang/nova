@@ -129,6 +129,13 @@ field or set the default for fields on the type, as in
 `type Job priv { … }`.
 [D220](decisions/02-types.md#current-d220) · [D281](decisions/02-types.md#current-d281)
 
+For a record, `#test_access(Account, Vault)` before a function grants its
+body access to private fields of the listed types for reading, writing,
+construction and pattern matching. To grant access to one field, put
+`#visible_to(Bank)` on that field. Only methods of the listed types
+receive this additional access. Neither attribute makes the field public
+or changes its mutability (D224).
+
 ## Module value initialization
 
 At module scope, `mut` and `consume` bindings are invalid. They raise
@@ -188,6 +195,21 @@ a method from another module with the same receiver type and mode,
 arity, parameter types and result type is an error
 (`E_METHOD_REDEFINITION`). A local type that shadows the entire imported
 type has its own methods. D267
+
+When a static method of a generic type returns that same type, write
+`Self` for the result. For a primitive receiver, spelling out the type
+is also valid (D182).
+
+A method declared on a type parameter with a protocol bound can apply
+to any receiver that satisfies the bound. Normal module visibility
+rules apply. A matching method on the concrete receiver takes priority.
+A method on a different concrete type cannot hide the applicable
+generic method. The bound is checked structurally. An explicit `#impl`
+is not required for this selection. Two such generic methods with the same name on the
+same protocol conflict (`E_BLANKET_CONFLICT`, D355, D285). D355 limits
+the first version to one level of bounds and fully resolved result types.
+A type cannot implement `Next[T]` for two different arguments
+(`E_DUPLICATE_PROTOCOL_IMPL`).
 
 ## Package dependencies
 

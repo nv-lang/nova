@@ -17,6 +17,17 @@ choose the wider type for `f32` and `f64` either. Unary minus rejects
 unsigned values. Operators do not apply `#coerce`.
 [D405](decisions/02-types.md#current-d405) · [D491](decisions/02-types.md#current-d491)
 
+For a numeric `match` result, typed arms must agree on one concrete
+type. The compiler does not widen the narrower arm. A literal can take
+the expected type if representable. Incompatible numeric widths give
+`E_MATCH_ARM_WIDTH_MISMATCH` (D433 as revised by D489 and D491).
+
+Each floating-point operation rounds once. Preserve grouping and do not
+fuse `a * b + c`. D498 requires identical bits across build modes and
+between constant evaluation and execution on IEEE 754 targets. D498 names
+`fma` for both widths. For one rounding, Oracle 0.1.18 provides `fma` for
+`f64` and `fma32` for `f32` in `std.math.fma` (registry entry 2078).
+
 ### How literals acquire a type
 
 The position supplies the expected type, which can come from the other
