@@ -8372,6 +8372,20 @@ impl Parser {
             }
             self.skip_newlines();
         }
+        // D72 allows forward references in bounds only. D88 defaults
+        // are evaluated in declaration order, including nested type arguments.
+        let mut later = std::collections::HashSet::new();
+        for p in params.iter().rev() {
+            if let Some(default) = &p.default {
+                if default.uses_any_type_param(&later) {
+                    return Err(Diagnostic::new(
+                        format!("[E_GENERIC_DEFAULT_FORWARD] the default for `{}` refers to a later type parameter. Declare the referenced parameter first (D88).", p.name),
+                        default.span(),
+                    ));
+                }
+            }
+            later.insert(p.name.clone());
+        }
         // D88 constraint: параметры с default'ом должны идти после
         // обязательных. Проверяем после сборки.
         let mut seen_default = false;

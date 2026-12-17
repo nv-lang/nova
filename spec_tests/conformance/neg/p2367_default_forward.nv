@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_DEFAULT_FORWARD
+module neg.p2367_default_forward
+
+// nova:expect E_GENERIC_DEFAULT_FORWARD
+type Pair2367[T = U, U = int] { x T; y U }
+fn main() {}
