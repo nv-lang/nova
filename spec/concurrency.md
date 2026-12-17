@@ -539,6 +539,17 @@ and `AtomicUint`.
 
 ## Thread pool limits
 
+The M:N scheduler is enabled before `main` by default (D138).
+Set `NOVA_AUTOARM=0` for cooperative scheduling until an explicit
+`runtime.init(n)`. Under D137, `runtime.is_initialized()` indicates
+that scheduling is enabled. Before the pool starts, the last call
+to `init` sets the limit. Later calls leave it unchanged and emit
+a diagnostic on standard error.
+
+D502 replaces the full startup allocation of D451 with growth on demand.
+With `NOVA_MAXPROCS=3` and automatic startup, Oracle 0.1.18 reported
+three workers before the first user `spawn` and ignored `runtime.init(4)`.
+
 A positive argument to `runtime.init(n)` sets the worker limit.
 Otherwise the runtime uses `NOVA_MAXPROCS`, then the available processor
 count. An invalid environment setting triggers a diagnostic and automatic

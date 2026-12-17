@@ -22,10 +22,10 @@ D218 в журнале типов и в журнале рантайма озна
 
 - Проверить — 26.
 - Пробел — 0.
-- Частично — 5.
+- Частично — 2.
 - Механизм — 32.
 - Снято — 10.
-- Дополнено — 30.
+- Дополнено — 33.
 - Разные темы — 1.
 - Библиотека — 40.
 - Контекст — 6.
@@ -80,8 +80,8 @@ D218 в журнале типов и в журнале рантайма озна
 | [D357](../../spec/decisions/04-effects.md#L7743), [D360](../../spec/decisions/04-effects.md#L7756), [D454](../../spec/decisions/04-effects.md#L8541) | Библиотека | [RU](../../spec/effects.ru.md#L284) · [EN](../../spec/effects.md#L282) | Транспорт и политика HTTP, источник случайности и обработчики по умолчанию. |
 | [D423](../../spec/decisions/04-effects.md#L7953), [D427](../../spec/decisions/04-effects.md#L7998) | Проверить | [RU](../../spec/conversions.ru.md#L5) · [EN](../../spec/conversions.md#L5) | Сверить отказ при переполнении, делении, остатке и отрицании с режимами сборки. |
 | [D21](../../spec/decisions/05-memory.md#L250) | Снято | — | Опциональный сбор циклов отменён. |
-| [D97](../../spec/decisions/06-concurrency.md#L3442), [D98](../../spec/decisions/06-concurrency.md#L3646), [D103](../../spec/decisions/06-concurrency.md#L3804), [D243](../../spec/decisions/06-concurrency.md#L6780), [D244](../../spec/decisions/06-concurrency.md#L6848), [D245](../../spec/decisions/06-concurrency.md#L6906), [D270](../../spec/decisions/06-concurrency.md#L6947), [D271](../../spec/decisions/06-concurrency.md#L6989), [D273](../../spec/decisions/06-concurrency.md#L7038), [D466](../../spec/decisions/06-concurrency.md#L6451) | Механизм | [RU](../../spec/concurrency.ru.md#L582) · [EN](../../spec/concurrency.md#L558) | Размещение стека, очередь, пробуждение, точки вытеснения, анализ GC и драйвер ввода-вывода. Наблюдаемые правила ожидания проверять отдельно. |
-| [D137](../../spec/decisions/06-concurrency.md#L4140), [D138](../../spec/decisions/06-concurrency.md#L4195), [D451](../../spec/decisions/06-concurrency.md#L4359) | Частично | [RU](../../spec/concurrency.ru.md#L563) · [EN](../../spec/concurrency.md#L540) | Сопоставить параметры пула с поздним решением D451 о создании рабочих потоков. |
+| [D97](../../spec/decisions/06-concurrency.md#L3442), [D98](../../spec/decisions/06-concurrency.md#L3646), [D103](../../spec/decisions/06-concurrency.md#L3804), [D243](../../spec/decisions/06-concurrency.md#L6780), [D244](../../spec/decisions/06-concurrency.md#L6848), [D245](../../spec/decisions/06-concurrency.md#L6906), [D270](../../spec/decisions/06-concurrency.md#L6947), [D271](../../spec/decisions/06-concurrency.md#L6989), [D273](../../spec/decisions/06-concurrency.md#L7038), [D466](../../spec/decisions/06-concurrency.md#L6451) | Механизм | [RU](../../spec/concurrency.ru.md#L594) · [EN](../../spec/concurrency.md#L569) | Размещение стека, очередь, пробуждение, точки вытеснения, анализ GC и драйвер ввода-вывода. Наблюдаемые правила ожидания проверять отдельно. |
+| [D137](../../spec/decisions/06-concurrency.md#L4140), [D138](../../spec/decisions/06-concurrency.md#L4195), [D451](../../spec/decisions/06-concurrency.md#L4359) | Дополнено | [RU](../../spec/concurrency.ru.md#L567) · [EN](../../spec/concurrency.md#L544) | Включение пула и предел. D502 меняет правило D451. Волна 60, находка 25. |
 | [D370](../../spec/decisions/06-concurrency.md#L5941) | Контекст | [RU](../../spec/concurrency.ru.md#L417) · [EN](../../spec/concurrency.md#L405) | Рекомендации по выбору примитива. Договор каждого примитива задан отдельными решениями. |
 | [D100](../../spec/decisions/07-modules.md#L2281) | Частично | [RU](../../spec/modules.ru.md#L5) · [EN](../../spec/modules.md#L5) | Выбор прелюдии описан в разделе разрешения имён. Проверить остальные правила файла конфигурации модуля. |
 | [D134](../../spec/decisions/07-modules.md#L2699), [D292](../../spec/decisions/07-modules.md#L916), [D293](../../spec/decisions/07-modules.md#L949), [D381](../../spec/decisions/08-runtime.md#L8982) | Механизм | [RU](../../spec/modules.ru.md#L272) · [EN](../../spec/modules.md#L263) | Внутренние имена символов и сбор сигнатур. Гарантии разрешения имён не зависят от структуры таблиц. |
