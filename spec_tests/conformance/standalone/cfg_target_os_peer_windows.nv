@@ -1,5 +1,5 @@
 // EXPECT_STDOUT cfg-peer
-#cfg(target_os = "windows")
+#cfg(os.windows)
 module standalone.cfg_target_os_peer_windows
 
 fn main() Io -> () {

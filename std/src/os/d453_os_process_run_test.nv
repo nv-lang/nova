@@ -22,10 +22,10 @@ fn must[T](r Result[T, IoError]) -> T {
     }
 }
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn sh_exit(code int) -> Command => Command.new("cmd").arg("/c").arg("exit").arg("${code}")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sh_exit(code int) -> Command => Command.new("sh").arg("-c").arg("exit ${code}")
 
 // `timeout.exe` refuses to run at all under redirected stdin ("ERROR: Input
@@ -34,10 +34,10 @@ fn sh_exit(code int) -> Command => Command.new("sh").arg("-c").arg("exit ${code}
 // redirection yet, D453 §4: libuv redirects stdin/stdout/stderr to NUL by
 // default). `ping` needs no console and blocks for real — the standard
 // portable Windows "sleep" substitute for exactly this reason.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn slow_cmd(seconds int) -> Command => Command.new("ping").arg("-n").arg("${seconds + 1}").arg("127.0.0.1")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn slow_cmd(seconds int) -> Command => Command.new("sleep").arg("${seconds}")
 
 test "d453: Command.run() waits for a real process and reports exit code 0" {

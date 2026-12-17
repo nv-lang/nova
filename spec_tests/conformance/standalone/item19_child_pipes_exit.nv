@@ -30,10 +30,10 @@ import std.io.{write_all}
 import std.os.{Command, ChildStdin, ChildStdout, Stdio, Signal}
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn echoer() -> Command => Command.new("findstr").arg(".*")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn echoer() -> Command => Command.new("cat")
 
 fn pipe_in(o Option[ChildStdin]) -> ChildStdin {

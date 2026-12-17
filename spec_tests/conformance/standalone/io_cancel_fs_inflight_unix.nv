@@ -38,7 +38,7 @@ import std.os.{Command, real_os}
 import std.runtime.sync.{AtomicBoolCell}
 import std.time.duration
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn mkfifo(path str) -> Command => Command.new("mkfifo").arg(path)
 
 // The cancelled open. A function of its own: the body of a `spawn` that

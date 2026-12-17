@@ -1,10 +1,10 @@
 // EXPECT_STDOUT cfg-ok
 module standalone.cfg_target_os_item
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn selected_os() -> str => "windows"
 
-#cfg((target_os = "linux" || target_os = "macos") && !target_os = "windows")
+#cfg((os.linux || os.macos) && !os.windows)
 fn selected_os() -> str => "posix"
 
 fn main() Io -> () {

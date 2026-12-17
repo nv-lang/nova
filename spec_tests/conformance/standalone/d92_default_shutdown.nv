@@ -17,7 +17,7 @@ fn main() Io AppEvents -> () {
     println("default shutdown unavailable")
 }
 
-#cfg(target_os = "linux")
+#cfg(os.linux)
 fn check_subscription() AppEvents -> () {
     match AppEvents.shutdown_token() {
         Ok(token) => {
@@ -29,7 +29,7 @@ fn check_subscription() AppEvents -> () {
     }
 }
 
-#cfg(!target_os = "linux")
+#cfg(!os.linux)
 fn check_subscription() AppEvents -> () {
     match AppEvents.shutdown_token() {
         Ok(_) => panic("shutdown subscription unexpectedly enabled")

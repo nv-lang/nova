@@ -5,16 +5,16 @@ type TargetCursor { n int }
 
 // The macOS row is first. On Windows/Linux it is inactive, and the same-name
 // traversal must advance to the active alternative rather than stall.
-#cfg(target_os = "macos")
+#cfg(os.macos)
 fn TargetCursor @route() -> int => 3
 
-#cfg(target_os = "windows" || target_os = "linux")
+#cfg(os.windows || os.linux)
 fn TargetCursor @route() -> int => 2
 
-#cfg(target_os = "windows" || target_os = "linux")
+#cfg(os.windows || os.linux)
 fn expected_route() -> int => 2
 
-#cfg(target_os = "macos")
+#cfg(os.macos)
 fn expected_route() -> int => 3
 
 fn main() Io -> () {

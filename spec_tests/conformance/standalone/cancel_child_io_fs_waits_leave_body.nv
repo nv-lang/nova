@@ -44,7 +44,7 @@ import std.time.duration
 const FIFO_PATH = "/tmp/nova_cz3_child_fifo"
 const WRITE_CHUNKS = 1024
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn mkfifo(path str) Command -> Command => Command.new("mkfifo").arg(path)
 
 fn read_waiter(ran AtomicBoolCell) Net -> () {
@@ -101,7 +101,7 @@ fn recv_from_waiter(ran AtomicBoolCell) Net -> () {
     ran.store(true)
 }
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn fs_waiter(path str, ran AtomicBoolCell) Fs -> () {
     match File.open(path.to_path()) {
         Ok(consume f) => f.close()
@@ -118,7 +118,7 @@ fn canceller(tok CancelToken) -> () {
 
 // The writer end lets the open(2) the cancel left in flight finish, and
 // the loop is given time to run its late callback (fs.c, _fs_discard).
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn drain_fifo(path str) Fs Time -> () {
     match File.options().write(true).open(path.to_path()) {
         // nova:allow W_RESULT_DISCARDED -- Closing the auxiliary FIFO writer is cleanup; the test checks the blocked reader outcome.
@@ -146,7 +146,7 @@ fn network_ok(ran_read AtomicBoolCell, ran_write AtomicBoolCell, ran_udp AtomicB
 }
 
 // Windows has no POSIX FIFO. Keep the network checks active there.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn main() Io Time Net -> () {
     with Net = real_net() {
         ro ran_read = AtomicBoolCell.new(false)
@@ -166,7 +166,7 @@ fn main() Io Time Net -> () {
     }
 }
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn main() Io Time Net Fs Os -> () {
     with Net = real_net() {
         with Fs = real_fs() {
