@@ -1486,8 +1486,8 @@ static inline void nova_assert(nova_bool cond, const char* expr_str) {
  * after the head. A long message is cut short; the tail stays.
  *
  * `nova_place_tail`: build " [in <fn> at <file>:<line>]" into `tail`,
- * return its length. `tail` holds 639 characters: a function name and a
- * file path together longer than that are cut at the end of the tail.
+ * return its byte length. On overflow keep the line and path suffix.
+ * Neither the name prefix nor the file suffix may split a UTF-8 character.
  * `nova_append_tail`: put that tail right after the head in `buf`. The head
  * was limited to leave room, so nothing is cut here. */
 static inline size_t nova_place_tail(
@@ -1498,7 +1498,26 @@ static inline size_t nova_place_tail(
     int site_line)
 {
     int n = snprintf(tail, cap, " [in %s at %s:%d]", fn_name, site_file, site_line);
-    return (n < 0) ? 0 : ((size_t)n >= cap ? cap - 1 : (size_t)n);
+    if (n < 0) return 0;
+    if ((size_t)n < cap) return (size_t)n;
+
+    /* Reserve punctuation, two ellipses, a signed line number and NUL. */
+    if (cap <= 40) return 0;
+    size_t room = cap - 40;
+    size_t name = strlen(fn_name);
+    size_t path = strlen(site_file);
+    size_t keep = path < room / 2 ? room - path : room / 2;
+    if (keep > name) keep = name;
+    while (keep && ((unsigned char)fn_name[keep] & 0xc0) == 0x80) keep--;
+    const char* suffix = site_file;
+    if (path > room - keep) {
+        suffix += path - (room - keep);
+        while (((unsigned char)*suffix & 0xc0) == 0x80) suffix++;
+    }
+    n = snprintf(tail, cap, " [in %.*s%s at %s%s:%d]", (int)keep, fn_name,
+                 keep < name ? "..." : "", suffix != site_file ? "..." : "",
+                 suffix, site_line);
+    return n < 0 || (size_t)n >= cap ? 0 : (size_t)n;
 }
 
 static inline void nova_append_tail(char* buf, size_t cap, const char* tail, size_t tl)

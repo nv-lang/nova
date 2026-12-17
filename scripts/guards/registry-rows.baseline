@@ -2700,8 +2700,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Entry 2427: spurious cleanup effect at loop exit.
 # Rows 2456 and 2457 record RC7 protocol regressions.
 # Rows 2458 and 2459 track the D119/D264 interaction and cleanup rebind advice.
-rows=2367
-max=2459
+# Row 2460 tracks UTF-8 truncation missed by substring checks.
+rows=2368
+max=2460
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
