@@ -37,7 +37,7 @@ impl CEmitter {
     }
 
     fn callback_type(&self, name: &str, id: ExprId) -> Option<&TypeRef> {
-        if self.var_types.contains_key(name) {
+        if self.shadows_free_function(name) {
             return self.current_fn_param_typerefs.get(name);
         }
         let entries = self.callback_types.get(name)?;

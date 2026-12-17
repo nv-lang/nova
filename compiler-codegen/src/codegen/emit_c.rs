@@ -12347,6 +12347,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             || self.external_registry.by_key.contains_key(&free_key)
     }
 
+    /// A local left in the flat type table by an earlier body cannot
+    /// shadow a free function. Keep mixed reads and captures conservative.
+    fn shadows_free_function(&self, name: &str) -> bool {
+        self.var_types.contains_key(name)
+            && (self.module_value_tys.contains_key(name)
+                || !self.user_fn_sigs.contains_key(name)
+                || self.local_frames.iter().any(|(bound, _)| bound.contains(name))
+                || !self.local_frames.iter().any(|(_, free)| free.contains(name)))
+    }
+
     /// Registry 221.1 (plan 279 P14): `(param C types, return C type)` of a
     /// LOCAL callable, read from the resolved type of the callee expression
     /// (`emit_call`'s `local fn value` arm). `None` when the expression is not
@@ -38507,9 +38517,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some(qualifier) = self.lazy_const_sym(expr.span.file_id, name) {
                     return Ok(format!("_nova_const_{}_value", qualifier));
                 }
-                let is_local_var = self.var_types.contains_key(name);
                 let is_user_fn = self.var_types.contains_key(&format!("fn_ret_{}", name));
-                if is_user_fn && !is_local_var {
+                if is_user_fn && !self.shadows_free_function(name) {
                     self.refuse_unresolved_fn_value(name, expr.id)?; // #1097
                     if let Some(closure_value) = self.emit_free_fn_value(name, expr.id) {
                         return Ok(closure_value);
