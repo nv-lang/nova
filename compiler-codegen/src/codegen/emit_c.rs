@@ -37901,6 +37901,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // targets the INNER `_NovaFixArr_<M>_..._<T>` struct too — row-major, D27).
         if let ExprKind::ArrayLit(elems) = &expr.kind {
             if let Some((n, elem_c)) = Self::parse_mono_fixed_array_name(target_ty_c) {
+                if let Some(count) = elems.repeat {
+                    if count != n {
+                        return Err(format!("array repeat count {count} does not match fixed length {n}"));
+                    }
+                    let [ArrayElem::Item(item)] = &elems[..] else {
+                        return Err("invalid array repeat initializer".into());
+                    };
+                    let tmp = self.fresh_tmp();
+                    self.line(&format!("{target_ty_c} {tmp} = {{0}};"));
+                    if count != 0 {
+                        let value = self.emit_expr_with_target_type(item, &elem_c)?;
+                        let index = self.fresh_tmp();
+                        self.line(&format!("{tmp}.data[0] = {value};"));
+                        self.line(&format!("for (size_t {index} = 1; {index} < {count}; ++{index}) {{"));
+                        self.line(&format!("    {tmp}.data[{index}] = {tmp}.data[0];"));
+                        self.line("}");
+                    }
+                    return Ok(tmp);
+                }
                 let direct_items: Vec<&Expr> = elems.iter().filter_map(|e| match e {
                     ArrayElem::Item(x) => Some(x),
                     ArrayElem::Spread(_) => None,
@@ -40421,6 +40440,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::ArrayLit(elems) => {
+                if elems.repeat.is_some() {
+                    return Err("array repetition requires a fixed array target".into());
+                }
                 self.emit_array_lit(elems)
             }
 
@@ -43365,7 +43387,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 CallArg::Named { value, .. } => ArrayElem::Item(value.clone()),
             }).collect();
             let synth_array = Expr {
-                kind: ExprKind::ArrayLit(var_elems),
+                kind: ExprKind::ArrayLit(var_elems.into()),
                 span: func.span, id: crate::ast::ExprId::UNSET, debug_only: false,
             };
             let mut new_args: Vec<CallArg> = args[..regular_arity].to_vec();

@@ -634,14 +634,14 @@ fn zero_value_expr(ty: &TypeRef) -> Option<Expr> {
                     _ => None,
                 }
             } else if name == "Vec" {
-                Some(ex(ExprKind::ArrayLit(vec![])))
+                Some(ex(ExprKind::ArrayLit(vec![].into())))
             } else if name == "HashMap" || name == "Map" {
                 Some(member_call(type_static_expr(ty), "new", vec![]))
             } else {
                 None
             }
         }
-        TypeRef::Array(_, _) | TypeRef::FixedArray(_, _, _) => Some(ex(ExprKind::ArrayLit(vec![]))),
+        TypeRef::Array(_, _) | TypeRef::FixedArray(_, _, _) => Some(ex(ExprKind::ArrayLit(vec![].into()))),
         _ => None,
     }
 }
@@ -2919,7 +2919,7 @@ fn emit_record_variant_field(stmts: &mut Vec<Stmt>, cursor: &str, f_name: &str, 
 /// `Err(DeError.at(UnknownVariant { name: <tag>, expected: [<names>] }, "$"))`.
 fn deerror_unknown_variant(tag_local: &str, variant_names: &[String]) -> Expr {
     let expected = ex(ExprKind::ArrayLit(
-        variant_names.iter().map(|n| crate::ast::ArrayElem::Item(str_lit(n))).collect(),
+        variant_names.iter().map(|n| crate::ast::ArrayElem::Item(str_lit(n))).collect::<Vec<_>>().into(),
     ));
     let uv = ex(ExprKind::RecordLit {
         type_name: Some(vec!["UnknownVariant".to_string()]),
@@ -3958,7 +3958,7 @@ fn build_variant_shape_expr<Q: DeriveQuery>(
                 let shape = build_type_shape_expr(query, ty, in_progress, file_id, owner_type, &v.name)?;
                 items.push(ArrayElem::Item(tuple2(str_lit(&i.to_string()), shape)));
             }
-            Ok(call(typeshape_variant("Record"), vec![str_lit(&v.name), ex(ExprKind::ArrayLit(items))]))
+            Ok(call(typeshape_variant("Record"), vec![str_lit(&v.name), ex(ExprKind::ArrayLit(items.into()))]))
         }
         SumVariantKind::Record(fields) => {
             let mut items: Vec<ArrayElem> = Vec::new();
@@ -3966,7 +3966,7 @@ fn build_variant_shape_expr<Q: DeriveQuery>(
                 let shape = build_type_shape_expr(query, &f.ty, in_progress, file_id, owner_type, &f.name)?;
                 items.push(ArrayElem::Item(tuple2(str_lit(&f.name), shape)));
             }
-            Ok(call(typeshape_variant("Record"), vec![str_lit(&v.name), ex(ExprKind::ArrayLit(items))]))
+            Ok(call(typeshape_variant("Record"), vec![str_lit(&v.name), ex(ExprKind::ArrayLit(items.into()))]))
         }
     }
 }
@@ -3995,7 +3995,7 @@ fn build_type_decl_shape<Q: DeriveQuery>(
             )?;
             items.push(ArrayElem::Item(tuple2(str_lit(&rf.wire), shape)));
         }
-        Ok(call(typeshape_variant("Record"), vec![str_lit(&td.name), ex(ExprKind::ArrayLit(items))]))
+        Ok(call(typeshape_variant("Record"), vec![str_lit(&td.name), ex(ExprKind::ArrayLit(items.into()))]))
     } else if let Some(variants) = iter_sum_variants(td) {
         let mode = serde_tagging_mode(td)?;
         let repr_expr = sum_repr_expr(&mode);
@@ -4004,7 +4004,7 @@ fn build_type_decl_shape<Q: DeriveQuery>(
             let shape = build_variant_shape_expr(query, v, in_progress, file_id, &td.name)?;
             items.push(ArrayElem::Item(tuple2(str_lit(&v.name), shape)));
         }
-        Ok(call(typeshape_variant("Sum"), vec![str_lit(&td.name), repr_expr, ex(ExprKind::ArrayLit(items))]))
+        Ok(call(typeshape_variant("Sum"), vec![str_lit(&td.name), repr_expr, ex(ExprKind::ArrayLit(items.into()))]))
     } else {
         Err(DeriveError::UnsupportedTypeKind {
             type_name: td.name.clone(),

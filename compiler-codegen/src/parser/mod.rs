@@ -9953,7 +9953,7 @@ impl Parser {
                                         tok_span,
                                     ))
                                 })
-                                .collect(),
+                                .collect::<Vec<_>>().into(),
                         ),
                         tok_span,
                     );
@@ -9962,7 +9962,7 @@ impl Parser {
                             arg_exprs
                                 .into_iter()
                                 .map(crate::ast::ArrayElem::Item)
-                                .collect(),
+                                .collect::<Vec<_>>().into(),
                         ),
                         tok_span,
                     );
@@ -11315,7 +11315,7 @@ impl Parser {
                 }
                 self.pos = saved_pos;
             }
-            return Ok(Expr::new(ExprKind::ArrayLit(Vec::new()), start.merge(end)));
+            return Ok(Expr::new(ExprKind::ArrayLit(Vec::new().into()), start.merge(end)));
         }
 
         // Первый элемент: `...spread`. Spread может быть **либо** в array
@@ -11374,6 +11374,21 @@ impl Parser {
             return self.parse_array_lit_rest(start, vec![ArrayElem::Spread(v)]);
         }
         let first = self.parse_expr()?;
+        // D27: consume the separator before skip_newlines treats it as trivia.
+        if self.eat(&TokenKind::Semicolon).is_some() {
+            self.skip_plain_newlines();
+            let count = self.bump();
+            let n = match count.kind {
+                TokenKind::Int(n) if n >= 0 => n as usize,
+                _ => return Err(Diagnostic::new("expected a non-negative array repeat count", count.span)),
+            };
+            self.skip_plain_newlines();
+            let end = self.expect(&TokenKind::RBracket)?.span;
+            return Ok(Expr::new(
+                ExprKind::ArrayLit(crate::ast::ArrayLiteral::repeated(first, n)),
+                start.merge(end),
+            ));
+        }
         if matches!(self.peek().kind, TokenKind::Colon) {
             self.bump(); // :
             self.skip_newlines();
@@ -11432,7 +11447,7 @@ impl Parser {
             }
         }
         let end = self.expect(&TokenKind::RBracket)?.span;
-        Ok(Expr::new(ExprKind::ArrayLit(elems), start.merge(end)))
+        Ok(Expr::new(ExprKind::ArrayLit(elems.into()), start.merge(end)))
     }
 
     /// Продолжает парсинг map-литерала после уже распарсенной первой пары
