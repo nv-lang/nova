@@ -37476,7 +37476,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     if let Some(arg_ty) = arg_ty {
                         bindings.insert(t_name, arg_ty);
                     } else if callee.receiver.is_some() && call.id.is_set() && arg_expr.id.is_set()
-                        && matches!(arg_expr.kind, ExprKind::Call { .. })
+                        && matches!(arg_expr.kind, ExprKind::Call { .. } | ExprKind::Ident(_))
                         && callee.generics.iter().any(|g| g.name == t_name && g.bounds.iter().any(|b|
                             matches!(b, TypeRef::Named { generics, .. } if !generics.is_empty())))
                     {
@@ -37535,6 +37535,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             return Some(ty);
         }
         match &e.kind {
+            ExprKind::Range { start: Some(_), end: Some(_), .. } =>
+                Some(prim_ref("Range", e.span)),
             ExprKind::Index { obj, index } if !matches!(index.kind, ExprKind::Range { .. }) => {
                 match self.bound_operand_type(obj, scope)? {
                     TypeRef::Array(item, _) | TypeRef::FixedArray(_, item, _) => Some(*item),
@@ -37578,7 +37580,10 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         errors: &mut Vec<Diagnostic>,
     ) {
         // Inferим obj-type.
-        let Some(obj_ty) = Self::infer_arg_ty(obj, scope) else { return; };
+        // A temporary receiver has no entry in the local scope. Resolve
+        // its declared return type just as for a bound argument.
+        let Some(obj_ty) = Self::infer_arg_ty(obj, scope)
+            .or_else(|| self.call_return_ty(obj)) else { return };
         // Peel ro/mut/uninit wrappers — mirrors `check_receiver_shape_match`'s
         // own peel loop; the DECLARED receiver shape never carries these.
         let mut peeled = &obj_ty;
@@ -38811,12 +38816,19 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         if std::env::var("NOVA_KILL_BOUND_CALL_RET").as_deref() == Ok("1") {
             return None;
         }
-        let ExprKind::Call { func, .. } = &e.kind else { return None };
+        let ExprKind::Call { func, args, .. } = &e.kind else { return None };
         if let Some((owner, method)) = generic_static_receiver(func) {
             let ExprKind::Member { obj, .. } = &func.kind else { return None };
             if let ExprKind::TurboFish { type_args, .. } = &obj.kind {
                 let overloads = self.sig.method_overloads(&owner, &method)?;
-                let [f] = overloads.as_slice() else { return None };
+                // Default arguments and variadics count here. Never choose
+                // between multiple applicable constructors by source order.
+                let mut candidates = overloads.iter().copied().filter(|f| {
+                    f.receiver.as_ref().is_some_and(|r| matches!(r.kind, ReceiverKind::Static))
+                        && cap_call_arity_matches(f, args)
+                });
+                let f = candidates.next()?;
+                if candidates.next().is_some() { return None; }
                 let (ty, _, _) = TypeCheckCtx::generic_static_result(f, &owner, type_args, e.span)?;
                 return Some(ty);
             }
