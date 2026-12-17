@@ -20395,6 +20395,12 @@ impl<'a> TypeCheckCtx<'a> {
         // Резолвим callee только однозначно (ровно один overload).
         let callee: &FnDecl = match &base.kind {
             ExprKind::Ident(n) => {
+                // A local call has no free FnDecl. Attaching a namesake's
+                // span here also gives codegen its unrelated return type.
+                if scope.contains_key(n) {
+                    self.check_fn_value_call(n, args, base.span, gs, scope, call_id, errors);
+                    return;
+                }
                 // [Facet-B D307 §1/§3] `priv(file)` free-fn кандидаты видны ТОЛЬКО
                 // из своего файла — фильтруем ПЕРЕД arity/type-compat, иначе чужой
                 // file-private overload участвует в резолве call-site другого файла
@@ -20493,31 +20499,8 @@ impl<'a> TypeCheckCtx<'a> {
                                 ),
                                 base.span,
                             ));
-                        } else if !any_arity && !multi.is_empty() && !scope.contains_key(n) {
-                            // The `!scope.contains_key(n)` guard is NOT defensive
-                            // habit — it was measured. Without it the corpus went
-                            // from 0 to 3 failures, all from one shape: this arm
-                            // reaches `self.sig.fn_decls.get(n)` without ever asking
-                            // whether `n` is a LOCAL binding shadowing a global of
-                            // the same name. In a compile unit where a fixture
-                            // declares `fn f(a int)` twice and std happens to call a
-                            // closure PARAMETER also called `f`, `f()` was matched
-                            // against the fixture's global overloads and refused for
-                            // taking no arguments. The call was legal; the lookup was
-                            // wrong.
-                            //
-                            // The pre-existing diagnostic below never hit this because
-                            // `any_arity` stayed false in exactly that case -- the
-                            // silence I am removing was accidentally covering for a
-                            // second defect. So the guard belongs to my branch, which
-                            // is new: widening it into the arm's own lookup would
-                            // change RESOLUTION, not just diagnosis, and that is a
-                            // different change with a different blast radius. The
-                            // arm's missing shadow check is noted here rather than
-                            // fixed here.
-                            //
+                        } else if !any_arity && !multi.is_empty() {
                             // Registry #921, the free-function shape of the same hole.
-                            // The comment four lines up deferred this to BoundCtx;
                             // BoundCtx skips it for exactly this case --
                             // `check_call_argbind` matches `[single]` and answers
                             // `_ => return` as soon as a name carries two or more
@@ -20625,19 +20608,7 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                         return;
                     }
-                    // [M-fn-value-binding-untyped-silent] fix (реестр 221.1 №101 b,
-                    // 2026-07-25): `n` names no VISIBLE global fn (or none at all) —
-                    // this whole match's ONLY Ident-callee path is fn_decls-keyed, so
-                    // a call through a LOCAL bound to a first-class `Func` value (a HOF
-                    // param, or the Plan-228 fn-value binding channel — `ro t1 = test1;
-                    // t1("oops")`) fell straight through to `return` with ZERO
-                    // arg-checking. Channel-parallel narrow check (own fn below) —
-                    // arity + per-arg `assignable`, symmetric with the resolved-FnDecl
-                    // arg-loop further down for an actual callee.
-                    _ => {
-                        self.check_fn_value_call(n, args, base.span, gs, scope, call_id, errors);
-                        return;
-                    }
+                    _ => return,
                 }
             }
             ExprKind::Path(parts) if parts.len() == 2 => {

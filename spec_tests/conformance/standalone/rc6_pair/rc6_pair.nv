@@ -1,0 +1,8 @@
+module standalone.rc6_pair
+import std.encoding.json.{JsonObject}
+
+export fn pair(run fn() -> (str, JsonObject)) -> str {
+    ro (code, obj) = run()
+    assert(obj.is_empty())
+    code
+}

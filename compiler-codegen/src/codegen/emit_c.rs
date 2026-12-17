@@ -773,6 +773,15 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
 // снято — периметр `__sret` задаётся свойством, а не разбором формы записи.
 // См. `CEmitter::sret_fn_eligible`.
 
+/// Only bindings local to an emitted function belong here. Free function
+/// signatures remain visible during nested code generation.
+struct LocalCallables {
+    params: HashMap<String, (Vec<String>, String)>,
+    arrays: HashMap<String, (Vec<String>, String)>,
+    light: HashMap<String, (Vec<String>, Expr)>,
+    returns: HashMap<String, (Vec<String>, String)>,
+}
+
 pub struct CEmitter {
     out: String,
     /// Byte positions of the emitter's own deferred sections (#2325).
@@ -1704,6 +1713,7 @@ pub struct CEmitter {
     /// Maps function name → (param_c_tys, ret_c_ty) when the function returns a fn(...) type.
     /// Used to register let-bindings of function-call results in fn_param_sigs.
     fn_returns_fn_sig: HashMap<String, (Vec<String>, String)>,
+    local_fn_returns: HashMap<String, (Vec<String>, String)>,
     /// Registry 221.1 (plan 279 P35): the same signature by the declaration
     /// it was computed from (`FnDecl.span`). `fn_returns_fn_sig` is keyed by
     /// the bare fn name, so for a name two modules declare it keeps the last
@@ -3194,6 +3204,7 @@ impl CEmitter {
             trailing_block_counter: 0,
             lambda_counter: 0,
             fn_returns_fn_sig: HashMap::new(),
+            local_fn_returns: HashMap::new(),
             fn_returns_fn_sig_by_decl: HashMap::new(),
             generic_fns: HashSet::new(),
             generic_types: HashSet::new(),
@@ -13701,6 +13712,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
+    fn callable_return_sig(&self, name: &str) -> Option<&(Vec<String>, String)> {
+        self.local_fn_returns.get(name).or_else(|| self.fn_returns_fn_sig.get(name))
+    }
+
     /// [fix M-nested-fn-newtype-bind-then-call-broken, реестр 221.1 №78,
     /// форма 2]: given an ALREADY-resolved fn-typed shape (`resolve_fn_typeref`'s
     /// own output — a param's or binding's OWN `Func{..}`), does its RETURN
@@ -23336,7 +23351,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .filter_map(|p| {
                 let _ft = self.resolve_fn_typeref(&p.ty)?;
                 let sig = self.nested_fn_return_sig(&_ft)?;
-                let prev = self.fn_returns_fn_sig.insert(p.name.clone(), sig);
+                let prev = self.local_fn_returns.insert(p.name.clone(), sig);
                 Some((p.name.clone(), prev))
             })
             .collect();
@@ -23382,8 +23397,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // with the `nested_fn_return_sig` save loop above.
         for (name, prev) in saved_fn_returns_sigs {
             match prev {
-                Some(old) => { self.fn_returns_fn_sig.insert(name, old); }
-                None => { self.fn_returns_fn_sig.remove(&name); }
+                Some(old) => { self.local_fn_returns.insert(name, old); }
+                None => { self.local_fn_returns.remove(&name); }
             }
         }
         if is_instance { self.var_types.remove("nova_self"); }
@@ -28954,7 +28969,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let prev = self.fn_param_sigs.insert(p.name.clone(), (inner_ptys, inner_ret));
                 saved_fn_sigs.push((p.name.clone(), prev));
                 if let Some(sig) = self.nested_fn_return_sig(&_ft) {
-                    let prev2 = self.fn_returns_fn_sig.insert(p.name.clone(), sig);
+                    let prev2 = self.local_fn_returns.insert(p.name.clone(), sig);
                     saved_fn_returns_sigs.push((p.name.clone(), prev2));
                 }
             }
@@ -29384,8 +29399,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // with the `nested_fn_return_sig` save loop above.
         for (name, prev) in saved_fn_returns_sigs {
             match prev {
-                Some(old) => { self.fn_returns_fn_sig.insert(name, old); }
-                None => { self.fn_returns_fn_sig.remove(&name); }
+                Some(old) => { self.local_fn_returns.insert(name, old); }
+                None => { self.local_fn_returns.remove(&name); }
             }
         }
         self.current_receiver_type = saved_recv;
@@ -30418,7 +30433,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let prev = self.fn_param_sigs.insert(p.name.clone(), (inner_ptys, inner_ret));
                 saved_fn_sigs.push((p.name.clone(), prev));
                 if let Some(sig) = self.nested_fn_return_sig(&_ft) {
-                    let prev2 = self.fn_returns_fn_sig.insert(p.name.clone(), sig);
+                    let prev2 = self.local_fn_returns.insert(p.name.clone(), sig);
                     saved_fn_returns_sigs.push((p.name.clone(), prev2));
                 }
             }
@@ -30539,8 +30554,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // with the `nested_fn_return_sig` save loop above.
         for (name, prev) in saved_fn_returns_sigs {
             match prev {
-                Some(old) => { self.fn_returns_fn_sig.insert(name, old); }
-                None => { self.fn_returns_fn_sig.remove(&name); }
+                Some(old) => { self.local_fn_returns.insert(name, old); }
+                None => { self.local_fn_returns.remove(&name); }
             }
         }
         // D109 Ф.7.7: clean up array_element_types entries added for this call
@@ -31061,11 +31076,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         HashMap<String, String>,
         HashMap<String, String>,
         (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
+        LocalCallables,
     ) {
         (
             std::mem::take(self.closure_param_type_overrides.get_mut()),
             std::mem::take(self.pattern_binding_overrides.get_mut()),
             self.swap_exit_scopes(Default::default()),
+            LocalCallables {
+                params: std::mem::take(&mut self.fn_param_sigs),
+                arrays: std::mem::take(&mut self.array_param_fn_sigs),
+                light: std::mem::take(&mut self.unanno_light_clos),
+                returns: std::mem::take(&mut self.local_fn_returns),
+            },
         )
     }
 
@@ -31082,6 +31104,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             HashMap<String, String>,
             HashMap<String, String>,
             (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
+            LocalCallables,
         ),
         emitted_ok: bool,
     ) {
@@ -31108,6 +31131,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         *self.closure_param_type_overrides.borrow_mut() = saved.0;
         *self.pattern_binding_overrides.borrow_mut() = saved.1;
         self.swap_exit_scopes(saved.2);
+        self.fn_param_sigs = saved.3.params;
+        self.array_param_fn_sigs = saved.3.arrays;
+        self.unanno_light_clos = saved.3.light;
+        self.local_fn_returns = saved.3.returns;
     }
 
     fn emit_fn(&mut self, f: &FnDecl) -> Result<(), String> {
@@ -31513,13 +31540,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // above) says nothing about what CALLING it returns being
                     // itself callable — needed when the param's fn-newtype
                     // RETURN is itself a (possibly nested) fn-newtype (`m Mid`
-                    // where `Mid = fn(Hnd) -> Hnd`). No save/restore here,
-                    // matching the un-scoped `fn_param_sigs.insert` two lines
-                    // above (this whole per-param loop is not save/restored
-                    // either — see `nested_fn_return_sig` doc for the full
-                    // failure mode this closes: bogus `nova_fn_h2` link error).
+                    // where `Mid = fn(Hnd) -> Hnd`). Both maps are scoped by the body wrapper.
                     if let Some(sig) = self.nested_fn_return_sig(&_ft) {
-                        self.fn_returns_fn_sig.insert(p.name.clone(), sig);
+                        self.local_fn_returns.insert(p.name.clone(), sig);
                     }
                 }
                 // Register element type for array params of non-primitive types
@@ -36210,7 +36233,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                         if let Some(func_ty) = &peeled {
                             if let Some(sig2) = self.nested_fn_return_sig(func_ty) {
-                                self.fn_returns_fn_sig.insert(binding.clone(), sig2);
+                                self.local_fn_returns.insert(binding.clone(), sig2);
                             }
                         }
                     }
@@ -43747,7 +43770,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .and_then(|sp| self.fn_returns_fn_sig_by_decl.get(sp))
                 .cloned();
             if let Some((param_tys, ret_ty)) = by_decl.or_else(|| {
-                inner_name.and_then(|n| self.fn_returns_fn_sig.get(n.as_str()).cloned())
+                inner_name.as_deref().and_then(|n| self.callable_return_sig(n)).cloned()
             }) {
                 // Hoist to a temp — `emit_clos_call_dispatch`'s expansion reads
                 // the callee text TWICE (once for `->fn`, once for `->env`);
@@ -59230,7 +59253,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Register function-typed lambda params in fn_param_sigs so f(x) calls work inside body
         // Plan 70 PhaseA2: strict — lambda fn-typed param sig (для f(x) inside body).
         let saved_fn_sigs: Vec<(String, Option<(Vec<String>, String)>)> = params.iter().filter_map(|p| {
-            if let Some(TypeRef::Func { params: fp, return_type, .. }) = &p.ty {
+            // Match named functions: newtypes and aliases are callable too.
+            let ty = self.resolve_fn_typeref(p.ty.as_ref()?)?;
+            if let TypeRef::Func { params: fp, return_type, .. } = &ty {
                 let ptys: Result<Vec<String>, String> = fp.iter()
                     .map(|t| self.type_ref_to_c(t).map_err(|e| self.err_no_int_fallback(
                         &format!("lambda#{} fn-typed param `{}` element param", id, p.name),
@@ -64100,7 +64125,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             ExprKind::Member { name, .. } if !name.starts_with('@') => Some(name),
                             _ => None,
                         };
-                        if let Some((_, ret_c)) = inner_name.and_then(|n| self.fn_returns_fn_sig.get(n.as_str())) {
+                        if let Some((_, ret_c)) = inner_name.and_then(|n| self.callable_return_sig(n)) {
                             return ret_c.clone();
                         }
                     }

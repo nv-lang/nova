@@ -1,0 +1,12 @@
+// EXPECT_STDOUT pair ok
+module standalone.rc6_callback_tuple
+import std.encoding.json.{JsonObject}
+import spec_tests.conformance.standalone.rc6_pair.{pair}
+
+fn run() -> int => 42
+
+fn main() Io -> () {
+    assert(pair(fn() -> (str, JsonObject) { ("done", JsonObject.new()) }) == "done")
+    assert(run() == 42)
+    println("pair ok")
+}

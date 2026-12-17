@@ -1,0 +1,11 @@
+// EXPECT_STDOUT scope ok
+module standalone.rc6_callback_scope
+import spec_tests.conformance.standalone.rc6_provider.{via}
+
+fn run(x int) -> int => x + 1
+
+fn main() Io -> () {
+    assert(via(fn() -> str { "local" }) == "local")
+    assert(run(41) == 42)
+    println("scope ok")
+}

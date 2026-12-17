@@ -1,0 +1,15 @@
+// EXPECT_STDOUT newtype ok
+module standalone.rc6_callback_newtype
+
+type Handler fn(int) -> int
+
+fn next(x int) -> int => x - 1
+fn plus(x int) -> int => x + 1
+
+fn main() Io -> () {
+    ro apply = fn(next Handler) -> int => next(41)
+    ro h Handler = plus
+    assert(apply(h) == 42)
+    assert(next(41) == 40)
+    println("newtype ok")
+}
