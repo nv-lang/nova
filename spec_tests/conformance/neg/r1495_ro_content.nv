@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_READONLY_FIELD
+module neg.r1495_ro_content
+
+type Inner { n int }
+type Outer { inner ro Inner }
+fn main() -> () {
+    mut o = Outer { inner: Inner { n: 2 } }
+    // nova:expect E_READONLY_FIELD -- the field type freezes its contents
+    o.inner.n = 4
+}

@@ -32269,21 +32269,28 @@ impl<'a> TypeCheckCtx<'a> {
                 // Check if this field is readonly on obj's type.
                 let obj_ty = self.infer_expr_type(obj, scope);
                 if let Some(tr) = obj_ty {
-                    let type_name = match tr.strip_readonly() {
+                    // D246: a pointer starts a new path. Its pointee's own
+                    // fields still govern writes below that boundary.
+                    let pointee = pointee_named_type(&tr);
+                    let type_name = match pointee.as_ref().unwrap_or(&tr).strip_modifiers() {
                         TypeRef::Named { path, .. } => path.last().map(|s| s.as_str()),
                         _ => None,
                     };
                     if let Some(tname) = type_name {
                         if let Some(fields) = self.record_fields_for(tname) {
-                            if fields.iter().any(|f| f.name == *field_name && f.readonly) {
+                            if fields.iter().any(|f| f.name == *field_name && freezes_content(f)) {
                                 return true;
                             }
                         }
+                    }
+                    if pointee.is_some() {
+                        return false;
                     }
                 }
                 // Transitivity: if the path to obj is itself readonly, propagate.
                 self.is_readonly_path(obj, scope)
             }
+            ExprKind::Index { obj, .. } => self.is_readonly_path(obj, scope),
             _ => false,
         }
     }
@@ -32570,6 +32577,13 @@ impl<'a> TypeCheckCtx<'a> {
                         ));
                         return;
                     }
+                }
+                if self.is_readonly_path(obj, scope) {
+                    errors.push(Diagnostic::new(
+                        "[E_READONLY_FIELD] cannot write an element through a readonly field".to_string(),
+                        target.span,
+                    ));
+                    return;
                 }
                 // Plan 147 Ф.7 [M-147-ro-binding-index-freeze] + [M-147-param-index-freeze]:
                 // L1/L2 freeze (D246 P7): a `ro`-bound local or a non-mut param is frozen —
@@ -53601,6 +53615,12 @@ fn consume_walk_consume_for(
     }
 }
 
+/// D175: both `ro field T` and `field ro T` freeze content. Only the
+/// former freezes the slot itself, so direct replacement checks use f.readonly.
+fn freezes_content(f: &RecordField) -> bool {
+    f.readonly || f.ty.is_readonly()
+}
+
 /// Plan 128.2 Ф.1 — walk Member/Index/TurboFish chain до root binding.
 ///
 /// Returns:
@@ -53630,7 +53650,7 @@ fn lvalue_root_is_self(e: &Expr) -> bool {
 /// wall here -- the pointee's own capability is not this pass's question, and
 /// the chain stays refused as before. Unknown types answer `false` (refuse).
 /// Registry 221.1 #2040 (D175): the name of the first field along the receiver
-/// chain that is declared `ro` on a type declared in this module, if any.
+/// chain with readonly contents on a type declared in this module, if any.
 /// `None` when the chain crosses no such field or its types are not local
 /// (conservative: nothing is claimed about a type this pass cannot see).
 fn chain_crosses_ro_field(module: &Module, root_ty: Option<&str>, e: &Expr) -> Option<String> {
@@ -53644,7 +53664,7 @@ fn chain_crosses_ro_field(module: &Module, root_ty: Option<&str>, e: &Expr) -> O
                     }
                     match &td.kind {
                         TypeDeclKind::Record(fields) => {
-                            fields.iter().find(|f| f.name == *name).map(|f| f.readonly)
+                            fields.iter().find(|f| f.name == *name).map(freezes_content)
                         }
                         _ => None,
                     }
@@ -53655,6 +53675,7 @@ fn chain_crosses_ro_field(module: &Module, root_ty: Option<&str>, e: &Expr) -> O
             }
             chain_crosses_ro_field(module, root_ty, obj)
         }
+        ExprKind::Index { obj, .. } => chain_crosses_ro_field(module, root_ty, obj),
         ExprKind::TurboFish { base, .. } => chain_crosses_ro_field(module, root_ty, base),
         _ => None,
     }
@@ -54496,10 +54517,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     errors.push(Diagnostic::new(
                                         format!(
                                             "[E_READONLY_FIELD] cannot call the mut-method `{}` through the field \
-                                             `{}` of `{}`…: `{}` is declared `ro`, and a `ro` field is a full freeze \
-                                             (D175) -- neither reassignment nor mutation, through any binding. \
-                                             Call it on a `mut` binding of your own, or declare the field without `ro`.",
-                                            method, field, root, field
+                                             `{}` of `{}`: its contents are readonly (D175).",
+                                            method, field, root
                                         ),
                                         e.span,
                                     ));
@@ -54572,8 +54591,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             errors.push(Diagnostic::new(
                                 format!(
                                     "[E_READONLY_FIELD] cannot call the mut-method `{}` through the chain `@…`: \
-                                     the chain crosses a field declared `ro`, and a `ro` field is a full \
-                                     freeze (D175) -- neither reassignment nor mutation, through any binding.",
+                                     the chain crosses a field with readonly contents (D175).",
                                     method
                                 ),
                                 e.span,

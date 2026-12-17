@@ -1,0 +1,24 @@
+// EXPECT_COMPILE_ERROR E_READONLY_FIELD
+module neg.r1495_ro_paths
+
+type Leaf { n int }
+fn Leaf mut @bump() -> () { @n = 9 }
+type Branch { leaf Leaf, items []int, leaves []Leaf }
+type Root { mut branch ro Branch }
+
+fn change(mut r Root) -> () {
+    // nova:expect E_READONLY_FIELD -- a mutable slot still holds a readonly branch
+    r.branch.leaf.n = 3
+    // nova:expect E_READONLY_FIELD -- mutating methods write through the same path
+    r.branch.leaf.bump()
+    // nova:expect E_READONLY_FIELD -- an index write changes nested contents
+    r.branch.items[0] = 4
+    // nova:expect E_READONLY_FIELD -- indexing preserves the readonly path
+    r.branch.leaves[0].n = 5
+}
+fn Root mut @change_self() -> () {
+    // nova:expect E_READONLY_FIELD -- a mutable receiver respects the field view
+    @branch.leaf.bump()
+}
+
+fn main() -> () => ()
