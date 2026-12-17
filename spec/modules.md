@@ -10,6 +10,17 @@ For example, peer files in `app/admin/` declare `module app.admin`.
 A module in a nested directory has its own namespace. Use an import
 to reach members of that namespace. [D29](decisions/07-modules.md#current-d29)
 
+An optional `_module.nv` configures the whole directory (D100). Use the
+same module name as in the other files. Put only module attributes and
+the module declaration here. The test runner skips this file as a
+standalone test. `#doc` contributes module documentation. Files inherit
+the prelude choice unless they override it locally.
+
+A module-level `#forbid` covers all peers and transitive imports.
+A false `#cfg` excludes the entire directory. On Linux, Oracle 0.1.18
+still imported a directory restricted to Windows. It also accepted a
+different module name in `_module.nv` (plan 296, findings 112 and 113).
+
 Module import cycles are allowed. The resolver collects declarations
 before resolving uses in bodies. [D29](decisions/07-modules.md#current-d29) → [D291](decisions/07-modules.md#current-d291)
 
@@ -38,7 +49,15 @@ Use `import path.mod.{Item}` to bring a named public member into scope.
 Use `import path.mod` to access members through `mod`. Use
 `import path.mod as alias` to choose a different qualifier. A redundant
 alias identical to the last path segment is rejected.
+A selective import `import path.mod.{Item as Local}` introduces
+`Local` only in the importing file. The declaration keeps its name
+`Item` in the source module and other files. Wildcard imports such
+as `import path.mod.*` are forbidden.
 [D29](decisions/07-modules.md#current-d29) → [D289](decisions/07-modules.md#current-d289)
+
+With `NOVA_MULTI_TU=1`, Oracle 0.1.18 can lose a call using the default qualifier inside `println`
+during C generation. An explicit alias and a selective import both
+worked in the probe. See plan 296, finding 41.
 
 Relative paths beginning with `./` or `../` start from the importing
 file's directory and stay within the package.
@@ -54,13 +73,46 @@ A bare re-export of an entire module is rejected.
 ## Name resolution
 
 A selective import and a qualified path to the same member resolve
-to the same declaration. On a failed lookup, the diagnostic identifies
-the first unresolved segment. [D479](decisions/07-modules.md#current-d479)
+to the same declaration. Both spellings produce the same diagnostics
+and failure text. The diagnostic names the first unresolved segment
+and omits all subsequent segments.
+[D479](decisions/07-modules.md#current-d479)
+
+Oracle can accept both spellings of an unresolved name during type checking
+and report different errors during C compilation.
+Oracle 0.1.18, plan 296, finding 38.
 
 When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
 candidates available. The filter applies to free, static and instance
 functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-modules.md#current-d495)
+
+An inactive function must still have valid syntax and a valid declaration.
+Its body is neither checked semantically nor emitted. The function takes
+no part in duplicate or coherence checks, shadowing or overload resolution.
+Two active functions with identical signatures cause a duplicate definition
+error. This rule does not apply to types or constants.
+
+### Prelude imports
+
+To request a prelude snapshot, set `edition` under `[package]` in
+`nova.toml` (D366). Replace punctuation with underscores and prefix
+a leading digit with `e` to obtain the module name. For example,
+`"2026.05"` selects `std.prelude.e2026_05`. If the snapshot is missing
+or the edition is omitted, the resolver uses the rolling prelude.
+
+Place `#no_prelude` before `module` to disable automatic prelude imports.
+To select groups, use a nonempty list such as `#prelude(core, runtime)`.
+The available groups are `core`, `runtime`, `errors`, `collections`,
+`protocols` and `effects`. Unknown names and combining the two forms in
+one file are errors. A file inherits the choice from `_module.nv` unless
+it makes its own selection. The intrinsics `panic` and
+`assert` remain available in either case.
+
+A local type that shadows an imported generic type of a different arity
+does not inherit its methods. Placing `#allow(shadow)` before `module`
+suppresses `W_PRELUDE_SHADOW` without changing name resolution.
+D371 · [D13](decisions/08-runtime.md#current-d13)
 
 ## Visibility
 
@@ -71,9 +123,38 @@ functions. [D29](decisions/07-modules.md#current-d29) → [D495](decisions/07-mo
 | `priv(package)` | All modules in the same package |
 | `export` | Importing modules |
 
-In a public signature or field, refer only to types accessible to
-code that uses the declaration. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
+Re-export does not widen visibility. A `priv(package)` declaration is
+inaccessible to another package even through a public facade in the
+same workspace.
+
+The `consume` marker is part of an exported type's contract (D164).
+It survives imports and re-exports, including across package boundaries.
+The caller must consume the value. Each consuming method retains its own
+visibility. Export a way to consume the value if a client needs one.
+
+D164 also specifies a marker in the symbol name for binary compatibility
+checks. Changing a published type's consumption requirement requires
+a new major package version.
+
+In Oracle 0.1.19 (`ccd406bf6`), another package could call both an
+unexported consuming method and an unexported ordinary method. A call
+to an unexported free function failed checking. For an unconsumed value,
+the diagnostic suggested the private method and omitted the package
+name and version, both on direct import and on re-export
+(plan 296, findings 116 and 117).
+
+Exported functions, methods, constants and protocols, as well as public
+fields of exported records, cannot expose a type the module does not export. This
+includes parameter, result and field types and generic arguments.
+To resolve `E_PRIVATE_TYPE_IN_PUBLIC`, export the type or narrow the
+declaration’s visibility. Oracle can miss this error in a function
+parameter. See plan 296, finding 42.
+[D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
 [D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
+
+The Oracle parser rejects `priv(package)` and bare `priv` on top-level
+functions with `E_PRIV_QUALIFIER`. Omit the modifier for module visibility.
+Oracle 0.1.18, plan 296, finding 37.
 
 If neither the type nor the field sets field visibility, a field of
 a public record is public. To restrict access, set visibility on the
@@ -81,16 +162,45 @@ field or set the default for fields on the type, as in
 `type Job priv { … }`.
 [D220](decisions/02-types.md#current-d220) · [D281](decisions/02-types.md#current-d281)
 
+For a record, `#test_access(Account, Vault)` before a function grants its
+body access to private fields of the listed types for reading, writing,
+construction and pattern matching. To grant access to one field, put
+`#visible_to(Bank)` on that field. Only methods of the listed types
+receive this additional access. Neither attribute makes the field public
+or changes its mutability (D224).
+
 ## Module value initialization
 
-A module-level `ro` binding is evaluated once before `main`.
-If its initializer reads another module binding, that binding is
-evaluated first. An initialization cycle raises `E_MODULE_INIT_CYCLE`.
+A static function belongs to a type's namespace (D41). Even inside
+`fn Box.read()`, call another static function as `Box.first()`.
+A type has no mutable static fields or static initializer. Associate
+module values with a type using `const Box.NAME` or `ro Box.NAME`
+under D184. Use an effect handler for shared mutable state.
+
+At module scope, `mut` and `consume` bindings are invalid. They raise
+`E_MUT_AT_MODULE_LEVEL` and `E_CONSUME_AT_MODULE_LEVEL`, respectively.
+
+Module-level `ro NAME` and `ro Type.NAME` bindings are evaluated once
+before `main`. Both forms share one dependency graph. A binding read
+directly by an initializer is evaluated first, regardless of declaration
+order. Reads inside nested closures count. Parameters, local bindings
+and names bound by patterns shadow module values of the same name.
+
+A cycle, including a self-reference, raises `E_MODULE_INIT_CYCLE` at
+the declaration that closes the cycle. The message shows the dependency
+chain.
 [D184](decisions/03-syntax.md#current-d184)
+
+The dependency check does not follow reads through called functions.
 
 Use a qualified name such as `export ro Type.NAME …` for a public
 module-level `ro`. A public declaration with an unqualified name
 is rejected with `E_EXPORT_RO_UNQUALIFIED`. [D200](decisions/02-types.md#current-d200)
+
+Declare a compile-time value as `const Type.NAME`. Use `ro Type.NAME`
+for a value computed at startup before `main`. Access both through
+the type. Neither occupies space in an instance or can be supplied
+in a record literal.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_module_init_example.nv -->
 
@@ -115,6 +225,31 @@ method declared elsewhere, explicitly import the declaring module.
 Conflicting imported extension methods are ambiguous.
 [D286](decisions/07-modules.md#current-d286) · [D287](decisions/07-modules.md#current-d287)
 
+A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`. Oracle
+can accept a `str` extension imported only indirectly.
+Oracle 0.1.18, plan 296, finding 39.
+
+You can add a method with a new name or a distinct overload. Repeating
+a method from another module with the same receiver type and mode,
+arity, parameter types and result type is an error
+(`E_METHOD_REDEFINITION`). A local type that shadows the entire imported
+type has its own methods. D267
+
+When a static method of a generic type returns that same type, write
+`Self` for the result. For a primitive receiver, spelling out the type
+is also valid (D182).
+
+A method declared on a type parameter with a protocol bound can apply
+to any receiver that satisfies the bound. Normal module visibility
+rules apply. A matching method on the concrete receiver takes priority.
+A method on a different concrete type cannot hide the applicable
+generic method. The bound is checked structurally. An explicit `#impl`
+is not required for this selection. Two such generic methods with the same name on the
+same protocol conflict (`E_BLANKET_CONFLICT`, D355, D285). D355 limits
+the first version to one level of bounds and fully resolved result types.
+A type cannot implement `Next[T]` for two different arguments
+(`E_DUPLICATE_PROTOCOL_IMPL`).
+
 ## Package dependencies
 
 When importing a module from another package, declare that package
@@ -122,6 +257,20 @@ in `[dependencies]` in the importing package's `nova.toml`.
 Workspace membership groups packages for builds. A dependency
 declaration still controls cross-package imports. The standard library
 `std` is available implicitly. [D369](decisions/07-modules.md#current-d369)
+
+For a Git dependency, `version` takes a semantic version requirement
+instead of `rev`, `tag` or `branch` (D139). A bare `1.2.3` means
+`^1.2.3`. Both `1.2.3` and `v1.2.3` are valid tags. Resolution tries
+the highest matching versions first and backtracks to find one version
+per package that meets all constraints. Prereleases are excluded by
+default. Conflicting requirements can prevent resolution.
+
+D140 defines a package's effect surface as the union of effects declared
+by exported functions. Inspect it with `nova info <package>` or compare
+two versions with `nova info <new> --diff <old> --fail-on-new`.
+A dependency entry with `forbid = ["Net", "Fs"]` rejects a dependency
+whose public surface includes either effect. Private functions do not
+contribute directly to that check.
 
 Use the package manifest to declare the dependency and its release
 source. A Git dependency can specify a version requirement.
@@ -131,10 +280,38 @@ of a declared dependency, put `[replace]` in the root package's
 repository can appear directly in `[dependencies]`.
 [D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
 
+For a Git dependency, `pin` records the original requirement and
+`commit` identifies the exact revision. An offline build from Git
+(`NOVA_OFFLINE=1`) needs that revision in the local Git cache.
+A root `[replace]` entry by package name applies to direct and transitive
+dependencies. The replacement is never written to `nova.lock.toml`.
+The lock graph uses the declared sources. Replacement paths are relative
+to the root package. A missing active replacement path stops the build
+with `E_REPLACE_PATH_MISSING`. Replacements declared by dependencies
+are ignored with `W_REPLACE_IN_DEPENDENCY`.
+
+Oracle can issue `W_REPLACE_UNKNOWN_DEP` even when it applies a
+replacement to a transitive dependency.
+Oracle 0.1.18, plan 296, finding 40.
+
+If a locked version no longer satisfies constraints from the root or
+an already selected package, the build selects the highest compatible
+version, updates `nova.lock.toml` and issues `W_LOCK_VERSION_DROPPED`.
+If no version satisfies the constraints, the diagnostic shows the
+constraint chain.
+[D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
+
 If the consumer and the target do not share a Git repository, Oracle
 rejects a direct `path` with `E_DEP_PATH_OUTSIDE_REPO`. For a local
 substitution outside the repository, use the root package's
 `nova.override.toml`. [D420](decisions/09-tooling.md#current-d420)
+
+For a package that links a C++ library, set `cxx = true` in the
+`[ffi]` section of `nova.toml`. The default is `false`. This selects
+`clang++` or `g++` for linking in place of `clang` or `gcc` respectively.
+A missing driver stops the build and the diagnostic names the driver.
+MSVC is unaffected. C shims still compile as C. This setting does not
+enable compilation of `.cpp` files. D471
 
 ## Conditional compilation
 
@@ -216,6 +393,10 @@ The `category.name` notation replaced `key = "value"` in 0.1.18 at the same
 time as the source migrator was released; the old notation is an error from
 that release on. [D99](decisions/07-modules.md#current-d99)
 
+In the Oracle 0.1.19 candidate (`ccd406bf6`), a function guarded by
+`#cfg((target_os = "linux" || target_os = "macos") && !feature = "legacy")`
+still passed checking and ran on Linux.
+
 ## C build output
 
 With `NOVA_MULTI_TU=1`, `nova build` emits one deterministic C translation
@@ -223,3 +404,11 @@ unit per logical module and one shared header. The files of a folder module
 belong to the same translation unit. Generic function and method instances
 have C internal linkage in every consuming module.
 [D506](decisions/09-tooling.md#current-d506)
+
+Names resolve across the entire module graph. With the same inputs and
+emission settings, the names and contents of the `.c` files and shared
+header are byte-for-byte identical across builds. This guarantee covers
+generated C sources. The builder rewrites a `.c` file only when its text
+changes, compiles units in parallel and links them in one invocation.
+Object reuse requires identical source, shared header, other C compiler
+inputs, flags and toolchain version.
