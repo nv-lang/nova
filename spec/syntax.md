@@ -1506,7 +1506,7 @@ A `*T` does not permit that write (D35, D133, D175, D246).
 ### Visibility and lookup
 
 A method or static function is visible in its module by default.
-For calls from another package, export both the type and the method.
+Export both the type and the method for other packages. Oracle 0.1.18 missed the method check (plan 296, finding 116).
 An instance method cannot use `priv(file)`. Oracle 0.1.18 accepted such a
 declaration and allowed a call from another file of the same module
 (plan 296, finding 67).

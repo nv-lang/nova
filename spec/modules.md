@@ -121,6 +121,19 @@ Re-export does not widen visibility. A `priv(package)` declaration is
 inaccessible to another package even through a public facade in the
 same workspace.
 
+The `consume` marker is part of an exported type's contract (D164).
+It survives imports and re-exports, including across package boundaries.
+The caller must consume the value. Each consuming method retains its own
+visibility. Export a way to consume the value if a client needs one.
+
+D164 also specifies a marker in the symbol name for binary compatibility
+checks. Changing a published type's consumption requirement requires
+a new major package version.
+
+Oracle 0.1.18 preserved the consumption requirement but allowed a
+client in another package to call an unexported consuming method
+(plan 296, finding 116).
+
 Exported functions, methods, constants and protocols, as well as public
 fields of exported records, cannot expose a type the module does not export. This
 includes parameter, result and field types and generic arguments.
