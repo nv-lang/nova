@@ -26946,7 +26946,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// best-effort check whether `expr`'s INFERRED type structurally satisfies it — the
     /// SAME rule the generic-bound path already enforces
     /// (`BoundCtx::check_satisfaction_against_methods`, D53/D72/D142): every required
-    /// method (name + arity) must be present, directly or via a `default_body` fallback
+    /// method signature must be present, directly or via a `default_body` fallback
     /// (D183), transitively through `use`-embeds (D145).
     ///
     /// Returns `None` when undecidable (`expected` does not denote a protocol at all, the
@@ -27071,9 +27071,9 @@ impl<'a> TypeCheckCtx<'a> {
         let missing = match &req {
             Req::Named(proto_name, use_file_id) => {
                 let mut seen: HashSet<String> = HashSet::new();
-                self.protocol_missing_methods(&concrete_name, proto_name, *use_file_id, &mut seen)
+                self.protocol_missing_methods(&concrete_name, &found_tr, peeled, proto_name, *use_file_id, &mut seen)
             }
-            Req::Anon(methods) => self.protocol_required_missing(&concrete_name, methods),
+            Req::Anon(methods) => self.protocol_required_missing(&concrete_name, &found_tr, methods, &HashMap::new()),
         };
         if missing.is_empty() {
             return None;
@@ -27723,21 +27723,24 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// [M-checker-protocol-typed-arg-any-bypass] fix: does `type_name` provide every
-    /// method `required` lists (name + arity — `method_overloads` reads the base
+    /// method `required` lists (structural signature — `method_overloads` reads the base
     /// `sig.method_table` ∪ this `TypeCheckCtx`'s own synth/auto-derive overlay, U.2.3.3)?
     /// A method with a `default_body` (D183) counts as satisfied even when `type_name`
     /// has no override — same rule as `BoundCtx::check_satisfaction_against_methods`.
     /// Returns the list of missing method signatures (empty ⇒ satisfied).
-    fn protocol_required_missing(&self, type_name: &str, required: &[EffectMethod]) -> Vec<String> {
+    fn protocol_required_missing(
+        &self,
+        type_name: &str,
+        concrete: &TypeRef,
+        required: &[EffectMethod],
+        protocol_args: &HashMap<String, TypeRef>,
+    ) -> Vec<String> {
         let mut missing = Vec::new();
         for req in required {
             let found = self
                 .method_overloads(type_name, &req.name)
                 .map(|fns| fns.iter().any(|f| {
-                    let matched = f.params.len() == req.params.len()
-                        && isolation_contract_mismatch(
-                            &f.params, f.return_isolated, &req.params, req.return_isolated,
-                        ).is_none();
+                    let matched = structural_method_matches(f, req, concrete, protocol_args);
                     if matched {
                         self.note_lock_slot_implementation(req, f.span);
                     }
@@ -27766,6 +27769,8 @@ impl<'a> TypeCheckCtx<'a> {
     fn protocol_missing_methods(
         &self,
         type_name: &str,
+        concrete: &TypeRef,
+        protocol: &TypeRef,
         proto_name: &str,
         // [M-fmt-write-protocol-collision-cycle-adjacent] (2026-07-21): the
         // declaring file_id of the REFERENCING TypeRef (threaded from
@@ -27784,7 +27789,8 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let Some(td) = self.types_get_for_file(proto_name, use_file_id) else { return Vec::new(); };
         let TypeDeclKind::Protocol { methods, embeds } = &td.kind else { return Vec::new(); };
-        let mut missing = self.protocol_required_missing(type_name, methods);
+        let args = protocol_arguments(td, protocol);
+        let mut missing = self.protocol_required_missing(type_name, concrete, methods, &args);
         // An embed clause (`use Write` inside `Fmt`) is textually written
         // INSIDE `Fmt`'s own declaring file — NOT necessarily the file of
         // whatever call site originally referenced `Fmt` by name (e.g. a
@@ -27799,7 +27805,9 @@ impl<'a> TypeCheckCtx<'a> {
             if let TypeRef::Named { path, .. } = e {
                 if let Some(emb_name) = path.last() {
                     missing.extend(
-                        self.protocol_missing_methods(type_name, emb_name, td.span.file_id, seen),
+                        self.protocol_missing_methods(
+                            type_name, concrete, &subst_typeref(e, &args), emb_name, td.span.file_id, seen,
+                        ),
                     );
                 }
             }
@@ -35331,7 +35339,7 @@ struct BoundCtx<'a> {
     /// `fn_decls`/`method_table` build loop (§0 single source). Read via
     /// `self.sig.fn_decls` / `self.sig.method_table` (same nested shapes, base only).
     /// D84 overload semantics unchanged: `Vec<&FnDecl>` per name; bound-checker
-    /// filters by arity, codegen does full type-based resolve.
+    /// checks structural signatures, codegen does full type-based resolve.
     sig: &'a crate::sig_registry::SigRegistry<'a>,
     /// Plan 53: имена sum-variant'ов (для refutability check let-pattern).
     /// `type Color | Red | Green` → {"Red", "Green"}. Рспользуется чтобы
@@ -38702,6 +38710,7 @@ impl<'a> BoundCtx<'a> {
             self.check_satisfaction_against_methods(
                 concrete,
                 methods,
+                &HashMap::new(),
                 None, // anon — нет имени
                 type_param_name,
                 fn_name,
@@ -38875,6 +38884,8 @@ impl<'a> BoundCtx<'a> {
         self.check_satisfaction_against_methods(
             concrete,
             spec_methods.as_slice(),
+            &self.type_decls.get(&bound_name)
+                .map(|td| protocol_arguments(td, bound)).unwrap_or_default(),
             Some(&bound_name),
             type_param_name,
             fn_name,
@@ -38891,6 +38902,7 @@ impl<'a> BoundCtx<'a> {
         &self,
         concrete: &TypeRef,
         required: &[EffectMethod],
+        protocol_args: &HashMap<String, TypeRef>,
         bound_name: Option<&str>,
         type_param_name: &str,
         fn_name: &str,
@@ -38984,7 +38996,7 @@ impl<'a> BoundCtx<'a> {
                     if blanket_for_all {
                         let mut elem_errors: Vec<Diagnostic> = Vec::new();
                         self.check_satisfaction_against_methods(
-                            &elem_ty, required, bound_name, type_param_name, fn_name, span,
+                            &elem_ty, required, protocol_args, bound_name, type_param_name, fn_name, span,
                             &mut elem_errors,
                         );
                         errors.extend(elem_errors);
@@ -38999,10 +39011,7 @@ impl<'a> BoundCtx<'a> {
         for req in required {
             let found = concrete_methods.get(&req.name).map(|fns| {
                 fns.iter().any(|f| {
-                    f.params.len() == req.params.len()
-                        && isolation_contract_mismatch(
-                            &f.params, f.return_isolated, &req.params, req.return_isolated,
-                        ).is_none()
+                    structural_method_matches(f, req, concrete, protocol_args)
                 })
             }).unwrap_or(false);
             if !found {
@@ -39057,7 +39066,7 @@ impl<'a> BoundCtx<'a> {
                 let coerced_methods = self.sig.method_table.get(&coerced_name).unwrap_or(&empty);
                 let all_found = required.iter().all(|req| {
                     coerced_methods.get(&req.name).map_or(false, |fns| {
-                        fns.iter().any(|f| f.params.len() == req.params.len())
+                        fns.iter().any(|f| structural_method_matches(f, req, coerced, protocol_args))
                     })
                 });
                 if all_found {
@@ -43554,6 +43563,43 @@ fn isolation_contract_mismatch(
         .then(|| "the slot requires an isolated result".to_string())
 }
 
+/// D53/D72: a structural witness must satisfy the same method contract
+/// as an explicit implementation. Bind carrier and protocol parameters
+/// independently, even when both declarations use the same names.
+fn structural_method_matches(
+    f: &FnDecl,
+    req: &EffectMethod,
+    concrete: &TypeRef,
+    protocol_args: &HashMap<String, TypeRef>,
+) -> bool {
+    let Some(recv) = &f.receiver else { return false };
+    if matches!(recv.kind, crate::ast::ReceiverKind::Static) != req.is_static
+        || check_receiver_mut_match(f, req, "", "").is_some()
+    {
+        return false;
+    }
+    let carrier_args = build_recv_subst(recv, concrete);
+    let matches_type = |actual: &TypeRef, expected: &TypeRef, receiver: &str| {
+        let a;
+        let b;
+        let actual = if carrier_args.is_empty() { actual } else {
+            a = subst_typeref(actual, &carrier_args);
+            &a
+        };
+        let expected = if protocol_args.is_empty() { expected } else {
+            b = subst_typeref(expected, protocol_args);
+            &b
+        };
+        type_refs_equiv_modulo_self(actual, expected, receiver)
+    };
+    check_method_contract(f, req, matches_type).is_none()
+}
+
+fn protocol_arguments(td: &TypeDecl, ty: &TypeRef) -> HashMap<String, TypeRef> {
+    let TypeRef::Named { generics, .. } = ty else { return HashMap::new() };
+    td.generics.iter().zip(generics).map(|(g, t)| (g.name.clone(), t.clone())).collect()
+}
+
 /// Render method signature `name(p1 T1, p2 T2) -> Ret` — для diagnostic'а.
 /// Plan 91.9 (D186): compare T's explicit method signature vs protocol's
 /// method requirement. Returns Some(reason) если mismatch, None если ok.
@@ -43570,6 +43616,14 @@ fn check_signature_match(
     t_method: &FnDecl,
     proto_method: &crate::ast::EffectMethod,
 ) -> Option<String> {
+    check_method_contract(t_method, proto_method, type_refs_equiv_modulo_self)
+}
+
+fn check_method_contract(
+    t_method: &FnDecl,
+    proto_method: &EffectMethod,
+    matches_type: impl Fn(&TypeRef, &TypeRef, &str) -> bool,
+) -> Option<String> {
     if t_method.params.len() != proto_method.params.len() {
         return Some(format!(
             "arity mismatch: T's `{}` has {} param(s), protocol expects {}",
@@ -43579,7 +43633,7 @@ fn check_signature_match(
     for (tp, pp) in t_method.params.iter().zip(proto_method.params.iter()) {
         let tt = &tp.ty;
         let pt = &pp.ty;
-        if !type_refs_equiv_modulo_self(tt, pt, &t_method.receiver.as_ref()
+        if !matches_type(tt, pt, &t_method.receiver.as_ref()
             .map(|r| r.type_name.as_str())
             .unwrap_or(""))
         {
@@ -43629,7 +43683,7 @@ fn check_signature_match(
     }
     match (t_ret, p_ret) {
         (Some(a), Some(b)) => {
-            if !type_refs_equiv_modulo_self(a, b, recv_name) {
+            if !matches_type(a, b, recv_name) {
                 return Some(format!(
                     "return type: T returns `{}`, protocol expects `{}`",
                     render_type_ref(a), render_type_ref(b),
