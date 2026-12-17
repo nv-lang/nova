@@ -14,12 +14,13 @@ type Addr {
     zip int
 }
 
+// D340: outside encoding.serde the scalar operations belong to Serializer.
 fn Addr @serialize[S Serializer](mut s S) -> Result[(), SerError] {
     s.begin_struct("Addr", 2)?
     s.struct_field("city")?
-    @city.serialize(s)?
+    s.serialize_str(@city)?
     s.struct_field("zip_code")?
-    @zip.serialize(s)?
+    s.serialize_int(@zip)?
     s.end_struct()
 }
 
