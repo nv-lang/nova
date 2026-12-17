@@ -479,6 +479,16 @@ result types for exports. [D45](decisions/03-syntax.md#current-d45)
 Returning a closure literal explicitly or implicitly where the function
 declares a scalar result raises `E_CLOSURE_SCALAR_RETURN` (D417).
 
+Write the unit type as `()`, including in a type argument such as
+`Option[()]` (D20). Use `->` for a result type, `=>` for an expression
+body or match arm, and `=` for initialization or assignment.
+
+A function type starts with `fn`. Keep it in an alias such as
+`type Callback alias fn(int) -> int`, in a parameter, field or binding
+such as `cb fn(int) -> int`, and in a result such as
+`fn make() -> fn(int) -> int`. Effects go after the parameter list,
+as in `fn() Io -> int`. The form `(int) -> int` is invalid.
+
 If an expression body constructs a record, spell its type once.
 With an explicit result `-> Point`, write `=> { x, y }`.
 With an inferred result, write `=> Point { x, y }`.
