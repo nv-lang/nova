@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 3 13 2
+module standalone.p296_109_ok
+
+fn main() Io -> () {
+    ro xs = [1, 2, 3]
+    ro last = match xs {
+        [.., z] => z
+        _ => 0
+    }
+    ro ends = match xs {
+        [a, .., z] => a * 10 + z
+        _ => 0
+    }
+    ro tail_len = match xs {
+        [_, ..tail] => tail.len()
+        _ => 0
+    }
+    println("${last} ${ends} ${tail_len}")
+}

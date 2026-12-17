@@ -8,6 +8,9 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
 
+const DUPLICATE_ARRAY_REST: &str =
+    "[E_ARRAY_PATTERN_DUPLICATE_REST] an array pattern accepts only one rest marker. Remove the second `..` or `..name`";
+
 /// D63 amendment 2026-12-09: both `forbid` constructs -- the block and the
 /// file attribute `#forbid` -- separate their effects by a space.
 const FORBID_COMMA_HINT: &str =
@@ -11633,7 +11636,7 @@ impl Parser {
         // `if { name, age } = user`). Если pattern парсится + следующий
         // токен `=` — это IfLet, иначе восстанавливаем pos и парсим bool.
         let save = self.pos;
-        if let Ok(pattern) = self.parse_pattern() {
+        if let Some(pattern) = self.try_condition_pattern()? {
             if matches!(self.peek().kind, TokenKind::Eq) {
                 // Allow if it's a structural pattern (constructor / tuple /
                 // record / sum-variant). Plain identifier pattern в этой
@@ -11955,7 +11958,7 @@ impl Parser {
         }
         // Plan 114 (D184): speculative pattern-binding для constructor/destructure.
         let save = self.pos;
-        if let Ok(pattern) = self.parse_pattern() {
+        if let Some(pattern) = self.try_condition_pattern()? {
             if matches!(self.peek().kind, TokenKind::Eq) {
                 if Self::is_structural_pattern(&pattern) {
                     self.expect(&TokenKind::Eq)?;
@@ -13669,12 +13672,28 @@ impl Parser {
         }
     }
 
+    /// A duplicate rest is a malformed pattern. Preserve its diagnostic
+    /// when if/while would otherwise retry the condition as an expression.
+    fn try_condition_pattern(&mut self) -> Result<Option<Pattern>, Diagnostic> {
+        match self.parse_pattern() {
+            Ok(pattern) => Ok(Some(pattern)),
+            Err(err) if err.message == DUPLICATE_ARRAY_REST => Err(err),
+            Err(_) => Ok(None),
+        }
+    }
+
     fn parse_array_pattern(&mut self) -> Result<Pattern, Diagnostic> {
         let start = self.expect(&TokenKind::LBracket)?.span;
         let mut elems: Vec<ArrayPatternElem> = Vec::new();
+        // D59 / D486: bare and bound rests share one slot per bracket pair.
+        let mut first_rest = None;
         self.skip_newlines();
         while !matches!(self.peek().kind, TokenKind::RBracket) {
-            if self.eat(&TokenKind::DotDot).is_some() {
+            if let Some(rest) = self.eat(&TokenKind::DotDot) {
+                if let Some(first) = first_rest.replace(rest.span) {
+                    return Err(Diagnostic::new(DUPLICATE_ARRAY_REST, rest.span)
+                        .with_note_at("first rest marker in this array pattern", first));
+                }
                 // ..rest или просто ..
                 if let TokenKind::Ident(_) = self.peek().kind {
                     let (name, _) = self.parse_ident()?;

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_ARRAY_PATTERN_DUPLICATE_REST
+module neg.p296_109_condition
+
+fn select_num(xs []int) -> int {
+    // nova:expect E_ARRAY_PATTERN_DUPLICATE_REST
+    if [..first, x, ..] = xs { x } else { 0 }
+}
+
+fn main() {}
