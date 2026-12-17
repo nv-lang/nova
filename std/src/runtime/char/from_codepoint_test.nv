@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D54 keeps this unchecked encoder private to runtime.char.
+module runtime.char
+
+test "ASCII codepoint" {
+    ro s = str.from_codepoint(65)  // 'A'
+    assert(s == "A")
+}
+
+test "BMP codepoint" {
+    ro s = str.from_codepoint(0x041F)  // 'П' (Cyrillic П)
+    assert(s == "П")
+}
+
+test "supplementary codepoint" {
+    ro s = str.from_codepoint(0x1F600)  // 😀 emoji
+    assert(s == "😀")
+}
+
+test "zero codepoint (NUL)" {
+    ro s = str.from_codepoint(0)
+    assert(s.byte_len() == 1)  // UTF-8: \x00
+}

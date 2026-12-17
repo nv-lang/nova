@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module neg.d47_private_extern_instance
+import std.runtime.sync.{Semaphore}
+
+fn main() Io -> () {
+    mut sem = Semaphore.new(1)
+    // nova:expect E_UNKNOWN_METHOD -- importing the receiver does not expose its raw externs
+    println(sem.try_acquire_raw())
+}

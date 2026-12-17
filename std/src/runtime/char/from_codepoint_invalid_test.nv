@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D54 keeps this unchecked encoder private to runtime.char.
+module runtime.char
+
+test "negative codepoint — empty str" {
+    ro s = str.from_codepoint(-1)
+    assert(s == "")
+    assert(s == "")
+}
+
+test "above 0x10FFFF — empty str" {
+    ro s = str.from_codepoint(0x110000)
+    assert(s == "")
+    assert(s == "")
+}
+
+test "very large invalid — empty str" {
+    ro s = str.from_codepoint(0x7FFFFFFF)
+    assert(s == "")
+    assert(s == "")
+}
+
+test "very negative invalid — empty str" {
+    ro s = str.from_codepoint(-2147483648)
+    assert(s == "")
+    assert(s == "")
+}
