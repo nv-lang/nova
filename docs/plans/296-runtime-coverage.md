@@ -443,3 +443,38 @@ Clang, Dev, `NOVA_MULTI_TU=1`, до двух заданий под `nova-heavy-s
   Через `(&y) as *int` запись отклонена с `E_POINTER_RO_ASSIGN`.
   Избыточное приведение `(&y) as *mut int` отклонено раньше,
   на самом приведении с `E_POINTER_OP_USE_METHOD`.
+
+## Волна 57. Копирование и передача записей
+
+[D228](../../spec/decisions/02-types.md#L14650) и
+[поправка о времени жизни](../../spec/decisions/02-types.md#L14763)
+читаются с учётом [D488](../../spec/decisions/02-types.md#current-d488).
+Окружение и команды [волны 57](296-syntax-coverage.md#волна-57-видимость-полей).
+Отдельные запуски `d228_value_record_copy_contract.nv`,
+`standalone/d488_sret_no_argument.nv` и `standalone/d488_str_bytes_stack_descriptor.nv`
+из `spec_tests/conformance` дали по одному PASS.
+
+Для `type Block value` с тремя и четырьмя полями типа `int` обе программы
+прошли проверку и сборку. Из исходного значения с единицами создана
+`ro copy = v`. Функция `edit(mut v Block)` меняет `v.a` на 7, затем метод
+`mut @change()` меняет его на 9. Вывод в обоих случаях — 1 для копии,
+7 и 9 для оригинала. Представление сверено по определениям в
+`module-functions.z57size3.c` и `module-functions.z57size4.c`.
+
+| Позиция | Три слова | Четыре слова |
+|---|---|---|
+| `get(v Block)`, получатель `@first()` | `NovaValue_Block` | `NovaValue_Block*` |
+| `edit(mut v Block)`, получатель `mut @change()` | `NovaValue_Block*` | `NovaValue_Block*` |
+
+Замер на Linux x86_64 касается параметра и получателя. Он не измеряет
+порог для результата, изменение вложенного поля через получатель,
+копирование ссылочного поля или другие платформы.
+
+Контроль времени жизни в волне 58. В `fn make() -> *Block` для записи
+`type Block value { a int }` после `ro v = Block { a: 7 }` выполнен
+`return &v`. Проверка, сборка и запуск успешны. В теле функции в
+`module-functions.y58address.c` есть `nova_alloc(sizeof(NovaValue_Block))`.
+Вызвавший код прочитал 7. Форма `return &Block { a: 7 }` отклонена
+с `E_AMP_RECORD_LITERAL`. Первоначальная проба с отдельной строкой
+`&v` без `return` отклонена с `undefined identifier` и `E_MISSING_RETURN`
+и не использовалась для вывода о размещении.

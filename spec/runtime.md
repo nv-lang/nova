@@ -401,6 +401,18 @@ but failed to compile in C. The same access worked with `*()`
 
 ## Value placement and passing
 
+A `value` record has value semantics (D228). Assigning it to a new
+binding copies the fields. Updating a scalar field of the copy leaves
+the original unchanged. A copied reference field still points to the
+same data. A `mut` method on a record stored in a field or array element
+updates that slot directly.
+
+You may take the address of a local value record with `&v`. Bind the
+record first. Taking the address of a record literal raises
+`E_AMP_RECORD_LITERAL`. If the address escapes the frame, the compiler
+promotes the storage to the heap. The `value` modifier alone does not
+determine placement.
+
 Placement depends on lifetime. A value that stays within its frame
 lives on the stack regardless of size. A value that must outlive
 its frame goes on the heap, for example when stored in a heap
