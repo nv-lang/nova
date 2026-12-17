@@ -26930,6 +26930,15 @@ impl<'a> TypeCheckCtx<'a> {
             }
             matches!(ty, TypeRef::Tuple(_, _))
         });
+        // A tuple is represented as Any by the category comparison below.
+        // Preserve its known shape when checking a scalar destination.
+        if exp_rt.is_primitive_lowerable() && !matches!(exp_rt.peel_view(), ResolvedType::Unit)
+            && (inferred_tuple || matches!(expr.kind, ExprKind::TupleLit(_)))
+        {
+            let found = inferred.as_ref().map(typeref_display)
+                .unwrap_or_else(|| "a tuple literal".into());
+            return Compat::Bad { found };
+        }
         if inferred_tuple || inferred.is_none() {
             if let ResolvedType::Named { name, .. } = &exp_rt {
                 if self.types_get_here(name).is_some_and(|td| matches!(td.kind, TypeDeclKind::Record(_))) {
