@@ -1085,6 +1085,8 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             // over-prune: firing still requires the receiver TYPE reachable).
             if d.consume {
                 out.insert("cleanup".to_string());
+                // D188 R4: cleanup also invokes the timeout and its callees implicitly.
+                out.insert("exit_timeout_ms".to_string());
             }
         }
         Stmt::Const(d) => {
@@ -1130,6 +1132,8 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             // the receiver TYPE reachable, so this only keeps `cleanup` methods
             // of consume-types actually reached (over-keep, never over-prune).
             out.insert("cleanup".to_string());
+            // D188 R4: cleanup also invokes the timeout and its callees implicitly.
+            out.insert("exit_timeout_ms".to_string());
             for stmt in &body.stmts {
                 collect_stmt(stmt, out);
             }

@@ -649,6 +649,17 @@ static inline void nova_report_json_str(FILE* out, const char* s, size_t n) {
     fputc('"', out);
 }
 
+/* D158 stores the newest suppression at the head. Report the first
+ * failure first without mutating nodes shared with the failure snapshot.
+ * Only the terminal report walks backwards (bounded to 256 by D193).
+ * Avoid allocation and extra stack space on a failing fiber. */
+static inline const NovaErrorChain* nova_report_next_error(
+        const NovaErrorChain* head, const NovaErrorChain* previous) {
+    if (head == previous) return NULL;
+    while (head && head->next != previous) head = head->next;
+    return head;
+}
+
 /* Единая точка терминальной печати отказа.
  * `headline` — человеческая шапка прежнего вида ("panic: ", "nova: unhandled
  * Fail: " и т.д.); в JSON она не участвует — там есть поле `kind`.
@@ -667,11 +678,11 @@ static inline void nova_report_emit(NovaThrowKind kind,
         if (msg.len > 0) fwrite(msg.ptr, 1, msg.len, stderr);
         fwrite("\n", 1, 1, stderr);
         {
-            NovaErrorChain* c = suppressed;
+            const NovaErrorChain* c = nova_report_next_error(suppressed, NULL);
             int i = 1;
             while (c) {
                 fprintf(stderr, "  suppressed [%d]: %.*s\n", i, (int)c->msg.len, c->msg.ptr);
-                c = c->next; i++;
+                c = nova_report_next_error(suppressed, c); i++;
             }
         }
         nova_throw_site_dump();
@@ -707,13 +718,13 @@ static inline void nova_report_emit(NovaThrowKind kind,
         fprintf(stderr, ",\"trace_dropped\":%d", first > 0 ? first : 0);
     }
     {
-        NovaErrorChain* c = suppressed;
+        const NovaErrorChain* c = nova_report_next_error(suppressed, NULL);
         fputs(",\"suppressed\":[", stderr);
         int i = 0;
         while (c) {
             if (i > 0) fputc(',', stderr);
             nova_report_json_str(stderr, c->msg.len ? (const char*)c->msg.ptr : "", c->msg.len);
-            c = c->next; i++;
+            c = nova_report_next_error(suppressed, c); i++;
         }
         fputc(']', stderr);
     }
