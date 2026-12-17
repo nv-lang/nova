@@ -95,13 +95,19 @@ error. This rule does not apply to types or constants.
 
 ### Prelude imports
 
+To request a prelude snapshot, set `edition` under `[package]` in
+`nova.toml` (D366). Replace punctuation with underscores and prefix
+a leading digit with `e` to obtain the module name. For example,
+`"2026.05"` selects `std.prelude.e2026_05`. If the snapshot is missing
+or the edition is omitted, the resolver uses the rolling prelude.
+
 Place `#no_prelude` before `module` to disable automatic prelude imports.
 To select groups, use a nonempty list such as `#prelude(core, runtime)`.
 The available groups are `core`, `runtime`, `errors`, `collections`,
 `protocols` and `effects`. Unknown names and combining the two forms in
 one file are errors. A file inherits the choice from `_module.nv` unless
-it makes its own selection. The intrinsics `panic`, `assert` and
-`debug_assert` remain available in either case.
+it makes its own selection. The intrinsics `panic` and
+`assert` remain available in either case.
 
 A local type that shadows an imported generic type of a different arity
 does not inherit its methods. Placing `#allow(shadow)` before `module`
@@ -248,6 +254,20 @@ in `[dependencies]` in the importing package's `nova.toml`.
 Workspace membership groups packages for builds. A dependency
 declaration still controls cross-package imports. The standard library
 `std` is available implicitly. [D369](decisions/07-modules.md#current-d369)
+
+For a Git dependency, `version` takes a semantic version requirement
+instead of `rev`, `tag` or `branch` (D139). A bare `1.2.3` means
+`^1.2.3`. Both `1.2.3` and `v1.2.3` are valid tags. Resolution tries
+the highest matching versions first and backtracks to find one version
+per package that meets all constraints. Prereleases are excluded by
+default. Conflicting requirements can prevent resolution.
+
+D140 defines a package's effect surface as the union of effects declared
+by exported functions. Inspect it with `nova info <package>` or compare
+two versions with `nova info <new> --diff <old> --fail-on-new`.
+A dependency entry with `forbid = ["Net", "Fs"]` rejects a dependency
+whose public surface includes either effect. Private functions do not
+contribute directly to that check.
 
 Use the package manifest to declare the dependency and its release
 source. A Git dependency can specify a version requirement.
