@@ -110,6 +110,7 @@ VER = "0.1.99"
 TAG = "oracle-v" + VER
 FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
          "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
+         "nova-oracle-%s-macos-arm64.tar.gz" % VER: b"macos archive bytes\x00\x04",
          "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
 NOTES = ("# Nova Oracle %s (alpha)\n\n## Fixed\n\n" % VER +
          "- An interrupted operation now completes its cleanup before the scope exits.\n\n" +
@@ -148,7 +149,7 @@ class GitHub:
     def __init__(self):
         self.releases = []
         self.next_id = 100
-        self.runs = {chain.LINUX_WORKFLOW: [], chain.WINDOWS_WORKFLOW: []}
+        self.runs = {chain.LINUX_WORKFLOW: [], chain.WINDOWS_WORKFLOW: [], chain.MACOS_WORKFLOW: []}
         self.log = []
         self.refuse = {}          # (method, url substring) -> (code, body)
         self.drop_upload = None   # an upload of this name succeeds but stores nothing
@@ -291,6 +292,7 @@ def stage(tmp):
 def fresh_runs(gh):
     gh.run(chain.LINUX_WORKFLOW, "completed", "success")
     gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
+    gh.run(chain.MACOS_WORKFLOW, "completed", "success")
 
 
 ATTACH = ["attach", "--repo", REPO, "--tag", TAG,
@@ -344,12 +346,12 @@ def expect_still_draft(title, gh, gh_ok=True):
 print("== сборка черновика ==")
 gh = GitHub(); fresh_runs(gh)
 tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
-rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with both archives", gh, tmp)
+rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with all 4 archives", gh, tmp)
 rel = release_of(gh)
 if rc == 0 and rel and rel["draft"] is False and rel["prerelease"] is True and \
         rel["name"] == "Nova Oracle %s (alpha)" % VER and rel["body"] == NOTES.split("\n", 1)[1].strip() and \
         names(gh) == sorted(list(FILES) + ["SHA256SUMS"]):
-    ok("опубликован один релиз: prerelease сохранён, три архива и SHA256SUMS")
+    ok("опубликован один релиз: prerelease сохранён, три платформы + исходники и SHA256SUMS")
 else:
     bad("релиз не таков, как ожидалось: %s %s" % (rel and (rel["draft"], rel["prerelease"]), names(gh)))
 want = sorted("%s  %s" % (hashlib.sha256(data).hexdigest(), name) for name, data in FILES.items())
@@ -422,7 +424,7 @@ stale = [{"id": 7, "name": name, "state": "uploaded"} for name in list(FILES) + 
 gh.releases.append({"id": gh.next_id, "tag_name": TAG, "draft": True, "prerelease": True, "assets": stale,
                     "upload_url": "https://uploads.github.com/repos/%s/releases/%d/assets{?name,label}" % (REPO, gh.next_id)})
 case("черновик с устаревшими ассетами переиспользуется", ATTACH + ["--publish"], 0, "reusing draft release", gh, str(tmp))
-if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 4 and len(gh.releases) == 1:
+if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 5 and len(gh.releases) == 1:
     ok("устаревшие ассеты заменены, второго черновика нет")
 else:
     bad("устаревшие ассеты не заменены: %s; черновиков %d" % (names(gh), len(gh.releases)))
@@ -543,14 +545,24 @@ else:
     bad("wrong HEAD: draft was created")
 
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "failure")
+gh.run(chain.MACOS_WORKFLOW, "completed", "success")   # a third run that never started would be waited for, as in life
 case("соседний прогон упал", WAIT, 1, "ended with 'failure', not 'success'", gh)
 if not any(l.startswith("POST") for l in gh.log):
     ok("после упавшего соседа черновик не создаётся")
 else:
     bad("после упавшего соседа были запросы: %s" % gh.log)
 
+# Третья платформа (macOS ARM64, с Oracle 0.1.19): её упавший прогон -- стоп цепочки.
+gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
+gh.run(chain.MACOS_WORKFLOW, "completed", "failure")
+case("упал macOS-прогон", WAIT, 1, "oracle-release-macos.yml run", gh)
+if not any(l.startswith("POST") for l in gh.log):
+    ok("после упавшего macOS-прогона черновик не создаётся")
+else:
+    bad("после упавшего macOS-прогона были запросы: %s" % gh.log)
+
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success")
-case("соседний прогон не завершился в срок", WAIT, 1, "gave up waiting", gh, wait_minutes=0)
+case("соседный прогон не завершился в срок", WAIT, 1, "gave up waiting", gh, wait_minutes=0)
 
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "in_progress")
 # Сосед должен ЗАВЕРШИТЬСЯ во время ожидания: подставка завершает его на
@@ -566,7 +578,8 @@ class Late(GitHub):
         return GitHub.__call__(self, request, timeout)
 
 gh = Late(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "in_progress")
-rc, out, err = case("соседний прогон ещё идёт: ждёт и продолжает", WAIT, 0, "both packaging runs", gh, wait_minutes=5)
+gh.run(chain.MACOS_WORKFLOW, "completed", "success")
+rc, out, err = case("соседный прогон ещё идёт: ждёт и продолжает", WAIT, 0, "all 3 packaging runs", gh, wait_minutes=5)
 if not (rc == 0 and gh.polls >= 3):
     bad("соседний прогон не ждался: опросов %d" % gh.polls)
 
@@ -580,6 +593,17 @@ if not gh.releases:
     ok("без архива черновик не создаётся")
 else:
     bad("без архива создан черновик")
+
+# Все, кроме архива macOS: черновик не создаётся -- релиз без третьей платформы не релиз.
+gh = GitHub(); fresh_runs(gh)
+tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
+directory = stage(tmp)
+(directory / ("nova-oracle-%s-macos-arm64.tar.gz" % VER)).unlink()
+case("нет архива macOS", ATTACH, 1, "nova-oracle-%s-macos-arm64.tar.gz" % VER, gh, tmp, staged=False)
+if not gh.releases:
+    ok("без архива macOS черновик не создаётся")
+else:
+    bad("без архива macOS создан черновик")
 
 gh = GitHub(); fresh_runs(gh)
 gh.refuse[("POST", "/releases")] = (403, '{"message":"Resource not accessible by integration"}')

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# check-release-platforms.py -- a release is released only with BOTH platforms.
+# check-release-platforms.py -- a release is released only with ALL THREE platforms.
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
 # WHY. Owner's word, 2026-12-12: "в релиз всегда включать виндовс + линукс
@@ -59,15 +59,22 @@
 #   python3 scripts/guards/check-release-platforms.py ROOT --tag oracle-v0.1.15 --draft
 # The static mode is called from scripts/gate.sh (step "release platforms").
 # The live mode is run by hand along the release chain; it is not in the gate.
+# Since Oracle 0.1.19 (owner's word, 2026-12-17: the macOS ARM64 build is a
+# release artifact) the third platform is judged the same way:
+# oracle-release-macos.yml fires on the same tag push, uploads strictly, and
+# nova-oracle-<ver>-macos-arm64.tar.gz is in the release. A release of a tag
+# that predates the third platform is not judged retroactively.
 # Registry: docs/plans/221.1-bug-sweep.md, entry "check-release-platforms".
 # Selftest: scripts/guards/selftest/test-check-release-platforms.py.
 """check-release-platforms: a release without one of the platforms is not released.
 
 Owner's word 2026-12-12: Windows and Linux packages are always both in a
-release. Static half: both packaging workflows fire on the same tag push and
-upload with if-no-files-found: error. Live half (--tag, optionally --draft):
-the GitHub release of the tag carries both packages and a complete SHA256SUMS.
+release; 2026-12-17: the macOS ARM64 package too (since Oracle 0.1.19). Static
+half: the three packaging workflows fire on the same tag push and upload with
+if-no-files-found: error. Live half (--tag, optionally --draft): the GitHub
+release of the tag carries the three packages and a complete SHA256SUMS.
 Exit 0 judged and complete, 1 judged and something is missing, 2 no verdict.
+Before 0.1.19 a tag's release had two platforms: it is not judged retroactively.
 Plan: docs/plans/221-release-v0-1.md (registry 221.1); see the comment header.
 """
 
@@ -89,7 +96,10 @@ NAME = "check-release-platforms"
 WORKFLOWS = ".github/workflows"
 LINUX = "oracle-release-linux.yml"
 WINDOWS = "windows-oracle-package.yml"
-PACKAGING = (LINUX, WINDOWS)
+# The macOS ARM64 package, in a release since Oracle 0.1.19 (the owner's word
+# of 2026-12-17: a release artifact, not the macOS experiment workflow).
+MACOS = "oracle-release-macos.yml"
+PACKAGING = (LINUX, WINDOWS, MACOS)
 # The chain that puts both archives and SHA256SUMS into ONE draft release and
 # publishes only on this guard's green (scripts/release/oracle_release.py).
 CHAIN = "oracle-release.yml"
@@ -254,7 +264,7 @@ def judge_chain(root):
         block = re.search(r"^\s*workflows\s*:\s*\n((?:^[ \t]+- .*\n?)+)", text, re.MULTILINE)
         if block:
             names = [v.strip().strip("'\"") for v in re.findall(r"^\s*-\s*(.+?)\s*$", block.group(1), re.MULTILINE)]
-    wanted = [LINUX[:-4], WINDOWS[:-4]]
+    wanted = [w[:-4] for w in PACKAGING]
     deaf = [name for name in wanted if name not in names]
     if deaf:
         problems.append("%s: does not start on the completion of %s -- their archives never "
@@ -306,9 +316,10 @@ def judge_static(root):
     chain_problems, chain_facts = judge_chain(root)
     problems += chain_problems
     facts += chain_facts
-    if len(triggers_by_file) == 2 and set(triggers_by_file[LINUX]) != set(triggers_by_file[WINDOWS]):
-        problems.append("%s and %s fire on different tags: %s vs %s"
-                        % (LINUX, WINDOWS, sorted(triggers_by_file[LINUX]), sorted(triggers_by_file[WINDOWS])))
+    for name in PACKAGING[1:]:
+        if len(triggers_by_file) == len(PACKAGING) and set(triggers_by_file[LINUX]) != set(triggers_by_file[name]):
+            problems.append("%s and %s fire on different tags: %s vs %s"
+                            % (LINUX, name, sorted(triggers_by_file[LINUX]), sorted(triggers_by_file[name])))
     return problems, facts
 
 
@@ -357,7 +368,8 @@ def judge_release(release, download):
     assets = release.get("assets") or []
     names = [a.get("name") for a in assets if a.get("name")]
     expected = ["nova-oracle-%s-linux-x86_64.tar.gz" % version,
-                "nova-oracle-%s-windows-x86_64.zip" % version, SUMS]
+                "nova-oracle-%s-windows-x86_64.zip" % version,
+                "nova-oracle-%s-macos-arm64.tar.gz" % version, SUMS]
     missing = [name for name in expected if name not in names]
     for name in missing:
         where = "the release" if not release.get("draft") else "the draft"
@@ -413,11 +425,12 @@ def main():
             for problem in problems:
                 print("%s: FAIL -- %s" % (NAME, problem), file=sys.stderr)
             print("%s: FAIL -- a packaging workflow lets a release ship without one "
-                  "of the platforms" % NAME, file=sys.stderr)
+                  "of the three platforms" % NAME, file=sys.stderr)
             return 1
-        print("%s ok: both packaging workflows fire on the same tag push and upload "
-              "with if-no-files-found: error; the release chain listens to both, may write "
-              "the guarded draft through %s without automatic publication" % (NAME, CHAIN_SCRIPT))
+        print("%s ok: the three packaging workflows fire on the same tag push and upload "
+              "with if-no-files-found: error; the release chain listens to all of them, may "
+              "write the guarded draft through %s without automatic publication"
+              % (NAME, CHAIN_SCRIPT))
         return 0
 
     if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):
@@ -439,11 +452,11 @@ def main():
     if problems:
         for problem in problems:
             print("%s: FAIL -- %s" % (NAME, problem), file=sys.stderr)
-        print("%s: FAIL -- the %s of %s is not released on both platforms"
+        print("%s: FAIL -- the %s of %s is not released on all three platforms"
               % (NAME, state, args.tag), file=sys.stderr)
         return 1
-    print("%s ok: the %s of %s carries the Linux and the Windows package and a complete %s"
-          % (NAME, state, args.tag, SUMS))
+    print("%s ok: the %s of %s carries the Linux, the Windows and the macOS ARM64 package "
+          "and a complete %s" % (NAME, state, args.tag, SUMS))
     return 0
 
 
