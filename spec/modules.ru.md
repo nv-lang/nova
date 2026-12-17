@@ -404,9 +404,11 @@ feature_name := identifier | string
 выпуском преобразователя исходников; с этого выпуска старая запись — ошибка.
 [D99](decisions/07-modules.md#current-d99)
 
-В кандидате Oracle 0.1.19 (`ccd406bf6`) функция с условием
-`#cfg((target_os = "linux" || target_os = "macos") && !feature = "legacy")`
-по-прежнему прошла проверку и выполнилась на Linux.
+Oracle 0.1.19 отклоняет старую запись и подсказывает замену для первого
+устаревшего условия. Например, используйте
+`#cfg((os.linux || os.macos) && !feature.legacy)`.
+[Преобразователь](../scripts/tools/migrate-cfg-dotted.py) обновляет все три
+условия за один проход.
 
 ## Вывод сборки в C
 

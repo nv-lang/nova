@@ -391,9 +391,11 @@ The `category.name` notation replaced `key = "value"` in 0.1.18 at the same
 time as the source migrator was released; the old notation is an error from
 that release on. [D99](decisions/07-modules.md#current-d99)
 
-In the Oracle 0.1.19 candidate (`ccd406bf6`), a function guarded by
-`#cfg((target_os = "linux" || target_os = "macos") && !feature = "legacy")`
-still passed checking and ran on Linux.
+Oracle 0.1.19 rejects the old spelling and suggests a replacement for
+the first obsolete condition. For example, use
+`#cfg((os.linux || os.macos) && !feature.legacy)`.
+The [migration tool](../scripts/tools/migrate-cfg-dotted.py) can update all
+three conditions in one pass.
 
 ## C build output
 
