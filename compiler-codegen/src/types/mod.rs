@@ -20200,6 +20200,7 @@ impl<'a> TypeCheckCtx<'a> {
     fn check_fn_value_call(
         &self,
         name: &str,
+        callable: Option<&TypeRef>,
         args: &[CallArg],
         call_span: Span,
         gs: &GenericScope,
@@ -20207,7 +20208,7 @@ impl<'a> TypeCheckCtx<'a> {
         call_id: crate::ast::ExprId,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some(slot_ty) = scope.get(name).and_then(|ty| self.peel_func_shape_depth(ty, 0)) else {
+        let Some(slot_ty) = callable.and_then(|ty| self.peel_func_shape_depth(ty, 0)) else {
             return;
         };
         let TypeRef::Func { params, return_type, param_isolation, return_isolated, .. } = &slot_ty else {
@@ -20393,6 +20394,20 @@ impl<'a> TypeCheckCtx<'a> {
             _ => func,
         };
         // Резолвим callee только однозначно (ровно один overload).
+        // A factory result used immediately as a higher-order function
+        // has the same argument contract as a named local holding it.
+        if matches!(base.kind, ExprKind::Call { .. }) {
+            if let Some(ty) = self.infer_expr_type(base, scope) {
+                if let Some(TypeRef::Func { params, .. }) = self.peel_func_shape_depth(&ty, 0) {
+                    if params.iter().any(|t| self.peel_func_shape_depth(t, 0).is_some()) {
+                        self.check_fn_value_call(
+                            "returned function", Some(&ty), args, base.span, gs, scope, call_id, errors,
+                        );
+                    }
+                }
+            }
+            return;
+        }
         let callee: &FnDecl = match &base.kind {
             ExprKind::Ident(n) => {
                 // [Facet-B D307 §1/§3] `priv(file)` free-fn кандидаты видны ТОЛЬКО
@@ -20635,7 +20650,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // arity + per-arg `assignable`, symmetric with the resolved-FnDecl
                     // arg-loop further down for an actual callee.
                     _ => {
-                        self.check_fn_value_call(n, args, base.span, gs, scope, call_id, errors);
+                        self.check_fn_value_call(n, scope.get(n), args, base.span, gs, scope, call_id, errors);
                         return;
                     }
                 }
@@ -26049,19 +26064,14 @@ impl<'a> TypeCheckCtx<'a> {
             }
             let Some(arg) = args.get(ai) else { continue; };
             let Some(param_ret) = self.peel_func_return_depth(&param.ty, 0) else { continue; };
-            // [M-105 follow-up] `infer_expr_type` has no general "free-fn CALL
-            // returning a bare fn-VALUE" arm (its `Call` handling targets typed
-            // callee/receiver returns, not this narrower shape) — a factory call
-            // like `make_int_handler()` (`-> fn(int) -> int`) came back `None`
-            // here, silently falling through to the SAME permissive gap this
-            // whole helper exists to close. Fallback: an UNAMBIGUOUS (single-
-            // overload) free-fn callee's OWN declared return type, read directly
-            // off `self.sig` — bypasses `infer_expr_type` entirely, no body-walk.
             let arg_ty = self.infer_expr_type(arg.expr(), scope).or_else(|| {
-                let ExprKind::Call { func, .. } = &arg.expr().kind else { return None; };
-                let ExprKind::Ident(fname) = &func.kind else { return None; };
-                let overloads = self.sig.free_fns(fname)?;
-                match overloads.as_slice() {
+                // Retain the single-declaration fallback for fn-newtypes.
+                let ExprKind::Call { func, .. } = &arg.expr().kind else { return None };
+                let ExprKind::Ident(name) = &func.kind else { return None };
+                if scope.contains_key(name) || scope.contains_key(&local_shadow_key(name)) {
+                    return None;
+                }
+                match self.sig.free_fns(name)?.as_slice() {
                     [only] => only.return_type.clone(),
                     _ => None,
                 }
@@ -29541,6 +29551,25 @@ impl<'a> TypeCheckCtx<'a> {
                     // Same set as `expr_diverges` ниже + `unreachable`.
                     if matches!(name.as_str(), "panic" | "exit" | "abort" | "unreachable") {
                         return Some(prim_ref("never", expr.span));
+                    }
+                    // D497: preserve the declared function shape before the
+                    // lossy category round trip. Both the argument checker and
+                    // inferred locals need the same result, including nesting.
+                    let factory_result = if let Some(local) = scope.get(name) {
+                        self.peel_func_return_depth(local, 0).flatten()
+                    } else if scope.contains_key(&local_shadow_key(name)) {
+                        None
+                    } else {
+                        match self.sig.free_fns(name).map(Vec::as_slice) {
+                            Some([f]) if f.generics.is_empty() => f.return_type.as_ref()
+                                .filter(|t| matches!(t.strip_modifiers(), TypeRef::Func { .. })).cloned(),
+                            _ => None,
+                        }
+                    };
+                    if let Some(result) = factory_result {
+                        if matches!(result.strip_modifiers(), TypeRef::Func { .. }) {
+                            return Some(result);
+                        }
                     }
                     // Plan 125.1 (Ф.2): propagate `never` для user fns whose
                     // declared return_type resolves к `never`. Requires ВСЕ

@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p1915_paths_neg
+
+type Small protocol { @size() -> int }
+type Large protocol { @extra() -> int; @size() -> int }
+fn produce(x Small) -> ro Small => x
+fn need(f fn(Small) -> ro Large) -> () {}
+fn factory() -> fn(Small) -> ro Small => produce
+fn relay(f fn(Small) -> ro Small) -> () {
+    // nova:expect E7301 -- forwarded result lacks extra
+    need(f)
+}
+
+fn main() {
+    ro local = produce
+    // nova:expect E7301 -- inferred binding preserves the result requirement
+    need(local)
+    // nova:expect E7301 -- factory result lacks extra
+    need(factory())
+    ro returned = factory()
+    // nova:expect E7301 -- binding the factory result keeps its signature
+    need(returned)
+}
