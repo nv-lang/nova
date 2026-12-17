@@ -16964,6 +16964,89 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// #2344: the solver keeps the type shape, but a bare name has no
+    /// span in ResolvedType. Recover its module from the original binding
+    /// before crossing into a caller that may only import the function.
+    fn record_inferred_substs(
+        &self,
+        id: crate::ast::ExprId,
+        mut bindings: Vec<(String, ResolvedType)>,
+        sources: &HashMap<String, TypeRef>,
+    ) {
+        for (param, rt) in &mut bindings {
+            if let Some(source) = sources.get(param) {
+                self.qualify_subst_names(rt, source);
+            }
+        }
+        self.node_substs.borrow_mut().insert(id, bindings);
+    }
+
+    /// Never qualify a binding from the bare-name table's last declaration.
+    /// Require a declaration in the source module or an unambiguous import.
+    fn subst_owner(&self, name: &str, at: Span) -> Option<Vec<String>> {
+        if at == Span::dummy() || !self.colliding_type_names.contains(name) {
+            return None;
+        }
+        let modules = self.file_modules.borrow();
+        let here = modules.get(&at.file_id)?;
+        let alias = self.import_alias_refs.get(&at).filter(|r| r.name == name);
+        let mut local = false;
+        let mut imported = std::collections::BTreeSet::new();
+        let mut owners = std::collections::BTreeSet::new();
+        for (file, types) in &self.file_local_types {
+            if !types.contains_key(name) { continue; }
+            let Some(owner) = modules.get(file) else { continue };
+            owners.insert(owner);
+            if owner == here && alias.is_none() {
+                local = true;
+            }
+            let matches = |path: &[String]| {
+                owner.as_slice() == path || self.file_paths.get(file)
+                    .is_some_and(|p| Self::path_matches_import(p, path))
+            };
+            let visible = match alias {
+                Some(r) => matches(&r.path),
+                None => self.file_fn_imports.get(&at.file_id).into_iter().flatten()
+                    .any(|(path, item)| item == name && matches(path)),
+            };
+            if visible { imported.insert(owner); }
+        }
+        // A file-private collision inside one module has a file key.
+        if owners.len() < 2 { return None; }
+        if local { return Some(here.clone()); }
+        if imported.len() == 1 { return imported.first().cloned().cloned(); }
+        None
+    }
+
+    fn qualify_subst_names(&self, rt: &mut ResolvedType, source: &TypeRef) {
+        use ResolvedType as R;
+        match (rt, source) {
+            (R::Named { name, module, args }, TypeRef::Named { path, generics, span })
+                if path.last() == Some(name) && args.len() == generics.len() =>
+            {
+                if module.is_empty() {
+                    if let Some(owner) = self.subst_owner(name, *span) {
+                        *module = owner;
+                    }
+                }
+                for (arg, tr) in args.iter_mut().zip(generics) {
+                    self.qualify_subst_names(arg, tr);
+                }
+            }
+            (R::Named { name, args, .. }, TypeRef::Array(elem, _)) if name == "Vec" && args.len() == 1 =>
+                self.qualify_subst_names(&mut args[0], elem),
+            (R::FixedArray(_, inner), TypeRef::FixedArray(_, elem, _))
+            | (R::Readonly(inner), TypeRef::Readonly(elem, _)) =>
+                self.qualify_subst_names(inner, elem),
+            (R::Tuple(items), TypeRef::Tuple(types, _)) => {
+                for (item, tr) in items.iter_mut().zip(types) {
+                    self.qualify_subst_names(item, tr);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Plan 196 Ф.4c (constraint-core, Resolve): resolve the DECLARED return type
     /// of a simple (single-overload, concrete-receiver) instance method call
     /// through the constraint solver's `resolve_return` primitive (§0). The
@@ -20173,7 +20256,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     &f.params, Some((args, scope)), Some(&hints),
                                 ) {
                                     self.resolved_types_buf.borrow_mut().insert(call_id, rt);
-                                    self.node_substs.borrow_mut().insert(call_id, bindings);
+                                    self.record_inferred_substs(call_id, bindings, &subst);
                                 }
                             }
                         }
@@ -21543,7 +21626,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     call_id, callee.name, ordered.len()
                                 );
                             }
-                            self.node_substs.borrow_mut().insert(call_id, ordered);
+                            self.record_inferred_substs(call_id, ordered, &subst);
                         }
                     }
                 }
@@ -30609,7 +30692,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     cid, f.name, ordered.len()
                                 );
                             }
-                            self.node_substs.borrow_mut().insert(cid, ordered);
+                            self.record_inferred_substs(cid, ordered, &build_recv_subst(recv, peeled));
                         }
                     }
                 }
@@ -30762,7 +30845,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     cid, f.name, ordered.len()
                                 );
                             }
-                            self.node_substs.borrow_mut().insert(cid, ordered);
+                            self.record_inferred_substs(cid, ordered, &full_subst);
                         }
                     }
                     Some(out_full)
@@ -30852,7 +30935,7 @@ impl<'a> TypeCheckCtx<'a> {
                         cid, method, ordered.len()
                     );
                 }
-                self.node_substs.borrow_mut().insert(cid, ordered.clone());
+                self.record_inferred_substs(cid, ordered.clone(), &subst);
             }
         }
         let _ = channel;
@@ -32276,7 +32359,7 @@ impl<'a> TypeCheckCtx<'a> {
                         cid, method, ordered.len()
                     );
                 }
-                self.node_substs.borrow_mut().insert(cid, ordered);
+                self.record_inferred_substs(cid, ordered, &subst);
             }
         }
         Some(out)
