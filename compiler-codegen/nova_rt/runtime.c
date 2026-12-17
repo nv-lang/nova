@@ -1149,15 +1149,11 @@ static void _worker_async_cb(uv_async_t* h) {
  * not walk the worker table at all. */
 static nova_atomic_int _pump_waiters;
 
-/* Rule V7: THE signal site of the runtime's wake handles (check-vela-
- * wait-discipline counts uv_async_send call sites). Every signal to a
- * worker's wake_handle and to the main thread's _main_wake goes through
- * here — the ones that stood in _worker_dispatch_ready, the deferred
- * close/call queues, nova_runtime_shutdown, nova_runtime_spawn_global and
+/* Rule V7: every signal to a worker's wake_handle and to the main thread's
+ * _main_wake goes through nova_wake_signal (eventloop.h) -- the ones that
+ * stood in _worker_dispatch_ready, the deferred close/call queues,
+ * nova_runtime_shutdown, nova_runtime_spawn_global and
  * nova_runtime_signal_main. */
-static void _wake_signal(uv_async_t* h) {
-    uv_async_send(h);
-}
 
 /* Test door of the sleep rule (Rule V7), armed by NOVA_TEST_SLEEP_DOOR=1.
  *
@@ -1224,7 +1220,7 @@ static bool _sleep_door_play(NovaWorker* w) {
 static bool _worker_wake_send(NovaWorker* w) {
     __atomic_add_fetch(&w->wake_token, 1, __ATOMIC_ACQ_REL);
     if (nova_aint_load(&_pool_state) == NOVA_POOL_STOPPED) return false;
-    _wake_signal(&w->wake_handle);
+    nova_wake_signal(&w->wake_handle);
     return true;
 }
 
@@ -3023,7 +3019,7 @@ void nova_runtime_spawn_into(struct NovaFiberQueue* scope,
  * plan83_6 spawn-pool tests. */
 void nova_runtime_signal_main(void) {
     if (_main_wake_inited) {
-        _wake_signal(&_main_wake);
+        nova_wake_signal(&_main_wake);
     }
     /* 221.1 nested-scope-channel-hang: a worker that joins a nested scope
      * waits on its own loop (pump step 5), not on a poll — a fiber of that
@@ -3605,7 +3601,7 @@ int nova_loop_defer_close(uv_loop_t* loop,
     q->count++;
     nova_mutex_unlock(&q->mu);
     /* Wake the loop thread so it drains the queue promptly. */
-    _wake_signal(wake);
+    nova_wake_signal(wake);
     if (w) nova_mutex_unlock(&w->wake_mu);
     return 0;
 }
@@ -3682,7 +3678,7 @@ int nova_loop_defer_call(uv_loop_t* loop, NovaDeferredCallFn fn, void* arg) {
     q->jobs[q->count].arg = arg;
     q->count++;
     nova_mutex_unlock(&q->mu);
-    _wake_signal(wake);
+    nova_wake_signal(wake);
     if (w) nova_mutex_unlock(&w->wake_mu);
     return 0;
 }
