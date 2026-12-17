@@ -1,0 +1,20 @@
+// EXPECT_STDOUT option ok
+module standalone.rc6_callback_option
+import std.fs.{Fs}
+import std.os.{Proc}
+
+fn track(run fn() Fs Proc -> Option[str]) Fs Proc -> str {
+    ro response = run()
+    match response {
+        Some(data) => data
+        None => "missing"
+    }
+}
+
+fn run() -> int => 1
+
+fn main() Fs Proc Io -> () {
+    assert(track(fn() Fs Proc -> Option[str] { Some("ok") }) == "ok")
+    assert(run() == 1)
+    println("option ok")
+}

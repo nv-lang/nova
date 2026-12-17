@@ -1,0 +1,3 @@
+module standalone.rc6_provider
+
+export fn via(run fn() -> str) -> str => run()

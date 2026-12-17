@@ -33,6 +33,27 @@ pub fn frame_reads(params: &[&str], walk: impl FnOnce(&mut HashSet<String>, &mut
     (BOUND_READS.with(|r| r.borrow_mut().take()).unwrap_or_default(), free)
 }
 
+// A shorthand field reads the same name as an explicit identifier, but
+// has no expression ID of its own. Never attribute it to the whole literal.
+fn record_read(name: &str, id: Option<ExprId>, bound: &HashSet<String>, out: &mut HashSet<String>) {
+    if !bound.contains(name) {
+        out.insert(name.to_owned());
+        return;
+    }
+    BOUND_READS.with(|r| {
+        if let Some(set) = r.borrow_mut().as_mut() {
+            set.insert(name.to_owned());
+        }
+    });
+    if let Some(id) = id {
+        BOUND_READ_IDS.with(|r| {
+            if let Some(set) = r.borrow_mut().as_mut() {
+                set.insert(id);
+            }
+        });
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Plan 62.D bis-1 (2026-05-18): scope-aware free-variable collector.
 // The original `collect_free_idents` is misnamed — it returns ALL
@@ -62,14 +83,7 @@ pub fn collect_truly_free_idents(
 ) {
     match &expr.kind {
         ExprKind::SelfAccess => { out.insert("@".to_string()); }
-        ExprKind::Ident(n) => {
-            if !bound.contains(n) {
-                out.insert(n.clone());
-            } else {
-                BOUND_READS.with(|r| if let Some(set) = r.borrow_mut().as_mut() { set.insert(n.clone()); }); // #1397
-                BOUND_READ_IDS.with(|r| if let Some(set) = r.borrow_mut().as_mut() { set.insert(expr.id); }); // #1441
-            }
-        }
+        ExprKind::Ident(n) => record_read(n, Some(expr.id), bound, out),
         ExprKind::Path(parts) if parts.len() == 2 => { out.insert(format!("{}.{}", parts[0], parts[1])); } // D184 amend: `Type.NAME` read
         ExprKind::Binary { left, right, .. } => {
             collect_truly_free_idents(left, bound, out);
@@ -324,7 +338,11 @@ pub fn collect_truly_free_idents(
             // Spread `...expr` is encoded as a field with is_spread=true and
             // value=Some(expr), so recursing every f.value covers it.
             for f in fields {
-                if let Some(v) = &f.value { collect_truly_free_idents(v, bound, out); }
+                if let Some(v) = &f.value {
+                    collect_truly_free_idents(v, bound, out);
+                } else {
+                    record_read(&f.name, None, bound, out);
+                }
             }
         }
         ExprKind::With { bindings, body } => {

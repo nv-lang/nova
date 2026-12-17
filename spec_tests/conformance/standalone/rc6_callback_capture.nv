@@ -1,0 +1,18 @@
+// EXPECT_STDOUT capture ok
+module standalone.rc6_callback_capture
+
+type Intent { operation_id str, request_id str, fingerprint str }
+
+fn make_intent(build fn(str) -> Intent) -> Intent => build("request")
+
+fn main() Io -> () {
+    ro operation_id = "operation"
+    ro digest = "hash"
+    ro intent = make_intent(fn(request_id str) -> Intent {
+        Intent { operation_id, request_id, fingerprint: digest }
+    })
+    assert(intent.operation_id == "operation")
+    assert(intent.request_id == "request")
+    assert(intent.fingerprint == "hash")
+    println("capture ok")
+}
