@@ -1,0 +1,13 @@
+// no-marker: exact JSON is checked in the test
+module standalone.p1801_encode
+
+import std.encoding.serde.{json_encode}
+
+#impl(Serialize)
+type Rows value { ro rows [][]int }
+
+test "encode a nested vector directly and through a derived field" {
+    ro rows [][]int = [[1, 2], [3]]
+    assert(json_encode(rows)!! == "[[1,2],[3]]")
+    assert(json_encode(Rows{ rows })!! == "{\"rows\":[[1,2],[3]]}")
+}
