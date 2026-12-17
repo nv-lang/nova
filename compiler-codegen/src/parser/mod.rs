@@ -1771,7 +1771,8 @@ impl Parser {
         // export/external/realtime/contract attrs. Если predicate inactive
         // для current target/features — item пропускается (return None),
         // но всё равно полностью парсится (для корректного advance токенов).
-        let item_cfg: Option<CfgPredicate> = if matches!(self.peek().kind, TokenKind::Hash)
+        let mut predicates = Vec::new();
+        while matches!(self.peek().kind, TokenKind::Hash)
             && matches!(
                 self.tokens.get(self.pos + 1).map(|t| &t.kind),
                 Some(TokenKind::Ident(name)) if name == "cfg"
@@ -1790,9 +1791,12 @@ impl Parser {
             }
             self.bump(); // )
             self.skip_newlines();
-            Some(pred)
-        } else {
-            None
+            predicates.push(pred);
+        }
+        let item_cfg = match predicates.len() {
+            0 => None,
+            1 => predicates.pop(),
+            _ => Some(CfgPredicate::All(predicates)),
         };
 
         // Plan 45 Ф.3 / D105: doc-атрибуты `#deprecated(...)`, `#since(...)`,
