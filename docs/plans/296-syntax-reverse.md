@@ -62,7 +62,7 @@
 
 | Ответственность | RU | EN | Проверка |
 | --- | --- | --- | --- |
-| Фильтрация функций до разрешения имён D495 и видимость между файлами | [Модули](../../spec/modules.ru.md#L82) | [Modules](../../spec/modules.md#L77) | [Неактивная локальная функция](296-modules-coverage.md#L134) |
+| Фильтрация функций до разрешения имён D495 и видимость между файлами | [Модули](../../spec/modules.ru.md#L93) | [Modules](../../spec/modules.md#L88) | [Неактивная локальная функция](296-modules-coverage.md#L134) |
 | Стоимость передачи D488, раскрутка и очистка D314 | [Рантайм](../../spec/runtime.ru.md#очистка-области) | [Runtime](../../spec/runtime.md#panic-and-process-exit) | [Карта рантайма](296-runtime-coverage.md) |
 | Строки эффектов D448 | [Эффекты](../../spec/effects.ru.md#L199) | [Effects](../../spec/effects.md#L197) | [Карта эффектов](296-effects-coverage.md) |
 | Время жизни области D414, отмена D442 и захваты D415 | [Конкурентность](../../spec/concurrency.ru.md) | [Concurrency](../../spec/concurrency.md) | [Карта конкурентности](296-concurrency-coverage.md) |

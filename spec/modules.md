@@ -10,6 +10,17 @@ For example, peer files in `app/admin/` declare `module app.admin`.
 A module in a nested directory has its own namespace. Use an import
 to reach members of that namespace. [D29](decisions/07-modules.md#current-d29)
 
+An optional `_module.nv` configures the whole directory (D100). Use the
+same module name as in the other files. Put only module attributes and
+the module declaration here. The test runner skips this file as a
+standalone test. `#doc` contributes module documentation. Files inherit
+the prelude choice unless they override it locally.
+
+A module-level `#forbid` covers all peers and transitive imports.
+A false `#cfg` excludes the entire directory. On Linux, Oracle 0.1.18
+still imported a directory restricted to Windows. It also accepted a
+different module name in `_module.nv` (plan 296, findings 112 and 113).
+
 Module import cycles are allowed. The resolver collects declarations
 before resolving uses in bodies. [D29](decisions/07-modules.md#current-d29) → [D291](decisions/07-modules.md#current-d291)
 
