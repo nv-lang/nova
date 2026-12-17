@@ -1,0 +1,9 @@
+// Probe: spec/syntax.md, "An unescaped newline raises E_STR_RAW_NEWLINE".
+module probe_str_raw_newline
+
+fn raw_newline_bad() -> str {
+    "abc
+    def"
+}
+
+fn main() Io -> () => println(raw_newline_bad())

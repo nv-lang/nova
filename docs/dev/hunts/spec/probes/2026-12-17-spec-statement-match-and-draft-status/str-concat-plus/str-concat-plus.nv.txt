@@ -1,0 +1,8 @@
+// Probe: spec/syntax.md, "For `str`, using `+` is an error (E_STR_CONCAT_PLUS)".
+module probe_str_concat_plus
+
+fn main() Io -> () {
+    ro a = "ab"
+    ro b = "cd"
+    println(a + b)
+}

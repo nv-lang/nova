@@ -1,0 +1,12 @@
+// Probe: spec/syntax.md, "Mixing bare and value exits raises
+// E_LOOP_BREAK_MIXED ... In the tested examples Oracle reports
+// E_STMT_SEP_MISSING at the first value after `break`".
+module probe_loop_break_mixed
+
+fn main() Io -> () {
+    ro v = loop {
+        break
+        break 1
+    }
+    println(v)
+}

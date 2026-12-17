@@ -1,0 +1,16 @@
+// Probe: spec/syntax.md, "Incomplete coverage is an error
+// (E_MATCH_NON_EXHAUSTIVE). The diagnostic lists missing variants."
+module probe_match_non_exhaustive_enum
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn main() Io -> () {
+    ro c = Color.Red
+    match c {
+        Color.Red => println("red")
+        Color.Green => println("green")
+    }
+}

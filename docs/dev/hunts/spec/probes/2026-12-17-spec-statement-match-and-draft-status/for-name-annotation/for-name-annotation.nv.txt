@@ -1,0 +1,10 @@
+// Probe: spec/syntax.md, "An annotation on a name in a pattern checks the
+// element type (D486)". The chapter records that Oracle 0.1.18 rejected
+// `for (a int, b) in pairs` during parsing.
+module probe_for_name_annotation
+
+fn main() Io -> () {
+    for n int in [1, 2, 3] {
+        println(n)
+    }
+}

@@ -1,0 +1,18 @@
+// Probe: spec/conversions.md, "In Oracle 0.1.16, `nova check` rejects
+// `to_i16()` and `to_u8()` on `f32` and `f64` with `E_TYPE_NOT_IN_SET`."
+// The rule above that note says a floating-point source truncates toward
+// zero before the range check.
+module probe_float_checked_conversion
+
+fn main() Io -> () {
+    ro x f64 = 1.5
+    ro y f32 = 300.25
+    match x.to_i16() {
+        Ok(v) => println("i16 ${v}")
+        Err(e) => println("i16 range error")
+    }
+    match y.to_u8() {
+        Ok(v) => println("u8 ${v}")
+        Err(e) => println("u8 range error")
+    }
+}

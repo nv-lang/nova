@@ -1,0 +1,19 @@
+// Probe: is the escape of match-non-exhaustive-enum explained by the match
+// standing as a statement? Same enum as the corpus negative fixture
+// d65_match_non_exhaustive_neg.nv, bare arms, statement position, `Blue`
+// not covered.
+module probe_match_statement_bare_arms
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn main() Io -> () {
+    ro c = Color.Blue
+    match c {
+        Red => println("red")
+        Green => println("green")
+    }
+    println("after")
+}

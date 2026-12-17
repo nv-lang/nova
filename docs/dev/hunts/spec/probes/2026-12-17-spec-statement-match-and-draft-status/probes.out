@@ -1,0 +1,145 @@
+nova 0.1.19
+===== float-checked-conversion: nova check
+FAIL: float-checked-conversion.nv
+  float-checked-conversion.nv:10:11: error: [E_TYPE_NOT_IN_SET] type `f64` is not a member of type-set `Ints` — the method `to_i16` is a blanket bounded to that set (`fn[T Ints] T @to_i16`), so it exists but does not apply to th
+    fix: convert first (`f64 as <a member of Ints>`), or use a method defined for `f64`.
+  10 |     match x.to_i16() {
+    |           ^^^^^^^^
+  float-checked-conversion.nv:14:11: error: [E_TYPE_NOT_IN_SET] type `f32` is not a member of type-set `Ints` — the method `to_u8` is a blanket bounded to that set (`fn[T Ints] T @to_u8`), so it exists but does not apply to this
+    fix: convert first (`f32 as <a member of Ints>`), or use a method defined for `f32`.
+  14 |     match y.to_u8() {
+    |           ^^^^^^^
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- float-checked-conversion: build failed
+error: float-checked-conversion.nv:10:11: error: [E_TYPE_NOT_IN_SET] type `f64` is not a member of type-set `Ints` — the method `to_i16` is a blanket bounded to that set (`fn[T Ints] T @to_i16
+float-checked-conversion.nv:14:11: error: [E_TYPE_NOT_IN_SET] type `f32` is not a member of type-set `Ints` — the method `to_u8` is a blanket bounded to that set (`fn[T Ints] T @to_u8`), so it exists but does
+===== for-name-annotation: nova check
+ok: for-name-annotation.nv
+
+===== SUMMARY =====
+PASS: 1  FAIL: 0
+check exit 0
+----- for-name-annotation: built, run
+1
+2
+3
+run exit 0
+===== for-tuple-annotation: nova check
+FAIL: for-tuple-annotation.nv
+  for-tuple-annotation.nv:6:12: error: expected `)`, got identifier
+  6 |     for (a int, b) in [(1, 2), (3, 4)] {
+    |            ^^^
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- for-tuple-annotation: build failed
+error: for-tuple-annotation.nv:6:12: error: expected `)`, got identifier
+===== loop-break-mixed: nova check
+FAIL: loop-break-mixed.nv
+  loop-break-mixed.nv:9:15: error: [E_STMT_SEP_MISSING] two statements on the same line must be separated by `;` (D452, Plan 264) — nothing but whitespace follows the previous statement here; this reads as one statement running
+  9 |         break 1
+    |               ^
+    help: insert `;` before this statement --> loop-break-mixed.nv:9:15 [machine-applicable]
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- loop-break-mixed: build failed
+error: loop-break-mixed.nv:9:15: error: [E_STMT_SEP_MISSING] two statements on the same line must be separated by `;` (D452, Plan 264) — nothing but whitespace follows the previous statement h
+===== loop-break-type-mismatch: nova check
+FAIL: loop-break-type-mismatch.nv
+  loop-break-type-mismatch.nv:7:15: error: [E_STMT_SEP_MISSING] two statements on the same line must be separated by `;` (D452, Plan 264) — nothing but whitespace follows the previous statement here; this reads as one statement
+  7 |         break 1
+    |               ^
+    help: insert `;` before this statement --> loop-break-type-mismatch.nv:7:15 [machine-applicable]
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- loop-break-type-mismatch: build failed
+error: loop-break-type-mismatch.nv:7:15: error: [E_STMT_SEP_MISSING] two statements on the same line must be separated by `;` (D452, Plan 264) — nothing but whitespace follows the previous sta
+===== match-expr-qualified-arms: nova check
+FAIL: match-expr-qualified-arms.nv
+  match-expr-qualified-arms.nv:13:5: error: [E_MATCH_NON_EXHAUSTIVE] `match` по сумме `Color` не покрывает вариант: `Blue`. Непокрытый вариант дал бы ТИХО неверный рез�
+  13 |     match c {
+    |     ^^^^^^^^^
+    | ... (2 more lines)
+  16 |     }
+    | ~~~~
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- match-expr-qualified-arms: build failed
+error: match-expr-qualified-arms.nv:13:5: error: [E_MATCH_NON_EXHAUSTIVE] `match` по сумме `Color` не покрывает вариант: `Blue`. Непокрытый вариант да
+===== match-non-exhaustive-enum: nova check
+ok: match-non-exhaustive-enum.nv
+
+===== SUMMARY =====
+PASS: 1  FAIL: 0
+check exit 0
+----- match-non-exhaustive-enum: built, run
+red
+run exit 0
+===== match-statement-bare-arms: nova check
+ok: match-statement-bare-arms.nv
+
+===== SUMMARY =====
+PASS: 1  FAIL: 0
+check exit 0
+----- match-statement-bare-arms: built, run
+after
+run exit 0
+===== match-statement-qualified-blue: nova check
+ok: match-statement-qualified-blue.nv
+
+===== SUMMARY =====
+PASS: 1  FAIL: 0
+check exit 0
+----- match-statement-qualified-blue: built, run
+after
+run exit 0
+===== str-concat-plus: nova check
+FAIL: str-concat-plus.nv
+  str-concat-plus.nv:7:13: error: [E_STR_CONCAT_PLUS] string `+` is not part of the language; use string interpolation (`"${a}${b}"`) instead — or, inside a loop, a `StringBuilder` + `.append` (repeated `+` is O(n²)). `@concat`
+  7 |     println(a + b)
+    |             ^^^^^
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- str-concat-plus: build failed
+error: str-concat-plus.nv:7:13: error: [E_STR_CONCAT_PLUS] string `+` is not part of the language; use string interpolation (`"${a}${b}"`) instead — or, inside a loop, a `StringBuilder` + `.ap
+===== str-raw-newline: nova check
+FAIL: str-raw-newline.nv
+  str-raw-newline.nv:5:5: error: [E_STR_RAW_NEWLINE] a raw newline inside a "..." literal is not allowed: end the line with `\` to continue the string, or use a backtick literal `` `...` `` for multi-line text (D467)
+  5 |     "abc
+    |     ^^^^
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- str-raw-newline: build failed
+error: str-raw-newline.nv:5:5: error: [E_STR_RAW_NEWLINE] a raw newline inside a "..." literal is not allowed: end the line with `\` to continue the string, or use a backtick literal `` `...` ``
+===== try-in-fail-fn: nova check
+FAIL: try-in-fail-fn.nv
+  13 |     ro n = parse(s)?
+    |            ^^^^^^^^
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1
+----- try-in-fail-fn: build failed
+error: try-in-fail-fn.nv:13:12: error: [E_TRY_IN_FAIL_FN] `?` разрешён только в функции, возвращающей `Result[T,E]` / `Option[T]` (проброс значени

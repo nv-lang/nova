@@ -1,0 +1,17 @@
+// Probe: what the accepted program of match-non-exhaustive-enum does when
+// the value is the variant that no arm covers.
+module probe_match_statement_qualified_blue
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn main() Io -> () {
+    ro c = Color.Blue
+    match c {
+        Color.Red => println("red")
+        Color.Green => println("green")
+    }
+    println("after")
+}
