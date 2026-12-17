@@ -47,7 +47,8 @@ fn main() Proc Io Os Time -> () {
     supervised {
         match sleeper().tree(Tree.Group).start() {
             Err(e) => panic("p2038: start: ${e}")
-            Ok(consume child) => {
+            Ok(consume owned) => {
+                consume child = owned
                 // Wait until the child leads its group (setsid happens
                 // between fork and exec), then kill the GROUP from outside
                 // the Child handle — the "внешний надзор" of the carrier.
