@@ -10761,21 +10761,22 @@ static NovaRes_NovaValue_Child_NovaValue_IoError* nova_fn_3std2os11real_launch(N
     nova_int modes = nova_int_checked_add(streams, nova_fn_3std2os9tree_code((cmd.tree_mode)));
     Nova_Vec____nova_byte _nv_tmp_813 = {0};
     Nova_Vec____nova_byte* program = Nova_str_method_bytes((cmd.program));
-    typedef nova_int _nv_lvt_49;
-    nova_int err = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_49;
+    nova_int* err = (nova_int*)nova_alloc(sizeof(nova_int));
+    *err = ((nova_int)0LL);
     void* _nv_tmp_814;
     {
-        _nv_tmp_814 = (void*)(proc_spawn(((program)->data), Vec____nova_byte_method_len(program), ((argv)->data), Vec____nova_byte_method_len(argv), Vec____nova_str_method_len((cmd.args)), ((env_blob)->data), Vec____nova_byte_method_len(env_blob), Vec____NovaValue_EnvVar_method_len(deduped), use_env, ((cwd_bytes)->data), Vec____nova_byte_method_len(cwd_bytes), modes, input_fd, (&err)));
+        _nv_tmp_814 = (void*)(proc_spawn(((program)->data), Vec____nova_byte_method_len(program), ((argv)->data), Vec____nova_byte_method_len(argv), Vec____nova_str_method_len((cmd.args)), ((env_blob)->data), Vec____nova_byte_method_len(env_blob), Vec____NovaValue_EnvVar_method_len(deduped), use_env, ((cwd_bytes)->data), Vec____nova_byte_method_len(cwd_bytes), modes, input_fd, err));
     }
     void* h = _nv_tmp_814;
     nova_unit _nv_if_815;
-    if ((err == Nova_const_std_os_PROCESS_CANCELLED)) {
+    if (((*err) == Nova_const_std_os_PROCESS_CANCELLED)) {
         return nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(Nova_IoError_static_new((nova_int)(intptr_t)nova_make_ErrorKind_Interrupted(), _nova_strlit_4328f78ab20e1f98));
     }
     (void)(_nv_if_815);
     NovaRes_NovaValue_Child_NovaValue_IoError* _nv_if_816;
-    if ((err < ((nova_int)0LL))) {
-        _nv_if_816 = (NovaRes_NovaValue_Child_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(nova_fn_3std2os11proc_io_err(err, _nova_strlit_4328f78ab20e1f98)));
+    if (((*err) < ((nova_int)0LL))) {
+        _nv_if_816 = (NovaRes_NovaValue_Child_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_Child_NovaValue_IoError_Err(nova_fn_3std2os11proc_io_err((*err), _nova_strlit_4328f78ab20e1f98)));
     } else {
         NovaValue_Child _nv_tmp_817;
         _nv_tmp_817.handle = (void*)(h);
@@ -10806,13 +10807,15 @@ static NovaOpt_NovaValue_ChildPipe nova_fn_3std2os14real_take_pipe(NovaValue_Chi
 
 static NovaRes_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os9real_wait(NovaValue_Child child) {
     nova_preempt_check();
-    typedef nova_int _nv_lvt_50;
-    nova_int code = ((nova_int)0LL);
-    typedef nova_int _nv_lvt_51;
-    nova_int sig = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_50;
+    nova_int* code = (nova_int*)nova_alloc(sizeof(nova_int));
+    *code = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_51;
+    nova_int* sig = (nova_int*)nova_alloc(sizeof(nova_int));
+    *sig = ((nova_int)0LL);
     nova_int _nv_tmp_823;
     {
-        _nv_tmp_823 = (nova_int)(proc_child_wait((child.handle), (&code), (&sig)));
+        _nv_tmp_823 = (nova_int)(proc_child_wait((child.handle), code, sig));
     }
     nova_int rc = _nv_tmp_823;
     NovaRes_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_824;
@@ -10823,7 +10826,7 @@ static NovaRes_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os9real_wait
         if ((rc < ((nova_int)0LL))) {
             _nv_if_825 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_ExitStatus_NovaValue_IoError_Err(nova_fn_3std2os11proc_io_err(rc, _nova_strlit_d85347f3240f567e)));
         } else {
-            _nv_if_825 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_ExitStatus_NovaValue_IoError_Ok(nova_fn_3std2os14exit_status_of(code, sig)));
+            _nv_if_825 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_ExitStatus_NovaValue_IoError_Ok(nova_fn_3std2os14exit_status_of((*code), (*sig))));
         }
         _nv_if_824 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(_nv_if_825);
     }
@@ -10833,18 +10836,20 @@ static NovaRes_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os9real_wait
 
 static NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os13real_try_wait(NovaValue_Child child) {
     nova_preempt_check();
-    typedef nova_int _nv_lvt_52;
-    nova_int code = ((nova_int)0LL);
-    typedef nova_int _nv_lvt_53;
-    nova_int sig = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_52;
+    nova_int* code = (nova_int*)nova_alloc(sizeof(nova_int));
+    *code = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_53;
+    nova_int* sig = (nova_int*)nova_alloc(sizeof(nova_int));
+    *sig = ((nova_int)0LL);
     nova_int _nv_tmp_827;
     {
-        _nv_tmp_827 = (nova_int)(proc_child_try_wait((child.handle), (&code), (&sig)));
+        _nv_tmp_827 = (nova_int)(proc_child_try_wait((child.handle), code, sig));
     }
     nova_int rc = _nv_tmp_827;
     NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_828;
     if ((rc == ((nova_int)0LL))) {
-        _nv_if_828 = (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError_Ok(((NovaOpt_NovaValue_ExitStatus){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_3std2os14exit_status_of(code, sig))})));
+        _nv_if_828 = (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError_Ok(((NovaOpt_NovaValue_ExitStatus){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_3std2os14exit_status_of((*code), (*sig)))})));
     } else {
         NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_829;
         if ((rc == ((nova_int)1LL))) {
@@ -10860,18 +10865,20 @@ static NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os13
 
 static NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os17real_wait_timeout(NovaValue_Child child, NovaValue_Duration d) {
     nova_preempt_check();
-    typedef nova_int _nv_lvt_54;
-    nova_int code = ((nova_int)0LL);
-    typedef nova_int _nv_lvt_55;
-    nova_int sig = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_54;
+    nova_int* code = (nova_int*)nova_alloc(sizeof(nova_int));
+    *code = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_55;
+    nova_int* sig = (nova_int*)nova_alloc(sizeof(nova_int));
+    *sig = ((nova_int)0LL);
     nova_int _nv_tmp_831;
     {
-        _nv_tmp_831 = (nova_int)(proc_child_wait_ms((child.handle), ((nova_int)(Nova_Duration_method_millis(d))), (&code), (&sig)));
+        _nv_tmp_831 = (nova_int)(proc_child_wait_ms((child.handle), ((nova_int)(Nova_Duration_method_millis(d))), code, sig));
     }
     nova_int rc = _nv_tmp_831;
     NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_832;
     if ((rc == ((nova_int)0LL))) {
-        _nv_if_832 = (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError_Ok(((NovaOpt_NovaValue_ExitStatus){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_3std2os14exit_status_of(code, sig))})));
+        _nv_if_832 = (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError_Ok(((NovaOpt_NovaValue_ExitStatus){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_3std2os14exit_status_of((*code), (*sig)))})));
     } else {
         NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_833;
         if ((rc == ((nova_int)1LL))) {
@@ -11068,20 +11075,21 @@ static NovaRes_NovaValue_PtyChild_NovaValue_IoError* nova_fn_3std2os15real_pty_l
     Nova_Vec____nova_byte* cwd_bytes = _nv_match_855;
     Nova_Vec____nova_byte _nv_tmp_858 = {0};
     Nova_Vec____nova_byte* program = Nova_str_method_bytes((cmd.program));
-    typedef nova_int _nv_lvt_56;
-    nova_int err = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_56;
+    nova_int* err = (nova_int*)nova_alloc(sizeof(nova_int));
+    *err = ((nova_int)0LL);
     void* _nv_tmp_859;
     {
-        _nv_tmp_859 = (void*)(proc_pty_spawn(((program)->data), Vec____nova_byte_method_len(program), ((argv)->data), Vec____nova_byte_method_len(argv), Vec____nova_str_method_len((cmd.args)), ((env_blob)->data), Vec____nova_byte_method_len(env_blob), Vec____NovaValue_EnvVar_method_len(deduped), use_env, ((cwd_bytes)->data), Vec____nova_byte_method_len(cwd_bytes), (size.rows), (size.cols), (&err)));
+        _nv_tmp_859 = (void*)(proc_pty_spawn(((program)->data), Vec____nova_byte_method_len(program), ((argv)->data), Vec____nova_byte_method_len(argv), Vec____nova_str_method_len((cmd.args)), ((env_blob)->data), Vec____nova_byte_method_len(env_blob), Vec____NovaValue_EnvVar_method_len(deduped), use_env, ((cwd_bytes)->data), Vec____nova_byte_method_len(cwd_bytes), (size.rows), (size.cols), err));
     }
     void* h = _nv_tmp_859;
     NovaRes_NovaValue_PtyChild_NovaValue_IoError* _nv_if_860;
-    if ((err == Nova_const_std_os_PROC_UNSUPPORTED)) {
+    if (((*err) == Nova_const_std_os_PROC_UNSUPPORTED)) {
         _nv_if_860 = (NovaRes_NovaValue_PtyChild_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_PtyChild_NovaValue_IoError_Err(Nova_IoError_static_new((nova_int)(intptr_t)nova_make_ErrorKind_Unsupported(), _nova_strlit_c14ec65ee9e36c8c)));
     } else {
         NovaRes_NovaValue_PtyChild_NovaValue_IoError* _nv_if_861;
-        if ((err < ((nova_int)0LL))) {
-            _nv_if_861 = (NovaRes_NovaValue_PtyChild_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_PtyChild_NovaValue_IoError_Err(nova_fn_3std2os11proc_io_err(err, _nova_strlit_74235aab871f242f)));
+        if (((*err) < ((nova_int)0LL))) {
+            _nv_if_861 = (NovaRes_NovaValue_PtyChild_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_PtyChild_NovaValue_IoError_Err(nova_fn_3std2os11proc_io_err((*err), _nova_strlit_74235aab871f242f)));
         } else {
             NovaValue_PtyChild _nv_tmp_862;
             _nv_tmp_862.handle = (void*)(h);
@@ -11138,13 +11146,15 @@ static NovaRes_nova_unit_NovaValue_IoError* nova_fn_3std2os15real_pty_resize(Nov
 
 static NovaRes_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os13real_pty_wait(NovaValue_PtyChild pty) {
     nova_preempt_check();
-    typedef nova_int _nv_lvt_57;
-    nova_int code = ((nova_int)0LL);
-    typedef nova_int _nv_lvt_58;
-    nova_int sig = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_57;
+    nova_int* code = (nova_int*)nova_alloc(sizeof(nova_int));
+    *code = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_58;
+    nova_int* sig = (nova_int*)nova_alloc(sizeof(nova_int));
+    *sig = ((nova_int)0LL);
     nova_int _nv_tmp_872;
     {
-        _nv_tmp_872 = (nova_int)(proc_pty_wait((pty.handle), (&code), (&sig)));
+        _nv_tmp_872 = (nova_int)(proc_pty_wait((pty.handle), code, sig));
     }
     nova_int rc = _nv_tmp_872;
     NovaRes_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_873;
@@ -11155,7 +11165,7 @@ static NovaRes_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os13real_pty
         if ((rc < ((nova_int)0LL))) {
             _nv_if_874 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_ExitStatus_NovaValue_IoError_Err(nova_fn_3std2os11proc_io_err(rc, _nova_strlit_d373ef0b821c6009)));
         } else {
-            _nv_if_874 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_ExitStatus_NovaValue_IoError_Ok(nova_fn_3std2os14exit_status_of(code, sig)));
+            _nv_if_874 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaValue_ExitStatus_NovaValue_IoError_Ok(nova_fn_3std2os14exit_status_of((*code), (*sig))));
         }
         _nv_if_873 = (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*)(_nv_if_874);
     }
@@ -11165,18 +11175,20 @@ static NovaRes_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os13real_pty
 
 static NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* nova_fn_3std2os17real_pty_try_wait(NovaValue_PtyChild pty) {
     nova_preempt_check();
-    typedef nova_int _nv_lvt_59;
-    nova_int code = ((nova_int)0LL);
-    typedef nova_int _nv_lvt_60;
-    nova_int sig = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_59;
+    nova_int* code = (nova_int*)nova_alloc(sizeof(nova_int));
+    *code = ((nova_int)0LL);
+    typedef nova_int* _nv_lvt_60;
+    nova_int* sig = (nova_int*)nova_alloc(sizeof(nova_int));
+    *sig = ((nova_int)0LL);
     nova_int _nv_tmp_876;
     {
-        _nv_tmp_876 = (nova_int)(proc_pty_try_wait((pty.handle), (&code), (&sig)));
+        _nv_tmp_876 = (nova_int)(proc_pty_try_wait((pty.handle), code, sig));
     }
     nova_int rc = _nv_tmp_876;
     NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_877;
     if ((rc == ((nova_int)0LL))) {
-        _nv_if_877 = (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError_Ok(((NovaOpt_NovaValue_ExitStatus){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_3std2os14exit_status_of(code, sig))})));
+        _nv_if_877 = (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*)(nova_make_NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError_Ok(((NovaOpt_NovaValue_ExitStatus){.tag = NOVA_TAG_Option_Some, .value = (nova_fn_3std2os14exit_status_of((*code), (*sig)))})));
     } else {
         NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* _nv_if_878;
         if ((rc == ((nova_int)1LL))) {
