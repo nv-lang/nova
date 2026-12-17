@@ -1499,6 +1499,21 @@ own type parameters follow the method name, as in
 For an array receiver, declare the element parameter before the receiver,
 as in `fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
 
+For a user-defined receiver, infer the two sets of arguments independently
+(D119). In `fn Box[T] @map[U](f fn(T) -> U) -> Box[U]`, the receiver
+supplies `T`. In `w.map{|x| x.to_str()}` on a `Box[int]`, the parameter
+`x` has type `int` and the closure result determines `U` as `str`.
+The result is a `Box[str]`, so the next call on it starts with `T = str`.
+A parameter of type `U` can also infer `U` directly from its argument.
+Each distinct pair of types gets its own specialization. Repeating the
+same pair reuses it.
+
+A method type parameter can have its own bounds. If the arguments do not
+determine `U`, supply it explicitly, as in `w.count[str]()` for a method
+returning `Option[U]`. An explicit type must agree with the arguments.
+Oracle 0.1.18 passed both a mismatched explicit type and a missing type
+through `nova check`. The builds failed later (plan 296, findings 105 and 106).
+
 ## Delegation with `use name Type`
 
 In a record, `use account Account` creates a field named `account`
