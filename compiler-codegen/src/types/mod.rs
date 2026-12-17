@@ -9021,7 +9021,12 @@ impl<'a> TypeCheckCtx<'a> {
                 // used to return here and switch off every check in its
                 // position (`unknown_type_name.rs`).
                 let Some(info) = self.arity_get_here(name) else {
-                    if !self.annotation_type_name_visible(name, gs) {
+                    // The bound pass already gave the replacement at this site.
+                    if !self.annotation_type_name_visible(name, gs)
+                        && !errors.iter().any(|d| {
+                            d.span == *span && d.message.starts_with("[E_PROTOCOL_RENAMED]")
+                        })
+                    {
                         errors.push(Self::unknown_annotation_type_diag(name, *span));
                     }
                     return;
@@ -35332,6 +35337,21 @@ fn check_generic_bound_declarations(
                     .map(|st| !st.find_type_modules(name).is_empty())
                     .unwrap_or(false);
                 if !known_via_sig_table {
+                    // D237 redirects only unresolved bare names. A declared
+                    // user protocol with a historical name remains a valid bound.
+                    if path.len() == 1 {
+                        if let Some((_, replacement)) = TypeCheckCtx::RENAMED_PROTOCOLS
+                            .iter().find(|(old, _)| *old == name.as_str())
+                        {
+                            errors.push(Diagnostic::new(
+                                format!(
+                                    "[E_PROTOCOL_RENAMED] protocol `{name}` was renamed to `{replacement}` (D237). Use `{replacement}` in the generic bound."
+                                ),
+                                *span,
+                            ));
+                            return;
+                        }
+                    }
                     errors.push(Diagnostic::new(
                         format!(
                             "[E_BOUND_UNKNOWN] unknown type `{}` used as generic bound — \

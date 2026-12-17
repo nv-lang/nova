@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR [E_PROTOCOL_RENAMED] protocol `Equatable` was renamed to `Equal`
+module neg.p296_114_type_bound_neg
+
+// nova:expect E_PROTOCOL_RENAMED
+type Holder[T Hash + Equatable] { value T }
