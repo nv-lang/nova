@@ -105,6 +105,7 @@ Apply to every subcommand:
 
 | Flag | Values | Description |
 |---|---|---|
+| `--features` | Comma-separated names, repeatable | Select Nova features for `#cfg(feature.name)`. The explicit list replaces `NOVA_FEATURES`. Use `--features=` to clear it. Omit the flag to inherit the environment. |
 | `--color` | `auto` (default), `always`, `never` | ANSI color control. See [Plan 36](../plans/36-cli-production-hardening.md) R10. |
 
 **Color auto-detection** (priority high → low):

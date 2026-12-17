@@ -29,6 +29,10 @@ on Linux. The default SIGINT policy changes in this alpha.
 
 ## Added
 
+- Select conditional compilation features with `nova check --features tls src/main.nv`.
+  The command-line list replaces `NOVA_FEATURES` for this invocation.
+  Pass `--features=` to disable inherited features.
+
 - On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
   for child input. Trust parent directories. Without either flag the previous
   open behavior is unchanged. Regular alone follows final links. No-follow
