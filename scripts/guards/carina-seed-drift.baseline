@@ -266,3 +266,7 @@ std/src/encoding/serde/jsonvalue_test.nv # task 456 (Canopus JsonValue serializa
 std/src/encoding/serde/record_autoderive_ext_test.nv # task 456 (Canopus JsonValue serialization and exact integer policy, D342/D346)
 std/src/encoding/serde/serde.nv # task 456 (Canopus JsonValue serialization and exact integer policy, D342/D346)
 std/src/encoding/serde_neg/jsonvalue_foreign_type.nv # task 456 (Canopus JsonValue serialization and exact integer policy, D342/D346)
+std/src/fs/effect.nv # task 295 (Oracle 0.1.19, D492 checked file opens)
+std/src/os/proc_ffi.nv # task 295 (Oracle 0.1.19, D492 process input and D92 shutdown bindings)
+std/src/prelude/concurrency.nv # task 295 (Oracle 0.1.19, D75 cancellation waits)
+std/src/prelude/errors.nv # task 2417 (D193, format suppressed errors in storage order)
