@@ -21,6 +21,12 @@ on Linux. The default SIGINT policy changes in this alpha.
 - Consumers of text or JSON failure reports should expect suppressed errors
   in the order the handlers failed. The primary error is unchanged.
 
+- Check explicit method type arguments against their parameters. If a type
+  occurs only in the result and the surrounding expression provides no type,
+  specify the type argument or annotate the result.
+- For `Vec.extend`, the source supplies an iterator and the iterator supplies
+  elements. Existing calls can let the compiler infer both types.
+
 ## Added
 
 - On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
@@ -70,5 +76,13 @@ on Linux. The default SIGINT policy changes in this alpha.
 - Native builds retain implicit `exit_timeout_ms()` calls and their callees.
 - An unimported record type no longer hides a visible nullary variant.
 - Ownership checking follows resource results extracted from temporaries.
+
+- A `match` or `if let` with one diverging branch infers the resource type
+  from the branch that returns a value. The owner still needs `consume`.
+- Callbacks preserve the target protocol's method order when forwarding
+  a value through a different compatible protocol.
+- Derived serialization handles nested vectors such as `[][]str`.
+- With `CallerLoc`, long `requires` and `assert` messages keep the caller
+  and the check location. Truncation respects UTF-8 character boundaries.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.18...oracle-v0.1.19)

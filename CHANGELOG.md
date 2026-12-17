@@ -25,6 +25,11 @@ its own notes in `docs/dev/`.
   [Upgrading](docs/dev/oracle-release-notes-v0.1.19.md#upgrading).
 - Preserve implicit cleanup timeout methods and report suppressed errors in firing order.
 - Correct ownership checks for temporary results and variant lookup across imports.
+- Preserve protocol method dispatch when callbacks use compatible protocols
+  with different method orders. Check explicit generic method arguments.
+- Fix nested vector serialization and iterator inference for `Vec.extend`.
+- Keep both caller and check locations in long contract and assertion failures
+  when the function receives a `CallerLoc` parameter.
 
 ## [0.1.18] - 2026-12-17
 
