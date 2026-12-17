@@ -24405,6 +24405,30 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
+            // D414/D449 (#2493): the body and timeout fallback produce the
+            // same value. Propagate its type before either constructor is
+            // lowered, including the missing argument of Ok or Err.
+            ExprKind::Supervised { body, cancel, on_timeout, .. } => {
+                let payload = if cancel.is_some() {
+                    // D455 wraps only the scope result, never the body.
+                    let TypeRef::Named { path, generics, .. } = expected else { return };
+                    if !path.last().is_some_and(|n| n == "Outcome") { return; }
+                    let [inner] = generics.as_slice() else { return };
+                    inner
+                } else {
+                    expected
+                };
+                self.materialize_block_tail(body, payload);
+                if let Some(handler) = on_timeout {
+                    match &handler.kind {
+                        ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. } =>
+                            self.materialize_literal_coercion(e, payload),
+                        ExprKind::ClosureLight { body: ClosureBody::Block(b), .. } =>
+                            self.materialize_block_tail(b, payload),
+                        _ => {}
+                    }
+                }
+            }
             ExprKind::Block(b) => self.materialize_block_tail(b, expected),
             _ => {}
         }

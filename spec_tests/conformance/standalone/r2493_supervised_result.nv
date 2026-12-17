@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ready
+// EXPECT_STDOUT 17
+// EXPECT_TIMEOUT_MS 5000
+module standalone.r2493_supervised_result
+
+import std.time.duration
+
+fn ready() -> Result[str, int] {
+    supervised(timeout: 30.to_seconds(), on_timeout: |_e| { Err(11) }) {
+        Ok("ready")
+    }
+}
+
+fn main() Io -> () {
+    match ready() {
+        Ok(v) => println(v)
+        Err(_) => assert(false)
+    }
+    ro result Result[str, int] = supervised(timeout: 100.to_millis(), on_timeout: |_e| { Err(17) }) {
+        spawn { 5000.to_millis().sleep() }
+        Ok("late")
+    }
+    match result {
+        Ok(_) => assert(false)
+        Err(e) => println(e)
+    }
+}
