@@ -189,10 +189,16 @@ fn MultiError @primary() -> str => @primary
 #stable(since = "0.1")
 fn MultiError @suppressed() -> []str => @suppressed
 
-/// Human-readable summary of composite — primary + numbered list of
-/// suppressed.
+/// Render suppressed errors in storage order. A single error keeps its message.
 #stable(since = "0.1")
-fn MultiError @fmt_chain() -> str => @primary
+fn MultiError @fmt_chain() -> str {
+    if @suppressed.len() == 0 { return @primary }
+    consume result = StringBuilder.new().append("primary: ").append(@primary)
+    for message in @suppressed {
+        result.append("\n  suppressed: ").append(message)
+    }
+    result.into_str()
+}
 
 // ──────────────────────────────────────────────────────────────────────────
 // MultiError iteration + walk + panic detection
