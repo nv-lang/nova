@@ -1,0 +1,21 @@
+// Probe: is the escape specific to the STATEMENT position, or to arms whose
+// value is `()`? Same arms as match-statement-bare-arms (println, unit), but
+// the match is the tail expression of a function, not a statement.
+module probe_match_tail_unit_arms
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn show(c Color) Io -> () {
+    match c {
+        Red => println("red")
+        Green => println("green")
+    }
+}
+
+fn main() Io -> () {
+    show(Color.Blue)
+    println("after")
+}

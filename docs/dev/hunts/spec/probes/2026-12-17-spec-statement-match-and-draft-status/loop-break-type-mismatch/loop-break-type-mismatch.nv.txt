@@ -1,0 +1,11 @@
+// Probe: spec/syntax.md, "Incompatible values raise
+// E_LOOP_BREAK_TYPE_MISMATCH. D485 specifies these diagnostics."
+module probe_loop_break_type_mismatch
+
+fn main() Io -> () {
+    ro v = loop {
+        break 1
+        break "a"
+    }
+    println(v)
+}

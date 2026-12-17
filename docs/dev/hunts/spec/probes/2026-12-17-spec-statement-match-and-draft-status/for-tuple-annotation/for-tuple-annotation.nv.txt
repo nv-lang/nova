@@ -1,0 +1,9 @@
+// Probe: spec/syntax.md, D486 pattern annotation in a loop; the chapter says
+// Oracle 0.1.18 rejected this form during parsing and ran `for (a, b) in …`.
+module probe_for_tuple_annotation
+
+fn main() Io -> () {
+    for (a int, b) in [(1, 2), (3, 4)] {
+        println(a + b)
+    }
+}

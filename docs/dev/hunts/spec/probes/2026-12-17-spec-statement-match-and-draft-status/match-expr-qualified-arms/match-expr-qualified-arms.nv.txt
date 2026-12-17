@@ -1,0 +1,21 @@
+// Probe: is the escape explained by the qualified arm spelling? The corpus
+// negative fixture d65_match_non_exhaustive_neg.nv writes `Red => "r"`; the
+// chapter says a variant may be qualified, as in `Color.Red`. Expression
+// position, `Blue` not covered.
+module probe_match_expr_qualified_arms
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn name(c Color) -> str {
+    match c {
+        Color.Red => "r"
+        Color.Green => "g"
+    }
+}
+
+fn main() Io -> () {
+    println(name(Color.Red))
+}
