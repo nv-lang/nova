@@ -1401,6 +1401,51 @@ static inline const char* nova_loc_cstr(nova_str s, char* buf, size_t cap) {
     return buf;
 }
 
+static inline void nova_assert_fail(char* msg)
+{
+    /* №679: `buf` — стековый; fail-frame увозит сообщение через longjmp с
+     * ЭТОГО же кадра, а дальше — через слот родителя на ДРУГОЙ поток.
+     * Копия в кучу делается ОДИН раз здесь — именно то, что doc-комментарий
+     * функции утверждал и до этой правки. Цена — один nova_alloc на и без
+     * того фатальном пути. */
+    char* msg_heap;
+    {
+        size_t n = 0;
+        while (msg[n]) n++;
+        msg_heap = (char*)nova_alloc(n + 1);
+        for (size_t i = 0; i <= n; i++) msg_heap[i] = msg[i];
+    }
+    /* №679 kill-switch: hand out the STACK buffer, exactly as before the
+     * fix, so the fixtures can be shown to redden on the same binary. */
+    if (getenv("NOVA_KILL_ASSERT_MSG_HEAP")) { msg_heap = msg; }
+    /* Inside a fiber: route through the nearest NovaFailFrame so longjmp
+     * stays on the fiber's own stack — never crosses the mco boundary.
+     * Spawn-entry pushes a per-fiber fail-frame; supervised_run re-throws
+     * on main flow via nova_throw, which the test runner's _tf_fail catches.
+     * On main flow (no fiber): route to _nova_test_frame as before. */
+    NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
+    if (nova_in_fiber() && _nova_land680) {
+        nova_last_error_set(nova_str_from_cstr(msg_heap), NOVA_THROW_PANIC,
+                            NULL, NOVA_TID_NONE);  /* Ф.4 #5 */
+        _nova_land680->error_msg = nova_str_from_cstr(msg_heap);  /* №679 */
+        /* Plan 140.3 (D13 amend): assert failure is a PANIC-class failure
+         * (spec D13: "assert failure = panic"), identical to nv_panic and
+         * contract violations. Tag error_kind so ConsumeScope/supervised
+         * classify the caught error as Panic(msg), not a recoverable
+         * Failure(msg). */
+        _nova_land680->error_kind = NOVA_THROW_PANIC;
+        longjmp(_nova_land680->jmp, 1);
+    }
+    if (_nova_test_frame) {
+        /* №679: копия уже сделана выше — ОДНА на все ветки,
+         * а не только для этой одной. */
+        _nova_test_frame->fail_msg = msg_heap;
+        longjmp(_nova_test_frame->jmp, 1);
+    }
+    fprintf(stderr, "%s\n", msg);
+    abort();
+}
+
 static inline void nova_assert_loc(
     nova_bool cond,
     const char* expr_str,
@@ -1422,47 +1467,7 @@ static inline void nova_assert_loc(
                 "%s:%d: assert failed: %s",
                 file, line, expr_str);
         }
-        /* №679: `buf` — стековый; fail-frame увозит сообщение через longjmp с
-         * ЭТОГО же кадра, а дальше — через слот родителя на ДРУГОЙ поток.
-         * Копия в кучу делается ОДИН раз здесь — именно то, что doc-комментарий
-         * функции утверждал и до этой правки. Цена — один nova_alloc на и без
-         * того фатальном пути. */
-        char* msg_heap;
-        {
-            size_t n = 0;
-            while (buf[n]) n++;
-            msg_heap = (char*)nova_alloc(n + 1);
-            for (size_t i = 0; i <= n; i++) msg_heap[i] = buf[i];
-        }
-        /* №679 kill-switch: hand out the STACK buffer, exactly as before the
-         * fix, so the fixtures can be shown to redden on the same binary. */
-        if (getenv("NOVA_KILL_ASSERT_MSG_HEAP")) { msg_heap = buf; }
-        /* Inside a fiber: route through the nearest NovaFailFrame so longjmp
-         * stays on the fiber's own stack — never crosses the mco boundary.
-         * Spawn-entry pushes a per-fiber fail-frame; supervised_run re-throws
-         * on main flow via nova_throw, which the test runner's _tf_fail catches.
-         * On main flow (no fiber): route to _nova_test_frame as before. */
-        NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
-        if (nova_in_fiber() && _nova_land680) {
-            nova_last_error_set(nova_str_from_cstr(msg_heap), NOVA_THROW_PANIC,
-                                NULL, NOVA_TID_NONE);  /* Ф.4 #5 */
-            _nova_land680->error_msg = nova_str_from_cstr(msg_heap);  /* №679 */
-            /* Plan 140.3 (D13 amend): assert failure is a PANIC-class failure
-             * (spec D13: "assert failure = panic"), identical to nv_panic and
-             * contract violations. Tag error_kind so ConsumeScope/supervised
-             * classify the caught error as Panic(msg), not a recoverable
-             * Failure(msg). */
-            _nova_land680->error_kind = NOVA_THROW_PANIC;
-            longjmp(_nova_land680->jmp, 1);
-        }
-        if (_nova_test_frame) {
-            /* №679: копия уже сделана выше — ОДНА на все ветки,
-             * а не только для этой одной. */
-            _nova_test_frame->fail_msg = msg_heap;
-            longjmp(_nova_test_frame->jmp, 1);
-        }
-        fprintf(stderr, "%s\n", buf);
-        abort();
+        nova_assert_fail(buf);
     }
 }
 
@@ -1473,21 +1478,96 @@ static inline void nova_assert(nova_bool cond, const char* expr_str) {
     nova_assert_loc(cond, expr_str, "<unknown>", 0, NULL);
 }
 
-/* Plan 280 E3: `assert` inside a function that declares a `CallerLoc`
- * parameter reports the CALLER's location. Thin wrapper -- the body stays in
- * nova_assert_loc, which copies the name into its own message buffer before
- * returning, so `fbuf` living on this frame is safe. */
+/* Registry #2384 (D468, "the message carries both places"). The check-point
+ * tail used to be printed LAST into a fixed 1024-byte buffer, so a long
+ * message pushed it out: 1100 characters left only the caller's place --
+ * the position the fix existed to keep. Now the tail is built apart, the
+ * head gets `sizeof(buf) - tail_len` characters, and the tail is appended
+ * after the head. A long message is cut short; the tail stays.
+ *
+ * `nova_place_tail`: build " [in <fn> at <file>:<line>]" into `tail`,
+ * return its length. `tail` holds 639 characters: a function name and a
+ * file path together longer than that are cut at the end of the tail.
+ * `nova_append_tail`: put that tail right after the head in `buf`. The head
+ * was limited to leave room, so nothing is cut here. */
+static inline size_t nova_place_tail(
+    char* tail,
+    size_t cap,
+    const char* fn_name,
+    const char* site_file,
+    int site_line)
+{
+    int n = snprintf(tail, cap, " [in %s at %s:%d]", fn_name, site_file, site_line);
+    return (n < 0) ? 0 : ((size_t)n >= cap ? cap - 1 : (size_t)n);
+}
+
+static inline void nova_append_tail(char* buf, size_t cap, const char* tail, size_t tl)
+{
+    size_t len = strlen(buf);
+    if (len + 1 >= cap) return;
+    if (tl > cap - 1 - len) tl = cap - 1 - len;
+    memcpy(buf + len, tail, tl);
+    buf[len + tl] = '\0';
+}
+
+/* Registry #2384: after the head was snprintf'd into a limited room, drop a
+ * trailing PARTIAL UTF-8 sequence, so a cut multibyte message ends on a
+ * character boundary instead of printing a broken byte. A complete character
+ * that happens to end at the limit is kept. `limit` is the room
+ * the head had (including its NUL); `written` is snprintf's return value.
+ * Nothing to do unless the head was actually cut. */
+static inline void nova_head_utf8_align(char* buf, size_t limit, int written)
+{
+    if (written < 0 || (size_t)written < limit || limit < 3) return;
+    unsigned char* end = (unsigned char*)buf + (limit - 1);                /* one past the last stored byte */
+    unsigned char* p = end - 1;
+    while (p > (unsigned char*)buf && (*p & 0xC0) == 0x80) p--;             /* back to the lead byte */
+    if ((*p & 0xC0) == 0x80) return;                                       /* no lead byte found: not a cut sequence */
+    size_t need = (*p < 0x80) ? 1 : ((*p & 0xE0) == 0xC0) ? 2 : ((*p & 0xF0) == 0xE0) ? 3 : ((*p & 0xF8) == 0xF0) ? 4 : 1;
+    /* the sequence is cut iff fewer than `need` bytes were stored; a complete
+     * character that happens to end at the limit is left alone */
+    if ((size_t)(end - p) < need) *p = '\0';
+}
+
+/* Plan 280 E3 (D468), "the message carries both places" (Plan 296 finding 34):
+ * `assert` inside a function that declares a `CallerLoc` parameter reports
+ * the CALLER's location first; the assert's own physical check point is the
+ * tail, exactly as for a contract:
+ *   "<caller file>:<line>: assert failed: [<msg> (]<expr>[)] [in <fn> at <file>:<line>]"
+ * Without the tail the second place was lost. `fn_name` is the enclosing
+ * function's source name as codegen holds it. The buffer is 1024, not the
+ * 512 of the location-less door: truncation cuts the END, which is where the
+ * second place lives, and it is KEPT: the head is limited to leave room and
+ * `nova_append_tail` puts the tail after it (registry #2384). `file` is a `nova_str` (not NUL-terminated), rendered
+ * into a stack buffer inside the snprintf call -- nothing outlives this frame.
+ * The condition is NOT re-evaluated: the branch is on the `cond` value the
+ * caller already computed. */
 static inline void nova_assert_loc_s(
     nova_bool cond,
     const char* expr_str,
     nova_str file,
     int line,
+    const char* fn_name,
+    const char* site_file,
+    int site_line,
     const char* user_msg)
 {
     if (!cond) {
         char fbuf[260];
-        nova_assert_loc(cond, expr_str, nova_loc_cstr(file, fbuf, sizeof(fbuf)),
-                        line, user_msg);
+        char tail[640];
+        char buf[1024];
+        size_t tail_len = nova_place_tail(tail, sizeof(tail), fn_name, site_file, site_line);
+        if (user_msg) {
+            nova_head_utf8_align(buf, sizeof(buf) - tail_len, snprintf(buf, sizeof(buf) - tail_len,
+                "%s:%d: assert failed: %s (%s)",
+                nova_loc_cstr(file, fbuf, sizeof(fbuf)), line, user_msg, expr_str));
+        } else {
+            nova_head_utf8_align(buf, sizeof(buf) - tail_len, snprintf(buf, sizeof(buf) - tail_len,
+                "%s:%d: assert failed: %s",
+                nova_loc_cstr(file, fbuf, sizeof(fbuf)), line, expr_str));
+        }
+        nova_append_tail(buf, sizeof(buf), tail, tail_len);
+        nova_assert_fail(buf);
     }
 }
 

@@ -1,0 +1,30 @@
+// EXPECT_RUNTIME_PANIC d468_two_places_same_file.nv:29: assert failed: local wants positive (n > 0) [in local at d468_two_places_same_file.nv:24]
+// EXPECT_STDERR d468_two_places_same_file.nv:29:
+// EXPECT_STDERR assert failed: local wants positive (n > 0)
+// EXPECT_STDERR [in local at
+// EXPECT_STDERR d468_two_places_same_file.nv:24]
+//
+// Plan 296 finding 34 -- D468, "the message carries both places"
+// (spec/decisions/08-runtime.md): a refusal handed a `CallerLoc` prints the
+// caller's place FIRST and the physical check point as the tail
+// `[in <fn> at <file>:<line>]`. Oracle printed the first and dropped the
+// second; the whole check point was lost.
+//
+// Declaration and call sit in DIFFERENT files on purpose: `callee.nv` is the
+// check point, `{entry}.nv` is the caller, so a file coordinate cannot pass
+// by naming the one file both would share in a single-file fixture. Every
+// coordinate is pinned by its OWN marker: break one, and exactly its marker
+// reddens.
+//
+// The same rule with declaration and call in ONE file: the two places share the file and differ by line, so here the line coordinate is the one that can fail.
+module standalone.d468_two_places_same_file
+
+// Line 24 is the check point.
+fn local(n int, loc CallerLoc = caller_loc()) -> int {
+    assert(n > 0, "local wants positive")
+    n
+}
+
+fn main() Io -> () {
+    println(local(-1))
+}

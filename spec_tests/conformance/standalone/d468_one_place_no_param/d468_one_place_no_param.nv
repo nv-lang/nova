@@ -1,0 +1,25 @@
+// EXPECT_RUNTIME_PANIC callee.nv:5: requires failed: no_loc wants positive (n > 0)
+// EXPECT_STDERR callee.nv:5:
+// EXPECT_STDERR callee.nv:5: requires failed: no_loc wants positive (n > 0)
+//
+// THE BOUNDARY of Plan 296 finding 34 (D468, "the message carries both
+// places"). D468: a contract WITHOUT a `CallerLoc` parameter "behaves as
+// today -- it names the line of its own declaration". Nothing was handed a
+// caller place here, so there is no second place to carry: the message is
+// the Plan 140.1 one and `[in` does not appear in it.
+//
+// The markers pin the text and the single place. They CANNOT pin the absence
+// of a tail: a runtime-panic marker is a substring test, and the old message
+// is still a substring of one with a tail appended. That absence was shown
+// by a mutation when this fixture was written (a tail on this door leaves
+// every marker green), and it is stated here so the next reader does not
+// take green for proof of absence.
+//
+// The call is the `no_loc(-1)` line; nothing about it may reach the message.
+module standalone.d468_one_place_no_param
+
+import ./callee.{no_loc}
+
+fn main() Io -> () {
+    println(no_loc(-1))
+}

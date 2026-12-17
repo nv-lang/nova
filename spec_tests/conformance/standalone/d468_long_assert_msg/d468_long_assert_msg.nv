@@ -1,0 +1,21 @@
+// EXPECT_RUNTIME_PANIC d468_long_assert_msg.nv:20: assert failed:
+// EXPECT_STDERR d468_long_assert_msg.nv:20:
+// EXPECT_STDERR assert failed:
+// EXPECT_STDERR [in checked at
+// EXPECT_STDERR callee.nv:5]
+// Registry #2384 (D468, "the message carries both places"). The tail naming
+// the check point used to be printed LAST into a fixed 1024-byte buffer, so
+// a long message pushed it out: a message of 1100 characters left only the
+// caller's place. The tail is now reserved at the end of the buffer and the
+// MESSAGE is what gives way. Declaration and call are in different files, so
+// each file coordinate can fail on its own; each coordinate has its own
+// marker.
+//
+// A literal assert message of 1100 characters: longer than the whole buffer.
+module standalone.d468_long_assert_msg
+
+import ./callee.{checked}
+
+fn main() Io -> () {
+    println(checked(-1))
+}
