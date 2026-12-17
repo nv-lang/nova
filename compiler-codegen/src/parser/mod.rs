@@ -720,6 +720,11 @@ impl Parser {
             if let Some(extra_inner) = self
                 .consume_doc_block_of_kind(crate::lexer::DocCommentKind::Inner)
             {
+                if !items.is_empty() || !inactive_functions.is_empty() {
+                    self.warnings.push(Diagnostic::new(
+                        "late-module-doc: place `//!` before the first declaration", extra_inner.span));
+                    continue;
+                }
                 module_doc = Some(match module_doc.take() {
                     None => extra_inner,
                     Some(prev) => crate::ast::DocBlock {
@@ -842,6 +847,13 @@ impl Parser {
         // one -- see `types/reserved_names.rs`.
         if let Some(d) = crate::types::reserved_names::check_parsed_module(&items, &self.tokens, &self.src, self.src_base) {
             return Err(d);
+        }
+        if let Some(doc) = &module_doc {
+            if all_attrs.iter().any(|a| matches!(&a.kind,
+                ModuleAttrKind::Doc(text) if text.trim() == doc.content.trim())) {
+                self.warnings.push(Diagnostic::new(
+                    "redundant-module-doc: module description repeats its summary", doc.span));
+            }
         }
         Ok(Module {
             name: module_name,
@@ -1128,7 +1140,14 @@ impl Parser {
             // `skip_newlines` отработали как раньше.
             self.pos = start_pos;
         }
-        accumulated
+        accumulated.filter(|doc| {
+            if !doc.content.trim().is_empty() {
+                return true;
+            }
+            self.warnings.push(Diagnostic::new(
+                "empty-doc: empty documentation block ignored", doc.span));
+            false
+        })
     }
 
     /// Plan 45 Ф.2: helper для случаев, когда doc-token попался в
@@ -1765,8 +1784,17 @@ impl Parser {
                 sp,
             ));
         }
+        let before_doc = self.pos;
         let pending_doc =
             self.consume_doc_block_of_kind(crate::lexer::DocCommentKind::Outer);
+
+        if pending_doc.is_some() || self.pos != before_doc {
+            if matches!(self.peek().kind, TokenKind::Eof) {
+                self.warnings.push(Diagnostic::new(
+                    "orphan-doc: no declaration follows this documentation", self.tokens[before_doc].span));
+                return Ok(None);
+            }
+        }
 
         // Plan 42.14 Ф.2: item-level `#cfg(...)`. Парсится ПЕРЕД
         // export/external/realtime/contract attrs. Если predicate inactive

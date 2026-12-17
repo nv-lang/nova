@@ -3079,9 +3079,9 @@ fn codegen_to_c(
 ) -> Result<(Vec<String>, Vec<String>, bool, CodegenArtifact), String> {
     // Plan 57.D.1: PerfTimer wraps вокруг каждого pass. Markers эмитятся
     // если NOVA_PERF_TIMER=1, accumulated если NOVA_PERF_TIMER_AGGREGATE=1.
-    let mut module = {
+    let (mut module, parser_warnings) = {
         let _t = crate::perf_timer::PerfTimer::new("parse");
-        parser::parse(src).map_err(|d| d.render(src, &path.to_string_lossy()))?
+        parser::parse_collecting_warnings(src).map_err(|d| d.render(src, &path.to_string_lossy()))?
     };
     // Plan 42 D29 rev-3: detect — is this file a peer of folder-module?
     // Folder-module = parent dir содержит >1 .nv files, и все они
@@ -3259,6 +3259,7 @@ fn codegen_to_c(
     // Plan 210: embed_dir's W_EMBED_DIR_* (captured earlier, before this
     // pipeline point) join the same lint_warnings stream — this is what
     // `EXPECT_COMPILE_WARNING` matches against (§9.1 warning-канал fix).
+    lint_warnings.extend(parser_warnings.into_iter().map(|w| w.message));
     for w in &embed_dir_warnings {
         lint_warnings.push(w.diag.render_with_map(&source_map));
     }
