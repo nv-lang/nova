@@ -1048,7 +1048,7 @@ same type as the result (D60, rule 5). Matching field names alone do not suffice
 The literal creates a new record. Explicit fields after the spread
 replace the copied values. For a variable with the field's name, use
 the shorthand `{ ...p, y }`. Supply all required fields.
-Oracle 0.1.18 rejects two spreads with `E_RECORD_SPREAD_DUPLICATE`.
+Oracle 0.1.18 accepts `{ x: 9, ...c }` and rejects a second spread with `E_RECORD_SPREAD_DUPLICATE`.
 A valid update of a `value` record can fail to build (plan 296, findings 90–91).
 
 For the tuple `type Point(int, int)`, call `Point(2, 3)`. Positional
@@ -1313,8 +1313,8 @@ Each iteration creates a new binding. Bindings are immutable by default.
 Use `mut` to allow reassignment (D32, D33).
 
 An annotation on a name in a pattern checks the element type (D486).
-Oracle 0.1.17 accepts `for n int in …` but rejects `for (a int, b) in pairs`.
-Oracle 0.1.18 iterates over the literal directly in
+Oracle 0.1.17 accepted `for n int in …`. Oracle 0.1.18 rejected
+`for (a int, b) in pairs` during parsing and ran the loop
 `for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
 
 `break` exits the loop and `continue` starts the next iteration.

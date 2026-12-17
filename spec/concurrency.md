@@ -113,10 +113,10 @@ cancellation interrupts an unmasked wait, the caller does not receive
 delivered, its ordinary return contract applies. The value
 `ErrorKind.Interrupted` alone does not imply structural cancellation.
 
-In Oracle 0.1.18, timeout interrupted both waits and token cancellation
+In Oracle 0.1.18, timeout interrupted `Child.wait()` and `Command.run()`. Token cancellation
 interrupted `Child.wait()`. Code after the interrupted wait did not run.
-On timeout the outer `Fail[TimeoutError]` handler ran
-(plan 296, finding 69, registry entry 2361).
+On timeout the outer `Fail[TimeoutError]` handler ran. These probes follow D442.
+Plan 296, finding 69 (registry entry 2361), describes the deviation in 0.1.17.
 [D453](decisions/04-effects.md#current-d453) → [D492](decisions/04-effects.md#current-d492) ·
 Wait interruption rule [D442](decisions/06-concurrency.md#current-d442)
 
