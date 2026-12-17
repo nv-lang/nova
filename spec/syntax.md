@@ -924,6 +924,25 @@ Argument validity follows the rules for the parameter mode, including D326.
 
 ### Documentation comments
 
+Write an attribute as `#name` or `#name(…)` without square brackets
+(D96). For example, `#since("1.2")` records when an item appeared.
+`#hide_doc` omits it from generated documentation without changing
+visibility. On a re-export, `#doc(inline)` includes the target's
+documentation and `#doc(no_inline)` links to it (D105).
+
+D106 treats fenced examples in documentation as tests when the language
+is `nova` or omitted. Append comma-separated modifiers to the language.
+`no_run` compiles only, `ignore` skips the example, `compile_fail`
+expects rejection, `should_panic` expects a panic and `must_verify`
+requires successful verification. Conflicting expectations are invalid.
+
+To suppress a lint finding, put `// nova:allow W_CODE -- reason` on
+its own line immediately above the reported line (D428). List multiple
+rule IDs with commas. A missing or empty reason leaves the finding
+active and raises `E_LINT_ALLOW_NO_REASON`.
+In a negative fixture, `// nova:expect E_CODE -- reason` instead
+identifies the expected compiler error on the next line.
+
 To document the module, place `//!` lines after the module declaration
 and imports, before the first item. The optional module summary
 `#doc "Summary."` goes before `module`. It takes a single string literal
@@ -2547,6 +2566,12 @@ binding, a field and a call result with `E7301` (registry entry 1983).
 [Conversion rules and executable examples](conversions.md).
 
 ## Test blocks
+
+A top-level `bench "name" { … }` contains exactly one `measure { … }`
+block (D121). Statements before and after it run once, outside the
+measurement. Only `nova bench` samples the measured block. Both names
+are contextual. A string after `bench` starts the declaration, and
+`measure` introduces a measurement block inside it.
 
 Declare a test at module level as `test "name" { … }`. Write the
 name in natural language under [D30](decisions/03-syntax.md#current-d30). The command `nova test` runs the
