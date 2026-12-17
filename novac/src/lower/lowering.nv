@@ -87,7 +87,7 @@ fn Lowerer mut @bind_pair_temp(init Node, pt TyId) -> Local {
 
 /// tail=true: the LAST expression statement of an int fn body is its return
 /// value (Nova tail-expression semantics; arithmetic.nv relies on it).
-fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
+export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
     ro kids = branch_children(b)
     mut cleaned = false
     mut last_branch = -1
@@ -746,7 +746,7 @@ fn Lowerer mut @lower_return(st Node) -> () {
 /// Records `dest = e` in the lowered body and prints it at once -- the
 /// streaming bridge of waves M1/M2a: statements are lowered and printed one
 /// by one until M2b prints sealed blocks.
-fn Lowerer mut @lower_place(e Node, dest Local) -> () {
+export fn Lowerer mut @lower_place(e Node, dest Local) -> () {
     // A call holding D476 temporaries (ir_cleanup.nv): its arguments laid down first,
     // its value placed in a temporary, then they go, and only then does the value reach
     // `dest` -- which may be the return place, whose assignment the printer spells as
