@@ -140,7 +140,7 @@ fn Lowerer mut @lower_supervised(st Node) -> () {
 /// the body's `spawn`s still find `q` as their innermost scope (`@spawn_site`).
 /// An early `return`/`break` INSIDE a supervised value body is outside this wave
 /// -- the statement form and the carried value bodies have none.
-fn Lowerer mut @lower_sup_body_non_tail(body Node, q int) -> () {
+export fn Lowerer mut @lower_sup_body_non_tail(body Node, q int) -> () {
     ro at = @ir.push_sup_scope(q)
     ro kids = branch_children(body)
     mut last_branch = -1
@@ -177,7 +177,7 @@ fn Lowerer mut @lower_sup_body_non_tail(body Node, q int) -> () {
 /// pushed WITHOUT a `ScopeOpen` statement, exactly as in the value door: the
 /// emitter prints the queue and the join itself, while the body's `spawn`s
 /// still find `q` as their innermost scope (`@spawn_site`).
-fn Lowerer mut @lower_sup_body_eager(body Node, q int) -> () {
+export fn Lowerer mut @lower_sup_body_eager(body Node, q int) -> () {
     ro at = @ir.push_sup_scope(q)
     @lower_block_stmts_fn(body, false)
     @ir.pop_sup_scope(at)
