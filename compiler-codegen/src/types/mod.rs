@@ -18809,6 +18809,46 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// Registry 221.1 #2057: `42` or `-42` as a whole expression.
+    // D464 filter 2b. Unknown argument types stay undecided. Follow
+    // nested type sets with the declaring file's visibility (D310).
+    fn set_accepts(&self, bound: &TypeRef, concrete: &str, seen: &mut HashSet<String>) -> Option<bool> {
+        let TypeRef::Named { path, span, .. } = bound else { return None };
+        let name = path.last()?;
+        let td = self.types_get_for_file(name, span.file_id)?;
+        let TypeDeclKind::TypeSet(members) = &td.kind else { return None };
+        if !seen.insert(name.clone()) { return Some(false); }
+        Some(members.iter().any(|m| {
+            Self::typeref_named_base(m) == Some(concrete)
+                || self.set_accepts(m, concrete, seen) == Some(true)
+        }))
+    }
+
+    fn overload_set_match(&self, f: &FnDecl, args: &[CallArg], scope: &HashMap<String, TypeRef>)
+        -> Option<bool>
+    {
+        if f.generics.is_empty() { return None; }
+        let bindings = crate::argbind::bind_call_args(&f.params, args).ok()?;
+        let mut verdict = None;
+        for (param, binding) in f.params.iter().zip(bindings) {
+            let ai = match binding {
+                crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => i,
+                _ => continue,
+            };
+            let Some(gp) = f.generics.iter().find(|g| Self::typeref_named_base(&param.ty) == Some(g.name.as_str())) else { continue };
+            let expr = args[ai].expr();
+            let Some(ty) = BoundCtx::infer_arg_ty(expr, scope).or_else(|| self.infer_expr_type(expr, scope)) else { continue };
+            let Some(name) = Self::typeref_named_base(&ty) else { continue };
+            if !Self::is_primitive_type_name(name) && !self.type_defining_modules.contains_key(name) { continue; }
+            for bound in &gp.bounds {
+                if let Some(ok) = self.set_accepts(bound, name, &mut HashSet::new()) {
+                    if !ok { return Some(false); }
+                    verdict = Some(true);
+                }
+            }
+        }
+        verdict
+    }
+
     fn is_bare_int_literal(e: &Expr) -> bool {
         matches!(&e.kind, ExprKind::IntLit(_))
             || matches!(&e.kind, ExprKind::Unary { op: UnOp::Neg, operand } if matches!(operand.kind, ExprKind::IntLit(_)))
@@ -20484,6 +20524,18 @@ impl<'a> TypeCheckCtx<'a> {
                                 None => {}
                             }
                         }
+                        let mut set_matches = 0;
+                        let before_sets = compat.len();
+                        compat.retain(|f| match self.overload_set_match(f, args, scope) {
+                            Some(false) => false,
+                            Some(true) => { set_matches += 1; true }
+                            None => true,
+                        });
+                        if before_sets > 0 && compat.is_empty() {
+                            errors.push(Diagnostic::new(format!(
+                                "[E_NO_MATCHING_OVERLOAD] no overload of `{}` satisfies the type-set constraints (D464)", n), base.span));
+                            return;
+                        }
                         if any_arity && compat.is_empty() {
                             errors.push(Diagnostic::new(
                                 format!(
@@ -20598,6 +20650,14 @@ impl<'a> TypeCheckCtx<'a> {
                                                 // negative fixture's line pin).
                                                 func.span,
                                             ));
+                                            None
+                                        }
+                                        ModeAxisVerdict::NoVerdict if set_matches > 1 && set_matches == fns.len() => {
+                                            let candidates = fns.iter().map(|f| mode_axis_candidate_desc(f))
+                                                .collect::<Vec<_>>().join("; ");
+                                            errors.push(Diagnostic::new(format!(
+                                                "[E_OVERLOAD_AMBIGUOUS] no overload of `{}` dominates after checking type-set constraints (D464). Candidates: {}. Use a cast or explicit type arguments.",
+                                                n, candidates), base.span));
                                             None
                                         }
                                         ModeAxisVerdict::NoVerdict => None,
