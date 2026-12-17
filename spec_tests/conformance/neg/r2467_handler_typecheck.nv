@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.r2467_handler_typecheck
+
+type Ticket consume { tag int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
+type Sink effect { fn take(consume t Ticket) -> int }
+
+fn main() -> () {
+    ro h = effect Sink {
+        take(t Ticket) -> int {
+            // nova:expect E7301 -- check the named implementation's local declarations
+            ro q int = "wrong"
+            q
+        }
+    }
+    ro v = with Sink = effect Sink {
+        take(t Ticket) -> int {
+            // nova:expect E7301 -- check the inline implementation's local declarations
+            ro q int = "wrong"
+            q
+        }
+    } { Sink.take(Ticket { tag: 7 }) }
+}

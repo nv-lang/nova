@@ -47420,7 +47420,12 @@ enum ConsumeCallee<'k> {
 /// #2337: an effect operation owns its signature, including an empty
 /// list of transfers. Never fall through to a namesake free function.
 #[derive(Default)]
-pub(crate) struct EffectConsumeModes(HashMap<String, HashMap<String, Vec<usize>>>);
+pub(crate) struct EffectConsumeModes(HashMap<String, HashMap<String, EffectOpModes>>);
+
+pub(crate) struct EffectOpModes {
+    pub(crate) transfers: Vec<usize>,
+    param_types: Vec<Option<String>>,
+}
 
 impl EffectConsumeModes {
     pub(crate) fn collect(&mut self, module: &Module) {
@@ -47429,15 +47434,22 @@ impl EffectConsumeModes {
             let TypeDeclKind::Effect(ops) = &td.kind else { continue };
             let modes = self.0.entry(td.name.clone()).or_default();
             for op in ops {
-                modes.entry(op.name.clone()).or_insert_with(|| op.params.iter().enumerate()
-                    .filter_map(|(i, p)| p.consume.then_some(i)).collect());
+                modes.entry(op.name.clone()).or_insert_with(|| EffectOpModes {
+                    transfers: op.params.iter().enumerate()
+                        .filter_map(|(i, p)| p.consume.then_some(i)).collect(),
+                    param_types: op.params.iter().map(|p| typeref_flat_name(&p.ty)).collect(),
+                });
             }
         }
     }
 
     pub(crate) fn positions(&self, path: &[String]) -> Option<&[usize]> {
         let [effect, op] = path else { return None };
-        Some(self.0.get(effect)?.get(op)?)
+        Some(&self.operation(effect, op)?.transfers)
+    }
+
+    pub(crate) fn operation(&self, effect: &str, op: &str) -> Option<&EffectOpModes> {
+        self.0.get(effect)?.get(op)
     }
 }
 
@@ -49011,6 +49023,7 @@ impl ConsumeAdvice {
 }
 
 /// Flow-context consume-анализа одной функции / теста.
+#[derive(Clone)]
 struct ConsumeCtx<'a> {
     advice: &'a dyn Fn(&str, crate::diag::FileId) -> ConsumeAdvice,
     field_types: &'a dyn Fn(&str) -> Option<&'a HashMap<String, String>>,
@@ -56637,8 +56650,38 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 .collect();
             consume_walk_fnbody_isolated(ctx, &ps, &sig.body, errors);
         }
-        // Plan 97 Ф.4 (D142): protocol-литерал — consume-walk идентичен.
-        ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
+        ExprKind::HandlerLit { effect_name, methods } => {
+            // #2467: the same effect declaration that transfers the caller's
+            // argument supplies the mode and omitted type at the receiving end.
+            for m in methods {
+                let op = effect_name.last().and_then(|eff| ctx.reg.effect_modes.operation(eff, &m.name));
+                // Each operation is a separate function. Keep captured bindings
+                // visible, but neither inherit exit obligations nor leak local
+                // views into a sibling operation with the same parameter name.
+                let mut local = ctx.clone();
+                local.consume_obligations.clear();
+                local.guard_violations.clear();
+                let ps: Vec<_> = m.params.iter().enumerate().map(|(i, p)| {
+                    local.view_params.remove(&p.name);
+                    local.block_guards.remove(&p.name);
+                    local.var_type_refs.remove(&p.name);
+                    let mut param = ClosureParamInfo::typed(&p.name, p.ty.as_ref());
+                    if let Some(op) = op {
+                        param.consume = op.transfers.contains(&i);
+                        if p.ty.is_none() {
+                            param.ty = op.param_types.get(i).cloned().flatten();
+                        }
+                    }
+                    param
+                }).collect();
+                match &m.body {
+                    HandlerMethodBody::Expr(e) => consume_walk_isolated_expr(&mut local, &ps, e, errors),
+                    HandlerMethodBody::Block(b) => consume_walk_isolated_block(&mut local, &ps, b, errors),
+                }
+                ctx.guard_violations.extend(local.guard_violations);
+            }
+        }
+        ExprKind::ProtocolLit { methods, .. } => {
             for m in methods {
                 let inherited = ctx.checked_callback_bodies.get(&m.span);
                 let ps: Vec<ClosureParamInfo> = if let Some(body) = inherited {

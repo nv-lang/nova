@@ -1,0 +1,33 @@
+// EXPECT_STDOUT modes ok
+module standalone.r2467_handler_modes
+
+import std.runtime.sync.{AtomicIntCell}
+
+type Ticket consume { tag int, hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+type Peek effect { fn take(t Ticket) -> int }
+type Sink effect { fn take(consume t Ticket) -> int }
+
+fn sink() -> Effect[Sink] => effect Sink {
+    take(item Ticket) -> int { item.close(); 7 }
+}
+
+fn drive(hits AtomicIntCell) -> () {
+    consume r = Ticket { tag: 7, hits }
+    ro a = with Peek = effect Peek {
+        take(item) -> int { item.tag }
+    } { Peek.take(r) }
+    assert(a == 7)
+    assert(hits.load() == 0)
+    ro b = with Sink = sink() { Sink.take(r) }
+    assert(b == 7)
+    assert(hits.load() == 1)
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    drive(hits)
+    assert(hits.load() == 1)
+    println("modes ok")
+}
