@@ -1875,3 +1875,30 @@ D382, D435, D436. Без запроса генерации `#serde(typo)` даё
 [находке 105](296-spec-findings.md#105-несовместимый-явный-тип-метода)
 и [находке 106](296-spec-findings.md#106-тип-метода-только-в-результате).
 Пробы не устанавливают поведение методов с несколькими ограничениями.
+
+## Волна 57. Видимость полей
+
+[Поправка D222](../../spec/decisions/02-types.md#L14635) снимает модификаторы
+полей кортежа. [Правило для методов](../../spec/decisions/02-types.md#L12968)
+сохраняется для записей с учётом [D281](../../spec/decisions/02-types.md#L16777).
+В исходном примере D222 закрытая для свободной функции область
+соответствует современному `priv(type)`.
+
+Oracle 0.1.18 Linux x86_64, исходники `24f0ed6d3bc88a801b9f497b14ef4a74513f265a`,
+SHA-256 бинарника `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7`.
+Под `nova-heavy-slot`, Clang, `NOVA_MULTI_TU=1`, до двух заданий.
+`nova test spec_tests/conformance/d222_priv_record_protocol.nv --jobs 2 --full --toolchain clang`
+дал PASS. Отдельные программы прошли `nova check`, при успехе —
+`nova build --toolchain clang` и запуск.
+
+- `type Point(x int, y int)` и чтение `p.x` после `Point(2, 3)` дали 0/0/0 и 2.
+  Добавление перед `x` любого из `priv`, `pub`, `priv(type)` дало
+  `E_TUPLE_NO_PRIV` при проверке. Для `type Point priv (x int, y int)`
+  результат другой — `E_PRIV_QUALIFIER`.
+- Для `type Entry { priv x int }` и `type Entry value { priv x int }`
+  метод `@equal(other Entry)` с телом `@x == other.x` и свободная
+  функция `same(a Entry, b Entry)` с телом `a.x == b.x` в том же модуле
+  дали 0/0/0 и `true` на двух экземплярах со значением 7.
+  При замене на `priv(type)` оба метода сохранили результат, обе свободные
+  функции отклонены при проверке с `E_PRIV_FIELD_READ` на каждом чтении.
+  Контроль свободной функции проверяет доступ, а не соответствие протоколу.

@@ -979,6 +979,17 @@ with `|`. See [Type conversions](conversions.md) for discriminants.
 Oracle 0.1.17 also accepts `type Color | Red | Green` without the required
 `enum` marker (plan 296, finding 56).
 
+Named tuple fields are always public (D222, amended). Both `priv` and
+`pub` on a field raise `E_TUPLE_NO_PRIV`. A type-level `priv` cannot
+change the default for a tuple. Use a record to restrict field access.
+
+Implementing a protocol grants no extra access to record fields.
+For example, an `@equal` method can compare a `priv(type)` field on
+its receiver and on another instance of the same type. A free function
+in the same module can read a `priv` field but cannot read a
+`priv(type)` field (`E_PRIV_FIELD_READ`, D281). These rules apply
+to both ordinary and `value` records.
+
 ### Temporary `consume` values in borrowing positions
 
 When an argument or method receiver borrows a temporary `consume`
