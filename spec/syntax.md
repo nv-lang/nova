@@ -1033,6 +1033,37 @@ itself through its existing reference representation.
 
 [Tree construction and matching test](../spec_tests/conformance/standalone/d477_5b_indirect_parse_only_oracle_pos.nv).
 
+### Serialization attributes
+
+Import `Serialize` and `Deserialize` from `std.encoding.serde`.
+Use `#impl(Serialize + Deserialize)` to request both generated methods.
+Place `#serde(...)` before a type, variant or field (D382). Separate keys
+with commas. Repeated annotations accumulate. Unknown keys are errors
+(`E_SERDE_BAD_ATTRIBUTE`). On a sum, `#serde(tag = "kind")` puts the tag
+inside the object and excludes tuple variants. Add `content = "data"` to
+put the payload in a separate field. The two names must differ. A content
+key requires a tag. Neither key can accompany `untagged`, whose automatic
+derivation is gated.
+
+For records, `rename_all` sets the naming convention (D435). A field's
+`rename = "id"` overrides it. On input, try the resulting name first,
+then each `alias` in declaration order. The first present key wins.
+Names and aliases of different fields must not collide. If no key is
+present, `default` supplies the type's zero value and `default = "make_id"`
+calls a parameterless function returning the field type. Without a default,
+an optional field gets `None` and a required field produces `MissingField`.
+
+Use `skip` to omit a field in both directions. It needs a zero value or
+an explicit factory and cannot have `rename`. To omit a field only on
+output, use `skip_serializing_if = "is_empty"`. The named method takes
+no arguments and must return `bool`. A true result omits the field.
+Automatic derivation for `flatten` remains gated.
+
+Derived record decoders reject unknown keys before reading fields (D436).
+An alias counts as known, a skipped field's name as unknown. Use
+`#serde(allow_unknown)` on the record to ignore extra keys.
+`deny_unknown_fields` restates the default and conflicts with `allow_unknown`.
+
 ## Constructing values
 
 Write record fields in braces. State the type once in a binding, as in
@@ -1902,6 +1933,36 @@ fn main() Io -> () {
     println(double_positive(21))
 }
 ```
+
+### Verification
+
+Use `ghost ro` or `ghost mut` for proof state (D110). A binding can appear
+in `requires`, `ensures`, `invariant`, other ghost statements and
+`#pure` bodies. Using it in executable code is an error. Ghost statements
+disappear from generated C in both builds. Invariants that depend on them
+are checked only by the prover, even in debug builds.
+
+An `assert_static` condition is an intermediate proof obligation (D111).
+An `assume` condition supplies a fact without proof and warrants a
+`trust-introduced` warning outside a `#trusted` function. Both conditions
+are checked at runtime in debug builds. Release builds erase assumptions
+and proven assertions. An `external fn` with contracts requires `#trusted`.
+Callers may assume its postconditions without proof.
+
+Use bounded quantifiers such as `forall i in 0..xs.len() : xs[i] >= 0`
+or `exists i in indices : result == xs[i]` (D112). Iterate over a range
+or collection and supply a pure boolean predicate. Unbounded forms are
+compile errors.
+
+D113 proposes `#must_verify_module` to apply `#must_verify` to every
+function in a module. Under this proposal an unproved contract fails
+compilation and `#unverified` exempts an individual function.
+
+Oracle 0.1.18 reports `assert-static-unverified` for `assert_static`.
+A successful runtime check provides no static proof.
+
+Oracle 0.1.18 accepted both quantifiers in `requires`. In `assert_static`
+both passed `nova check` but failed during C generation.
 
 ## Effect handlers
 

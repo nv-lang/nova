@@ -1782,3 +1782,58 @@ D251 остались `trim` для ASCII и `pad_left` / `pad_right` вмест
 программы `src/p296/functions/t45*.nv`, файлы `t45*.ck`, `t45*.bd` и `t45*.out`.
 Оба предварительных запроса сняты до получения слота. После двух независимых
 ревью добавлены проверки вместимости, отрицательной длины и состава остатка.
+
+## Волна 54. Верификация и сериализация
+
+Oracle 0.1.18 Linux x86_64, исходники `24f0ed6d3bc88a801b9f497b14ef4a74513f265a`,
+SHA-256 бинарника `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7`.
+Clang, `NOVA_MULTI_TU=1`, до двух заданий под `nova-heavy-slot`.
+Для каждой фикстуры отдельно `nova test <путь> --jobs 2 --full --toolchain clang`.
+Тройки для отдельных программ означают коды `nova check`, `nova build --toolchain clang`
+и запуска. Прочерк означает пропуск стадии.
+
+- D110. [Фикстура ghost](../../spec_tests/conformance/d110_ghost_state_bindings.nv)
+  прошла. В теле `main` после `ghost ro saved = 7` вызов `println(1)`
+  дал 0/0/0 и вывел 1. Замена аргумента на `saved` дала 1/–/–
+  с сообщением о чтении вне ghost. В описании D110 остались `let` и `var`.
+  В главе приняты обозначения `ro` и `mut` из примера и фикстуры.
+- D111. Прошли `spec_tests/conformance/assert_static_fail.nv`,
+  `spec_tests/conformance/contracts_assume_fail.nv` и обе фикстуры
+  `spec_tests/soundness/{assert_static_unverified_warn,assume_trust_introduced_warn}.nv`.
+  При `assert_static 1 == 1` и `assume true` получены 0/0/0 и предупреждения
+  `assert-static-unverified` и `trust-introduced`. С `#trusted` осталось
+  только первое. Релизное стирание и доказательство SMT не проверялись.
+- D112. В `assert_static forall i in 0..3 : i >= 0` и при замене на
+  `exists` получены 0/1/–. Генератор разрешает кванторы только в контрактах.
+  В `requires forall i in 0..xs.len() : xs[i] >= 0` и с `exists` получены
+  0/0/0. Вызов с `[1, 2]` вернул длину 2. Проверку ложного условия это не доказывает.
+- D113. `#must_verify_module` перед `module`, `#unverified` перед
+  `fn demo() -> int => 7` и оба вместе дали 0/0/0. Это проверка формы.
+  Принудительный отказ при недоказанном контракте не измеряли.
+
+D382, D435, D436. Без запроса генерации `#serde(typo)` даёт 1/–/–
+и `E_SERDE_BAD_ATTRIBUTE`. Пять объявлений без `#impl` дали 0/0/0,
+включая конфликты из таблицы ниже. С `#impl(Serialize)` без импорта
+все пять отклонены с `E_UNKNOWN_PROTOCOL`. Эти отказы не проверяют атрибуты.
+
+После `import std.encoding.serde.{Serialize}` и с `#impl(Serialize)`
+получены следующие результаты. В успешных случаях `main` печатает 7.
+Он не вызывает кодек.
+
+| Тип Sample и атрибуты | Стадии | Наблюдение |
+|---|---|---|
+| Запись с `allow_unknown`, поле `key int` с `rename = "id", alias = "old"` | 0/0/0 | Атрибуты приняты |
+| Та же запись с дополнительным полем `id int` | 1/–/– | `E_SERDE_WIRE_NAME_COLLISION` |
+| Запись с `key int` и `allow_unknown, deny_unknown_fields` | 1/–/– | `E_SERDE_UNKNOWN_FIELD_POLICY_CONFLICT` |
+| Сумма `Empty \| Item(int)` с `tag = "kind", content = "data"` | 0/0/0 | Атрибуты приняты |
+| Та же сумма только с `content = "data"` | 1/–/– | `E_SERDE_CONTENT_WITHOUT_TAG` |
+
+При запуске тестов непосредственно в `std/src/encoding/serde` четыре
+файла дали `E_METHOD_REDEFINITION` до исполнения
+([находка 104](296-spec-findings.md#104-повторное-определение-jsonvalueserialize-при-запуске-тестов-serde)).
+Во внешнем модуле прошли обе копии с импортом протоколов и функций.
+В `field_attrs_test.nv` проверены имена, пропуск, оба вида умолчания,
+псевдоним, отказ на неизвестном поле и разрешение лишнего поля.
+В `tagging_test.nv` проверены внутренняя и соседняя метки, включая
+неизвестный вариант. Несколько псевдонимов у одного поля и недоступные
+режимы автоматического вывода отдельно не проверялись.

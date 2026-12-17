@@ -3619,3 +3619,31 @@ SHA-256 файла nova — `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd1
   В 103 проверяется компоновка метода выбора порога, в 101 — допустимость
   операции внутри cleanup. Объединять эти случаи по №2417 и №2419
   оснований нет.
+
+## 104. Повторное определение JsonValue.serialize при запуске тестов serde
+
+Oracle 0.1.18 Linux x86_64, Clang, Dev, `NOVA_MULTI_TU=1`.
+Исходники `24f0ed6d3bc88a801b9f497b14ef4a74513f265a`,
+SHA-256 бинарника `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7`.
+
+Команда `nova test std/src/encoding/serde/field_attrs_test.nv --jobs 2 --full --toolchain clang`
+завершилась с кодом 1. При отдельных запусках `record_autoderive_test.nv`,
+`sum_autoderive_test.nv` и `tagging_test.nv` из того же каталога получен
+тот же результат. Во всех четырёх случаях драйвер сообщает `CODEGEN-FAIL`
+и `E_METHOD_REDEFINITION` на [методе JsonValue.serialize](https://github.com/nv-lang/nova/blob/24f0ed6d3bc88a801b9f497b14ef4a74513f265a/std/src/encoding/serde/json.nv#L204).
+До проверок внутри тестов выполнение не дошло.
+
+Внешний модуль с `import std.encoding.serde.{Serialize}`, `#impl(Serialize)`
+и корректными атрибутами записи или суммы прошёл проверку, сборку и запуск.
+Эти программы только объявляют типы. Стадии и отрицательные контроли
+приведены в [волне 54](296-syntax-coverage.md#волна-54-верификация-и-сериализация).
+
+Запуск `nova test std/src/encoding/serde --filter field_attrs_test --jobs 2 --full --toolchain clang`
+повторил отказ на строке 204. Контроль в другом модуле прошёл. В копиях
+`field_attrs_test.nv` и `tagging_test.nv` заменили только строку
+`module encoding.serde` на `module functions.x54field_attrs` и
+`module functions.x54tagging` соответственно и добавили
+`import std.encoding.serde.{Serialize, Deserialize, json_encode, json_decode, DeErrorKind}`.
+Раздельные запуски `nova test <файл> --jobs 2 --full --toolchain clang`
+дали по одному PASS на файл. В них 6 и 9 тестовых блоков. Причина
+повторного определения не установлена. Номер общего реестра за интегратором.
