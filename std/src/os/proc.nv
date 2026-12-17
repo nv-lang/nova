@@ -174,11 +174,12 @@ export type ShutdownReason enum
 
 /// Application-level events are separate from authority to launch or kill a child.
 export type AppEvents effect {
+    // First success activates process-wide delivery until exit on Linux with Boehm.
     // A fresh token per caller. Local cancellation never signals the process.
     fn shutdown_token() -> Result[CancelToken, IoError]
     // Return the first request without blocking, or None if none was received.
     fn shutdown_reason() -> Option[ShutdownReason]
-    // Wait for a shutdown request. Returns Unsupported outside managed mode.
+    // Wait for a shutdown request. Returns Unsupported before activation.
     fn wait_shutdown_request() -> Result[ShutdownReason, IoError]
 }
 

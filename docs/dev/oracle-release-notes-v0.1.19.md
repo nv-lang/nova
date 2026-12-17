@@ -1,7 +1,7 @@
 # Nova Oracle 0.1.19 (alpha)
 
 This candidate adds file input for child processes and opt-in shutdown events
-on Linux. Existing applications keep the default signal policy.
+on Linux. The default SIGINT policy changes in this alpha.
 
 ## Upgrading
 
@@ -33,16 +33,27 @@ on Linux. Existing applications keep the default signal policy.
   `rejected.recover()` to retrieve the file for closing under its original provider.
   Success transfers the file at its logical position. Pass the ports once
   to `Command.start_with` and open a fresh file for another launch.
-- Set `shutdown = "managed"` in the target manifest's `[runtime]` section
-  to receive SIGINT or SIGTERM via `AppEvents`.
+- **Migrate SIGINT handling.** Previously Nova requested cancellation of main.
+  Now SIGINT and SIGTERM retain their OS dispositions, including inherited
+  ignore settings. With normal OS defaults either signal can terminate the
+  process before cleanup runs. On Linux with Boehm the first successful
+  `AppEvents.shutdown_token()?` installs both handlers for the process lifetime.
+  A library can activate delivery by calling this operation. Imports cannot.
+  Dropping or cancelling all tokens does not deactivate delivery.
+  During installation each signal switches separately. For example, TERM can
+  still terminate the process after INT has switched. If installation fails,
+  Nova restores the old handlers and replays a captured INT without preserving
+  signal metadata. Do not change handlers concurrently.
+  Set `shutdown = "managed"` in the root manifest's `[runtime]` section to
+  start delivery before main. Announce readiness only after activation.
   Call `AppEvents.wait_shutdown_request()` or poll with
   `AppEvents.shutdown_reason()`. All observers receive the first
-  reason. In default mode waiting returns `Unsupported`. Cancelling one wait
+  reason. Before activation waiting returns `Unsupported`. Cancelling one wait
   leaves the others active. The application decides when to stop accepting
   work, drain active jobs or cancel them. Repeated signals do not escalate.
   Unsupported targets reject managed shutdown before entering main.
 
-- On Linux with managed shutdown and Boehm GC, each call to
+- On Linux with Boehm GC, each call to
   `AppEvents.shutdown_token()?` returns a fresh token. Call `token.wait()`
   to wait for a signal or a local cancellation request. The first request
   wins. A local reason can also be spelled `SIGINT` or `SIGTERM`. Use

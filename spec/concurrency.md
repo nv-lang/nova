@@ -41,24 +41,18 @@ Current implementations use `Finished(value)` and `Aborted` in the
 [prelude](../std/src/prelude/concurrency.nv#L144). D455 records that
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
-**D92 branch experiment (outside RC5).** Without an explicit policy the
-runtime leaves SIGINT and SIGTERM alone until the first successful
-`AppEvents.shutdown_token()` on Linux with Boehm. Waiting before activation
-returns Unsupported. Cancelling the last token does not restore OS handling.
-The two signal dispositions change separately during installation.
-The following paragraphs describe RC5.
+**Process signals (D92, 0.1.19).** By default Nova preserves OS dispositions for SIGINT and SIGTERM. On Linux with Boehm the first successful `AppEvents.shutdown_token()` activates delivery for the rest of the process, even when called by a library. Imports and queries do not activate it. Each signal switches separately during installation. Cancellation or collection of the last token never restores the old handlers. Set `shutdown = "managed"` in the root `[runtime]` section for delivery before main.
 
-On Linux set `shutdown = "managed"` in the root `[runtime]` section before startup (D92).
-**Shutdown tokens (D75/D92, 0.1.19 RC5).** Each
-`AppEvents.shutdown_token()?` returns a fresh token on managed Linux with
+**Shutdown tokens (D75/D92, 0.1.19).** Each
+`AppEvents.shutdown_token()?` returns a fresh token on Linux with
 Boehm GC. Other configurations return Unsupported. `token.wait()` waits for
 a request without binding a scope. Local cancellation affects only this
 token and its dependents. A signal sets the string reason SIGINT or SIGTERM
 unless another request won. Only `AppEvents.shutdown_reason()` identifies
 the process signal. Keep the drain token separate from forced cancellation.
 
-Tasks call `AppEvents.wait_shutdown_request()` directly. Without managed delivery it returns Unsupported.
-Cancellation removes only that wait. The first reason remains available to late waiters and via `AppEvents.shutdown_reason()`. This query returns None before the first request or outside managed mode. Repeated signals do not cancel work.
+Tasks call `AppEvents.wait_shutdown_request()` directly. Before activation it returns Unsupported.
+Cancellation removes only that wait. The first reason remains available to late waiters and via `AppEvents.shutdown_reason()`. This query returns None before the first request or outside active delivery. Repeated signals do not cancel work.
 
 ## Deadlines and scope outcomes
 

@@ -17,7 +17,9 @@ its own notes in `docs/dev/`.
 
 - Transfer a protected read-only `File` at its current position to child stdin
   through single-use `Ports` on Linux. Rejected files return to the caller.
-- Opt into managed SIGINT/SIGTERM delivery before application startup on Linux.
+- **Breaking in this alpha.** SIGINT no longer automatically cancels main.
+  Preserve OS signal handling until the first shutdown token on Linux with
+  Boehm, or request managed delivery before main.
   Each observer waits independently for the first shutdown request.
 - Custom `Fs` and `Proc` handlers need additional operations. See
   [Upgrading](docs/dev/oracle-release-notes-v0.1.19.md#upgrading).
