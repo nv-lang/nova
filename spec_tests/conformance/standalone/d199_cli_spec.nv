@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 21
+// EXPECT_STDOUT 21
+// EXPECT_STDOUT 28
+module standalone.d199_cli_spec
+
+fn scale(const factor int, x int) -> int => factor * x
+fn main() Io -> () {
+    mut n = 7
+    println(scale(3, n))
+    println(scale(3, n))
+    println(scale(4, n))
+}

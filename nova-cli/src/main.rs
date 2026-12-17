@@ -2435,6 +2435,10 @@ fn lower_const_functions(
     }
     let plan = nova_codegen::codegen::CEmitter::plan_value_sums(module, &env.resolved_types);
     let errors = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(module, &plan);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let errors = nova_codegen::const_fn_mono::specialize_mixed_const_fns(module);
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
