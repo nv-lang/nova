@@ -73,7 +73,7 @@ primary. If the body threw, its failure stays primary. After catching the
 primary failure, call `suppressed()` to read the other failures in the order
 they occurred. With only one failure the list is empty. A panic during
 cleanup takes precedence over a thrown body failure (D314).
-In the two-error probe, Oracle 0.1.17 printed the suppressed failures
+In the two-error probe, Oracle 0.1.17 and 0.1.18 printed the suppressed failures
 in reverse order in both text and JSON reports (plan 296, finding 102).
 
 D189 removed `okdefer`, `errdefer` and `defer |result|`. Use
@@ -107,12 +107,12 @@ once on stderr and continues cleanup. The
 [exit event](effects.md#observing-cleanup) reports the duration and
 whether cleanup exceeded the threshold.
 
-In Oracle 0.1.17 the resource method is `exit_timeout_ms()` and the
+In Oracle 0.1.17 and 0.1.18 the resource method is `exit_timeout_ms()` and the
 application operation is `default_exit_timeout_ms()`. The innermost
 active handler supplies the application setting. Exceeding the threshold
 does not throw `CleanupTimeoutError` or stop cleanup. D188 R4 retains
 the threshold selection from D192 and removes forced interruption.
-In Oracle 0.1.17 an implicit call to the resource method can fail to
+In Oracle 0.1.17 and 0.1.18 an implicit call to the resource method can fail to
 link when there is no explicit call (plan 296, finding 103).
 
 In `#realtime` the runtime skips threshold selection. The cleanup

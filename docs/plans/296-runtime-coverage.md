@@ -349,3 +349,38 @@ SHA-256 бинарника совпал с журналом сборки —
 В `rc.sh` сохранены команды, в `rc.log` — сводный вывод, в `audit.py` —
 сопоставление отчётов. Отдельные журналы проверки и сборки имеют расширения
 `.ck` и `.bd`. Корпус `nova test` в этой волне не запускался.
+
+## Волна 48. Релиз Oracle 0.1.18
+
+[Опубликованный релиз](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18)
+проверен на Linux x86_64. Тег `oracle-v0.1.18` указывает на тот же коммит
+`24f0ed6d3bc88a801b9f497b14ef4a74513f265a`, что и кандидат волны 47.
+Для повтора использованы бинарник и окружение из архива релиза через
+`source nova-oracle-0.1.18-linux-x86_64/setup-env.sh`.
+
+| Артефакт | SHA-256 |
+|---|---|
+| [Архив Linux](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.18/nova-oracle-0.1.18-linux-x86_64.tar.gz), проверен по [SHA256SUMS](https://github.com/nv-lang/nova/releases/download/oracle-v0.1.18/SHA256SUMS) | `ab66acf6af90e62a6ca92da53a15c4db54e00506d4fe3af5be906f6ca78aaa37` |
+| Исполняемый файл `nova` | `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7` |
+
+Исходные тексты 16 программ побайтово совпали с волной 47.
+Повторены те же команды и три дополнительные сборки с `NOVA_MULTI_TU=0`.
+Коды проверки, сборки и запуска совпали с кандидатом, как и stdout.
+
+- [Находка 103](296-spec-findings.md#103-неявный-вызов-exit_timeout_ms-не-разрешается-при-компоновке).
+  Проверку прошли все 16 программ. У `w46tiny`, `r47other`, `u46slow`,
+  `u46fast` и `u46prefer` отсутствует символ `Nova_Sample_method_exit_timeout_ms`
+  при компоновке. В `r47same` определение метода есть, в `r47other` остался
+  только вызов. При отключении раздельной компиляции `w46tiny` снова
+  не собрался, а `w46base` и `w46direct` дали выход 0.
+- [Находка 102](296-spec-findings.md#102-порядок-подавленных-ошибок-в-отчёте).
+  В `t46double` текст и JSON дают `last, cleanup`, в `v46flip` —
+  `cleanup, last`. Контроль `v46order` после перехвата даёт `cleanup, last`
+  при том же порядке действий, что и в `t46double`. У `t46fail` одна запись.
+
+По отдельности прошли `d161_multi_defer_lifo`, `f4_suppressed`,
+`deadline_fire_e2e_v1_1` и `timeout_application_level2_t3_8` из
+`spec_tests/conformance` тега. Команда — `nova test FILE.nv --jobs 2 --full --toolchain clang`.
+Эти четыре результата не закрывают расхождения в отдельных программах.
+Локальные материалы — `scratch-opencode/296/check018/` (`release.sh`,
+`rc.log`, `audit.py`, `verify_release.py`).
