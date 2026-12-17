@@ -56,6 +56,20 @@ fn FnBuilder mut @remember_binding(bind NodeId, l Local, gone Local) -> () {
     @bound_gone.push(gone)
 }
 
+/// Inline supervised bodies have a separate local table, but moves must
+/// update the enclosing cleanup's flag. Carry the C name across each level.
+fn FnBuilder mut @inherit_drop_flags(from FnBuilder) -> () {
+    for i in 0..from.bound_at.len() {
+        ro flag = from.bound_gone[i]
+        if flag == no_local() { continue }
+        ro d = from.decl_of(flag)
+        @bound_at.push(from.bound_at[i])
+        @bound_to.push(no_local())
+        ro inherited = @local(d.ty, d.kind, d.name)
+        @bound_gone.push(inherited)
+    }
+}
+
 /// The drop flag of the binding statement whose raw NodeId is `bind` (D432 s5),
 /// `no_local()` when it has none -- the printer asks at every move of it.
 export fn FnBuilder @gone_of(bind int) -> Local {
