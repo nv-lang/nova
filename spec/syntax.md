@@ -606,6 +606,24 @@ A sum or `value` record requires an applicable equality method.
 [D183](decisions/02-types.md#current-d183) ·
 [D363](decisions/03-syntax.md#current-d363)
 
+D109 provides `hash() -> u64` and `eq(other) -> bool` for `int`, `u8`, `char`, `bool` and `f64`.
+Except on `bool`, use `lt`, `le`, `gt` and `ge` with an operand of the same type.
+For strings, use `hash()`, `equal(other)` and `compare(other)` (D254).
+
+For prelude protocols, D237 pairs the protocol name with the method
+name. Examples include `Hash` and `@hash`, `Equal` and `@equal`,
+`Compare` and `@compare`, and `Clone` and `@clone`. Use `@equal` to
+implement `Equal`, even though the integer test is spelled `eq`.
+`Display` and `Debug` take `mut f Fmt` in `@display` and `@debug`
+(D422). Domain-specific protocols such as `Consumable` can use other names.
+
+For built-in protocols that support derivation, `#impl` requests a
+generated method when the type supplies none. Each field must support
+the operation. Structural equality compares fields recursively, including
+tuple elements and the payload of matching sum variants. Strings compare
+by content. Floating-point fields follow IEEE equality, so opposite
+signed zeros compare equal and a NaN compares unequal even to itself.
+
 `a[i]` uses `Index`, and `a[i] = v` uses `MutIndex` (D240).
 Compound assignment uses the corresponding operator method.
 The logical operators `!`, `&&`, and `||` accept `bool` and
