@@ -13,6 +13,15 @@ its own notes in `docs/dev/`.
 
 ## [Unreleased]
 
+### Oracle 0.1.19 candidate
+
+- Feed a regular file to a child with single-use `Ports` on Linux.
+- Opt into managed SIGINT/SIGTERM delivery before application startup on Linux.
+- Custom `Fs` and `Proc` handlers need additional operations. See
+  [Upgrading](docs/dev/oracle-release-notes-v0.1.19.md#upgrading).
+- Preserve implicit cleanup timeout methods and report suppressed errors in firing order.
+- Correct ownership checks for temporary results and variant lookup across imports.
+
 ## [0.1.18] - 2026-12-17
 
 ### Added

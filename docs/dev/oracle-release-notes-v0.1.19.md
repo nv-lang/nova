@@ -1,0 +1,42 @@
+# Nova Oracle 0.1.19 (alpha)
+
+This candidate adds file input for child processes and opt-in shutdown events
+on Linux. Existing applications keep the default signal policy.
+
+## Upgrading
+
+- Replace the compiler, standard library and native runtime together. Rebuild
+  native dependencies. Keep projects that still use the old effect contracts
+  pinned to the complete 0.1.18 toolchain until their handlers are updated.
+- Custom `Fs` handlers now implement `input(path []u8) -> Result[Input, IoError]`.
+  Import `Input` from `std.fs`. Providers without OS file input return
+  `Err` with `ErrorKind.Unsupported`.
+- Custom `Proc` handlers now implement `accepts_file_input() -> bool` and
+  `launch_ports(cmd Command, ports Ports) -> Result[Child, IoError]`.
+  Return false and an unsupported error if the backend cannot launch with
+  these descriptors. Existing callers of `Command.start()` need no changes.
+- When a chained method returns a resource through `?`, bind the owner with
+  `consume`. For example, change `mut file = options.open(path)?` to
+  `consume file = options.open(path)?`.
+- Consumers of text or JSON failure reports should expect suppressed errors
+  in the order the handlers failed. The primary error is unchanged.
+
+## Added
+
+- On Linux, open a regular file with `fs.open_input(path)`, transfer it into
+  `Ports.stdin` and pass the ports once to `Command.start_with`. Open a new
+  input for another launch. The final path component cannot be a symlink.
+  Parent directories must be trusted.
+- Set `shutdown = "managed"` in the target manifest's `[runtime]` section
+  to receive SIGINT or SIGTERM via `AppEvents` and `std.os.take_shutdown()`.
+  The first reason persists. The application decides when to stop accepting
+  work, drain active jobs or cancel them. Repeated signals do not escalate.
+  Unsupported targets reject managed shutdown before entering main.
+
+## Fixed
+
+- Native builds retain implicit `exit_timeout_ms()` calls and their callees.
+- An unimported record type no longer hides a visible nullary variant.
+- Ownership checking follows resource results extracted from temporaries.
+
+[Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.18...oracle-v0.1.19)
