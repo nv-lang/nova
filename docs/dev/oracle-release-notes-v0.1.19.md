@@ -30,7 +30,7 @@ on Linux. The default SIGINT policy changes in this alpha.
   never wait for a FIFO writer. Only the combination is eligible for stdin.
   `ports.stdin(file)` rejects writable, unprotected and virtual handles.
   On `Err(consume rejected)`, inspect `rejected.error` and call
-  `rejected.recover()` to retrieve the file for closing under its original provider.
+  `rejected.into_file()` to retrieve the file for closing under its original provider.
   Success transfers the file at its logical position. Pass the ports once
   to `Command.start_with` and open a fresh file for another launch.
 - **Migrate SIGINT handling.** Previously Nova requested cancellation of main.

@@ -110,7 +110,7 @@ signature uses the reserved effect name `Detach`.
 
 Use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)` for a protected File.
 Only both flags together enable stdin. With read-only access on Linux, regular alone follows final links to regular files. No-follow alone also admits directories for metadata. Checked opens never wait for a FIFO writer. Trust parent directories.
-`Ports.stdin` transfers its current offset or returns a RejectedFile with the original file.
+`Ports.stdin` transfers its current offset or returns a RejectedFile with the original file. Call `rejected.into_file()` once to consume the rejection and retrieve that file. Close it under its original provider.
 The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.
 Existing calls to `cmd.start()` remain valid.

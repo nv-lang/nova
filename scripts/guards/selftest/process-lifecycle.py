@@ -148,6 +148,13 @@ def run(nova, source, scratch):
     binary = scratch / "service"
     manifest.write_text('[package]\nname = "standalone"\nversion = "0.1.0"\n')
     code = source.read_text()
+    take = "            consume returned = rejected.into_file()"
+    if take not in code:
+        raise RuntimeError("missing rejected file recovery")
+    f.write_text(code.replace(take, take + "\n            consume again = rejected.into_file()\n            again.close()?", 1))
+    result = sp.run([nova, "check", f], capture_output=True, timeout=90)
+    if result.returncode != 1 or b"D131" not in result.stderr + result.stdout:
+        raise RuntimeError(("reused rejection", result.stdout, result.stderr))
     for old, new, marker in [
         ("    if replace {", "    ro _ = ports.stdin(input)\n    if replace {", "D131"),
         ("    child.wait()\n}\n\nfn duplicate", "    ro _ = cmd.start_with(ports)\n    child.wait()\n}\n\nfn duplicate", "D131"),
@@ -159,7 +166,7 @@ def run(nova, source, scratch):
         result = sp.run([nova, "check", f], capture_output=True, timeout=90)
         if result.returncode != 1 or marker.encode() not in result.stderr + result.stdout:
             raise RuntimeError((old, result.stdout, result.stderr))
-    print("ownership negatives 3/3", flush=True)
+    print("ownership negatives 4/4", flush=True)
     f.write_text(code)
     build = [nova, "build", "--toolchain", "clang", f, "-o", binary]
     sp.run(build, check=True, timeout=300)

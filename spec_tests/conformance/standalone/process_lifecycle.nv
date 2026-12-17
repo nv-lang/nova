@@ -14,34 +14,34 @@ fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoE
         Ok(_) => ()
         Err(consume rejected) => {
             ro why = rejected.error
-            consume returned = rejected.recover()
+            consume returned = rejected.into_file()
             returned.close()?
             return Err(why)
         }
     }
-    if replace { rename(Path.from_bytes("new".bytes()), Path.from_bytes(path.bytes()))? }
+    if replace { rename(Path.from_bytes("new"), Path.from_bytes(path.bytes()))? }
     consume child = cmd.start_with(ports)?
     child.wait()
 }
 
 fn duplicate() Fs -> Result[(), IoError] {
     consume ports = Ports.new()
-    consume first = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload".bytes()))?
+    consume first = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload"))?
     match ports.stdin(first) {
         Ok(_) => ()
         Err(consume rejected) => {
             ro why = rejected.error
-            consume returned = rejected.recover()
+            consume returned = rejected.into_file()
             returned.close()?
             return Err(why)
         }
     }
-    consume second = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload".bytes()))?
+    consume second = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload"))?
     match ports.stdin(second) {
         Ok(_) => ()
         Err(consume rejected) => {
             ro why = rejected.error
-            consume returned = rejected.recover()
+            consume returned = rejected.into_file()
             returned.close()?
             return Err(why)
         }
@@ -59,7 +59,7 @@ fn check_rejection(consume file File) Fs -> Result[(), IoError] {
         Ok(_) => panic("accepted an unprotected file")
         Err(consume rejected) => {
             assert(rejected.error.kind == ErrorKind.InvalidInput)
-            consume back = rejected.recover()
+            consume back = rejected.into_file()
             back.close()?
         }
     }
@@ -73,7 +73,8 @@ fn collision() Fs -> Result[(), IoError] {
     ro path = Path.posix("/mock")
     with Fs = mock_fs(world) {
         consume seed = File.create(path)?
-        ro _ = seed.write("retained".bytes())?
+        ro written = seed.write("retained")?
+        assert(written == 8)
         seed.close()?
     }
     consume virtual = with Fs = mock_fs(world) {
@@ -82,7 +83,7 @@ fn collision() Fs -> Result[(), IoError] {
     consume ports = Ports.new()
     consume returned File = match ports.stdin(virtual) {
         Ok(_) => panic("accepted virtual fd")
-        Err(consume rejected) => rejected.recover()
+        Err(consume rejected) => rejected.into_file()
     }
     with Fs = mock_fs(world) {
         mut buf = "........".bytes().clone()
@@ -109,7 +110,7 @@ fn cursor() Fs Proc -> Result[ExitStatus, IoError] {
     match ports.stdin(source) {
         Ok(_) => ()
         Err(consume rejected) => {
-            consume back = rejected.recover()
+            consume back = rejected.into_file()
             back.close()?
             panic("native file rejected")
         }
@@ -126,7 +127,7 @@ fn open_flags() Fs -> Result[(), IoError] {
     ro path = Path.posix("cursor")
     match direct.open(link) {
         Ok(consume f) => { f.close()?; panic("followed final link") }
-        Err(_) => ()
+        Err(e) => assert(e.raw_os != 0)
     }
     match direct.open(Path.posix("fifo")) {
         Ok(consume f) => { f.close()?; panic("FIFO accepted") }
@@ -223,12 +224,12 @@ fn files() Fs Proc Io -> () {
 
 fn temporary_receiver() Fs Proc -> Result[ExitStatus, IoError] {
     consume ports = Ports.new()
-    consume input = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload".bytes()))?
+    consume input = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload"))?
     match ports.stdin(input) {
         Ok(_) => ()
         Err(consume rejected) => {
             ro why = rejected.error
-            consume returned = rejected.recover()
+            consume returned = rejected.into_file()
             returned.close()?
             return Err(why)
         }

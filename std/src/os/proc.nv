@@ -221,7 +221,7 @@ export type RejectedFile consume {
     priv consume file File
 }
 
-export fn RejectedFile consume @recover() -> File => @file
+export fn RejectedFile consume @into_file() -> File => @file
 
 export fn Ports mut @stdin(consume source File) -> Result[(), RejectedFile] {
     if @input_fd >= 0 {
