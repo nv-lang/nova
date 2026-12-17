@@ -1,0 +1,11 @@
+module d381_method_identity.d381_m_joint_alias
+import ./d381_ma.{Kind}
+import ./d381_mb.{Kind as BKind}
+test "same-named methods through a selective import" {
+    ro x = Kind.Go
+    ro y = BKind.On
+    assert(x.label() == "a:go")
+    assert(y.label() == "b:on")
+    assert(BKind.Off.label() == "b:off")
+    assert(Kind.Stop.tag(1) == "a:stop:1")
+}
