@@ -1615,7 +1615,7 @@ pub struct CEmitter {
     /// Используется для emit free-fn-as-value: при `let f = inc` или
     /// `xs.map(inc)` — нужно знать sig чтобы построить thunk и closure.
     /// Обновляется при register_fn в первом проходе.
-    user_fn_sigs: HashMap<String, (Vec<String>, String)>,
+    pub(super) user_fn_sigs: HashMap<String, (Vec<String>, String)>,
     /// [M-196-freefn-arity-overload-default-ret-mismatch] fix: `user_fn_sigs`
     /// above is keyed by BARE name only and last-declaration-wins — correct
     /// for the common single-overload free fn, but arity-BLIND and WRONG

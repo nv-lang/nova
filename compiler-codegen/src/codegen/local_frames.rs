@@ -133,6 +133,13 @@ impl CEmitter {
     /// An emitted fn/test body begins: the module values' own types (#1410), then the body's frame (#1397).
     pub(crate) fn enter_body(&mut self, frame: (HashSet<String>, HashSet<String>)) {
         self.reset_module_value_types();
+        // A dead local from another body can hide a free function both
+        // during closure type inference and when emitting its thunk.
+        for name in &frame.1 {
+            if self.user_fn_sigs.contains_key(name) && !self.module_value_tys.contains_key(name) {
+                self.var_types.remove(name);
+            }
+        }
         self.local_frames.push(frame);
     }
 
