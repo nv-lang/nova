@@ -14114,6 +14114,16 @@ mod doc_attach_tests {
     }
 
     #[test]
+    fn trailing_variant_doc_ends_before_next_declaration() {
+        let m = parse_or_panic("module m\ntype Label enum\n    | Number(int)\n    | Text(str) /// Textual.\n/// Returns seven.\n/// Second line.\nfn answer() -> int => 7\n");
+        let Item::Type(t) = &m.items[0] else { panic!("expected a sum") };
+        let TypeDeclKind::Sum(variants) = &t.kind else { panic!("expected variants") };
+        assert_eq!(variants[1].doc.as_ref().unwrap().content, "Textual.");
+        let Item::Fn(f) = &m.items[1] else { panic!("expected a function") };
+        assert_eq!(f.doc.as_ref().unwrap().content, "Returns seven.\nSecond line.");
+    }
+
+    #[test]
     fn outer_doc_attaches_to_fn() {
         let src = "\
 module m
