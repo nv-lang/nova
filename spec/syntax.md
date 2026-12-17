@@ -1032,6 +1032,14 @@ in the same module can read a `priv` field but cannot read a
 `priv(type)` field (`E_PRIV_FIELD_READ`, D281). These rules apply
 to both ordinary and `value` records.
 
+D221 checks every field named in a record pattern against its visibility,
+including nested fields. This applies in bindings, conditions, `match`,
+`for` and `parallel for`. The rest pattern `..` binds nothing, so it
+can skip inaccessible fields. Naming one raises `E_PRIV_FIELD_PATTERN`.
+A literal spread `...src` copies all fields. If the caller lacks permission
+to initialize a field, the spread raises `E_PRIV_FIELD_INIT_SPREAD`.
+Use a factory method with access to the field.
+
 ### Temporary `consume` values in borrowing positions
 
 When an argument or method receiver borrows a temporary `consume`
@@ -1198,6 +1206,11 @@ fn main() Io -> () {
 ```
 
 ### Dynamic and fixed-length arrays
+
+Lengths, capacities, indices and slice bounds use signed `int` (D226).
+For example, `v.len()` and `v.cap()` return `int`, and `v.reserve(n)`
+takes an `int` count of additional elements. On an empty array
+`v.len() - 1` is `-1`, which is outside the valid index range.
 
 The type `[]T` denotes `Vec[T]` (D239). In `[](int, int).new()` the
 element type is a tuple. Rows in `[][]T` can have different lengths.

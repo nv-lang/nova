@@ -174,6 +174,12 @@ retains its sign. NaN and infinities give `None`.
 
 ### Strings and characters
 
+Use `char` for a character at the string boundary and `u32` for its
+numeric code point in Unicode algorithms (D327). Pass `c as u32` or
+a representable literal such as `0xE9` to a `u32` parameter. Store code
+points in `[]u32`. Byte offsets and lengths use `int` (D226).
+For example, `'é'` has code point 233 and occupies two bytes in UTF-8.
+
 `c.to_str()` encodes a character as UTF-8. The method `s.to_char()`
 reads one code point and returns `Result[char, ParseCharError]`.
 An empty string gives `Empty`, and multiple code points give
