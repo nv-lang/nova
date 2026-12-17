@@ -38758,7 +38758,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     } else {
                                         eff_key.clone()
                                     };
-                                    return Ok(self.a4_unit_variant_ctor(&eff_key, &ctor_prefix, &variant_name));
+                                    let expr_c_ty = self.infer_expr_c_type(expr);
+                                    return Ok(self.a4_unit_variant_ctor(&eff_key, &ctor_prefix, &variant_name, &expr_c_ty));
                                 }
                             }
                         }
@@ -70197,6 +70198,40 @@ mod named_tuple_mut_recv_abi_tests {
         let mut e = CEmitter::new();
         e.type_aliases.insert(alias.to_string(), c_ty.to_string());
         e
+    }
+
+    /// No. 2490 remainder: the heap sum's unit-variant constructor is boxed
+    /// into `nova_int` only where the destination is erased. A Path whose own
+    /// C type is the sum pointer is emitted as the pointer it is.
+    #[test]
+    fn unit_variant_ctor_is_unboxed_for_a_known_sum_pointer() {
+        let e = CEmitter::new();
+        assert_eq!(
+            e.a4_unit_variant_ctor("Kind", "Kind", "Empty", "Nova_Kind*"),
+            "nova_make_Kind_Empty()",
+            "a typed pointer destination must not go through nova_int",
+        );
+        assert_eq!(
+            e.a4_unit_variant_ctor("Kind", "Kind", "Empty", "nova_int"),
+            "(nova_int)(intptr_t)nova_make_Kind_Empty()",
+            "an erased destination keeps the boxed spelling",
+        );
+        assert_eq!(
+            e.a4_unit_variant_ctor("Kind", "Kind", "Empty", "Nova_Other*"),
+            "(nova_int)(intptr_t)nova_make_Kind_Empty()",
+            "a pointer to another type is not this sum's destination",
+        );
+    }
+
+    #[test]
+    fn unit_variant_ctor_stays_a_value_for_a_value_sum() {
+        let mut e = CEmitter::new();
+        e.value_sum_names.insert("Tok".to_string());
+        assert_eq!(
+            e.a4_unit_variant_ctor("Tok", "Tok", "A", "nova_int"),
+            "nova_make_Tok_A()",
+            "a value sum's constructor returns a struct: never cast to an integer",
+        );
     }
 
     #[test]
