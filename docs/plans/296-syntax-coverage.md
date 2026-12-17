@@ -1959,3 +1959,29 @@ SHA-256 бинарника `68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12
 Контроль `[head, ..rest] => head * 10 + rest.len()` дал 10, 11, 12.
 Первое число отличает успешное совпадение с пустым остатком от перехода
 к запасной ветке с результатом 0.
+
+## Волна 59. Контекст числового литерала
+
+[D227](../../spec/decisions/03-syntax.md#L11208),
+[D489](../../spec/decisions/02-types.md#current-d489) и
+[D499](../../spec/decisions/02-types.md#L21334). Oracle 0.1.18 Linux x86_64,
+исходники `24f0ed6d3bc88a801b9f497b14ef4a74513f265a`, SHA-256 бинарника
+`68aecc7653d8e750cf7d442443cb510be286a996f72dfa6ddd12bfaf4d1936e7`.
+Под `nova-heavy-slot`, Clang, Dev, `NOVA_MULTI_TU=1`, до двух заданий.
+По одному PASS в `nova test spec_tests/conformance/<путь>.nv --jobs 2 --full --toolchain clang`
+для `d227_numeric_literal_inference`, `neg/d227_numeric_literal_range_neg`
+и `neg/p1646_literal_arm_inexact_neg`.
+
+Из 19 программ 9 прошли `nova check`, `nova build --toolchain clang`
+и запуск. Остальные 10 отклонены на проверке.
+
+| Позиция | Результат |
+|---|---|
+| Без аннотации | `0xFF` и `3_000_000_000` дали 255 и 3000000000. В C у обеих привязок тип `nova_int` |
+| Аннотация и параметр `u8` | В обеих позициях 255 принято, 256 даёт `E_LIT_OUT_OF_RANGE` |
+| Аннотация `i8` | −128 принято, −129 даёт `E_LIT_OUT_OF_RANGE` |
+| Аннотация `uint` | −1 даёт `E_LIT_OUT_OF_RANGE` |
+| Аннотация `f32` | 16777216 принято, 16777217 даёт `E_LIT_INEXACT`, `1e40` даёт `E_LIT_OUT_OF_RANGE` |
+| Аннотация `int` и суффикс | `2.0` для `int` даёт `E7301`, отдельный `100u32` без аннотации даёт `E_STMT_SEP_MISSING` |
+| Аннотация `*()` | 0 даёт `E7301`, а `0 as *()` сравнивается равным второму такому приведению. [Находка 110](296-spec-findings.md#110-диагностика-целого-литерала-в-позиции-указателя) |
+| `mut v = Vec.new()`, затем `v.push(42)` | `E_GENERIC_CTOR_UNTYPED` на конструкторе (№2055). С явным `Vec[int]` и `Vec[u8]` чтение `v[0]` даёт 42 |

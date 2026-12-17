@@ -296,6 +296,20 @@ branch. In a pattern the matched value supplies the type. See
 [literal and overload selection](conversions.md#how-literals-acquire-a-type)
 for integers beyond the range of `int`.
 
+A small value does not select a narrower type (D227). Both `0xFF`
+and `3_000_000_000` default to `int`. A parameter of type `u8`
+accepts the literal `255` and rejects `256` at compile time. Negative
+integers are out of range for every unsigned type, including `uint`.
+
+When inferring a type argument from use, `42` contributes `int` (D499).
+If the element type is already `u8`, the same literal is checked against
+`u8`. Oracle 0.1.18 requires a type at `Vec.new()` even if `v.push(42)`
+follows. Use `Vec[int].new()` or `Vec[u8].new()` to specify the type.
+
+An integer literal cannot supply a pointer implicitly. Oracle 0.1.18
+rejects `ro p *() = 0` with `E7301` (D227 names `E_LIT_PTR_NO_COERCE`).
+Use `None` for an absent pointer of type `Option[*T]`.
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_literal_example.nv -->
 
 ```nova
