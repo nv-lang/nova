@@ -39290,10 +39290,21 @@ fn cap_call_arity_matches(fd: &FnDecl, args: &[CallArg]) -> bool {
     n >= required && (variadic || n <= fd.params.len())
 }
 
+/// D188/D191: a same-named free function or ad hoc method is not Cleanup.
+fn is_cleanup_method(fd: &FnDecl) -> bool {
+    fd.name == "cleanup"
+        && fd.receiver.as_ref().is_some_and(|r| r.consume && r.kind == ReceiverKind::Instance)
+        && fd.params.len() == 1
+        && matches!(&fd.params[0].ty,
+            TypeRef::Named { path, .. } if path.last().is_some_and(|s| s == "ScopeOutcome"))
+}
+
 /// Plan 16: capability state передаётся через walk как mutable.
 /// Push/pop при входе/выходе из forbid/realtime блоков.
 #[derive(Default, Clone)]
 struct CapState {
+    /// D191 applies to the method itself, never a nested function body.
+    in_cleanup: bool,
     /// Stack forbidden-effects-set'ов от вложенных `forbid` блоков.
     /// Effect разрешён если он не в **union'е** этих set'ов.
     /// (Forbid внутри forbid — union, см. D63.)
@@ -39435,6 +39446,7 @@ impl<'a> CapabilityCtx<'a> {
                     // Plan 221.1 №131 (D62 ENFORCED): raw effect-op hard-gate
                     // scope — see `CapState.is_export` doc.
                     state.is_export = f.is_export;
+                    state.in_cleanup = is_cleanup_method(f);
                     // Plan 42 Sub-plan 42.A: file-level #forbid initial frame.
                     if !file_forbidden.is_empty() {
                         state.forbidden_stack.push(file_forbidden.clone());
@@ -39519,6 +39531,7 @@ impl<'a> CapabilityCtx<'a> {
     // D22-rev / D62 (2149): even an omitted row declares nothing. Handlers
     // and test-root privileges at creation do not follow a deferred call.
     fn with_closure_row(&self, effects: &[TypeRef], state: &mut CapState, walk: impl FnOnce(&mut CapState)) {
+        let cleanup = std::mem::take(&mut state.in_cleanup);
         let declared = std::mem::take(&mut state.declared_effects);
         let handlers = std::mem::take(&mut state.with_handler_stack);
         let root = std::mem::take(&mut state.effect_root);
@@ -39530,6 +39543,7 @@ impl<'a> CapabilityCtx<'a> {
         state.effect_root = root;
         state.with_handler_stack = handlers;
         state.declared_effects = declared;
+        state.in_cleanup = cleanup;
     }
 
     fn walk_closure_full(&self, sb: &crate::ast::FnSigBody, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
@@ -39743,6 +39757,20 @@ impl<'a> CapabilityCtx<'a> {
         // Сначала проверяем сам узел (call-bound checks), потом
         // погружаемся внутрь с обновлённым state'ом для блочных
         // конструкций (forbid/realtime/with).
+        if state.in_cleanup {
+            let op = match &e.kind {
+                ExprKind::Spawn(_) => Some("spawn"),
+                ExprKind::Supervised { .. } => Some("supervised"),
+                ExprKind::ParallelFor { .. } => Some("parallel for"),
+                _ => None,
+            };
+            if let Some(op) = op {
+                errors.push(Diagnostic::new(
+                    format!("[E_CLEANUP_FORBIDDEN_OPERATION] `{op}` is not allowed in `@cleanup` (D191). Use sequential `await` instead."),
+                    e.span,
+                ));
+            }
+        }
         self.check_capabilities_at(e, state, errors);
         match &e.kind {
             ExprKind::Forbid { effects, body } => {
@@ -39905,6 +39933,7 @@ impl<'a> CapabilityCtx<'a> {
                 self.walk_expr(func, state, errors);
                 for a in args { self.walk_expr(a.expr(), state, errors); }
                 if let Some(t) = trailing {
+                    let cleanup = std::mem::take(&mut state.in_cleanup);
                     match t {
                         crate::ast::Trailing::Block(b) => self.walk_block(b, state, errors),
                         crate::ast::Trailing::LegacyBlockWithParams(tb) => {
@@ -39912,6 +39941,7 @@ impl<'a> CapabilityCtx<'a> {
                         }
                         crate::ast::Trailing::Fn(sb) => self.walk_closure_full(sb, state, errors),
                     }
+                    state.in_cleanup = cleanup;
                 }
             }
             ExprKind::TurboFish { base, .. } => self.walk_expr(base, state, errors),
@@ -40055,10 +40085,12 @@ impl<'a> CapabilityCtx<'a> {
                     frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: None, linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
                 }
                 state.scopes.push(frame);
+                let cleanup = std::mem::take(&mut state.in_cleanup);
                 match body {
                     crate::ast::ClosureBody::Expr(e) => self.walk_expr(e, state, errors),
                     crate::ast::ClosureBody::Block(b) => self.walk_block(b, state, errors),
                 }
+                state.in_cleanup = cleanup;
                 state.scopes.pop();
             }
             ExprKind::ClosureFull(sb) => self.walk_closure_full(sb, state, errors),
@@ -46186,13 +46218,7 @@ impl LinearityRegistry {
         // Require the REAL protocol signature: exactly one param, typed
         // `ScopeOutcome`.
         let mut register_cleanup = |fd: &FnDecl, recv: &crate::ast::Receiver| {
-            let is_cleanup_protocol_shape = fd.params.len() == 1
-                && matches!(&fd.params[0].ty,
-                    TypeRef::Named { path, .. } if path.last().map_or(false, |s| s == "ScopeOutcome"));
-            if fd.name == "cleanup"
-                && matches!(recv.kind, ReceiverKind::Instance)
-                && is_cleanup_protocol_shape
-            {
+            if is_cleanup_method(fd) {
                 cleanup_effect_rows.insert(recv.type_name.clone(), fd.effects.clone());
                 // #1345: positions of the carrier parameters bounded by
                 // `Cleanup` -- the container's cleanup exists only for them.
