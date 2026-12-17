@@ -64,7 +64,7 @@
 | --- | --- | --- | --- |
 | Фильтрация функций до разрешения имён D495 и видимость между файлами | [Модули](../../spec/modules.ru.md#L82) | [Modules](../../spec/modules.md#L77) | [Неактивная локальная функция](296-modules-coverage.md#L134) |
 | Стоимость передачи D488, раскрутка и очистка D314 | [Рантайм](../../spec/runtime.ru.md#очистка-области) | [Runtime](../../spec/runtime.md#panic-and-process-exit) | [Карта рантайма](296-runtime-coverage.md) |
-| Строки эффектов D448 | [Эффекты](../../spec/effects.ru.md#L190) | [Effects](../../spec/effects.md#L187) | [Карта эффектов](296-effects-coverage.md) |
+| Строки эффектов D448 | [Эффекты](../../spec/effects.ru.md#L199) | [Effects](../../spec/effects.md#L197) | [Карта эффектов](296-effects-coverage.md) |
 | Время жизни области D414, отмена D442 и захваты D415 | [Конкурентность](../../spec/concurrency.ru.md) | [Concurrency](../../spec/concurrency.md) | [Карта конкурентности](296-concurrency-coverage.md) |
 | Числовые границы D489/D491, владение при преобразовании D429 и упаковка D496 | [Преобразования](../../spec/conversions.ru.md) | [Conversions](../../spec/conversions.md) | [Карта преобразований](296-conversions-coverage.md) |
 
@@ -225,7 +225,7 @@
 | [D117](../../spec/decisions/03-syntax.md#L6742) | [§16, 939](../../spec/syntax.ru.md#L939) | [§16, 899](../../spec/syntax.md#L899) | [К1714](296-syntax-coverage.md#L1714) | Вызов len() и два отказа чтения поля. |
 | [D126](../../spec/decisions/03-syntax.md#L6929) | — | — | — | Снято. Не требовать external type как действующую форму. |
 | [D143](../../spec/decisions/03-syntax.md#L7389) | [§30, 2254](../../spec/syntax.ru.md#L2254) | [§30, 2184](../../spec/syntax.md#L2184) | [К924](296-syntax-coverage.md#L924) | Статическая функция протокола, отдельно литерал без статического слота. |
-| [D158](../../spec/decisions/03-syntax.md#L7508) | [effects:424](../../spec/effects.ru.md#L424) | [effects:415](../../spec/effects.md#L415) | [К1719](296-syntax-coverage.md#L1719) | Условие для ? в defer. Фикстуры не проверяют все сочетания подавленных отказов. |
+| [D158](../../spec/decisions/03-syntax.md#L7508) | [effects:433](../../spec/effects.ru.md#L433) | [effects:425](../../spec/effects.md#L425) | [К1719](296-syntax-coverage.md#L1719) | Условие для ? в defer. Фикстуры не проверяют все сочетания подавленных отказов. |
 | [D159](../../spec/decisions/03-syntax.md#L7724) | [runtime:156](../../spec/runtime.ru.md#L156) | [runtime:152](../../spec/runtime.md#L152) | [runtime:223](296-runtime-coverage.md#L223) | Приостановка и отсрочка отмены. Проба сна не доказывает доставку отмены. |
 | [D160](../../spec/decisions/03-syntax.md#L7790) | — | — | — | Снятые формы очистки исключены по D189. |
 | [D161](../../spec/decisions/03-syntax.md#L7919) | [runtime:69](../../spec/runtime.ru.md#L69) | [runtime:69](../../spec/runtime.md#L69) | [Р253](296-runtime-coverage.md#L253) | Порядок действий при отказе. Приоритет паники уточнён в D314 §4а. |
@@ -236,7 +236,7 @@
 | [D190](../../spec/decisions/03-syntax.md#L10334) | — | — | — | Перечень отвергнутых альтернатив, самостоятельного требования к главе нет. |
 | [D191](../../spec/decisions/03-syntax.md#L10438) | [runtime:156](../../spec/runtime.ru.md#L156) | [runtime:152](../../spec/runtime.md#L152) | [runtime:225](296-runtime-coverage.md#L225) | Приостановка метода и запреты на параллельную работу. Oracle исполнил supervised внутри метода (находка 101, №2419). |
 | [D192](../../spec/decisions/03-syntax.md#L10509) | [runtime:117](../../spec/runtime.ru.md#L117) | [runtime:114](../../spec/runtime.md#L114) | [Р255](296-runtime-coverage.md#L255) | Порог предупреждения и приоритет источников. Принудительное прерывание снято. |
-| [D193](../../spec/decisions/03-syntax.md#L10635) | [effects:389](../../spec/effects.ru.md#L389) | [effects:382](../../spec/effects.md#L382) | [effects:233](296-effects-coverage.md#L233) | Типы, порядок обхода, идентичность и усечение. Находка 98. Составление цепочки при раскрутке отдельно не измерено. |
+| [D193](../../spec/decisions/03-syntax.md#L10635) | [effects:398](../../spec/effects.ru.md#L398) | [effects:392](../../spec/effects.md#L392) | [effects:233](296-effects-coverage.md#L233) | Типы, порядок обхода, идентичность и усечение. Находка 98. Составление цепочки при раскрутке отдельно не измерено. |
 | [D194](../../spec/decisions/03-syntax.md#L10744) | [runtime:161](../../spec/runtime.ru.md#L161) | [runtime:156](../../spec/runtime.md#L156) | [runtime:226](296-runtime-coverage.md#L226) | Отсутствие требования Fail для Cleanup[Never]. Оптимизация кода не проверялась. |
 | [D196](../../spec/decisions/03-syntax.md#L10847) | [runtime:86](../../spec/runtime.ru.md#L86) | [runtime:85](../../spec/runtime.md#L85) | [Р190](296-runtime-coverage.md#L190) · [К1719](296-syntax-coverage.md#L1719) | Тип и вычисление инициализатора. В effects уточнено поведение ? в контексте Fail. |
 | [D197](../../spec/decisions/03-syntax.md#L10935) | [runtime:164](../../spec/runtime.ru.md#L164) | [runtime:159](../../spec/runtime.md#L159) | [runtime:227](296-runtime-coverage.md#L227) | Вложенная область в методе очистки. Восстановление маски при двух отказах и глубина не измерены. |

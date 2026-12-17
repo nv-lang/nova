@@ -10,6 +10,16 @@ with `with`. Use a protocol if the operations belong to the value's
 type. An effect type declares operation signatures and has no fields.
 A handler can capture the state it needs. [D61](decisions/04-effects.md#current-d61) · [D62](decisions/04-effects.md#current-d62)
 
+Separate effect names with spaces, as in `Counter Io` (D3). Suspension,
+mutation and parallel execution do not require built-in effects named
+`Async`, `Mut` or `Par` (D2). Use `mut` for a writable parameter and
+`unsafe { … }` to authorize unsafe operations locally.
+
+For D11 and D18, follow the declaration syntax of D459. Write
+`fn read() -> int` in the effect declaration and `read() -> int => 42`
+in the handler literal. Oracle 0.1.18 also accepted the declaration
+without `fn` (plan 296, finding 111).
+
 Write the effect list after the parameters and before `->`. In the
 example, `read_counter` calls the `Counter` operation directly and
 declares `Counter`. The `with` block installs the handler for the body
