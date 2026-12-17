@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 4
+module standalone.r2427_loop_cleanup
+import std.runtime.sync.{AtomicIntCell}
+
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) Io -> () { @hits.fetch_add(10) }
+fn take(consume ticket Ticket) -> () { ticket.release() }
+
+fn exercise(hits AtomicIntCell, count int) -> () {
+    consume a = Ticket { hits }
+    a.release()
+    consume b = Ticket { hits }
+    take(b)
+    for i in 0..count {
+        if i < 0 { panic("negative") }
+    }
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    exercise(hits, 0)
+    exercise(hits, 2)
+    print("${hits.load()}")
+}

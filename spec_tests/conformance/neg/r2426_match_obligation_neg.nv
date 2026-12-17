@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CONSUME_KEYWORD_MISSING
+module neg.r2426_match_obligation_neg
+
+type Token consume { id int }
+fn Token consume @release() -> () {}
+fn stop_now() -> never => panic("stop")
+
+fn read_id(flag bool) -> int {
+    // nova:expect E_CONSUME_KEYWORD_MISSING
+    ro token = match flag {
+        false => { stop_now() }
+        true => Token { id: 7 }
+    }
+    token.id
+}
+
+fn from_option(value Option[int]) -> int {
+    // nova:expect E_CONSUME_KEYWORD_MISSING
+    ro token = if Some(_) = value { stop_now() } else { Token { id: 8 } }
+    token.id
+}
+
+fn main() Io -> () { print("${read_id(true)}") }

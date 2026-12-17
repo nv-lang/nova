@@ -48912,6 +48912,10 @@ impl<'a> ConsumeCtx<'a> {
         }
     }
 
+    fn infer_branch_type(&self, tail: &Expr) -> Option<String> {
+        self.infer_value_type(tail).filter(|ty| ty != "never")
+    }
+
     /// Best-effort тип выражения — только синтаксически очевидные формы.
     fn infer_value_type(&self, e: &Expr) -> Option<String> {
         match &e.kind {
@@ -49115,24 +49119,22 @@ impl<'a> ConsumeCtx<'a> {
             // every arm and populated `var_types` for arm-bound names (e.g.
             // `l` → `"TcpListener"`) — so recursing here through the existing
             // `Ident` arm below resolves the pass-through for free. Best-effort:
-            // first arm whose tail resolves to a known type wins (a
-            // well-typed match's arms all agree on one type anyway); a
-            // diverging arm (`panic(..)`, unresolvable call) yields `None` and
-            // is skipped in favor of the next arm.
+            // D26: a diverging tail can resolve to `never`, but cannot
+            // supply a value. Look for a returning arm in either order.
             ExprKind::Match { arms, .. } => arms.iter().find_map(|arm| {
                 let tail: Option<&Expr> = match &arm.body {
                     MatchArmBody::Expr(e) => Some(e),
                     MatchArmBody::Block(b) => b.trailing.as_deref(),
                 };
-                tail.and_then(|t| self.infer_value_type(t))
+                tail.and_then(|t| self.infer_branch_type(t))
             }),
             ExprKind::IfLet { then, else_, .. } => {
                 let then_ty = then.trailing.as_deref()
-                    .and_then(|t| self.infer_value_type(t));
+                    .and_then(|t| self.infer_branch_type(t));
                 then_ty.or_else(|| match else_ {
                     Some(ElseBranch::Block(b)) => b.trailing.as_deref()
-                        .and_then(|t| self.infer_value_type(t)),
-                    Some(ElseBranch::If(e)) => self.infer_value_type(e),
+                        .and_then(|t| self.infer_branch_type(t)),
+                    Some(ElseBranch::If(e)) => self.infer_branch_type(e),
                     None => None,
                 })
             }
@@ -53584,6 +53586,20 @@ fn d157_scan_block(b: &Block, outer: &HashSet<String>, ctx: &ConsumeCtx, out: &m
     if let Some(t) = &b.trailing { d157_scan_expr(t, outer, ctx, out); }
 }
 
+/// Only a live outer binding can become newly consumed on a back edge.
+/// Downgrading an earlier move to MaybeConsumed would rearm D432 at exits
+/// inside and after the loop (#325, #2427).
+fn consumed_in_loop(
+    before: &HashMap<String, VarState>,
+    after: &HashMap<String, VarState>,
+) -> Vec<String> {
+    before.iter()
+        .filter(|(name, state)| matches!(state, VarState::Live)
+            && matches!(after.get(*name), Some(VarState::Consumed(_) | VarState::MaybeConsumed(_))))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// Walk тела цикла (for/while/loop) — пессимистично: переменная,
 /// потреблённая в теле, становится maybe-consumed (consume на 2-й
 /// итерации = use-after-consume).
@@ -53594,11 +53610,7 @@ fn consume_walk_loop(ctx: &mut ConsumeCtx, loop_vars: &[String],
     for v in loop_vars { ctx.declare(v, None); }
     let mut throwaway: Vec<Diagnostic> = Vec::new();
     consume_walk_block(ctx, body, &mut throwaway);
-    let consumed: Vec<String> = pre.keys()
-        .filter(|k| matches!(ctx.states.get(*k),
-            Some(VarState::Consumed(_)) | Some(VarState::MaybeConsumed(_))))
-        .cloned()
-        .collect();
+    let consumed = consumed_in_loop(&pre, &ctx.states);
     // Reset к pre, pre-mark consumed-в-теле как maybe-consumed.
     ctx.states = pre.clone();
     for k in &consumed {
@@ -53638,30 +53650,7 @@ fn consume_walk_consume_for(
     }
     let mut throwaway: Vec<Diagnostic> = Vec::new();
     consume_walk_block(ctx, body, &mut throwaway);
-    // №325 Ш.2 bugfix (found via this window's own pos-fixture authoring,
-    // NOT container-specific — general `for consume` machinery, D156):
-    // this must only capture vars that TRANSITIONED to Consumed/
-    // MaybeConsumed DURING the pass-1 body walk (the "pessimistic: if
-    // consumed in body" the comment above promises), not vars that were
-    // ALREADY Consumed/MaybeConsumed in `pre` (i.e. before the loop even
-    // started, from ordinary straight-line code above it). The old filter
-    // only inspected post-pass-1 state, so an outer var fully consumed
-    // BEFORE a `for consume` loop (e.g. passed into a consume-param call
-    // right above it) got its correct `Consumed` state downgraded to
-    // `MaybeConsumed` below purely because it was STILL Consumed after a
-    // body that never touched it — a false `D133-not-consumed` ("consumed
-    // только на части путей") on a variable that was, in fact,
-    // unconditionally consumed. Comparing against `pre` excludes vars with
-    // nothing to pessimize.
-    let outer_consumed: Vec<String> = pre.keys()
-        .filter(|k| {
-            let already_done_before_loop = matches!(pre.get(*k),
-                Some(VarState::Consumed(_)) | Some(VarState::MaybeConsumed(_)));
-            !already_done_before_loop && matches!(ctx.states.get(*k),
-                Some(VarState::Consumed(_)) | Some(VarState::MaybeConsumed(_)))
-        })
-        .cloned()
-        .collect();
+    let outer_consumed = consumed_in_loop(&pre, &ctx.states);
 
     // ── Reset for pass 2: restore + pessimistic outer-consumed ──
     ctx.states = pre.clone();
@@ -55758,15 +55747,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 // throwaway, как в `consume_walk_loop`).
                 let mut throwaway: Vec<Diagnostic> = Vec::new();
                 consume_walk_block(ctx, body, &mut throwaway);
-                let outer_consumed: Vec<String> = saved.keys()
-                    .filter(|k| {
-                        let before = matches!(saved.get(*k),
-                            Some(VarState::Consumed(_)) | Some(VarState::MaybeConsumed(_)));
-                        !before && matches!(ctx.states.get(*k),
-                            Some(VarState::Consumed(_)) | Some(VarState::MaybeConsumed(_)))
-                    })
-                    .cloned()
-                    .collect();
+                let outer_consumed = consumed_in_loop(&saved, &ctx.states);
                 // Проход 2 — настоящий walk с диагностиками.
                 ctx.states = pre_body;
                 for k in &outer_consumed {
