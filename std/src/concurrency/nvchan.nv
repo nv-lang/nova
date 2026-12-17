@@ -288,7 +288,7 @@ type SelectRecv value {
 
 /// A registered send arm. The channel owns the record until unlink.
 type SelectSend value {
-    ro writer_closed AtomicBoolCell
+    ro writer_id int
     ro registration int
     ro generation int
     ro arm int
@@ -895,16 +895,16 @@ fn Chan[T] mut @select_fire_recv() -> () {
 /// Try a send without registering a waiter.
 export fn ChanTx[T] @fire_send(arms SelectArms, arm int, value T) -> int {
     mut ch = @ch
-    select_send_arm(arms.sel, arm, value, ch, @closed, 0, 0 as *u8)
+    select_send_arm(arms.sel, arm, value, ch, @closed, @id, 0, 0 as *u8)
 }
 
 /// Send now or register a channel-owned send arm.
 export fn ChanTx[T] @probe_send(arms SelectArms, arm int, value T, generation int, type_name *u8) -> int {
     mut ch = @ch
-    select_send_arm(arms.sel, arm, value, ch, @closed, generation, type_name)
+    select_send_arm(arms.sel, arm, value, ch, @closed, @id, generation, type_name)
 }
 
-fn select_send_arm[T](sel SelectSlot, arm int, value T, mut channel Chan[T], writer_closed AtomicBoolCell, generation int, type_name *u8) -> int {
+fn select_send_arm[T](sel SelectSlot, arm int, value T, mut channel Chan[T], writer_closed AtomicBoolCell, writer_id int, generation int, type_name *u8) -> int {
     mut ch = channel
     consume guard = ch.mutex.lock()
     ch.arms_n.fetch_add(1)
@@ -919,7 +919,7 @@ fn select_send_arm[T](sel SelectSlot, arm int, value T, mut channel Chan[T], wri
     } else if generation != 0 {
         ro registration = sel.registration
         ro _ = unsafe { nvchan_catalogue_link_send(registration, generation, arm, type_name, size_of[T]()) }
-        ch.send_waiters.push(SelectSend { writer_closed, registration, generation, arm, fired: false })
+        ch.send_waiters.push(SelectSend { writer_id, registration, generation, arm, fired: false })
         result = SELECT_WAITING
         if ch.parked_recv.load() > 0 {
             ch.not_empty.notify_one()
@@ -934,7 +934,7 @@ fn select_send_arm[T](sel SelectSlot, arm int, value T, mut channel Chan[T], wri
 
 /// Count the linked arms that can never fire on this channel — called by
 /// the paths that close it, after the offer. Caller holds the mutex.
-fn Chan[T] mut @select_settle_dead() -> () {
+fn Chan[T] mut @select_settle_dead(writer_id int) -> () {
     mut i = 0
     while i < @recv_waiters.len() {
         mut w = @recv_waiters[i]
@@ -948,7 +948,8 @@ fn Chan[T] mut @select_settle_dead() -> () {
     mut k = 0
     while k < @send_waiters.len() {
         mut w = @send_waiters[k]
-        if !w.fired && (w.writer_closed.load() || @closed.load()) {
+        ro { writer_id: owner, .. } = w
+        if !w.fired && (@closed.load() || owner == writer_id) {
             w.fired = true
             @send_waiters[k] = w
             ro _ = nvchan_catalogue_dead(w.registration, w.generation, w.arm)
@@ -1010,7 +1011,7 @@ fn Chan[T] mut @select_fill_send() -> () {
     mut i = 0
     while i < @send_waiters.len() {
         mut w = @send_waiters[i]
-        if !w.fired && !w.writer_closed.load() && @ring_len() < @cap {
+        if !w.fired && @ring_len() < @cap {
             ro { registration, generation, arm, .. } = w
             if nvchan_catalogue_claim(registration, generation, arm) {
                 ro value T = catalogue_copy_send[T](registration, generation, arm)
@@ -1077,6 +1078,7 @@ type Chan[T] {
     cap       int       // Immutable after construction — no lock needed to read.
     closed    AtomicBoolCell
     writers   AtomicIntCell  // updated under mutex
+    next_writer_id AtomicIntCell
     // How many PLAIN receivers/senders are parked on the condvars right
     // now. Written only under `mutex` (the increment happens before
     // `wait` releases it), so a sender/receiver holding the lock sees a
@@ -1148,7 +1150,7 @@ type Chan[T] {
 /// Sending half. Copies share one writer capability. Call `share()` to
 /// create a capability with its own lifetime over the same buffer.
 #stable(since = "0.1")
-export type ChanTx[T] value { priv ro ch Chan[T], priv ro closed AtomicBoolCell }
+export type ChanTx[T] value { priv ro ch Chan[T], priv ro closed AtomicBoolCell, priv ro id int }
 
 /// Receiving half.
 #stable(since = "0.1")
@@ -1197,11 +1199,12 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
         in_flight: AtomicIntCell.new(0),
         closed: AtomicBoolCell.new(false),
         writers: AtomicIntCell.new(1),
+        next_writer_id: AtomicIntCell.new(1),
         recv_waiters: [],
         send_waiters: [],
         after: 0,
     }
-    ro tx ChanTx[T] = { ch, closed: AtomicBoolCell.new(false) }
+    ro tx ChanTx[T] = { ch, closed: AtomicBoolCell.new(false), id: 0 }
     ro rx ChanRx[T] = { ch, timer: false }
     ro pair ChanPair[T] = { tx, rx }
     pair
@@ -1327,11 +1330,12 @@ export fn ChanTx[T] @share() -> ChanTx[T] {
     ro ch = @ch
     consume guard = ch.mutex.lock()
     ro closed = ch.closed.load()
-    if !closed {
+    ro id = if closed { -1 } else {
         ch.writers.fetch_add(1)
+        ch.next_writer_id.fetch_add(1)
     }
     guard.unlock()
-    ro writer ChanTx[T] = { ch, closed: AtomicBoolCell.new(closed) }
+    ro writer ChanTx[T] = { ch, closed: AtomicBoolCell.new(closed), id }
     writer
 }
 
@@ -1355,7 +1359,7 @@ export fn ChanTx[T] @close() -> () {
             ch.select_fire_recv()
             ch.not_empty.notify_all()
         }
-        ch.select_settle_dead()
+        ch.select_settle_dead(@id)
         ch.not_full.notify_all()
     }
     guard.unlock()
@@ -1665,7 +1669,7 @@ fn Chan[T] mut @after_stopped() -> () {
         @after = 0
         @closed.store(true)
         @select_fire_recv()
-        @select_settle_dead()
+        @select_settle_dead(-1)
         @not_empty.notify_all()
     }
     guard.unlock()
