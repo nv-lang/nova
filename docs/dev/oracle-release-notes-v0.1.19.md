@@ -87,6 +87,10 @@ python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
 
 ## Fixed
 
+- Types with the same name in different modules can declare the same instance
+  method. Calls use the receiver's declaration, including calls directly on
+  a variant of a type imported under an alias.
+
 - Calling `contains` directly on an array literal now selects the correct
   method for value records, including records with custom equality.
   Eligible constant literals use static data. Mixed literals evaluate
