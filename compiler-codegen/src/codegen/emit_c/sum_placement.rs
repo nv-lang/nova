@@ -655,17 +655,28 @@ impl CEmitter {
         decl
     }
 
-    /// A4: a bare unit-variant used where the expected type is erased. A HEAP
-    /// sum's constructor returns a pointer, which this site boxes into `nova_int`;
-    /// a VALUE sum's returns a struct, and casting a struct to an integer is not
-    /// C. Emit the call unboxed in that case.
+    /// A4: a bare unit-variant constructor. A HEAP sum's constructor returns a
+    /// pointer; where the destination is erased (`expr_c_ty` is not that
+    /// pointer) the site boxes it into `nova_int`, and a VALUE sum's returns a
+    /// struct, which is emitted unboxed (casting a struct to an integer is not
+    /// C). No. 2490 remainder: when the Path's own C type IS the heap sum's
+    /// pointer -- a local or parameter of exactly that type -- the pointer is
+    /// emitted as the pointer it is. Boxing there relied on an implicit
+    /// int-to-pointer conversion (`Nova_Kind* xe = (nova_int)(intptr_t)…`).
     pub(super) fn a4_unit_variant_ctor(
         &self,
         sum_key: &str,
         ctor_prefix: &str,
         variant: &str,
+        expr_c_ty: &str,
     ) -> String {
         if self.value_sum_names.contains(sum_key) {
+            return format!("nova_make_{}_{}()", ctor_prefix, variant);
+        }
+        let base = expr_c_ty.trim_end_matches('*').trim();
+        if expr_c_ty.ends_with('*')
+            && Self::debt_strip_nova_prefix(base).trim_end_matches('*') == sum_key
+        {
             return format!("nova_make_{}_{}()", ctor_prefix, variant);
         }
         format!("(nova_int)(intptr_t)nova_make_{}_{}()", ctor_prefix, variant)
