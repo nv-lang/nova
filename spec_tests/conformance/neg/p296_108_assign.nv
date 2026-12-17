@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p296_108_assign
+
+type Region[T](*())
+extern "nova" fn p115_make_pair(seed int) -> (*(), int)
+extern "nova" fn p115_ptr_to_int(p *()) -> int
+fn inspect(h Region[int]) -> int => unsafe { p115_ptr_to_int(h.0) }
+
+fn main() Io -> () {
+    ro (raw, code) = unsafe { p115_make_pair(42) }
+    // nova:expect E7301
+    ro h Region[int] = Region[str](raw)
+    println(inspect(h))
+}

@@ -29591,6 +29591,20 @@ impl<'a> TypeCheckCtx<'a> {
                     // [plan154]). The CHANNEL annotation uses `infer_method_call_channel_type`
                     // instead; this arm stays return-type-free for method calls.
                 }
+                // D214: the handle's representation is erased, its type arguments are not.
+                if let ExprKind::TurboFish { base, type_args } = &func.kind {
+                    if let ExprKind::Ident(name) = &base.kind {
+                        if !scope.contains_key(name.as_str()) && self.types_get_here(name).is_some_and(|td| {
+                            matches!(td.kind, TypeDeclKind::Newtype(_)) && td.generics.len() == type_args.len()
+                        }) {
+                            return Some(TypeRef::Named {
+                                path: vec![name.clone()],
+                                generics: type_args.clone(),
+                                span: expr.span,
+                            });
+                        }
+                    }
+                }
                 if let ExprKind::Ident(name) = &func.kind {
                     // #1260: `ro node = Leaf(tok)` -- see `bare_variant_ctor_type`.
                     if let Some(sum_ty) = self.bare_variant_ctor_type(name, outer_call_args, scope, expr.span) {
