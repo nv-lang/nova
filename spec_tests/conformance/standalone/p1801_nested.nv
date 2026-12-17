@@ -1,0 +1,12 @@
+// no-marker: check three levels of generic dispatch
+module standalone.p1801_nested
+
+import std.encoding.serde.{json_encode, json_decode}
+
+test "three vector levels preserve empty rows" {
+    ro data = json_decode[[][][]int]("[[[7],[]],[[8,9]]]")!!
+    assert(data[0][0][0] == 7)
+    assert(data[0][1].len() == 0)
+    assert(data[1][0][1] == 9)
+    assert(json_encode(data)!! == "[[[7],[]],[[8,9]]]")
+}

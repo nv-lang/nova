@@ -26784,11 +26784,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         depth
     }
 
-    /// Plan 153.5 (D263): the slice-receiver sentinel key `"[]"*depth + "T"` for a
-    /// Vec-mono receiver C type `rt`, or `None` if `rt` is not a Vec/array mono.
-    fn slice_sentinel_key_for_rt(&self, rt: &str) -> Option<String> {
-        let depth = self.vec_nesting_depth(rt);
-        if depth == 0 { None } else { Some(format!("{}T", "[]".repeat(depth))) }
+    /// A slice pattern may consume fewer layers than the receiver has.
+    /// Prefer the deepest matching declaration (D263), leaving the remaining
+    /// layers for structural binding of T. Use the same key for inference and emission.
+    fn slice_sentinel_key_for_rt(&self, rt: &str, method: &str, instance: bool) -> Option<String> {
+        (1..=self.vec_nesting_depth(rt)).rev().find_map(|depth| {
+            let key = (format!("{}T", "[]".repeat(depth)), method.to_owned());
+            let overloads = self.method_overloads.get(&key)?;
+            overloads.iter().any(|sig| {
+                sig.is_instance == instance && sig.c_name.starts_with("__mono_method__")
+            }).then_some(key.0)
+        })
     }
 
     /// Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: collect every
@@ -47632,11 +47638,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // mono-routing block below fires and emits the real
                         // monomorphized function. (NovaArray receivers already
                         // have their erased entry keyed directly.)
-                        // Plan 153.5 (D263): depth-aware slice sentinel key —
-                        // `"[]"*depth + "T"` for a NESTED Vec-mono receiver
-                        // (`[][]T`, `[][][]T`, …), reducing to the legacy `"[]T"`
-                        // at depth 1. `None` for non-Vec receivers.
-                        let slice_key = self.slice_sentinel_key_for_rt(&rt);
+                        let slice_key = self.slice_sentinel_key_for_rt(&rt, method, want_instance);
                         let overloads_opt = self.method_overloads.get(&key).cloned()
                             .or_else(|| {
                                 slice_key.as_ref().and_then(|sk|
@@ -47668,15 +47670,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // when falling back to the `[]T` sentinel.
                                 let rt_is_array_ext = rt.starts_with("NovaArray_")
                                     || rt.starts_with("Vec____");
-                                // Plan 153.5 (D263): depth-aware sentinel alt-key.
-                                let has_sentinel_alt = rt_is_array_ext
-                                    && slice_key.as_ref().map(|sk| self.method_overloads
-                                        .get(&(sk.clone(), method.clone()))
-                                        .map(|alts| alts.iter().any(|c|
-                                            c.is_instance == want_instance
-                                            && c.c_name.starts_with("__mono_method__")))
-                                        .unwrap_or(false))
-                                    .unwrap_or(false);
+                                let has_sentinel_alt = rt_is_array_ext && slice_key.is_some();
                                 if has_sentinel_here || has_sentinel_alt {
                                     let recv_key = (rt.clone(), method.clone());
                                     // Plan 101.1: для array-ext receivers, mono_method_decls
@@ -64585,20 +64579,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // routing fix so return-type inference for `xs.map(..)`
                             // recovers the method-level generic `U` (return elem).
                             if rt.starts_with("NovaArray_") || rt.starts_with("Vec____") {
-                                // Plan 153.5 (D263): depth-aware slice sentinel key
-                                // (`"[]"*depth+"T"`) so `[][]T`/`[][][]T` extension
-                                // methods route their return-type inference correctly.
-                                let slice_key_ret = self.slice_sentinel_key_for_rt(&rt)
-                                    .unwrap_or_else(|| "[]T".to_string());
-                                let sentinel_key = (slice_key_ret.clone(), mn.clone());
-                                let has_sentinel = self.method_overloads.get(&sentinel_key)
-                                    .map(|alts| alts.iter().any(|s|
-                                        s.is_instance == want_inst
-                                        && s.c_name.starts_with("__mono_method__")))
-                                    .unwrap_or(false);
-                                if has_sentinel {
+                                if let Some(slice_key_ret) = self.slice_sentinel_key_for_rt(&rt, &mn, want_inst) {
                                     self.icr_trace("B05_array_ext_slice_sentinel_mono");
-                                    let recv_key = (slice_key_ret.clone(), mn.clone());
+                                    let recv_key = (slice_key_ret, mn.clone());
                                     if let Some(fn_decl) = self.mono_method_decls.get(&recv_key).cloned() {
                                         // Plan 196.5 §W1-i.B (flip+retire, B05): единый
                                         // POST-mono резолвер resolve_instance_call_subst

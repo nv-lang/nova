@@ -1,0 +1,11 @@
+// no-marker: the first call returns a vector, the second a scalar
+module standalone.p1801_generic
+
+fn[T] []T @head1801() -> T => @[0]
+
+test "bind the immediate element at each call without serde" {
+    ro grid [][]str = [["first", "second"], ["third"]]
+    ro row = grid.head1801()
+    assert(row.len() == 2)
+    assert(row.head1801() == "first")
+}

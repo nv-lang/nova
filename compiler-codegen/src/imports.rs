@@ -4104,6 +4104,57 @@ mod entry_folder_module_tests {
     }
 
     #[test]
+    fn std_test_imports_and_signatures_use_the_entry_package() {
+        let root = unique_tmp("std_test_roots");
+        let local = root.join("checkout/lib");
+        let installed = root.join("installed/lib");
+        for (src, symbol) in [(&local, "local_api"), (&installed, "installed_api")] {
+            write_file(&src.parent().unwrap().join("nova.toml"),
+                "[package]\nname = \"std\"\n[lib]\nsrc = \"lib\"\n");
+            write_file(&src.join("fixture/api.nv"),
+                "module fixture\nexport fn value() -> int => 1\n");
+            write_file(&src.join("support.nv"),
+                &format!("module support\nexport fn {symbol}() -> int => 2\n"));
+        }
+        let entry = local.join("fixture/api_test.nv");
+        let src = "module fixture\nimport std.support\n";
+        write_file(&entry, src);
+        write_file(&local.join("fixture/peer_test.nv"),
+            "module fixture\nimport std.fixture.{value}\n");
+
+        let local = crate::source_index::canonicalize(&local).unwrap();
+        let local_key = canonical_module_key(&[local.join("support.nv")]);
+        let installed_key = canonical_module_key(&[installed.join("support.nv")]);
+        for configured in [&local, &installed] {
+            let mut module = parser::parse(src).expect("parse test entry");
+            let prepared = crate::check_pipeline::prepare_module_for_check(
+                &entry, &mut module, &root, configured, true,
+            ).unwrap_or_else(|_| panic!("prepare std test with {}", configured.display()));
+            let files: Vec<_> = module.peer_files.iter().map(|p| &p.path).collect();
+            assert!(files.iter().all(|p| p.starts_with(&local)), "{files:?}");
+            assert_eq!(files.iter().filter(|p| p.ends_with("api.nv")).count(), 1);
+            assert!(files.iter().any(|p| p.ends_with("peer_test.nv")));
+            let sigs = prepared.sig_table.expect("signature table");
+            assert!(sigs.table.contains_key(&local_key));
+            assert!(!sigs.table.contains_key(&installed_key));
+        }
+
+        // An external consumer in the same session still sees the configured copy.
+        let consumer = root.join("consumer/app.nv");
+        write_file(&root.join("consumer/nova.toml"), "[package]\nname = \"consumer\"\n");
+        let src = "module app\nimport std.support\n";
+        write_file(&consumer, src);
+        let mut module = parser::parse(src).expect("parse consumer");
+        let prepared = crate::check_pipeline::prepare_module_for_check(
+            &consumer, &mut module, &root, &installed, true,
+        ).unwrap_or_else(|_| panic!("prepare external consumer"));
+        let sigs = prepared.sig_table.expect("consumer signature table");
+        assert!(sigs.table.contains_key(&installed_key));
+        assert!(!sigs.table.contains_key(&local_key));
+        std::fs::remove_dir_all(root).expect("remove fixture files");
+    }
+
+    #[test]
     fn std_test_peers_belong_to_std_tests_only() {
         let root = unique_tmp("std_test_peers");
         let project = root.join("consumer");
