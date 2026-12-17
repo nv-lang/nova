@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 7 7 4 0
+module standalone.p296_89
+
+fn main() {
+    ro a [3]int = [7; 3]
+    ro zeros [4]u8 = [0; 4]
+    println("${a[0]} ${a[2]} ${zeros.len()} ${zeros[3]}")
+}

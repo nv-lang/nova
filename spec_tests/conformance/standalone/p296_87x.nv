@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 2 0 3
+module standalone.p296_87x
+
+fn count[T](...items []T) -> int => items.len()
+
+fn main() {
+    ro n = count[int](1, 2)
+    ro empty = count[str]()
+    ro tail = ["b", "c"]
+    ro mixed = count[str]("a", ...tail)
+    println("${n} ${empty} ${mixed}")
+}

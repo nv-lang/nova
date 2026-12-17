@@ -2721,7 +2721,7 @@ pub enum ExprKind {
     /// `null *T` family.
     NullPtrLit,
     /// `arr` или `[1, 2, ...rest, 4]` — D60
-    ArrayLit(Vec<ArrayElem>),
+    ArrayLit(ArrayLiteral),
     /// `[k1: v1, k2: v2]` — map-литерал (D108, Plan 52). Конструирует
     /// `HashMap[K, V]`. Ключи и значения — выражения; порядок вычисления
     /// нормативный: `k1, v1, k2, v2, ...` (слева направо, ключ перед
@@ -3109,6 +3109,47 @@ pub enum ExprKind {
         parts: Vec<String>,
         args: Vec<Expr>,
     },
+}
+
+/// D27: keep the repeat count separate. Walkers visit the initializer
+/// once, and even a large count costs constant space in the syntax tree.
+#[derive(Debug, Clone)]
+pub struct ArrayLiteral {
+    items: Vec<ArrayElem>,
+    pub repeat: Option<usize>,
+}
+
+impl ArrayLiteral {
+    pub fn repeated(value: Expr, count: usize) -> Self {
+        Self { items: vec![ArrayElem::Item(value)], repeat: Some(count) }
+    }
+}
+
+impl From<Vec<ArrayElem>> for ArrayLiteral {
+    fn from(items: Vec<ArrayElem>) -> Self {
+        Self { items, repeat: None }
+    }
+}
+
+impl std::ops::Deref for ArrayLiteral {
+    type Target = [ArrayElem];
+    fn deref(&self) -> &Self::Target { &self.items }
+}
+
+impl std::ops::DerefMut for ArrayLiteral {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.items }
+}
+
+impl<'a> IntoIterator for &'a ArrayLiteral {
+    type Item = &'a ArrayElem;
+    type IntoIter = std::slice::Iter<'a, ArrayElem>;
+    fn into_iter(self) -> Self::IntoIter { self.items.iter() }
+}
+
+impl<'a> IntoIterator for &'a mut ArrayLiteral {
+    type Item = &'a mut ArrayElem;
+    type IntoIter = std::slice::IterMut<'a, ArrayElem>;
+    fn into_iter(self) -> Self::IntoIter { self.items.iter_mut() }
 }
 
 #[derive(Debug, Clone)]

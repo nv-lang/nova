@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p296_87_mixed
+
+fn count[T](...items []T) -> int => items.len()
+
+fn main() {
+    // nova:expect E7301
+    ro n = count(1, "wrong")
+}

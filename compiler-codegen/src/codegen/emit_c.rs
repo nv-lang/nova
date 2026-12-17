@@ -37984,6 +37984,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // targets the INNER `_NovaFixArr_<M>_..._<T>` struct too — row-major, D27).
         if let ExprKind::ArrayLit(elems) = &expr.kind {
             if let Some((n, elem_c)) = Self::parse_mono_fixed_array_name(target_ty_c) {
+                if let Some(count) = elems.repeat {
+                    if count != n {
+                        return Err(format!("array repeat count {count} does not match fixed length {n}"));
+                    }
+                    let [ArrayElem::Item(item)] = &elems[..] else {
+                        return Err("invalid array repeat initializer".into());
+                    };
+                    let tmp = self.fresh_tmp();
+                    self.line(&format!("{target_ty_c} {tmp} = {{0}};"));
+                    if count != 0 {
+                        let value = self.emit_expr_with_target_type(item, &elem_c)?;
+                        let index = self.fresh_tmp();
+                        self.line(&format!("{tmp}.data[0] = {value};"));
+                        self.line(&format!("for (size_t {index} = 1; {index} < {count}; ++{index}) {{"));
+                        self.line(&format!("    {tmp}.data[{index}] = {tmp}.data[0];"));
+                        self.line("}");
+                    }
+                    return Ok(tmp);
+                }
                 let direct_items: Vec<&Expr> = elems.iter().filter_map(|e| match e {
                     ArrayElem::Item(x) => Some(x),
                     ArrayElem::Spread(_) => None,
@@ -40503,6 +40522,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::ArrayLit(elems) => {
+                if elems.repeat.is_some() {
+                    return Err("array repetition requires a fixed array target".into());
+                }
                 self.emit_array_lit(elems)
             }
 
@@ -43441,7 +43463,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // emit-flow.
         //
         // Если fn НЕ variadic, но args содержит `Spread` — compile error.
-        let variadic_arity: Option<usize> = self.debt_lookup_variadic_arity(func);
+        let variadic_arity: Option<usize> = self.debt_lookup_variadic_arity(func, call_id);
         // №726: подавление относится к решению ОДНОГО вызова, и снимается сразу
         // после того, как решение принято.
         //
@@ -43471,7 +43493,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 CallArg::Named { value, .. } => ArrayElem::Item(value.clone()),
             }).collect();
             let synth_array = Expr {
-                kind: ExprKind::ArrayLit(var_elems),
+                kind: ExprKind::ArrayLit(var_elems.into()),
                 span: func.span, id: crate::ast::ExprId::UNSET, debug_only: false,
             };
             let mut new_args: Vec<CallArg> = args[..regular_arity].to_vec();
@@ -50739,6 +50761,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     None => { self.fn_param_sigs.remove(&param_decl.name); }
                                 }
                                 arg_strs.push(v);
+                            } else if param_decl.is_variadic {
+                                // Empty packs have no first item to type them.
+                                let seed = self.subst_map_adopt_rt(&type_subst, &a1pp_slots);
+                                let saved = std::mem::replace(&mut self.current_type_subst, seed);
+                                let target = self.type_ref_to_c(&param_decl.ty);
+                                self.current_type_subst = saved;
+                                arg_strs.push(self.emit_expr_with_target_type(a.expr(), &target?)?);
                             } else {
                                 arg_strs.push(self.emit_expr(a.expr())?);
                             }
@@ -56402,17 +56431,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let src = self.emit_expr(source)?;
             let struct_ty = self.var_types.get(&src).cloned()
                 .unwrap_or_else(|| self.infer_expr_c_type(source));
-            // struct_ty is like "Nova_Point*" — strip the "*" to get struct name
-            let struct_name = struct_ty.trim_end_matches('*').trim().to_string();
-            if !struct_ty.ends_with('*') || struct_name == "void" || struct_name.is_empty() {
-                return Err(format!(
-                    "cannot determine type for spread `{{...{}}}` — add explicit type annotation",
-                    src
-                ));
-            }
-            self.line(&format!("{struct_name}* {tmp} = ({struct_name}*)nova_alloc(sizeof({struct_name}));",
-                struct_name = struct_name, tmp = tmp));
-            self.line(&format!("*{tmp} = *{src};", tmp = tmp, src = src));
+            // D60: copy the source before applying overrides. A value
+            // record is already inline and has no pointer to dereference.
+            let access = if struct_ty.starts_with("NovaValue_") && !struct_ty.ends_with('*') {
+                self.line(&format!("{struct_ty} {tmp} = {src};"));
+                "."
+            } else {
+                let struct_name = struct_ty.trim_end_matches('*').trim();
+                if !struct_ty.ends_with('*') || struct_name == "void" || struct_name.is_empty() {
+                    return Err(format!(
+                        "cannot determine type for spread `{{...{}}}` — add explicit type annotation",
+                        src
+                    ));
+                }
+                self.line(&format!("{struct_name}* {tmp} = ({struct_name}*)nova_alloc(sizeof({struct_name}));"));
+                self.line(&format!("*{tmp} = *{src};"));
+                "->"
+            };
+            self.var_types.insert(tmp.clone(), struct_ty);
             for f in fields {
                 if !f.is_spread {
                     let val = if let Some(v) = &f.value {
@@ -56420,7 +56456,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         self.field_pun_c(&f.name) // #1498: a pun reads the local through the door
                     };
-                    self.line(&format!("{tmp}->{name} = {val};",
+                    self.line(&format!("{tmp}{access}{name} = {val};",
                         tmp = tmp, name = Self::mangle_field_name(&f.name), val = val));
                 }
             }
@@ -60607,18 +60643,33 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ///   - top-level user fn (по `user_fn_variadic` / `user_fn_sigs`);
     ///   - method calls (по `method_overloads` → `MethodSig.variadic_last`).
     /// Если variadic_last == true, regular_arity = total - 1.
-    /// Generic fn'ы / dynamically-resolved closure calls пропускаются.
-    fn debt_lookup_variadic_arity(&self, func: &Expr) -> Option<usize> {
+    /// Generic functions use the selected declaration. Dynamic closures are skipped.
+    fn debt_lookup_variadic_arity(&self, func: &Expr, call_id: crate::ast::ExprId) -> Option<usize> {
+        if self.suppress_variadic_routing { return None; }
+        // Generic declarations have no concrete user_fn_sigs entry.
+        // Resolve the same overload as the monomorphization path.
+        let base = match &func.kind {
+            ExprKind::TurboFish { base, .. } => base.as_ref(),
+            _ => func,
+        };
+        if let ExprKind::Ident(name) = &base.kind {
+            let fid = func.span.file_id;
+            if self.generic_fns.contains(name)
+                && !self.facetb_file_local_concrete_overload(fid, name)
+                && !self.resolved_callee_is_concrete(name, Some(call_id))
+            {
+                let decl = self.mono_fn_decl_for_call(fid, name, Some(call_id))?;
+                return decl.params.last()?.is_variadic.then(|| decl.params.len() - 1);
+            }
+        }
         // 1. Top-level user fn: `name(...)` где name — известный variadic.
         if let ExprKind::Ident(name) = &func.kind {
-            if self.suppress_variadic_routing { return None; }
             if self.user_fn_variadic.contains(name) {
                 let total = self.user_fn_sigs.get(name).map(|(p, _)| p.len())?;
                 return Some(total.saturating_sub(1));
             }
         }
         // 2. Method call: `obj.method(...)` или `Type.method(...)`.
-        if self.suppress_variadic_routing { return None; }
         let recv_method: Option<(String, String)> = match &func.kind {
             ExprKind::Path(parts) if parts.len() >= 2 => {
                 // Plan 63 Fix B: для cross-module path'ов (`module.SubMod.Type.method`)

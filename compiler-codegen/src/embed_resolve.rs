@@ -952,7 +952,7 @@ impl EmbedCtx {
                 ))
             })
             .collect();
-        let array_expr = Expr::new(ExprKind::ArrayLit(array_items), span);
+        let array_expr = Expr::new(ExprKind::ArrayLit(array_items.into()), span);
         let ctor_path = Expr::new(
             ExprKind::Path(vec!["EmbeddedDir".to_string(), "new".to_string()]),
             span,

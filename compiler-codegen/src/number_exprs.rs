@@ -276,6 +276,14 @@ impl Numberer {
     /// `Member { obj: TurboFish { base: Type }, method }`. Anything else is
     /// left untouched.
     fn infer_ctor_type_args(&mut self, value: &mut Expr, expected: &TypeRef) {
+        // D239: []T supplies the same constructor arguments as Vec[T].
+        let vec;
+        let expected = if let TypeRef::Array(elem, span) = expected {
+            vec = TypeRef::Named {
+                path: vec!["Vec".into()], generics: vec![*elem.clone()], span: *span,
+            };
+            &vec
+        } else { expected };
         let TypeRef::Named { path, generics, .. } = expected else { return };
         let Some(written) = path.last() else { return };
         // Registry 221.1 (plan 279 P31): D52 makes an alias transparent, so the

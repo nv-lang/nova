@@ -1,0 +1,9 @@
+// EXPECT_STDOUT 2
+module standalone.p296_87_explicit
+
+fn count[T](...items []T) -> int => items.len()
+
+fn main() {
+    ro n = count[int](1, 2)
+    println(n)
+}
