@@ -17955,7 +17955,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// #1649: the variant names a pattern may use against `ty`, with the type's
     /// display name; `None` when the type is not known well enough to judge.
-    fn pattern_variant_universe(&self, ty: &TypeRef, span: Span) -> Option<(String, Vec<String>)> {
+    fn pattern_variant_universe(&self, ty: &TypeRef, _span: Span) -> Option<(String, Vec<String>)> {
         match ty.strip_readonly() {
             TypeRef::Named { path, span: ty_span, .. } => {
                 let name = path.last()?.clone();
@@ -17967,8 +17967,9 @@ impl<'a> TypeCheckCtx<'a> {
                 if Self::is_primitive_type_name(&name) {
                     return Some((name, Vec::new()));
                 }
-                let file = if ty_span.file_id != span.file_id { ty_span.file_id } else { span.file_id };
-                let td = self.types_get_for_file(&name, file)?;
+                // №2495: тип мог быть назван через алиас -- по записи ссылки.
+                let _ = ty_span;
+                let td = self.sum_decl_for_typeref(ty)?;
                 match &td.kind {
                     TypeDeclKind::Sum(variants) => Some((name, variants.iter().map(|v| v.name.clone()).collect())),
                     TypeDeclKind::NamedTuple(_) => Some((name.clone(), vec![name])),
@@ -18090,7 +18091,10 @@ impl<'a> TypeCheckCtx<'a> {
             Some(TypeRef::Named { span: ty_span, .. }) => ty_span.file_id,
             _ => span.file_id,
         };
-        let all: Vec<String> = match self.types_get_for_file(&sum_name, resolve_file) {
+        // №2495: тип скрутини мог быть назван через алиас (`x KbKind`) -- запись
+        // ссылки важнее файла, в котором стоит `match`.
+        let _ = &resolve_file;
+        let all: Vec<String> = match scrut_ty.and_then(|sty| self.sum_decl_for_typeref(sty)) {
             Some(td) => match &td.kind {
                 TypeDeclKind::Sum(variants) => variants.iter().map(|v| v.name.clone()).collect(),
                 _ => return,
@@ -21056,7 +21060,8 @@ impl<'a> TypeCheckCtx<'a> {
                     && self.find_method_decl(&parts[0], &parts[1]).is_none()
                     && !self.blanket_method_names.contains_key(parts[1].as_str())
                 {
-                    if let Some(td) = self.types_get_here(parts[0].as_str()) {
+                    // №2495: голова могла быть алиасом импорта -- тип по span ссылки.
+                    if let Some(td) = self.fn_type_decl_at(parts[0].as_str(), base.span) {
                         // Знание полно только для простых форм: у alias/protocol/
                         // effect/type-set и у generic-типов оно неполно по
                         // построению, и правило там молчит.
@@ -28488,8 +28493,19 @@ impl<'a> TypeCheckCtx<'a> {
         })
     }
 
-    fn qualified_variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
-        self.variant_ctor_type(sum, variant, args, scope, span)
+    /// Реестр 221.1 №2495: объявление, которое называет ссылка НА ТИП. Ссылку,
+    /// переписанную проходом алиасов импорта (`Kind as KbKind` → голое `Kind`),
+    /// судят по её СОБСТВЕННОЙ записи (`import_alias_refs`, ключ — span), а не
+    /// по голому имени файла: для суммы, объявленной в двух модулях, файл
+    /// импортёра знает под этим именем ДРУГУЮ сумму (`fn_type_decl_at`).
+    fn sum_decl_for_typeref(&self, ty: &TypeRef) -> Option<&'a TypeDecl> {
+        let TypeRef::Named { path, span, .. } = ty else { return None };
+        let name = path.last()?;
+        self.fn_type_decl_at(name, *span)
+    }
+
+    fn qualified_variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span, head_at: Span) -> Option<TypeRef> {
+        self.variant_ctor_type(sum, variant, args, scope, span, head_at)
     }
 
     /// Registry 221.1 #1260: the type of a BARE variant constructor `Variant(args)`
@@ -28504,11 +28520,12 @@ impl<'a> TypeCheckCtx<'a> {
         // the variant name: registry 221.1 №1030 -- the sum the CURRENT FILE
         // declares, else the single one it sees; an unresolved tie is untyped.
         let owner = self.the_variant_owner_here(name)?;
-        self.variant_ctor_type(&owner.name, name, args, scope, span)
+        self.variant_ctor_type(&owner.name, name, args, scope, span, span)
     }
 
-    fn variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
-        let td = self.types_get_here(sum)?;
+    fn variant_ctor_type(&self, sum: &str, variant: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span, head_at: Span) -> Option<TypeRef> {
+        // №2495: голова `U.Variant(…)` могла быть алиасом -- судим по span головы.
+        let td = self.fn_type_decl_at(sum, head_at)?;
         if self.method_overloads(sum, variant).is_some() {
             return None;
         }
@@ -28521,7 +28538,9 @@ impl<'a> TypeCheckCtx<'a> {
         let hit = variants.iter().any(|v| {
             v.name == variant && matches!(&v.kind, SumVariantKind::Tuple(tys) if tys.len() == arity)
         });
-        hit.then(|| TypeRef::Named { path: vec![sum.to_string()], generics: Vec::new(), span })
+        // №2495: span типа -- span ГОЛОВЫ (ссылки на тип), не вызова: по нему
+        // записан алиас, и `match` по значению этого типа найдёт запись.
+        hit.then(|| TypeRef::Named { path: vec![sum.to_string()], generics: Vec::new(), span: head_at })
     }
 
     /// Registry 221.1 #1572: the type of a block's VALUE is the type of its tail. The
@@ -29531,7 +29550,13 @@ impl<'a> TypeCheckCtx<'a> {
                     // Same shapes as the effect-op arm below; arity must match a
                     // tuple variant, and a same-named static method keeps its own
                     // (method) inference.
-                    if let Some(sum_ty) = self.qualified_variant_ctor_type(eff, op_name, outer_call_args, scope, expr.span) {
+                    // №2495: span ГОЛОВЫ (`U.Variant`) -- по нему записан алиас.
+                    let head_at = match &func.kind {
+                        ExprKind::Path(_) => func.span,
+                        ExprKind::Member { obj, .. } => obj.span,
+                        _ => expr.span,
+                    };
+                    if let Some(sum_ty) = self.qualified_variant_ctor_type(eff, op_name, outer_call_args, scope, expr.span, head_at) {
                         return Some(sum_ty);
                     }
                     if let Some(td) = self.types_get_here(eff) {
