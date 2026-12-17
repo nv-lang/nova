@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.r2368_two_steps
+
+type Holder { data int }
+fn Holder @read() -> ro int => @data
+#coerce
+type Boxed enum
+    | Number(int)
+    | Other(str)
+
+// nova:expect E7301 -- the Holder itself is two implicit steps from Boxed
+fn wrap(b Holder) -> ro Boxed => b
+
+fn main() Io -> () {
+    ro b Holder = { data: 7 }
+    match wrap(b) { Number(v) => println(v), _ => println("other") }
+}
