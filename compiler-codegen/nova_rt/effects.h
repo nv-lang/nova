@@ -1409,6 +1409,9 @@ static inline void nova_assert_loc(
     const char* user_msg)
 {
     if (!cond) {
+        /* D13: a failed assertion is a panic, including during unwind.
+         * CallerLoc can pass a stack buffer that cannot survive longjmp. */
+        nova_throw_site_set_dominant_s(nova_str_from_cstr(file), line);
         char buf[512];
         if (user_msg) {
             snprintf(buf, sizeof(buf),
