@@ -22,10 +22,10 @@ D218 в журнале типов и в журнале рантайма озна
 
 - Проверить — 26.
 - Пробел — 0.
-- Частично — 12.
+- Частично — 10.
 - Механизм — 32.
 - Снято — 10.
-- Дополнено — 23.
+- Дополнено — 25.
 - Разные темы — 1.
 - Библиотека — 40.
 - Контекст — 6.
@@ -36,8 +36,8 @@ D218 в журнале типов и в журнале рантайма озна
 | Решения | Статус | Раздел | Что сверять |
 |---|---|---|---|
 | [D109](../../spec/decisions/02-types.md#L15496) [D109](../../spec/decisions/08-runtime.md#L3508) [D109](../../spec/decisions/08-runtime.md#L3675), [D237](../../spec/decisions/02-types.md#L15456) | Проверить | [RU](../../spec/syntax.ru.md#L702) · [EN](../../spec/syntax.md#L673) | Встроенные методы и имена протоколов. Для D109 учитывать также поправки в журнале рантайма и правила структурного равенства. |
-| [D110](../../spec/decisions/02-types.md#L4851), [D111](../../spec/decisions/09-tooling.md#L1855), [D112](../../spec/decisions/09-tooling.md#L1926), [D113](../../spec/decisions/09-tooling.md#L1977) | Дополнено | [RU](../../spec/syntax.ru.md#L2040) · [EN](../../spec/syntax.md#L1975) | Видимость данных доказательства, допущения, кванторы и проект строгого режима. |
-| [D119](../../spec/decisions/02-types.md#L5517) | Дополнено | [RU](../../spec/syntax.ru.md#L1577) · [EN](../../spec/syntax.md#L1524) | Параметр получателя, вывод из аргумента и результата замыкания, повторное использование специализации. |
+| [D110](../../spec/decisions/02-types.md#L4851), [D111](../../spec/decisions/09-tooling.md#L1855), [D112](../../spec/decisions/09-tooling.md#L1926), [D113](../../spec/decisions/09-tooling.md#L1977) | Дополнено | [RU](../../spec/syntax.ru.md#L2054) · [EN](../../spec/syntax.md#L1988) | Видимость данных доказательства, допущения, кванторы и проект строгого режима. |
+| [D119](../../spec/decisions/02-types.md#L5517) | Дополнено | [RU](../../spec/syntax.ru.md#L1591) · [EN](../../spec/syntax.md#L1537) | Параметр получателя, вывод из аргумента и результата замыкания, повторное использование специализации. |
 | [D122](../../spec/decisions/02-types.md#L4901), [D123](../../spec/decisions/02-types.md#L4966), [D135](../../spec/decisions/02-types.md#L7610), [D300](../../spec/decisions/02-types.md#L17169), [D315](../../spec/decisions/02-types.md#L17309), [D354](../../spec/decisions/02-types.md#L5346), [D368](../../spec/decisions/02-types.md#L5657) | Механизм | — | Выбор реализации, специализация кортежей, объявления C и представление разрешённых типов. Отсутствие молчаливой подстановки проверять на уровне компилятора. |
 | [D163](../../spec/decisions/02-types.md#L7320) | Снято | — | Форма needs снята. Не переносить её из старого текста в объявления внешних функций. |
 | [D164](../../spec/decisions/02-types.md#L7474) | Проверить | [RU](../../spec/modules.ru.md#L106) · [EN](../../spec/modules.md#L100) | Проверить видимость потребляющих методов на границе модуля и пакета отдельно от внутренних имён символов. |
@@ -58,7 +58,7 @@ D218 в журнале типов и в журнале рантайма озна
 | [D355](../../spec/decisions/02-types.md#L16963), [D285](../../spec/decisions/10-overloading.md#L746) | Дополнено | [RU](../../spec/modules.ru.md#L216) · [EN](../../spec/modules.md#L209) | Приоритет конкретного получателя, структурная применимость и конфликт методов. Алгоритм регистрации Oracle не задаёт норму. |
 | [D358](../../spec/decisions/02-types.md#L17964), [D359](../../spec/decisions/02-types.md#L18018), [D364](../../spec/decisions/02-types.md#L17047) | Библиотека | [RU](../../spec/runtime.ru.md#L5) · [EN](../../spec/runtime.md#L5) | Модель HTTP, потребление Body и обёртки сетевых дескрипторов. Проверять обязательства владельца независимо от устройства сетевой библиотеки. |
 | [D382](../../spec/decisions/02-types.md#L18166), [D435](../../spec/decisions/02-types.md#L18210), [D436](../../spec/decisions/02-types.md#L18321) | Дополнено | [RU](../../spec/syntax.ru.md#L1106) · [EN](../../spec/syntax.md#L1061) | Метки суммы, имена полей записи, умолчания и политика неизвестных ключей. |
-| [D438](../../spec/decisions/02-types.md#L18393) | Проверить | [RU](../../spec/syntax.ru.md#L2217) · [EN](../../spec/syntax.md#L2150) | Отделить контракт Reflect и синтез описания структуры от конкретного API TypeShape. |
+| [D438](../../spec/decisions/02-types.md#L18393) | Проверить | [RU](../../spec/syntax.ru.md#L2231) · [EN](../../spec/syntax.md#L2163) | Отделить контракт Reflect и синтез описания структуры от конкретного API TypeShape. |
 | [D417](../../spec/decisions/02-types.md#L18550) | Дополнено | [RU](../../spec/syntax.ru.md#L499) · [EN](../../spec/syntax.md#L480) | Явный и неявный возврат литерала замыкания при скалярном результате. |
 | [D424](../../spec/decisions/02-types.md#L11388) | Дополнено | [RU](../../spec/runtime.ru.md#L369) · [EN](../../spec/runtime.md#L339) | Неявная небезопасность внешней функции, включая результат и вложенный указатель в кортеже или массиве фиксированной длины. |
 | [D433](../../spec/decisions/02-types.md#L19557) | Дополнено | [RU](../../spec/conversions.ru.md#L25) · [EN](../../spec/conversions.md#L23) | Расширение типизированной ветви отменено D491. Контекст литерала задаёт D489. |
@@ -66,7 +66,7 @@ D218 в журнале типов и в журнале рантайма озна
 | [D1](../../spec/decisions/01-philosophy.md#L15), [D10](../../spec/decisions/01-philosophy.md#L187) | Контекст | — | Принципы проектирования. Конкретные правила протоколов и эффектов проверяются в профильных решениях. |
 | [D460](../../spec/decisions/01-philosophy.md#L312) | Контекст | — | Границы заморозки тега и порядок версионирования. |
 | [D20](../../spec/decisions/03-syntax.md#L255) | Дополнено | [RU](../../spec/syntax.ru.md#L502) · [EN](../../spec/syntax.md#L483) | Функциональный тип в параметре, результате, поле, псевдониме и привязке. |
-| [D59](../../spec/decisions/03-syntax.md#L4665), [D411](../../spec/decisions/03-syntax.md#L12673) | Частично | [RU](../../spec/syntax.ru.md#L1278) · [EN](../../spec/syntax.md#L1229) | Пропуск частей образца и разбор записи сверены с D486. Проверка остатка массива отдельно не закрыта. |
+| [D59](../../spec/decisions/03-syntax.md#L4665), [D411](../../spec/decisions/03-syntax.md#L12673) | Дополнено | [RU](../../spec/syntax.ru.md#L1297) · [EN](../../spec/syntax.md#L1247) | Длина массива, пропуск и связывание остатка. Разбор записи, переименование и явный пропуск полей. |
 | [D126](../../spec/decisions/03-syntax.md#L6929), [D160](../../spec/decisions/03-syntax.md#L7790), [D190](../../spec/decisions/03-syntax.md#L10334) | Снято | — | Простая форма external type и старые формы очистки сняты. D190 перечисляет отвергнутые альтернативы. |
 | [D227](../../spec/decisions/03-syntax.md#L11208) | Частично | [RU](../../spec/syntax.ru.md#L284) · [EN](../../spec/syntax.md#L271) | Тип числового литерала и контекст сверять с D489 и D499. |
 | [D2](../../spec/decisions/04-effects.md#L38), [D3](../../spec/decisions/04-effects.md#L191), [D11](../../spec/decisions/04-effects.md#L396), [D18](../../spec/decisions/04-effects.md#L686) | Частично | [RU](../../spec/effects.ru.md#L5) · [EN](../../spec/effects.md#L5) | Исторические формы имён и операций читать с D459. Проверить действующий синтаксис строки эффектов и установки обработчика. |
@@ -98,8 +98,8 @@ D218 в журнале типов и в журнале рантайма озна
 | [D366](../../spec/decisions/08-runtime.md#L3757) | Проверить | [RU](../../spec/modules.ru.md#L66) · [EN](../../spec/modules.md#L62) | Проверить выбор прелюдии по редакции языка. |
 | [D95](../../spec/decisions/09-tooling.md#L796), [D107](../../spec/decisions/09-tooling.md#L1532), [D114](../../spec/decisions/09-tooling.md#L2018), [D116](../../spec/decisions/09-tooling.md#L2070), [D127](../../spec/decisions/09-tooling.md#L2278), [D165](../../spec/decisions/09-tooling.md#L2351), [D166](../../spec/decisions/09-tooling.md#L2433), [D278](../../spec/decisions/09-tooling.md#L2984), [D283](../../spec/decisions/09-tooling.md#L3039), [D296](../../spec/decisions/09-tooling.md#L3129), [D297](../../spec/decisions/09-tooling.md#L3278), [D298](../../spec/decisions/09-tooling.md#L2912), [D303](../../spec/decisions/09-tooling.md#L3343), [D376](../../spec/decisions/09-tooling.md#L2791), [D378](../../spec/decisions/09-tooling.md#L3505), [D379](../../spec/decisions/09-tooling.md#L3561), [D380](../../spec/decisions/09-tooling.md#L3618) | Инструменты | — | CLI, JSON документации, проверяющий движок, миграция, бюджет тестов, редактор и LSP. Отдельно оценить видимые последствия удаления недостижимого кода D283. |
 | [D96](../../spec/decisions/09-tooling.md#L957), [D105](../../spec/decisions/09-tooling.md#L1113), [D106](../../spec/decisions/09-tooling.md#L1339), [D428](../../spec/decisions/09-tooling.md#L4029) | Проверить | [RU](../../spec/syntax.ru.md#L913) · [EN](../../spec/syntax.md#L877) | Грамматика атрибутов, документационные тесты и подавление предупреждений. |
-| [D121](../../spec/decisions/09-tooling.md#L2131) | Проверить | [RU](../../spec/syntax.ru.md#L2544) · [EN](../../spec/syntax.md#L2464) | Синтаксис bench и контекст measure отделить от запуска измерений. |
-| [D257](../../spec/decisions/09-tooling.md#L2632), [D272](../../spec/decisions/09-tooling.md#L2734) | Механизм | [RU](../../spec/syntax.ru.md#L1991) · [EN](../../spec/syntax.md#L1926) | Оптимизация доказанных проверок. Не ослаблять предусловия индексирования и контрактов. |
+| [D121](../../spec/decisions/09-tooling.md#L2131) | Проверить | [RU](../../spec/syntax.ru.md#L2558) · [EN](../../spec/syntax.md#L2477) | Синтаксис bench и контекст measure отделить от запуска измерений. |
+| [D257](../../spec/decisions/09-tooling.md#L2632), [D272](../../spec/decisions/09-tooling.md#L2734) | Механизм | [RU](../../spec/syntax.ru.md#L2005) · [EN](../../spec/syntax.md#L1939) | Оптимизация доказанных проверок. Не ослаблять предусловия индексирования и контрактов. |
 | [D263](../../spec/decisions/10-overloading.md#L667) | Библиотека | [RU](../../spec/syntax.ru.md#L568) · [EN](../../spec/syntax.md#L548) | Операции перестройки Vec и их связь с оператором сложения. |
 | [D269](../../spec/decisions/10-overloading.md#L600) | Библиотека | [RU](../../spec/conversions.ru.md#L165) · [EN](../../spec/conversions.md#L156) | Реализации Display и Debug для примитивов. |
 

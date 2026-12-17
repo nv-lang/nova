@@ -1244,6 +1244,19 @@ An arm may use a block, `pattern => { … }` (D40).
 | Array | `[head, .., last]` |
 | Alternatives | `Red \| Yellow` |
 
+An array pattern without `..` requires an exact length (D59). Each
+`_` skips one element. A single `..` at the start, middle or end
+matches zero or more elements. Thus `[a, .., z]` needs at least two
+elements. For `xs` of type `[]T`, `[head, ..rest]` binds the remaining
+elements as `rest` of type `[]T`. Oracle 0.1.18 also accepted the invalid
+pattern `[.., x, ..]` (plan 296, finding 109).
+
+A record binding evaluates its source once (D411).
+In `ro { x: rx, y, .. } = p`, the names are `rx` and `y`.
+Nest braces to destructure a field. At each level, include `..` if
+you omit fields. Value fields are copied and references remain shared.
+Use `mut` instead of `ro` for mutable bindings.
+
 Under [D486](decisions/03-syntax.md#current-d486), a variant pattern refers
 to the type being matched. A qualified pattern head `Type.Variant`
 names the sum explicitly.
