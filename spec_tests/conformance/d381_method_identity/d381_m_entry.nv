@@ -1,0 +1,17 @@
+module d381_method_identity.d381_m_entry
+
+import ./d381_ma.{Kind}
+import ./d381_mb.{sample}
+
+// Two sums named `Kind` in two modules, each with its own `label`. A method
+// belongs to the type it is declared on (D84: the receiver type is an
+// overload axis; D381: identity is the declaration, not the name).
+test "D381 method identity: each Kind keeps its own label (module a in the unqualified seat)" {
+    assert(Kind.Stop.label() == "a:stop")
+    ro x = Kind.Go
+    assert(x.label() == "a:go")
+    assert(sample().label() == "b:on")
+    // a method with a parameter, on the same-named type that declares it
+    assert(x.tag(2) == "a:go:2")
+    assert(Kind.Stop.tag(1) == "a:stop:1")
+}

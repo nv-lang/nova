@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+
+// Registry 221.1 No. 2494 (D381 x D84): a method declared on ONE of two
+// same-named types is not a method of the other. `tag` exists on module a's
+// `Kind` only; module b's `Kind` has no such method, and the call must be
+// refused exactly as on any other type without it.
+
+module d381_method_identity.d381_m_neg
+
+import ./d381_ma.{Kind}
+import ./d381_mb.{sample}
+
+test "D381 method identity: the other Kind's method does not answer" {
+    // nova:expect E_UNKNOWN_METHOD -- `tag` is declared on module a's `Kind`; the value is module b's `Kind` (registry No. 2494)
+    assert(sample().tag(1) == "x")
+}

@@ -1,0 +1,22 @@
+module d381_method_identity.d381_ma
+
+export type Kind enum
+    | Stop
+    | Go
+
+export fn Kind @label() -> str {
+    match @ {
+        Stop => "a:stop"
+        Go  => "a:go"
+    }
+}
+
+// A method only THIS `Kind` has.
+export fn Kind @tag(n int) -> str {
+    match @ {
+        Stop => "a:stop:${n}"
+        Go   => "a:go:${n}"
+    }
+}
+
+export fn sample() -> Kind => Stop

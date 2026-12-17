@@ -9568,11 +9568,31 @@ impl CEmitter {
                     // ловит ABI mismatch при изменении consume-статуса метода.
                     // consume-method: Nova_{T}_consume_{name}
                     // regular-method: Nova_{T}_method_{name}  (backward compat)
+                    // Реестр 221.1 №2494 (D381 × D84): метод одноимённого типа
+                    // объявленного в двух модулях определён под базой СВОЕГО типа
+                    // (`Nova_<mod>Kind_method_label`), как и сам тип: иначе два
+                    // одноимённых метода делили бы один C-символ, и вызов на одном
+                    // типе уходил в тело другого. Ключ таблицы остаётся голым именем.
+                    let instance_sym_base = if self.colliding_type_names.contains(recv.type_name.as_str()) {
+                        self.def_type_base(&recv.type_name, f.span.file_id)
+                    } else {
+                        safe_recv_name.clone()
+                    };
+                    // №2494: overloads are counted per SYMBOL base -- the same-named
+                    // method of the other same-named type is not an overload of this one.
+                    let existing_count = if is_instance && instance_sym_base != safe_recv_name {
+                        let prefix = format!("Nova_{instance_sym_base}_");
+                        self.method_overloads.get(&key)
+                            .map(|v| v.iter().filter(|s| s.c_name.starts_with(&prefix)).count())
+                            .unwrap_or(0)
+                    } else {
+                        existing_count
+                    };
                     let base_c_name = if is_instance {
                         if recv.consume {
-                            format!("Nova_{}_consume_{}", safe_recv_name, f.name)
+                            format!("Nova_{}_consume_{}", instance_sym_base, f.name)
                         } else {
-                            format!("Nova_{}_method_{}", safe_recv_name, f.name)
+                            format!("Nova_{}_method_{}", instance_sym_base, f.name)
                         }
                     } else {
                         format!("Nova_{}_static_{}", safe_recv_name, f.name)
@@ -21836,6 +21856,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // ищем по сигнатуре и берём её c_name (mangled). Иначе — старый mangling.
             let key = (recv.type_name.clone(), f.name.clone());
             if let Some(overloads) = self.method_overloads.get(&key) {
+                // №2494: an instance method of a type two modules declare is
+                // defined under its own registration (its symbol base is its type's
+                // module), whether or not the bare name has other overloads.
+                if self.colliding_type_names.contains(recv.type_name.as_str())
+                    && matches!(recv.kind, crate::ast::ReceiverKind::Instance)
+                {
+                    if let Some(sig) = overloads.iter().find(|s| s.fn_span == Some(f.span)) {
+                        return sig.c_name.clone();
+                    }
+                }
                 if overloads.len() > 1 {
                     // Резолвим по param C-типам этого FnDecl'а.
                     //
@@ -47658,6 +47688,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let candidates: Vec<MethodSig> = overloads.into_iter()
                                 .filter(|s| s.is_instance == want_instance)
                                 .collect();
+                            // №2494: a receiver type declared in two modules keeps
+                            // the candidates defined on THAT declaration -- the
+                            // receiver's C type carries the module, the candidate's
+                            // symbol carries its own. An unqualified receiver C
+                            // type, or no candidate under it, keeps the list as was.
+                            let candidates = if want_instance
+                                && self.colliding_type_names.contains(rt.as_str())
+                                && obj_ty.starts_with("Nova_")
+                            {
+                                let base = obj_ty.trim_start_matches("Nova_").trim_end_matches('*').to_string();
+                                let prefix = format!("Nova_{base}_");
+                                let mine: Vec<MethodSig> = candidates
+                                    .iter()
+                                    .filter(|s| s.c_name.starts_with(&prefix))
+                                    .cloned()
+                                    .collect();
+                                if mine.is_empty() { candidates } else { mine }
+                            } else {
+                                candidates
+                            };
                             if !candidates.is_empty() {
                                 // Plan 48: sentinel detection for generic methods with own type params.
                                 // Plan 101 [M-fn-prefix-int-only-mono] fix: для array-ext
