@@ -1096,6 +1096,24 @@ itself through its existing reference representation.
 
 ### Serialization attributes
 
+Under D340, a value writes to a mutable `Serializer` through
+`@serialize`. The static `.deserialize` method reads from a
+`Deserializer` cursor. Both return a `Result`. The format is chosen
+by the backend. A generated encoder writes record and named tuple
+fields in declaration order, including private fields unless skipped
+(D341). An explicit implementation takes precedence.
+
+Vectors map to sequences, byte arrays to bytes and maps to string-keyed
+maps (D342). By default `None` becomes null. For sums, D345 uses an
+external variant tag unless the attributes specify another representation.
+
+The JSON backend provides `json_encode` and `json_decode[T]` (D344).
+It sorts map keys on output and rejects duplicate keys on input.
+The default depth limit is 128 (D346). Decoding an `f64` as an integer
+requires an integral value between −2⁵³ and 2⁵³ inclusive
+(`LossyInteger` otherwise). This bound applies to floating-point input.
+A negative integer cannot be decoded as unsigned (`OutOfRange`).
+
 Import `Serialize` and `Deserialize` from `std.encoding.serde`.
 Use `#impl(Serialize + Deserialize)` to request both generated methods.
 Place `#serde(...)` before a type, variant or field (D382). Separate keys
@@ -1124,6 +1142,15 @@ Derived record decoders reject unknown keys before reading fields (D436).
 An alias counts as known, a skipped field's name as unknown. Use
 `#serde(allow_unknown)` on the record to ignore extra keys.
 `deny_unknown_fields` restates the default and conflicts with `allow_unknown`.
+
+### Structural reflection
+
+The `Reflect` protocol from `std.reflect` requires a static
+`.reflect() -> TypeShape` method (D438). A matching method suffices.
+Use `#impl(Reflect)` to request synthesis. A generated record description
+uses the serialized field names and omits skipped fields. A sum description
+includes its tagging scheme. Recursive references use `Ref`.
+The consuming library chooses how to interpret the description.
 
 ## Constructing values
 
