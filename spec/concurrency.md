@@ -42,6 +42,14 @@ Current implementations use `Finished(value)` and `Aborted` in the
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
 On Linux set `shutdown = "managed"` in the root `[runtime]` section before startup (D92).
+**Experimental branch only (D75/D92, outside RC4).** Each
+`AppEvents.shutdown_token()?` returns a fresh token on managed Linux with
+Boehm GC. Other configurations return Unsupported. `token.wait()` waits for
+a request without binding a scope. Local cancellation affects only this
+token and its dependents. A signal sets the string reason SIGINT or SIGTERM
+unless another request won. Only `AppEvents.shutdown_reason()` identifies
+the process signal. Keep the drain token separate from forced cancellation.
+
 Tasks call `AppEvents.wait_shutdown_request()` directly. Without managed delivery it returns Unsupported.
 Cancellation removes only that wait. The first reason remains available to late waiters and via `AppEvents.shutdown_reason()`. This query returns None before the first request or outside managed mode. Repeated signals do not cancel work.
 

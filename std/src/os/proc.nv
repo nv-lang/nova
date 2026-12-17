@@ -174,6 +174,8 @@ export type ShutdownReason enum
 
 /// Application-level events are separate from authority to launch or kill a child.
 export type AppEvents effect {
+    // A fresh token per caller. Local cancellation never signals the process.
+    fn shutdown_token() -> Result[CancelToken, IoError]
     // Return the first request without blocking, or None if none was received.
     fn shutdown_reason() -> Option[ShutdownReason]
     // Wait for a shutdown request. Returns Unsupported outside managed mode.
@@ -191,6 +193,11 @@ fn decode_shutdown_reason(code int) -> Option[ShutdownReason] {
 #default_handler
 export fn real_app_events() -> Effect[AppEvents] {
     effect AppEvents {
+        shutdown_token() -> Result[CancelToken, IoError] {
+            ro token = CancelToken.new()
+            if app_shutdown_subscribe(token) { return Ok(token) }
+            Err(IoError.new(ErrorKind.Unsupported, "shutdown token"))
+        }
         shutdown_reason() -> Option[ShutdownReason] => decode_shutdown_reason(app_shutdown_reason())
         wait_shutdown_request() -> Result[ShutdownReason, IoError] {
             ro code = app_shutdown_wait()

@@ -108,12 +108,35 @@ def runtime_proofs(build, binary, scratch):
     else:
         raise RuntimeError("single-wakeup mutant escaped")
     print("single-wakeup mutant detected", flush=True)
+    # Make stale registrations observable independently of process RSS.
+    anchor = "        Subscription** at = &subscriptions;"
+    instrument("eventloop.c", [
+        (anchor, "        GC_gcollect();\n" + anchor),
+        ("        s->next = subscriptions;", """        unsigned count = 0;
+        for (Subscription* p = subscriptions; p; p = p->next) ++count;
+        if (count > 32) abort();
+        s->next = subscriptions;"""),
+    ])
+    signals(binary, scratch, "token", 1, 2)
+    print("weak subscription sweep passed", flush=True)
+    instrument("eventloop.c", [("if (sig) deliver_token(token, sig);",
+                                "if (sig) (void)token;")])
+    try:
+        signals(binary, scratch, "early", 1, 2)
+    except RuntimeError as err:
+        if err.args[0][:3] != ("early", 1, b"draining\n"):
+            raise
+    else:
+        raise RuntimeError("late subscription mutant escaped")
+    print("late subscription mutant detected", flush=True)
     sp.run(build, check=True, timeout=300, env=env)
     signals(binary, scratch, "listen", 1, 2)
     signals(binary, scratch, "multi", 4, 15)
     (scratch / "new").write_bytes(b"xy\n")
     shutil.copyfile(scratch / "payload", scratch / "before")
     expect(binary, scratch, ["files"], b"3145728\n3\nfiles ok\n")
+    signals(binary, scratch, "early", 1, 2)
+    signals(binary, scratch, "token", 4, 15)
     print("restored runtime passed", flush=True)
 
 
@@ -141,6 +164,8 @@ def run(nova, source, scratch):
     build = [nova, "build", "--toolchain", "clang", f, "-o", binary]
     sp.run(build, check=True, timeout=300)
     expect(binary, scratch, ["listen"], b"ready\nunsupported\n")
+    expect(binary, scratch, ["token"], b"unsupported\n")
+    expect(binary, scratch, ["local"], b"local ok\n")
     manifest.write_text(manifest.read_text() + '\n[runtime]\nshutdown = "managed"\n')
     sp.run(build, check=True, timeout=300)
     expect(binary, scratch, [], b"lifecycle ok\n")
@@ -164,12 +189,13 @@ def run(nova, source, scratch):
         raise RuntimeError("child survived its owner")
     print("files, 40-fd limit, cancellation and reaping passed", flush=True)
     for workers in (1, 4):
-        for mode in ("listen", "early", "retry", "multi"):
+        for mode in ("listen", "early", "retry", "multi", "token"):
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signals(binary, scratch, mode, workers, int(sig))
-    print("signals 16/16", flush=True)
+    print("signals 20/20", flush=True)
     if os.environ.get("NOVA_LIFECYCLE_PROOFS") == "1":
         runtime_proofs(build, binary, scratch)
+    expect(binary, scratch, ["prebound"], b"prebound ok\n")
 
 
 if __name__ == "__main__":

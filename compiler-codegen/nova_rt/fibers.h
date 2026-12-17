@@ -1675,7 +1675,14 @@ typedef struct NovaPreCancel {
  * with the resource's own natural completion path). */
 typedef void (*NovaCancelResourceCb)(void* handle);
 
+typedef struct NovaRequestWait {
+    struct NovaRequestWait *next, **link;
+    void (*notify)(struct NovaRequestWait*);
+} NovaRequestWait;
+
 typedef struct NovaCancelToken {
+    NovaRequestWait* request_waiters; /* stack nodes protected by _cancel_lock */
+    struct NovaCancelToken* sources[2]; /* keep weakly subscribed merge inputs live */
     /* Plan 83.4.3/B5: atomic intent-flag — cancel() пишет (любой поток),
      * is_cancelled() читает. ACQUIRE-load + RELEASE-store. */
     nova_atomic_bool          cancel_requested;
@@ -1973,6 +1980,7 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
     t->cleanup_count   = 0;
     t->cleanup_cap     = 0;
     nova_abool_store(&t->cancel_requested, true);
+    for (NovaRequestWait* w = t->request_waiters; w; w = w->next) w->notify(w);
     nova_mutex_unlock(&t->_cancel_lock);
     /* Plan 65 Ф.10: invoke registered cancel-resource cleanup callbacks
      * (timers, FDs, etc.) BEFORE waking parked fibers — так resource
@@ -2133,6 +2141,15 @@ static inline void* nova_cancel_box_copy_raw(const void* src, int64_t size) {
 static inline void nova_cancel_token_bind_cascade(NovaCancelToken* tok,
                                                   NovaCancelToken* other) {
     if (!tok || !other) return;
+    /* Serialize insertion with first publication. After publication the
+     * source list is immutable. Never cascade under the source lock. */
+    nova_mutex_lock(&other->_cancel_lock);
+    if (nova_abool_load(&other->cancel_requested)) {
+        void* reason = other->reason_ptr;
+        nova_mutex_unlock(&other->_cancel_lock);
+        nova_cancel_token_cancel_reason(tok, reason);
+        return;
+    }
     if (other->linked_count >= other->linked_cap) {
         int new_cap = other->linked_cap > 0 ? other->linked_cap * 2 : 4;
         NovaCancelToken** grown = (NovaCancelToken**)nova_alloc(
@@ -2159,10 +2176,7 @@ static inline void nova_cancel_token_bind_cascade(NovaCancelToken* tok,
         other->linked_converters[other->linked_count] = NULL;
     }
     other->linked_count++;
-    /* Если other уже отменён — пробрасываем немедленно (same-type). */
-    if (nova_abool_load(&other->cancel_requested)) {
-        nova_cancel_token_cancel_reason(tok, other->reason_ptr);
-    }
+    nova_mutex_unlock(&other->_cancel_lock);
 }
 
 /* Plan 49 Ф.6 cross-type cascade: `child.cancelled_by(parent)` где типы
@@ -2183,6 +2197,16 @@ static inline void nova_cancel_token_bind_cascade_typed(
     void* (*converter)(void*))
 {
     if (!tok || !other) return;
+    /* Serialize insertion with first publication. After publication the
+     * source list is immutable. Never cascade under the source lock. */
+    nova_mutex_lock(&other->_cancel_lock);
+    if (nova_abool_load(&other->cancel_requested)) {
+        void* reason = other->reason_ptr;
+        nova_mutex_unlock(&other->_cancel_lock);
+        if (converter && reason) reason = converter(reason);
+        nova_cancel_token_cancel_reason(tok, reason);
+        return;
+    }
     /* Grow linked[] + linked_converters[] параллельно. */
     if (other->linked_count >= other->linked_cap) {
         int new_cap = other->linked_cap > 0 ? other->linked_cap * 2 : 4;
@@ -2211,14 +2235,7 @@ static inline void nova_cancel_token_bind_cascade_typed(
     other->linked[other->linked_count] = tok;
     other->linked_converters[other->linked_count] = converter;
     other->linked_count++;
-    /* Если other уже отменён — applied конвертер немедленно. */
-    if (nova_abool_load(&other->cancel_requested)) {
-        void* converted = other->reason_ptr;
-        if (converter && other->reason_ptr) {
-            converted = converter(other->reason_ptr);
-        }
-        nova_cancel_token_cancel_reason(tok, converted);
-    }
+    nova_mutex_unlock(&other->_cancel_lock);
 }
 
 /* Plan 49 P3: `tok = tok1.merge(tok2)` — композиция токенов. Возвращает
@@ -2243,6 +2260,8 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
     NovaCancelToken* a, NovaCancelToken* b)
 {
     NovaCancelToken* merged = nova_cancel_token_new();
+    merged->sources[0] = a;
+    merged->sources[1] = b;
     if (a) nova_cancel_token_bind_cascade(merged, a);
     if (b) nova_cancel_token_bind_cascade(merged, b);
     return merged;

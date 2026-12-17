@@ -30,6 +30,9 @@
 #include <signal.h>
 static struct sigaction saved_int, saved_term;
 static int shutdown_installed;
+#ifdef NOVA_GC_BOEHM
+static void shutdown_forget_tokens(void);
+#endif
 #endif
 static uv_mutex_t shutdown_lock;
 static uv_loop_t* _evloop = NULL;
@@ -146,6 +149,9 @@ void nova_evloop_close(void) {
             if (shutdown_installed) {
                 sigaction(SIGINT, &saved_int, NULL);
                 sigaction(SIGTERM, &saved_term, NULL);
+#ifdef NOVA_GC_BOEHM
+                shutdown_forget_tokens();
+#endif
                 uv_mutex_destroy(&shutdown_lock);
                 shutdown_installed = 0;
             }
@@ -222,19 +228,101 @@ static unsigned shutdown_main_refs;
 static uv_signal_t _sigint_handle;
 #if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
 static uv_signal_t shutdown_term;
+#ifdef NOVA_GC_BOEHM
+#include <gc.h>
+/* Atomic (unscanned) slots hold disappearing links, never GC roots.
+ * Sweep cleared slots at registration and drain on first delivery/exit. */
+typedef struct Subscription {
+    void* weak;
+    struct Subscription* next;
+} Subscription;
+static Subscription* subscriptions;
+
+static void* promote_token(void* slot) {
+    return ((Subscription*)slot)->weak;
+}
+
+static void deliver_token(NovaCancelToken* t, int sig) {
+    nova_cancel_token_cancel_reason(t,
+        nova_cancel_box_str(nova_str_from_cstr(sig == SIGINT ? "SIGINT" : "SIGTERM")));
+}
+
+static void drain_subscriptions(Subscription* list, int sig) {
+    while (list) {
+        Subscription* next = list->next;
+        NovaCancelToken* t = GC_call_with_alloc_lock(promote_token, list);
+        GC_unregister_disappearing_link(&list->weak);
+        if (sig && t) deliver_token(t, sig);
+        GC_free(list);
+        list = next;
+    }
+}
+static void shutdown_forget_tokens(void) {
+    drain_subscriptions(subscriptions, 0);
+    subscriptions = NULL;
+}
+#endif
 
 static void shutdown_signal(uv_signal_t* handle, int sig) {
     (void)handle;
     uv_mutex_lock(&shutdown_lock);
+#ifdef NOVA_GC_BOEHM
+    Subscription* pending = NULL;
+#endif
     int32_t empty = 0;
     if (nova_aint_cas(&shutdown_reason, &empty, sig)) {
+#ifdef NOVA_GC_BOEHM
+        pending = subscriptions;
+        subscriptions = NULL;
+#endif
         for (ShutdownWait* w = shutdown_waiters; w; w = w->next) {
             if (nova_io_publish_ready(&w->outcome)) nova_wait_wake(&w->node);
         }
     }
     uv_mutex_unlock(&shutdown_lock);
+#ifdef NOVA_GC_BOEHM
+    drain_subscriptions(pending, sig);
+#endif
 }
 #endif
+
+nova_bool app_shutdown_subscribe(NovaCancelToken* token) {
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__) && defined(NOVA_GC_BOEHM)
+    if (!shutdown_installed) return false;
+    uv_mutex_lock(&shutdown_lock);
+    int sig = nova_aint_load(&shutdown_reason);
+    if (!sig) {
+        Subscription** at = &subscriptions;
+        while (*at) {
+            Subscription* slot = *at;
+            NovaCancelToken* live = GC_call_with_alloc_lock(promote_token, slot);
+            if (live && !nova_cancel_token_is_cancelled(live)) {
+                at = &slot->next;
+                continue;
+            }
+            *at = slot->next;
+            GC_unregister_disappearing_link(&slot->weak);
+            GC_free(slot);
+        }
+        Subscription* s = GC_malloc_atomic_uncollectable(sizeof(*s));
+        if (!s) abort();
+        s->weak = token;
+        if (GC_general_register_disappearing_link(&s->weak, token) != GC_SUCCESS) {
+            GC_free(s);
+            uv_mutex_unlock(&shutdown_lock);
+            return false;
+        }
+        s->next = subscriptions;
+        subscriptions = s;
+    }
+    uv_mutex_unlock(&shutdown_lock);
+    if (sig) deliver_token(token, sig);
+    return true;
+#else
+    (void)token;
+    return false;
+#endif
+}
 
 nova_int app_shutdown_reason(void) {
     return nova_aint_load(&shutdown_reason);
@@ -247,6 +335,63 @@ static NovaStopMode shutdown_stop(void* ctx) {
 
 static nova_bool shutdown_settled(void* ctx) {
     return nova_io_settled((NovaIoOutcome*)ctx);
+}
+
+typedef struct {
+    NovaRequestWait registration;
+    NovaIoWaitNode node;
+    NovaIoOutcome outcome;
+} TokenWait;
+
+static void token_ready(NovaRequestWait* entry) {
+    TokenWait* w = (TokenWait*)entry;
+    if (nova_io_publish_ready(&w->outcome)) nova_wait_wake(&w->node);
+}
+
+void nova_request_wait(NovaCancelToken* token) {
+    NovaFiberQueue* scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    NovaFiberQueue* cancel = scope;
+    mco_coro* co = mco_running();
+    NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
+    if (base && base->_nova_parent_scope) cancel = (NovaFiberQueue*)base->_nova_parent_scope;
+    int mark = nova_sched_wait_mark(scope, slot);
+    if (nova_abool_load(&cancel->cancel_requested) ||
+        nova_sched_wait_interrupted(scope, slot, mark)) {
+        if (!nova_cancel_mask_active())
+            nova_throw_cancel_reason(nova_str_from_cstr("scope cancelled"), nova_sched_wait_reason(cancel));
+        return;
+    }
+    TokenWait w = {0};
+    nova_io_outcome_init(&w.outcome);
+    nova_mutex_lock(&token->_cancel_lock);
+    if (nova_cancel_token_is_cancelled(token)) {
+        nova_mutex_unlock(&token->_cancel_lock);
+        return;
+    }
+    nova_wait_publish(&w.node);
+    w.registration.notify = token_ready;
+    w.registration.link = &token->request_waiters;
+    w.registration.next = token->request_waiters;
+    if (w.registration.next) w.registration.next->link = &w.registration.next;
+    token->request_waiters = &w.registration;
+    nova_mutex_unlock(&token->_cancel_lock);
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+    int ref = shutdown_installed && nova_current_loop() == nova_evloop();
+    if (ref && shutdown_main_refs++ == 0) uv_ref((uv_handle_t*)&_sigint_handle);
+#endif
+    nova_sched_register_pending(scope, slot, &w.outcome, shutdown_stop);
+    nova_sched_park_until(scope, slot, shutdown_settled, &w.outcome);
+    nova_sched_unregister_pending(scope, slot);
+    nova_mutex_lock(&token->_cancel_lock);
+    nova_wait_retract(&w.node);
+    *w.registration.link = w.registration.next;
+    if (w.registration.next) w.registration.next->link = w.registration.link;
+    nova_mutex_unlock(&token->_cancel_lock);
+#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+    if (ref && --shutdown_main_refs == 0) uv_unref((uv_handle_t*)&_sigint_handle);
+#endif
+    if (!nova_io_ready_won(&w.outcome) && !nova_cancel_mask_active()) nova_sched_note_set();
 }
 
 nova_int app_shutdown_wait(void) {

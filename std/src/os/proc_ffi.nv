@@ -23,6 +23,7 @@ extern "C" fn proc_spawn(program *u8, program_len int, argv *u8, argv_len int, a
 extern "C" fn proc_close_input(fd int) -> ()
 extern "C" fn app_shutdown_reason() -> int
 extern "C" fn app_shutdown_wait() -> int
+extern "C" fn app_shutdown_subscribe(token CancelToken) -> bool
 // proc_child_pipe: the parent end of the child's stdin(0) / stdout(1) / stderr(2) pipe,
 // handed out ONCE (null afterwards or when the stream was not piped).
 extern "C" fn proc_child_pipe(child *(), which int) -> *()

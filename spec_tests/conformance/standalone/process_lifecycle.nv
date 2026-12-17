@@ -274,7 +274,73 @@ fn concurrent_wait() AppEvents Time Io -> () {
     }
 }
 
+fn expect_reason(token CancelToken, expected str) -> () {
+    token.wait()
+    match token.reason() {
+        Some(s) => assert(s == expected)
+        None => panic("lost token reason")
+    }
+}
+
+fn local_probe() Time -> () {
+    ro local = CancelToken.new()
+    supervised {
+        spawn { 30.to_millis().sleep(); local.cancel("stop") }
+        local.wait()
+    }
+    expect_reason(local, "stop")
+}
+
+fn prebound_probe() -> () {
+    ro local = CancelToken.new()
+    local.cancel()
+    mut entered = false
+    supervised(cancel: local) { entered = true }
+    assert(!entered)
+}
+
+fn token_probe() AppEvents Time Io -> Result[(), IoError] {
+    for i in 0..512 {
+        ro temporary = AppEvents.shutdown_token()?
+        if i % 2 == 0 { temporary.cancel() }
+    }
+    ro local = AppEvents.shutdown_token()?
+    ro stop = AppEvents.shutdown_token()?
+    ro merged = stop.merge(CancelToken.new())
+    local.cancel("SIGTERM")
+    expect_reason(local, "SIGTERM")
+    assert(!stop.is_cancelled())
+    match AppEvents.shutdown_reason() { None => (), Some(_) => panic("false signal") }
+    ro other = CancelToken.new()
+    other.cancel("local")
+    expect_reason(other.merge(local), "local")
+    expect_reason(local.merge(other), "SIGTERM")
+    supervised {
+        spawn { stop.wait() }
+        spawn { stop.wait() }
+        mut escaped = false
+        with Fail[TimeoutError] = |_e| { interrupt () } {
+            supervised(timeout: 50.to_millis()) {
+                stop.wait()
+                escaped = true
+            }
+        }
+        assert(!escaped)
+        println("ready")
+        stop.wait()
+    }
+    ro late = AppEvents.shutdown_token()?
+    ro reason = AppEvents.wait_shutdown_request()?
+    ro name = match reason { ShutdownReason.Interrupt => "SIGINT", ShutdownReason.Terminate => "SIGTERM" }
+    expect_reason(local, "SIGTERM")
+    expect_reason(stop, name)
+    expect_reason(merged, name)
+    expect_reason(late, name)
+    Ok(())
+}
+
 fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
+    if mode == "token" { token_probe()? }
     if mode == "retry" {
         mut after = false
         with Fail[TimeoutError] = |_e| { interrupt () } {
@@ -285,8 +351,13 @@ fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
         }
         assert(!after)
     }
-    if mode == "multi" { concurrent_wait() } else { println("ready") }
-    if mode == "early" { 200.to_millis().sleep() }
+    if mode == "multi" { concurrent_wait() } else if mode != "token" { println("ready") }
+    if mode == "early" {
+        200.to_millis().sleep()
+        ro late = AppEvents.shutdown_token()?
+        assert(late.is_cancelled())
+        late.wait()
+    }
     ro reason ShutdownReason = AppEvents.wait_shutdown_request()?
     println("draining")
     200.to_millis().sleep()
@@ -320,6 +391,8 @@ fn main() Fs Proc Time Io Os AppEvents -> () {
         return
     }
     ro mode = argv[1]
+    if mode == "prebound" { prebound_probe(); println("prebound ok"); return }
+    if mode == "local" { local_probe(); println("local ok"); return }
     if mode == "collision" {
         match collision() { Ok(_) => println("collision ok"), Err(e) => panic("${e}") }
         return
