@@ -27,6 +27,16 @@ pub enum ArgBinding {
     Variadic(Vec<usize>),
 }
 
+impl ArgBinding {
+    /// The single supplied operand, if any. Defaults and packs are distinct.
+    pub(crate) fn supplied<'a>(&self, args: &'a [CallArg]) -> Option<&'a CallArg> {
+        match self {
+            Self::Positional(i) | Self::Named(i) => args.get(*i),
+            Self::Default | Self::Variadic(_) => None,
+        }
+    }
+}
+
 /// Ошибка binding'а. Несёт `Span` для diagnostic'а.
 #[derive(Debug, Clone)]
 pub enum BindError {

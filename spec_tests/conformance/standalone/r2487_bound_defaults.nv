@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7 14 15 8 3 9
+module standalone.r2487_bound_defaults
+
+type Measured protocol { @size() -> int }
+type Sample { n int }
+fn Sample @size() -> int => @n
+type Meter { base int }
+
+fn measure[T Measured](x T, offset int = 0, scale int = 1) -> int => x.size() * scale + offset
+fn Meter @read[T Measured](x T, offset int = 0) -> int => @base + x.size() + offset
+fn choose(x str) -> int => x.byte_len()
+fn choose[T Measured](x T, scale int = 1) -> int => x.size() * scale
+
+fn probe[T Measured](fallback Sample, offset int = 0, x T = fallback) -> int => x.size() + offset
+
+fn main() Io -> () {
+    ro x = Sample { n: 7 }
+    ro meter = Meter { base: 1 }
+    ro a = measure(x)
+    ro b = measure(x, scale: 2)
+    ro c = measure(x, scale: 2, offset: 1)
+    ro d = meter.read(x)
+    ro e = choose("abc")
+    ro f = probe(Sample { n: 11 }, x: x, offset: 2)
+    println("${a} ${b} ${c} ${d} ${e} ${f}")
+}

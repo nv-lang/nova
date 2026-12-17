@@ -21445,6 +21445,7 @@ impl<'a> TypeCheckCtx<'a> {
         // emitted the lambda body with a `Nova_T*` C return (CC-FAIL,
         // d30_closure_return_generic.nv). Capture the producer-A unify subst here so
         // the arg-loop can substitute the CONCRETE instance types instead.
+        let mapping = crate::argbind::bind_call_args(&callee.params, args);
         let mut arg_subst: Option<HashMap<String, TypeRef>> = None;
         // Plan 172.1 §0 (call-return type channel): annotate the CALL expr's type from
         // the callee's declared return type — mirrors the check_instance_overload channel
@@ -21553,11 +21554,12 @@ impl<'a> TypeCheckCtx<'a> {
                     // a residual → skip → legacy (mirrors the concrete-caller invariant
                     // of the method-channel gs-gate).
                     let mut subst: HashMap<String, TypeRef> = HashMap::new();
-                    for (i, (p, a)) in callee.params.iter().zip(args.iter()).enumerate() {
-                        if p.is_variadic {
+                    for (p, binding) in callee.params.iter().zip(mapping.iter().flatten()) {
+                        if let crate::argbind::ArgBinding::Variadic(indices) = binding {
                             // D69: an item supplies T, a spread supplies []T.
                             if let Some(elem) = array_elem_type(&p.ty) {
-                                for arg in &args[i..] {
+                                for &index in indices {
+                                    let arg = &args[index];
                                     let Some(ty) = self.infer_expr_type(arg.expr(), scope) else { continue };
                                     let actual = if arg.is_spread() {
                                         let Some(inner) = array_elem_type(&ty) else { continue };
@@ -21570,6 +21572,7 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                             break;
                         }
+                        let Some(a) = binding.supplied(args) else { continue };
                         if let Some(a_ty) = self.infer_expr_type(a.expr(), scope) {
                             let _ = crate::const_fn_trampoline::unify_type(
                                 &p.ty, &a_ty, &callee_gs_inner, &mut subst,
@@ -21589,10 +21592,8 @@ impl<'a> TypeCheckCtx<'a> {
                     // contract). `fp_seeded` substitutes what's ALREADY bound from the
                     // pass above so a multi-param closure whose OTHER params depend on
                     // an already-resolved generic still seeds correctly.
-                    for (p, a) in callee.params.iter().zip(args.iter()) {
-                        if p.is_variadic {
-                            break;
-                        }
+                    for (p, binding) in callee.params.iter().zip(mapping.iter().flatten()) {
+                        let Some(a) = binding.supplied(args) else { continue };
                         let TypeRef::Func { params: fpp, return_type: Some(fr), .. } = &p.ty else {
                             continue;
                         };
@@ -21724,9 +21725,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        let Ok(bindings) =
-            crate::argbind::bind_call_args(&callee.params, args)
-        else {
+        let Ok(bindings) = mapping else {
             // BindError уже репортит BoundCtx::check_call_argbind.
             return;
         };
@@ -37442,23 +37441,61 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             ExprKind::Ident(n) => n.clone(),
             _ => return,
         };
-        // D84: fn_decls — Vec<&FnDecl>. Резолв overload по arity (то, что
-        // bound-checker может определить без full type-inference).
-        // Если несколько overloads подходят по arity — bound-checker не
-        // делает разрешение (это работа codegen, у которого есть type-info).
-        // Bound-проверка пропускается; codegen ловит ambiguity на своём
-        // уровне.
+        if scope.contains_key(&fn_name) { return; }
         let Some(overloads) = self.sig.fn_decls.get(&fn_name) else { return; };
-        let arity_matches: Vec<&&FnDecl> = overloads.iter()
-            .filter(|f| f.params.len() == args.len())
-            .collect();
-        let callee: &FnDecl = match arity_matches.as_slice() {
-            [single] => *single,
-            _ => return, // нет однозначной overload по arity — пропускаем
-        };
+        let Some((callee, supplied)) = self.bound_candidate(overloads, args, e, scope) else { return; };
         self.check_generic_bounds_for_call(
-            callee, &fn_name, type_args, args, HashMap::new(), e, scope, errors,
+            callee, &fn_name, type_args, args, &supplied, HashMap::new(), e, scope, errors,
         );
+    }
+
+    /// #2487: D102 binding determines both applicability and the operand
+    /// for each D72 constraint. Keep a unique best candidate only, as in
+    /// pick_no_default_overload. The full resolver owns ambiguous calls.
+    fn bound_candidate(
+        &self, overloads: &[&'a FnDecl], args: &[CallArg], call: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<(&'a FnDecl, Vec<crate::argbind::ArgBinding>)> {
+        use crate::argbind::{bind_call_args, ArgBinding};
+        if !overloads.iter().any(|f| f.generics.iter().any(|g| !g.bounds.is_empty())) {
+            return None;
+        }
+        let trailing = matches!(call.kind, ExprKind::Call { trailing: Some(_), .. });
+        let mut best = None;
+        let mut fewest = usize::MAX;
+        for &f in overloads {
+            if f.receiver.is_some() && !self.sig.method_visible_from(f, call.span.file_id) {
+                continue;
+            }
+            let params = match f.params.split_last() {
+                Some((last, rest)) if trailing && matches!(last.ty, TypeRef::Func { .. }) => rest,
+                _ => &f.params[..],
+            };
+            let Ok(mapping) = bind_call_args(params, args) else { continue };
+            // D84 filter 2 (#381): a concrete sibling of the wrong type
+            // must not hide a generic overload that accepts the call.
+            if overloads.len() > 1 && !params.iter().zip(&mapping).all(|(p, binding)| {
+                let Some(a) = binding.supplied(args) else { return true };
+                let TypeRef::Named { path, .. } = &p.ty else { return true };
+                if path.len() != 1 || f.generics.iter().any(|g| g.name == path[0])
+                    || f.receiver.as_ref().is_some_and(|r| r.generics.iter().any(|t|
+                        matches!(t, TypeRef::Named { path: names, .. } if names == path)))
+                { return true; }
+                match Self::infer_arg_ty(a.expr(), scope).or_else(|| self.call_return_ty(a.expr())) {
+                    Some(TypeRef::Named { path: actual, .. }) => actual.last() == path.last(),
+                    Some(TypeRef::Array(..)) => path[0] == "Vec",
+                    _ => true,
+                }
+            }) { continue; }
+            let defaults = mapping.iter().filter(|b| matches!(b, ArgBinding::Default)).count();
+            if defaults < fewest {
+                fewest = defaults;
+                best = Some((f, mapping));
+            } else if defaults == fewest {
+                best = None;
+            }
+        }
+        best
     }
 
     /// Infer sibling parameters from concrete protocol witnesses. For
@@ -37529,6 +37566,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         callee_name: &str,
         type_args: &[TypeRef],
         args: &[CallArg],
+        supplied: &[crate::argbind::ArgBinding],
         mut bindings: HashMap<String, TypeRef>,
         call: &Expr,
         scope: &HashMap<String, TypeRef>,
@@ -37544,8 +37582,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
         }
         let mut operands = Vec::new();
-        for (i, param) in callee.params.iter().enumerate() {
-            let Some(call_arg) = args.get(i) else { continue; };
+        for (param, binding) in callee.params.iter().zip(supplied) {
+            let Some(call_arg) = binding.supplied(args) else { continue };
             let arg_expr = call_arg.expr();
             if let Some(t_name) = Self::param_generic_name(&param.ty, &callee.generics) {
                 if !bindings.contains_key(&t_name) {
@@ -37737,40 +37775,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             },
             _ => return, // Non-array, non-named — skip.
         };
-        let mut hit: Option<(&str, &FnDecl)> = None;
-        for key in &candidate_keys {
-            let Some(methods_for_recv) = self.sig.method_table.get(key.as_str()) else { continue; };
-            let Some(overloads) = methods_for_recv.get(method_name) else { continue; };
-            // Take single match (skip if multiple overloads — codegen разрулит).
-            // Plan 246 (the consuming `append(consume other Vec[T])` beside the
-            // bounded `append[S AsSlice[T]](other S)`): with several overloads,
-            // D84 filter 2 comes first -- drop a candidate of the wrong arity or
-            // whose concrete parameter type names a different type than the
-            // KNOWN argument type. A second overload used to switch the bound
-            // check off for every call of the name (m381 / p386 fixtures).
-            let applicable: Vec<&FnDecl> = overloads.iter().copied().filter(|f| {
-                self.sig.method_visible_from(f, call.span.file_id)
-                    && f.params.len() == args.len()
-                    && f.params.iter().zip(args.iter()).all(|(p, a)| {
-                        let generic = |n: &str| f.generics.iter().any(|g| g.name == n)
-                            || f.receiver.as_ref().map_or(false, |r| r.generics.iter().any(|t|
-                                matches!(t, TypeRef::Named { path, .. } if path.len() == 1 && path[0] == n)));
-                        let TypeRef::Named { path: pp, .. } = &p.ty else { return true };
-                        if pp.len() != 1 || generic(&pp[0]) { return true; }
-                        match Self::infer_arg_ty(a.expr(), scope).or_else(|| self.call_return_ty(a.expr())) {
-                            Some(TypeRef::Named { path: ap, .. }) => ap.last() == pp.last(),
-                            Some(TypeRef::Array(..)) => pp[0] == "Vec",
-                            _ => true,
-                        }
-                    })
-            }).collect();
-            match applicable.as_slice() {
-                [single] => { hit = Some((key.as_str(), *single)); break; }
-                _ => return, // ambiguous under the key that DOES have this name — bail (best-effort)
-            }
-        }
-        let Some((recv_key, callee)) = hit else { return; };
-        if !callee.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
+        let Some((recv_key, overloads)) = candidate_keys.iter().find_map(|key| {
+            let methods = self.sig.method_table.get(key.as_str())?;
+            Some((key.as_str(), methods.get(method_name)?))
+        }) else { return };
+        let Some((callee, supplied)) = self.bound_candidate(overloads, args, call, scope) else { return };
         // A nominal carrier can constrain a method bound even when its
         // parameters are absent from the method's own generic list.
         let mut bindings = callee.receiver.as_ref()
@@ -37788,7 +37797,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         };
         bindings.extend(recv_binding);
         self.check_generic_bounds_for_call(
-            callee, method_name, type_args, args, bindings, call, scope, errors,
+            callee, method_name, type_args, args, &supplied, bindings, call, scope, errors,
         );
     }
 
