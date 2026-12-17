@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
 
 def verify(nova, source, tmp):
     env = dict(os.environ, TMPDIR=str(tmp), NOVA_MULTI_TU="1", NOVA_MULTI_TU_JOBS="2")
