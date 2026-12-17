@@ -5,10 +5,7 @@ import std.os.{Proc}
 
 fn track(run fn() Fs Proc -> Option[str]) Fs Proc -> str {
     ro response = run()
-    match response {
-        Some(data) => data
-        None => "missing"
-    }
+    response ?? "missing"
 }
 
 fn run() -> int => 1

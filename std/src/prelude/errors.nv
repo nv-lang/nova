@@ -197,7 +197,7 @@ fn MultiError @fmt_chain() -> str {
     for message in @suppressed {
         result.append("\n  suppressed: ").append(message)
     }
-    result.into_str()
+    result
 }
 
 // ──────────────────────────────────────────────────────────────────────────
