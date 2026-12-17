@@ -59341,7 +59341,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`_c->name`). Same clear/restore as the trailing-block body.
         let prev_spawn_caps = std::mem::replace(&mut self.current_spawn_captures, None);
         let prev_spawn_by_value = std::mem::replace(&mut self.current_spawn_capture_by_value, None);
-        let body_val = self.emit_expr_in_place(body, &ret_c_ty)?;
+        // A closure has its own return context, including block temporaries,
+        // early returns and the failure branch of a propagated option.
+        let outer_return = self.current_fn_return_ty.replace(ret_c_ty.clone());
+        let body_val = self.emit_expr_in_place(body, &ret_c_ty);
+        self.current_fn_return_ty = outer_return;
+        let body_val = body_val?;
         self.pending_param_cleanups = saved_pending_param_cleanups;
         self.current_spawn_captures = prev_spawn_caps;
         self.current_spawn_capture_by_value = prev_spawn_by_value;
