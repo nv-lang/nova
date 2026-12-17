@@ -6,6 +6,9 @@ import shutil
 import subprocess
 import sys
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
 
 def check(nova, work, case, variant=None):
     source = Path(__file__).resolve().parents[2] / "spec_tests"
