@@ -1,5 +1,5 @@
 module d468_one_place_no_param.callee
-
+// no-marker: Imported helper. The parent D468 program checks stderr and both coordinates.
 // Line 5 is the only place this message names.
 fn no_loc(n int) -> int
     requires n > 0, "no_loc wants positive"
