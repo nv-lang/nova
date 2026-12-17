@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p296_105_wrong
+
+type D119Box[T] { inner T }
+fn D119Box[T].new(v T) -> D119Box[T] => { inner: v }
+fn D119Box[T] @replace[U](v U) -> D119Box[U] => D119Box[U].new(v)
+
+fn main() Io -> () {
+    ro w = D119Box[int].new(5)
+    // nova:expect E7301
+    ro b = w.replace[int]("hello")
+    println(7)
+}

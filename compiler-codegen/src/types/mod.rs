@@ -10987,7 +10987,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     vec![CallArg::Item((**index).clone())]
                                 };
                                 self.check_instance_overload(
-                                    obj, "index", &args, gs, scope, target.span,
+                                    obj, "index", &args, None, gs, scope, target.span,
                                     errors, target.id,
                                 );
                             }
@@ -14514,7 +14514,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 {
                                     let args = [CallArg::Item((**index).clone())];
                                     self.check_instance_overload(
-                                        obj, "index", &args, gs, scope, e.span, errors,
+                                        obj, "index", &args, None, gs, scope, e.span, errors,
                                         e.id,
                                     );
                                     // Registry #628, the checker's own half of the
@@ -19429,6 +19429,7 @@ impl<'a> TypeCheckCtx<'a> {
         obj: &Expr,
         method_name: &str,
         args: &[CallArg],
+        explicit: Option<&[TypeRef]>,
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         span: crate::diag::Span,
@@ -19489,8 +19490,16 @@ impl<'a> TypeCheckCtx<'a> {
                 // byte-identical (see the `Member`-only rationale above).
                 self.infer_expr_type(obj, scope)
                     .or_else(|| self.generic_sum_ctor_owner(obj, scope))
-                    .filter(|t| self.has_recv_consume_pair(t, method_name)
-                        || self.has_linearity_pair(t, method_name))
+                    .or_else(|| explicit.and_then(|_| self.infer_method_call_channel_type(obj, scope, gs)))
+                    .filter(|t| {
+                        // A chained instance call also needs the D119 checks.
+                        // Preserve the existing dispatch for unrelated methods.
+                        let generic = Self::typeref_named_base(t)
+                            .and_then(|n| self.method_overloads(n, method_name))
+                            .is_some_and(|fs| fs.iter().any(|f| !f.generics.is_empty()));
+                        generic || self.has_recv_consume_pair(t, method_name)
+                            || self.has_linearity_pair(t, method_name)
+                    })
             }
         }) else { return; };
         // Plan 279 P31 (registry 221.1, D52): the receiver through its aliases.
@@ -20015,9 +20024,14 @@ impl<'a> TypeCheckCtx<'a> {
         // non-primitive receivers (U.3.2) above; builtin `Vec`/user generics both covered.
         if let Some(sp) = chosen_span {
             if let Some(f) = overloads.iter().find(|o| o.span == sp) {
-                let subst = f.receiver.as_ref()
+                let mut subst = f.receiver.as_ref()
                     .map(|r| build_recv_subst(r, &recv_ty))
                     .unwrap_or_default();
+                // D119: brackets on an instance call bind the method's own
+                // parameters, independently of the receiver's type arguments.
+                for (g, ty) in f.generics.iter().zip(explicit.unwrap_or_default()) {
+                    subst.insert(g.name.clone(), ty.clone());
+                }
                 let callee_gs: GenericScope =
                     f.generics.iter().map(|g| (g.name.clone(), g.clone())).collect();
                 if let Ok(bindings) = crate::argbind::bind_call_args(&f.params, args) {
@@ -20043,30 +20057,8 @@ impl<'a> TypeCheckCtx<'a> {
                         // in (`Vec[u32].push(0x80)` → `exp_ty = u32`), so the literal arg
                         // carries the sized element type instead of collapsing to `nova_int`.
                         //
-                        // [M-instance-method-closure-arg-generic-return] (mirrors the
-                        // [196.5 closure-lowering fix] applied to the free-fn/static-method
-                        // call site, ~11343 below): `subst` above is RECEIVER-level only
-                        // (`build_recv_subst`) — it never binds METHOD-level generics
-                        // (`f.generics`, e.g. `RetryPolicy @execute[T, E](body fn() Fail[E]
-                        // -> T)` on a non-generic receiver). A `exp_ty` that still mentions
-                        // one of `callee_gs` (`T`) is therefore NOT the truth for this call;
-                        // materializing against it stamps an ERASED `Func{ret: Named("T")}`
-                        // into `resolved_types` (`Named` with empty args PASSES the
-                        // `ConcreteNamedNoArgs` gate in `materialize_literal_coercion`'s
-                        // ClosureLight arm — structurally indistinguishable from a genuine
-                        // concrete no-arg record type at that layer) — codegen's channel-
-                        // first `closure_channel_ret_c` then trusts it and emits the lambda
-                        // body with a bogus `Nova_T*` C return (CC-FAIL: retry_test.nv,
-                        // `policy.execute(|| { ...; "success" })`, T=str — `Nova_T*` isn't
-                        // even a real generic-erasure convention here, just the catch-all
-                        // "unknown Named type" fallback in `resolved_named_to_c` colliding
-                        // with `Vec[T]`'s OWN erasure placeholder of the same letter). No
-                        // receiver-subst-style unification is attempted here (method-level
-                        // generics, not receiver-level) — absence is honest: skip
-                        // materialization so the consumer falls back to the legacy
-                        // body-walk (`infer_lambda_return_type_with_params`), which
-                        // correctly infers the concrete return by walking the closure's
-                        // own (possibly multi-statement) body.
+                        // An inferred closure return can still mention an open
+                        // method parameter. Leave that slot for closure inference.
                         if !typeref_mentions_any(&exp_ty, &callee_gs) {
                             self.materialize_literal_coercion(arg.expr(), &exp_ty);
                         }
@@ -20083,7 +20075,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // expected (`fields.insert("sub", sub)` on `HashMap[str,
                         // JsonValue]`) sailed through both checks silently, and only
                         // surfaced as a codegen CC-FAIL. Scoped tightly — non-empty
-                        // `recv_generic_names` AND the param's OWN declared type actually
+                        // `bound_names` AND the param's OWN declared type actually
                         // mentions one — every concrete (non-generic) param call site is
                         // completely unaffected (zero blast radius, byte-identical). D55
                         // single-wrap sum-lift (`str` → `JsonValue.Str(..)`) is ALREADY
@@ -20108,9 +20100,9 @@ impl<'a> TypeCheckCtx<'a> {
                             &coerce_door::param_position(param),
                             errors,
                         );
-                        let recv_generic_names: HashSet<String> = subst.keys().cloned().collect();
-                        let generic_param = !recv_generic_names.is_empty()
-                            && typeref_mentions_any(&param.ty, &recv_generic_names);
+                        let bound_names: HashSet<String> = subst.keys().cloned().collect();
+                        let generic_param = !bound_names.is_empty()
+                            && typeref_mentions_any(&param.ty, &bound_names);
                         match compat {
                             Compat::Bad { found } if generic_param => {
                                 // An unbound method value (`T.@method`) gets the precise
@@ -20160,6 +20152,13 @@ impl<'a> TypeCheckCtx<'a> {
                                         param.span,
                                     ),
                                 );
+                            }
+                            Compat::OutOfRange { msg } if generic_param => {
+                                errors.push(Diagnostic::new(
+                                    literal_exact::literal_diag(&msg), arg.expr().span,
+                                ).with_note_at(
+                                    format!("parameter `{}` declared here", param.name), param.span,
+                                ));
                             }
                             Compat::Narrowing { from, to } => {
                                 // [M-172.1-sync-extern-narrowing-migration]: extern-callee
@@ -20919,7 +20918,10 @@ impl<'a> TypeCheckCtx<'a> {
                 // keeps the FINAL exact-C selection, U.3.4). User-type receivers only —
                 // primitive receivers gated (U.3.2). De-risked §7: 0 false-positives on
                 // 707K corpus calls (62K resolved-ok), catches the crafted mismatch.
-                self.check_instance_overload(obj, name, args, gs, scope, func.span, errors, call_id);
+                self.check_instance_overload(
+                    obj, name, args, explicit_type_args.map(Vec::as_slice),
+                    gs, scope, func.span, errors, call_id,
+                );
                 self.check_sum_method_exists(obj, name, scope, func.span, errors); // #1456
                 let ExprKind::Ident(prefix) = &obj.kind else { return; };
                 // Локальная переменная перекрывает имя → это instance-
