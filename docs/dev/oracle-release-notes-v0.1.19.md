@@ -87,6 +87,13 @@ python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
 
 ## Fixed
 
+- Calling `contains` directly on an array literal now selects the correct
+  method for value records, including records with custom equality.
+  Eligible constant literals use static data. Mixed literals evaluate
+  each element once from left to right. The compiler uses a stack buffer
+  when the representation is supported and the function's 1 KiB budget
+  allows it. Other cases keep the usual `Vec` allocation.
+
 - A cancellation requested before `supervised(cancel: token)` skips the
   entire body, including synchronous effects and child launches. Rebinding
   the same cancelled token after the scope exits also skips the body.
