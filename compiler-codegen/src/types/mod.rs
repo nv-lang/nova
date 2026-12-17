@@ -7837,11 +7837,21 @@ impl<'a> TypeCheckCtx<'a> {
                 self.walk_typeref(d, &gs, errors);
             }
         }
-        // Параметры, return, эффекты.
-        for p in &fd.params {
+        // D102: defaults can read earlier parameters and module constants.
+        // Check the declaration even if all callers supply the argument.
+        for (index, p) in fd.params.iter().enumerate() {
             self.walk_typeref(&p.ty, &gs, errors);
             if let Some(dv) = &p.default {
                 self.walk_expr(dv, &gs, errors);
+                let mut free = HashSet::new();
+                crate::free_idents::collect_truly_free_idents(dv, &mut HashSet::new(), &mut free);
+                if let Some(later) = fd.params[index..].iter().find(|q|
+                    free.contains(&q.name) && !self.module_const_names.contains(&q.name))
+                {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_DEFAULT_PARAM_SCOPE] the default for `{}` cannot read `{}` before it is bound (D102). Only earlier parameters are available.",
+                        p.name, later.name), dv.span));
+                }
                 // №1014 (hunt 2026-09-07, probe p37, fixed 2026-11-14): the
                 // default value IS the argument when the caller omits it —
                 // judge it by the same door an explicit argument takes. It

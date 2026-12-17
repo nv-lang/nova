@@ -1,0 +1,4 @@
+// EXPECT_STDOUT 7
+module standalone.p296_64_previous
+fn calc64(x int, y int = x + 1) -> int => x + y
+fn main() Io -> () { println(calc64(3)) }
