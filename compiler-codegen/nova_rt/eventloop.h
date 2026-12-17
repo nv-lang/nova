@@ -76,10 +76,8 @@ int nova_evloop_active_handles(void);
 
 /* D92: a managed Linux executable subscribes to both INT and TERM
  * before main. The receiver observes the first one without cancelling work.
- * Default policy, Plan 22 Ф.10: install SIGINT handler. Передаваем pointer на main-scope
- * cancel-flag (NovaFiberQueue.cancel_requested) — handler ставит его в
- * true, fiber'ы на yield-point бросают "scope cancelled", defer'ы
- * отрабатывают, graceful shutdown.
+ * Prepare the main loop without overriding process signal dispositions.
+ * Explicit managed targets install both signal watchers before main.
  *
  * Вызывать ОДИН раз из emit_main prelude после установки _nova_main_scope.
  * Idempotent (второй вызов — no-op). */

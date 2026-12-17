@@ -164,7 +164,10 @@ def run(nova, source, scratch):
     build = [nova, "build", "--toolchain", "clang", f, "-o", binary]
     sp.run(build, check=True, timeout=300)
     expect(binary, scratch, ["listen"], b"ready\nunsupported\n")
-    expect(binary, scratch, ["token"], b"unsupported\n")
+    for workers in (1, 4):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signals(binary, scratch, "token", workers, int(sig))
+    print("lazy tokens 4/4", flush=True)
     expect(binary, scratch, ["local"], b"local ok\n")
     manifest.write_text(manifest.read_text() + '\n[runtime]\nshutdown = "managed"\n')
     sp.run(build, check=True, timeout=300)

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT idle
+module standalone.d92_lazy_shutdown
+
+import std.os.{AppEvents, ShutdownReason, args}
+import std.time.duration
+
+fn subscribe() AppEvents -> CancelToken {
+    match AppEvents.shutdown_token() {
+        Ok(t) => t
+        Err(_) => panic("activation failed")
+    }
+}
+
+fn child() Io AppEvents -> () {
+    ro token = subscribe()
+    println("child")
+    token.wait()
+    println("done")
+}
+
+fn main() Io Os Time AppEvents -> () {
+    ro argv = args()
+    match AppEvents.wait_shutdown_request() {
+        Ok(_) => panic("activated without a subscriber")
+        Err(e) => assert(e.kind == ErrorKind.Unsupported)
+    }
+    if argv.len() < 2 { println("idle"); return }
+    ro mode = argv[1]
+    if mode == "before" {
+        println("before")
+        400.to_millis().sleep()
+        println("unchanged")
+        return
+    }
+    if mode == "parallel" {
+        supervised {
+            spawn { child() }
+            spawn { child() }
+            spawn { child() }
+            spawn { child() }
+        }
+    } else {
+        if mode == "rollback" {
+            match AppEvents.shutdown_token() {
+                Ok(_) => panic("injected failure not observed")
+                Err(e) => assert(e.kind == ErrorKind.Unsupported)
+            }
+            match AppEvents.wait_shutdown_request() {
+                Ok(_) => panic("partial activation")
+                Err(e) => assert(e.kind == ErrorKind.Unsupported)
+            }
+            println("retry")
+        }
+        ro t = subscribe()
+        if mode == "drop" { t.cancel("local") }
+        println("ready")
+        80.to_millis().sleep()
+        if mode != "drop" { t.wait() }
+    }
+    match AppEvents.wait_shutdown_request() {
+        Ok(reason) => match reason {
+            ShutdownReason.Interrupt => println("INT")
+            ShutdownReason.Terminate => println("TERM")
+        }
+        Err(_) => panic("wait failed")
+    }
+    println("drain")
+    200.to_millis().sleep()
+    ro late = subscribe()
+    assert(late.is_cancelled())
+    println("finished")
+}

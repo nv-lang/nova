@@ -41,6 +41,13 @@ Current implementations use `Finished(value)` and `Aborted` in the
 [prelude](../std/src/prelude/concurrency.nv#L144). D455 records that
 implementation difference. [Implementation status](decisions/README.md#consolidation-pilot).
 
+**D92 branch experiment (outside RC5).** Without an explicit policy the
+runtime leaves SIGINT and SIGTERM alone until the first successful
+`AppEvents.shutdown_token()` on Linux with Boehm. Waiting before activation
+returns Unsupported. Cancelling the last token does not restore OS handling.
+The two signal dispositions change separately during installation.
+The following paragraphs describe RC5.
+
 On Linux set `shutdown = "managed"` in the root `[runtime]` section before startup (D92).
 **Shutdown tokens (D75/D92, 0.1.19 RC5).** Each
 `AppEvents.shutdown_token()?` returns a fresh token on managed Linux with

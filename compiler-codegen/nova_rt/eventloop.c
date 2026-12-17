@@ -26,10 +26,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#if defined(__linux__) && (defined(NOVA_MANAGED_SHUTDOWN) || defined(NOVA_GC_BOEHM))
+#define NOVA_SIGNAL_BACKEND 1
+#include <stdatomic.h>
+#ifndef NOVA_MANAGED_SHUTDOWN
+#define NOVA_LAZY 1
+static uv_async_t lazy_wake;
+static int lazy_prepared;
+static void lazy_restore(void);
+#endif
 #include <signal.h>
 static struct sigaction saved_int, saved_term;
-static int shutdown_installed;
+static atomic_int shutdown_installed;
 #ifdef NOVA_GC_BOEHM
 static void shutdown_forget_tokens(void);
 #endif
@@ -135,6 +143,9 @@ static void _evloop_close_walk_cb(uv_handle_t* handle, void* arg) {
 void nova_evloop_close(void) {
     if (_evloop_state != 1) return;  /* not active, no-op */
 
+#ifdef NOVA_LAZY
+    if (lazy_prepared) lazy_restore();
+#endif
     /* Попытка close — если active handles остались, walk-and-close,
      * затем drain pending callbacks через uv_run, повторить. Max 100
      * iterations против infinite loop. */
@@ -145,10 +156,15 @@ void nova_evloop_close(void) {
             /* Чистый close. */
             _evloop_state = 2;
             _evloop = NULL;
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#if defined(NOVA_SIGNAL_BACKEND)
+#ifdef NOVA_LAZY
+            if (lazy_prepared) {
+                lazy_prepared = 0;
+#else
             if (shutdown_installed) {
                 sigaction(SIGINT, &saved_int, NULL);
                 sigaction(SIGTERM, &saved_term, NULL);
+#endif
 #ifdef NOVA_GC_BOEHM
                 shutdown_forget_tokens();
 #endif
@@ -193,17 +209,7 @@ int nova_evloop_active_handles(void) {
     return count;
 }
 
-/* Plan 22 Ф.10: SIGINT handler — graceful Ctrl+C → cancel main-scope.
- *
- * uv_signal_t handle регистрируется на SIGINT. При получении сигнала
- * callback ставит `cancel_requested = true` на main-scope. Все fiber'ы
- * на next yield-point бросают "scope cancelled" → unwind → defer'ы →
- * graceful exit.
- *
- * NB: Это работает **только** для fiber'ов внутри scope (D92 implicit
- * либо explicit supervised). Top-level main-flow exit'ит через scope-
- * drain после main-body, scope.cancel_requested срабатывает на pending
- * detach'ах. */
+/* Process shutdown delivery. */
 #include "nova_rt.h"  /* для NovaFiberQueue (тут нужен complete type) */
 
 #include "io_wait.h"
@@ -225,9 +231,15 @@ typedef struct ShutdownWait {
 } ShutdownWait;
 static ShutdownWait* shutdown_waiters;
 static unsigned shutdown_main_refs;
+#ifdef NOVA_LAZY
+#define _sigint_handle lazy_wake
+#else
 static uv_signal_t _sigint_handle;
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#endif
+#if defined(NOVA_SIGNAL_BACKEND)
+#ifdef NOVA_MANAGED_SHUTDOWN
 static uv_signal_t shutdown_term;
+#endif
 #ifdef NOVA_GC_BOEHM
 #include <gc.h>
 /* Atomic (unscanned) slots hold disappearing links, never GC roots.
@@ -286,9 +298,80 @@ static void shutdown_signal(uv_signal_t* handle, int sig) {
 }
 #endif
 
+#ifdef NOVA_LAZY
+#include <errno.h>
+#include <sched.h>
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal handler requires lock-free int");
+static atomic_int captured, accepting, handlers;
+
+/* The signal context touches only lock-free scalars and uv_async_send.
+ * Reserve the first signal before coalescing notifications. */
+static void lazy_capture(int sig) {
+    int saved = errno;
+    atomic_fetch_add(&handlers, 1);
+    if (atomic_load(&accepting)) {
+        int none = 0;
+        if (atomic_compare_exchange_strong(&captured, &none, sig))
+            uv_async_send(&lazy_wake);
+    } else {
+        /* A handler selected just before restoration may run afterwards. */
+        raise(sig);
+    }
+    atomic_fetch_sub(&handlers, 1);
+    errno = saved;
+}
+
+static void lazy_dispatch(uv_async_t* handle) {
+    (void)handle;
+    uv_mutex_lock(&shutdown_lock);
+    int sig = shutdown_installed ? atomic_load(&captured) : 0;
+    uv_mutex_unlock(&shutdown_lock);
+    if (sig) shutdown_signal(NULL, sig);
+}
+
+static void lazy_quiesce(void) {
+    atomic_store(&accepting, 0);
+    while (atomic_load(&handlers)) sched_yield();
+}
+
+static void lazy_restore(void) {
+    if (!shutdown_installed) return;
+    if (sigaction(SIGTERM, &saved_term, NULL) || sigaction(SIGINT, &saved_int, NULL))
+        abort();
+    lazy_quiesce();
+    shutdown_installed = 0;
+}
+
+/* Called under shutdown_lock after reserving the subscription. Only the
+ * main loop owns the async handle, including when a worker activates. */
+static int lazy_activate(int* replay) {
+    struct sigaction sa = {0};
+    sa.sa_handler = lazy_capture;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    atomic_store(&accepting, 1);
+    if (sigaction(SIGINT, &sa, &saved_int)) {
+        lazy_quiesce();
+        return 0;
+    }
+    if (sigaction(SIGTERM, &sa, &saved_term)) {
+        if (sigaction(SIGINT, &saved_int, NULL)) abort();
+        lazy_quiesce();
+        *replay = atomic_exchange(&captured, 0);
+        return 0;
+    }
+    shutdown_installed = 1;
+    return 1;
+}
+#endif
+
 nova_bool app_shutdown_subscribe(NovaCancelToken* token) {
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__) && defined(NOVA_GC_BOEHM)
+#if defined(NOVA_SIGNAL_BACKEND) && defined(NOVA_GC_BOEHM)
+#ifdef NOVA_LAZY
+    if (!lazy_prepared) return false;
+#else
     if (!shutdown_installed) return false;
+#endif
     uv_mutex_lock(&shutdown_lock);
     int sig = nova_aint_load(&shutdown_reason);
     if (!sig) {
@@ -312,6 +395,16 @@ nova_bool app_shutdown_subscribe(NovaCancelToken* token) {
             uv_mutex_unlock(&shutdown_lock);
             return false;
         }
+#ifdef NOVA_LAZY
+        int replay = 0;
+        if (!shutdown_installed && !lazy_activate(&replay)) {
+            GC_unregister_disappearing_link(&s->weak);
+            GC_free(s);
+            uv_mutex_unlock(&shutdown_lock);
+            if (replay) raise(replay);
+            return false;
+        }
+#endif
         s->next = subscriptions;
         subscriptions = s;
     }
@@ -376,7 +469,7 @@ void nova_request_wait(NovaCancelToken* token) {
     if (w.registration.next) w.registration.next->link = &w.registration.next;
     token->request_waiters = &w.registration;
     nova_mutex_unlock(&token->_cancel_lock);
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#if defined(NOVA_SIGNAL_BACKEND)
     int ref = shutdown_installed && nova_current_loop() == nova_evloop();
     if (ref && shutdown_main_refs++ == 0) uv_ref((uv_handle_t*)&_sigint_handle);
 #endif
@@ -388,7 +481,7 @@ void nova_request_wait(NovaCancelToken* token) {
     *w.registration.link = w.registration.next;
     if (w.registration.next) w.registration.next->link = w.registration.link;
     nova_mutex_unlock(&token->_cancel_lock);
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#if defined(NOVA_SIGNAL_BACKEND)
     if (ref && --shutdown_main_refs == 0) uv_unref((uv_handle_t*)&_sigint_handle);
 #endif
     if (!nova_io_ready_won(&w.outcome) && !nova_cancel_mask_active()) nova_sched_note_set();
@@ -397,7 +490,7 @@ void nova_request_wait(NovaCancelToken* token) {
 nova_int app_shutdown_wait(void) {
     NovaFiberQueue* scope = _nova_active_scope;
     int slot = _nova_active_slot;
-#if defined(NOVA_MANAGED_SHUTDOWN) && defined(__linux__)
+#if defined(NOVA_SIGNAL_BACKEND)
     if (!scope || !shutdown_installed) return -95;
 #else
     return -95;
@@ -444,20 +537,6 @@ nova_int app_shutdown_wait(void) {
 }
 
 static int         _sigint_installed = 0;
-static NovaFiberQueue* _sigint_target = NULL;
-
-static void _sigint_cb(uv_signal_t* handle, int signum) {
-    (void)handle;
-    (void)signum;
-    if (_sigint_target) {
-        _sigint_target->cancel_requested = true;
-        /* Plan 22 Ф.10: cancel-wake parked fiber'ов immediate через
-         * generic stop_cb mechanism (D93). */
-        nova_sched_cancel_all_pending(_sigint_target);
-        fprintf(stderr, "\nnova: SIGINT received — initiating graceful shutdown\n");
-    }
-}
-
 /* ── Plan 83.10.2 (2026-05-26): NovaDeferredCloseQueue impl ─────────
  *
  * These functions are the "per-queue" half of the deferred-close mechanism.
@@ -570,19 +649,15 @@ void nova_evloop_install_sigint(struct NovaFiberQueue* main_scope) {
     exit(1);
 #endif
 #endif
-    _sigint_target = (NovaFiberQueue*)main_scope;
-    if (uv_signal_init(nova_evloop(), &_sigint_handle) != 0) {
-        fprintf(stderr, "nova: uv_signal_init failed — SIGINT graceful shutdown disabled\n");
+#ifdef NOVA_LAZY
+    nova_aint_init(&shutdown_reason, 0);
+    if (uv_mutex_init(&shutdown_lock)) return;
+    if (uv_async_init(nova_evloop(), &lazy_wake, lazy_dispatch)) {
+        uv_mutex_destroy(&shutdown_lock);
         return;
     }
-    /* SIGINT = 2 (POSIX standard, valid on Windows тоже через uv_signal). */
-    if (uv_signal_start(&_sigint_handle, _sigint_cb, 2) != 0) {
-        fprintf(stderr, "nova: uv_signal_start failed — SIGINT graceful shutdown disabled\n");
-        uv_close((uv_handle_t*)&_sigint_handle, NULL);
-        return;
-    }
-    /* unref'аем handle — он не должен держать loop alive. Loop exit'нет
-     * когда все обычные handles закрыты, signal handler — passive. */
-    uv_unref((uv_handle_t*)&_sigint_handle);
+    uv_unref((uv_handle_t*)&lazy_wake);
+    lazy_prepared = 1;
+#endif
     _sigint_installed = 1;
 }
