@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module d47_client.no_visible
+import d47_store.sealed.{Permit}
+
+// nova:expect [D133-not-consumed] `Permit` from package 'd47_store' v4.5.6. No consume method is visible here. -- never suggest a private destructor
+fn main() -> () {
+    consume p = Permit { id: 8 }
+}

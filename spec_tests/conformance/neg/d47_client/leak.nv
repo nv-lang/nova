@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module d47_client.leak
+import d47_store.api.{Session, open_session}
+
+// nova:expect [D133-not-consumed] `Session` from package 'd47_store' v4.5.6. Consume via close. -- use the defining package and only visible methods
+fn main() Io -> () {
+    consume s = open_session()
+    println(1)
+}

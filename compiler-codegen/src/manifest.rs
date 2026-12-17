@@ -301,6 +301,7 @@ pub fn reset_manifest_cache() {
 fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     let text = std::fs::read_to_string(toml_path).ok()?;
     let mut package_name: Option<String> = None;
+    let mut package_version = None;
     let mut lib_src: Option<String> = None;
     let mut edition: Option<String> = None;
     let mut enforce_stability: bool = false;
@@ -421,6 +422,7 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
             }
             match (section.as_str(), key) {
                 ("package", "name") => package_name = Some(str_val),
+                ("package", "version") => package_version = Some(str_val),
                 // Plan 62.F.bis Ф.1: `[package].edition = "2026.05"` pin
                 // для prelude content. Опционально — отсутствие → rolling.
                 ("package", "edition") => edition = Some(str_val),
@@ -506,6 +508,7 @@ fn parse_manifest_uncached(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     }
     Some(Manifest {
         package_name: pkg,
+        package_version,
         source_root,
         manifest_dir: dir.to_path_buf(),
         edition,
