@@ -2267,13 +2267,10 @@ pub struct CEmitter {
     /// the join; an early exit from the body (`return`, `?`, a `break`/
     /// `continue` to a loop OUTSIDE the block) used to skip all of it.
     sup_exits: Vec<SupExit>,
-    /// Closure mut-capture heap-box registry. Maps variable name → C box-pointer
-    /// variable name (`_box_<name>`). When a mut local is captured by a closure,
-    /// it is heap-promoted: a `T* _box_x = nova_alloc(sizeof(T)); *_box_x = x;`
-    /// is emitted, followed by `#define x (*_box_x)` so all subsequent caller-side
-    /// reads/writes go through the box. The closure env stores `_box_x` directly
-    /// (no dangling-ptr risk on escape). Cleared and #undef'd at function exit.
+    /// The visible binding's C box pointer. A block restores only names
+    /// declared inside it so captures of outer locals survive block exit.
     pub(crate) var_boxed: HashMap<String, String>,
+    capture_scopes: Vec<Vec<capture_box::ShadowedBinding>>,
     // Registry #790: the subset of `var_boxed` VALUES that are the hoisted,
     // NULL-initialized detach boxes (`hoist_box_decl` + the `if (!bv)` lazy
     // alloc at the detach site, Plan 248). Only these can legally be NULL at
@@ -3341,6 +3338,7 @@ impl CEmitter {
             loop_scope_floor: Vec::new(),
             sup_exits: Vec::new(),
             var_boxed: HashMap::new(),
+            capture_scopes: Vec::new(),
             lazy_detach_boxes: std::collections::HashSet::new(),
             detach_box_hoist: None, lazy_box_fallback: HashMap::new(),
             eager_detach_boxes: Default::default(),
@@ -33302,6 +33300,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn enter_defer_scope(&mut self, block: &Block, is_loop_body: bool) -> usize {
+        self.capture_scopes.push(Vec::new());
         // D432 rev-2: this body's `consume` params of an effect-pure-cleanup
         // type force the scope too — they get the first entries (so they run
         // LAST, after every binding the body declared).
@@ -33796,6 +33795,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// is_error=0 on normal exit. Pops fail-frame if present, and pops
     /// the scope from the stack.
     fn leave_defer_scope(&mut self, block_id: usize) {
+        self.emit_scope_cleanup(block_id);
+        self.restore_capture_bindings();
+    }
+
+    fn emit_scope_cleanup(&mut self, block_id: usize) {
         if block_id == 0 {
             return;
         }
@@ -35411,6 +35415,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let inner_c = self.type_ref_to_c(inner)?;
                         let place = self.emit_expr(&decl.value)?;
                         self.line(&format!("{}* {} = &({});", inner_c, Self::mangle_field_name(&binding), place));
+                        self.bind_capture_local(&binding, decl.mutable);
                         self.var_types.insert(binding.clone(), inner_c);
                         self.ref_params.insert(binding, ());
                         return Ok(());
@@ -35437,6 +35442,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line(&format!(
                             "{vec_c}* {} = ({vec_c}*)nova_blob_copy({src}, {n});", Self::mangle_field_name(&binding)
                         ));
+                        self.bind_capture_local(&binding, decl.mutable);
                         self.var_types.insert(binding, format!("{vec_c}*"));
                         return Ok(());
                     }
@@ -35605,6 +35611,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let v = self.emit_expr(&decl.value)?;
                         let boxed = self.emit_any_box(&val_c, &v);
                         self.line(&format!("void* {} = {};", Self::mangle_field_name(&binding), boxed));
+                        self.bind_capture_local(&binding, decl.mutable);
                         self.var_types.insert(binding.clone(), "void*".to_string());
                         return Ok(());
                     }
@@ -35968,11 +35975,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     }
                 }
-                // Track mutability so spawn-capture can decide copy-by-value vs by-ptr.
-                if decl.mutable {
-                    self.var_mutable.insert(binding.clone());
-                } else {
-                    self.var_mutable.remove(&binding);
+                // The initializer still sees the previous binding (#2511).
+                if !self.consume_reuse_spans.contains(&decl.span) {
+                    self.bind_capture_local(&binding, decl.mutable);
                 }
                 // Propagate tuple element types so pair.0 can be correctly typed.
                 // Mirror the result_ok_inner_types pattern: always update (insert or remove)
@@ -37518,7 +37523,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
                 // Normal-exit run-site: @cleanup(Success) + policy; a failing cleanup
                 // re-throws to the caller (leave-compose longjmp).
-                self.leave_defer_scope(consume_block_id);
+                // The body already closed its lexical scope. This optional frame only runs cleanup.
+                self.emit_scope_cleanup(consume_block_id);
 
                 // [M-detach-consume-match-arm-capture-lost]: restore, not
                 // remove — see the paired save at the scope's var_types
@@ -57530,11 +57536,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut bound_names = Vec::new();
         Self::collect_pattern_bind_names(&decl.pattern, &mut bound_names);
         for name in bound_names {
-            if decl.mutable {
-                self.var_mutable.insert(name);
-            } else {
-                self.var_mutable.remove(&name);
-            }
+            self.bind_capture_local(&name, decl.mutable);
         }
         Ok(())
     }

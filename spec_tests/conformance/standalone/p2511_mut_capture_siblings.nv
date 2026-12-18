@@ -1,0 +1,32 @@
+// EXPECT_STDOUT 13|25|4
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2511_mut_capture_siblings
+
+fn main() Io -> () {
+    mut n = 1
+    // First capture is local to this branch. Both closures share it.
+    if n == 1 {
+        mut n = 10
+        ro one = || { n += 1 }
+        ro two = || { n += 2 }
+        one()
+        two()
+        print(n)
+    }
+    print("|")
+    if n == 1 {
+        mut n = 20
+        ro five = || { n += 5 }
+        five()
+        print(n)
+    }
+    print("|")
+    if n == 1 {
+        ro n = 90
+        assert(n == 90)
+    }
+    // A read-only shadow must leave the outer capture mutable.
+    ro three = || { n += 3 }
+    three()
+    print(n)
+}

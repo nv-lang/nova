@@ -372,7 +372,7 @@ impl CEmitter {
         if !self.eager_detach_boxes.contains(name) || self.var_boxed.contains_key(name) {
             return false;
         }
-        let bv = format!("_nova_ebox_{}", Self::mangle_field_name(name));
+        let bv = format!("_nova_ebox_{}", self.fresh_tmp());
         // The declaration goes to the function's top (#240, #1559); with no
         // anchor `hoist_box_decl` declares it here, initialised right below.
         self.hoist_box_decl(ty, &bv);

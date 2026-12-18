@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 422
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2511_mut_capture_shadow
+
+fn main() Io -> () {
+    mut n = 1
+    ro inc = || { n += 1 }
+    if n == 1 {
+        mut n = 40
+        ro step = || { n += 2 }
+        step()
+        print(n)
+    }
+    inc()
+    print(n)
+}

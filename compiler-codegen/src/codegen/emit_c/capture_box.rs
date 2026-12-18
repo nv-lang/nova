@@ -22,7 +22,46 @@
 
 use super::*;
 
+// #2511: undo only declarations. A first capture of an OUTER binding in a
+// branch must remain visible after it, including its NULL fallback (#1559).
+pub(super) struct ShadowedBinding {
+    name: String,
+    previous: Option<String>,
+    mutable: bool,
+}
+
 impl CEmitter {
+    pub(super) fn bind_capture_local(&mut self, name: &str, mutable: bool) {
+        let previous = self.var_boxed.remove(name);
+        if let Some(scope) = self.capture_scopes.last_mut() {
+            scope.push(ShadowedBinding {
+                name: name.to_owned(),
+                previous,
+                mutable: self.var_mutable.contains(name),
+            });
+        }
+        if mutable {
+            self.var_mutable.insert(name.to_owned());
+        } else {
+            self.var_mutable.remove(name);
+        }
+    }
+
+    pub(super) fn restore_capture_bindings(&mut self) {
+        for binding in self.capture_scopes.pop().expect("balanced capture scopes").into_iter().rev() {
+            let ShadowedBinding { name, previous, mutable } = binding;
+            self.var_boxed.remove(&name);
+            if let Some(ptr) = previous {
+                self.var_boxed.insert(name.clone(), ptr);
+            }
+            if mutable {
+                self.var_mutable.insert(name);
+            } else {
+                self.var_mutable.remove(&name);
+            }
+        }
+    }
+
     /// The anchor `hoist_box_decl` inserts at: the current end of `self.out`, the
     /// current indent, and the text just before the anchor. The text is checked at
     /// every hoist -- an anchor taken in another output buffer (a nested C function
@@ -68,7 +107,8 @@ impl CEmitter {
             }
             return existing;
         }
-        let bv = format!("_box_{name}");
+        // Hoisted pointers for sibling bindings share one C namespace.
+        let bv = self.fresh_tmp_named("box");
         // Without an anchor the declaration stands here, inline, as before #1559,
         // and is never NULL past this point.
         if self.hoist_box_decl(box_ty, &bv) {
