@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.r2479_fixed_methods
+
+fn fixed() -> [3]int => [1, 2, 3]
+
+fn main() {
+    // nova:expect E_UNKNOWN_METHOD
+    ro a = fixed().contains(2)
+    // nova:expect E_UNKNOWN_METHOD
+    ro b = fixed().clone().contains(2)
+}

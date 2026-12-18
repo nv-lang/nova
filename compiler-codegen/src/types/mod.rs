@@ -19960,7 +19960,9 @@ impl<'a> TypeCheckCtx<'a> {
                             .is_some_and(|fs| fs.iter().any(|f| {
                                 !f.generics.is_empty() || !self.sig.method_visible_from(f, span.file_id)
                             }));
-                        needs_check || self.has_recv_consume_pair(t, method_name)
+                        // #2479: call results must reach the fixed-array method gate.
+                        matches!(self.spell_through_aliases(t), TypeRef::FixedArray(..))
+                            || needs_check || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
             }
