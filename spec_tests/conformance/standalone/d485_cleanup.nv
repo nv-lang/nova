@@ -20,7 +20,7 @@ fn nested(hits AtomicIntCell) -> Ticket {
         break inner
     }
 }
-fn main() {
+fn main() Io -> () {
     ro hits = AtomicIntCell.new(0)
     consume outer = Ticket { hits }
     consume result = loop {
