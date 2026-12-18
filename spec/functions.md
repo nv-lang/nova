@@ -512,8 +512,15 @@ Domain-specific protocols such as `Consumable` can use other names.
 Use `@equal` to implement `Equal`. The methods `@display` and `@debug`
 take `mut f Fmt` ([D422](decisions/02-types.md#current-d422)).
 
-Oracle suggests `Hash` for the old name `Hashable` in both `#impl`
-and generic bounds. For `ro a = 5`, use `a.eq(5)`. The checker rejects
+In a generic bound, the compiler first resolves the protocol name.
+If an unqualified former name fails to resolve, the compiler reports
+`E_PROTOCOL_RENAMED` and suggests the replacement from the table.
+If a user-defined protocol named `Printable` is in scope, `[T Printable]`
+refers to it. In `#impl` on a type or method, a former name triggers
+`E_PROTOCOL_RENAMED` even in this case. For example, the compiler suggests
+`#impl(Display)` for `#impl(Printable)`.
+
+For `ro a = 5`, use `a.eq(5)`. The checker rejects
 `a.equal(5)` because `int` has no such method.
 
 For built-in protocols that support derivation, `#impl` requests a
