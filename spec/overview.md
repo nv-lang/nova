@@ -206,6 +206,8 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    The compiler infers the owner and preserves it across transfers
    ([D493](decisions/04-effects.md#current-d493)).
 
+   Each `#os_thread` call creates and joins a fresh OS thread (D441).
+
 A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. Trailing `fn` remains available during migration.
 
 ## What it borrows from whom
