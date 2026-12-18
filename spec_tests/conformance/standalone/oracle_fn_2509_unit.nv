@@ -1,0 +1,12 @@
+// EXPECT_STDOUT ok
+module standalone.oracle_fn_2509_unit
+
+fn clean() Io -> () => print("ok")
+
+fn main() Io -> () {
+    ro o = Some(|| { clean() })
+    match o {
+        Some(task) => task()
+        None => ()
+    }
+}

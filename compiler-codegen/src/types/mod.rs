@@ -10584,6 +10584,35 @@ impl<'a> TypeCheckCtx<'a> {
         s
     }
 
+    /// Rebuild callable generic arguments without dropping parameter contracts
+    /// or effect rows. Leave ordinary scope inference on its existing path.
+    fn callable_payload_type(rt: &ResolvedType, span: Span) -> Option<TypeRef> {
+        use ResolvedType as R;
+        match rt {
+            R::Func { params, ret, effects, forbid, param_isolation, return_isolated } => {
+                let convert = |t: &R| Self::callable_payload_type(t, span);
+                Some(TypeRef::Func {
+                    params: params.iter().map(convert).collect::<Option<_>>()?,
+                    return_type: Some(Box::new(convert(ret)?)),
+                    effects: effects.iter().map(convert).collect::<Option<_>>()?,
+                    forbid: forbid.iter().map(convert).collect::<Option<_>>()?,
+                    param_isolation: param_isolation.clone(),
+                    return_isolated: *return_isolated,
+                    extern_abi: None,
+                    span,
+                })
+            }
+            R::Named { name, module, args } => {
+                let mut path = module.clone();
+                path.push(name.clone());
+                let generics = args.iter().map(|t| Self::callable_payload_type(t, span))
+                    .collect::<Option<_>>()?;
+                Some(TypeRef::Named { path, generics, span })
+            }
+            other => Self::resolved_to_typeref_tp(other, span),
+        }
+    }
+
     /// Registry 221.1 #1409: the scope type of a local bound to a closure
     /// LITERAL (`ro f = fn(x int) -> int { .. }`, `ro g = || 42`). Neither
     /// `infer_expr_type` (no closure arm) nor the channel fallback of the let
@@ -10597,7 +10626,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// `ClosureFull` is typed by its grammar (every param annotated, `-> R` or
     /// unit, its own effect row); a `ClosureLight` is typed from the `Func` the
     /// checker already put into the channel for the literal's own id, else --
-    /// zero params, expression body -- from its body typed in `scope`. A shape
+    /// zero params, expression or trailing-only block -- from its body typed in `scope`. A shape
     /// that does not convert stays `None` -- unchanged behaviour.
     /// KILL SWITCH `NOVA_KILL_1409=1` removes the fix whole (proof both ways).
     fn closure_literal_fn_typeref(
@@ -10634,6 +10663,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // the closure VALUE); the local's scope type needs no such gate:
                 // zero params, so the body types in the very scope it is bound in.
                 let (params, ret) = from_channel.or_else(|| match body {
+                    ClosureBody::Block(b) if lp.is_empty() && b.stmts.is_empty() => {
+                        Some((Vec::new(), self.block_value_type(b, scope)?))
+                    }
                     ClosureBody::Expr(be) if lp.is_empty() => {
                         Some((Vec::new(), self.infer_expr_type(be, scope)?))
                     }
@@ -11095,6 +11127,19 @@ impl<'a> TypeCheckCtx<'a> {
                     match channel_pair.filter(|_| d.ty.is_none())
                         .or_else(|| d.ty.clone())
                         .or(chain_ty)
+                        // #2505, #2509: inline inference can erase the arguments of
+                        // a record literal or constructor before a field or pattern
+                        // projects its callable payload.
+                        .or_else(|| {
+                            let buf = self.resolved_types_buf.borrow();
+                            if !d.value.id.is_set() { return None; }
+                            let rt = buf.get(&d.value.id)?;
+                            let ResolvedType::Named { args, .. } = rt else { return None };
+                            if !args.iter().any(|a| matches!(a, ResolvedType::Func { .. })) {
+                                return None;
+                            }
+                            Self::callable_payload_type(rt, d.value.span)
+                        })
                         .or_else(|| self.infer_expr_type(&d.value, scope))
                         .or_else(|| {
                             if !d.value.id.is_set() { return None; }
@@ -13609,7 +13654,10 @@ impl<'a> TypeCheckCtx<'a> {
                         // (no context coercion of the payload — Nova has no implicit int-widening,
                         // so `type-of-x` is the sound payload). §1 «материализуй резолв».
                         if fname == "Some" && args.len() == 1 && !scope.contains_key(fname) {
-                            if let Some(payload_tr) = self.infer_expr_type(args[0].expr(), scope) {
+                            let payload = args[0].expr();
+                            if let Some(payload_tr) = self.infer_expr_type(payload, scope)
+                                .or_else(|| self.closure_literal_fn_typeref(payload, scope))
+                            {
                                 let opt = TypeRef::Named {
                                     path: vec!["Option".to_string()],
                                     generics: vec![payload_tr],
