@@ -561,9 +561,10 @@ static void _nova_driver_handle_arm_sleep(NovaSleepState* st, uint64_t ms) {
     rc = nova_timer_start_rel(&st->timer, _nova_driver_sleep_timer_cb, ms);
     if (rc != 0) {
         fprintf(stderr, "nova: driver uv_timer_start failed: %s\n", uv_strerror(rc));
-        _nova_driver_arm_list_unlink(st);
-        nova_goready_publish(st->expected_co, _nova_sleep_publish_closed, st);  /* by pointer */
-        uv_close((uv_handle_t*)&st->timer, NULL);  /* cleanup */
+        /* #2521: the timer lives on the sleep frame. Claim close before
+         * a queued cancel can claim it, then publish CLOSED from close_cb. */
+        nova_aint_store(&st->stage, NOVA_SLEEP_DRV_FIRING);
+        uv_close((uv_handle_t*)&st->timer, _nova_driver_sleep_close_cb);
         return;
     }
 
