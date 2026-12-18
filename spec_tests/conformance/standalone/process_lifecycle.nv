@@ -133,12 +133,6 @@ fn open_flags() Fs -> Result[(), IoError] {
         Ok(consume f) => { f.close()?; panic("FIFO accepted") }
         Err(e) => assert(e.kind == ErrorKind.Unsupported)
     }
-    for name in [".", "fifo"] {
-        match regular.open(Path.posix(name)) {
-            Ok(consume f) => { f.close()?; panic("not regular") }
-            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
-        }
-    }
     consume unguarded = OpenOptions.new().read(true).regular(true).no_follow_final(true).regular(false).no_follow_final(false).open(link)?
     check_rejection(unguarded)?
     consume followed = regular.open(link)?
@@ -151,6 +145,12 @@ fn open_flags() Fs -> Result[(), IoError] {
     ro meta = directory.metadata()?
     assert(meta.is_dir())
     directory.close()?
+    for name in [".", "fifo"] {
+        match regular.open(Path.posix(name)) {
+            Ok(consume f) => { f.close()?; panic("not regular") }
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+        }
+    }
     consume protected = both.open(path)?
     protected.close()?
     Ok(())
