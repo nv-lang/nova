@@ -67,6 +67,23 @@ def runtime_proofs(build, binary, scratch):
         finally:
             path.write_text(source)
 
+    # Refuse submission before libuv owns the fd. Repeated rejected and
+    # consumed inputs exhaust the 40-fd budget if cleanup loses ownership.
+    submit = "uv_fs_close(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb)"
+    release = "if (fd >= 3) (void)fs_close(fd);"
+    instrument("fs.c", [
+        (submit, "UV_ENOMEM"),
+        (release, release + """
+    if (fd >= 3 && (fcntl(fd, F_GETFD) != -1 || errno != EBADF)) {
+        fprintf(stderr, "stdin fd still open: %d\\n", (int)fd);
+        abort();
+    }"""),
+    ])
+    (scratch / "new").write_bytes(b"xy\n")
+    shutil.copyfile(scratch / "payload", scratch / "before")
+    expect(binary, scratch, ["files"], b"3145728\n3\nfiles ok\n")
+    print("close submission refusal passed", flush=True)
+
     anchor = "    /* Last cancellation check before publishing the owner."
     reap = "        _pc_kill(c);\n        proc_child_release(c);"
     instrument("process.c", [

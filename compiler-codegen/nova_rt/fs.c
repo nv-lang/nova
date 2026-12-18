@@ -122,6 +122,15 @@ static void _fs_discard_close_cb(uv_fs_t* req) {
     free(req);
 }
 
+/* Only for a rejected submission: no callback or worker owns the fd.
+ * Never retry a completed close, even on error: the number may be reused. */
+static int _fs_close_sync(uv_file fd) {
+    uv_fs_t fallback;
+    int rc = uv_fs_close(NULL, &fallback, fd, NULL);
+    uv_fs_req_cleanup(&fallback);
+    return rc;
+}
+
 /* A cancelled request that completes anyway leaves no resource behind: an
  * open that went through in the pool thread produced a descriptor nobody
  * will close -- close it here, on the loop thread, after the callback. */
@@ -135,9 +144,7 @@ static void _fs_discard(_NovaFsReq* fr) {
             free(creq);
         }
         /* No callback owns the descriptor if allocation or submission failed. */
-        uv_fs_t fallback;
-        (void)uv_fs_close(NULL, &fallback, fd, NULL);
-        uv_fs_req_cleanup(&fallback);
+        (void)_fs_close_sync(fd);
     }
 }
 
@@ -279,6 +286,7 @@ nova_int fs_close(nova_int fd) {
     int rc = uv_fs_close(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     _fs_done(fr);
+    if (rc < 0) r = _fs_close_sync((uv_file)fd);
     return _fs_ret(r);
 }
 
@@ -563,10 +571,7 @@ nova_int fs_fsync_dir(const uint8_t* path) {
     int rc2 = uv_fs_fsync(nova_current_loop(), &fsn->req, dfd, _fs_cb);
     (void)_fs_wait(fsn, rc2);
     _fs_done(fsn);
-    _NovaFsReq* fc = _fs_begin(NULL);
-    int rc3 = uv_fs_close(nova_current_loop(), &fc->req, dfd, _fs_cb);
-    (void)_fs_wait(fc, rc3);
-    _fs_done(fc);
+    (void)fs_close(dfd);
     return 0;
 #endif
 }
