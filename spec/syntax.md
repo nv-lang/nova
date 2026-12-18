@@ -335,14 +335,23 @@ raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
 
 ### Matching in a condition
 
-A sensor can report zero degrees or send no reading at all. To distinguish
-these cases, use `Option[int]`. It holds an integer or indicates that the
-number is missing.
+A sensor can report zero degrees or send no reading at all.
+How can we tell zero apart from a missing reading?
 
-- `Some` means a number is present. Write it in parentheses.
-  For example, `Some(7)` means seven degrees and `Some(0)` means zero degrees.
-- `None` means there is no number.
+Use `Option` when a value might be missing. Write the **type of the
+expected value** in square brackets after `Option`. The sensor reports
+whole numbers (`int`), so we use `Option[int]` for the reading.
 
+Recall the loop `for n in [1, 2, 3]`. There the brackets list the numbers.
+In `Option[int]` they specify only the type. If a reading is present,
+write it in parentheses after `Some`.
+
+- `Some(7)` means the sensor reported seven degrees.
+- `Some(0)` means the sensor reported zero degrees.
+- `None` means there is no reading.
+
+In `ro item Option[int] = Some(7)`, the variable is named `item`,
+its type is `Option[int]`, and its initial value is `Some(7)`.
 Print the number only if it is present and greater than zero.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_if_some_example.nv -->
