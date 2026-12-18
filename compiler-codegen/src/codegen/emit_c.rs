@@ -37901,7 +37901,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // special-casing, just closing the one shape this dispatcher didn't cover.
         let diverges = self.expr_diverges_125(expr);
         let bare_int_dummy_already_correct =
-            target_ty_c == "nova_int" && !matches!(&expr.kind, ExprKind::Match { .. });
+            target_ty_c == "nova_int" && !matches!(&expr.kind,
+                ExprKind::Match { .. } | ExprKind::Loop { .. } | ExprKind::While { .. });
         if diverges && !bare_int_dummy_already_correct {
             return self.emit_divergent_with_target_125(expr, target_ty_c);
         }

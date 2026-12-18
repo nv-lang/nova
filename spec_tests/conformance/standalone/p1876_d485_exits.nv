@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 43
+module standalone.p1876_d485_exits
+fn loop_exits() -> int {
+    mut out = 0
+    for i in 0..3 {
+        ro n = match i {
+            0 => { continue }
+            1 => { if true { 43 } else { break } }
+            _ => { break }
+        }
+        out += n
+    }
+    out
+}
+fn main() Io -> () => println(loop_exits())

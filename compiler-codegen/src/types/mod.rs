@@ -11451,8 +11451,15 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_throw_payload(value, gs, scope, errors);
             }
             // Registry #1384: the innermost loop can be left.
-            Stmt::Break(_) => {
-                if let Some(top) = self.f1_loop_breaks.borrow_mut().last_mut() { *top = true; }
+            Stmt::Break(span) => {
+                if let Some(top) = self.f1_loop_breaks.borrow_mut().last_mut() {
+                    *top = true;
+                } else {
+                    errors.push(Diagnostic::new("[E_BREAK_OUTSIDE_LOOP] break requires an enclosing loop", *span));
+                }
+            }
+            Stmt::Continue(span) if self.f1_loop_breaks.borrow().is_empty() => {
+                errors.push(Diagnostic::new("[E_CONTINUE_OUTSIDE_LOOP] continue requires an enclosing loop", *span));
             }
             Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Defer { body, .. } => {
@@ -11982,8 +11989,12 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
         expected: Option<&TypeRef>,
     ) {
-        // Run the full checker walk first (unchanged behavior).
+        // A nested function or task cannot jump to the creator's loop.
+        let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
+            | ExprKind::ClosureFull(_) | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
+        let outer = boundary.then(|| self.f1_loop_breaks.take());
         self.f1_expr_inner(e, gs, scope, errors, expected);
+        if let Some(outer) = outer { self.f1_loop_breaks.replace(outer); }
         // Plan 104.10 Ф.2 (D379): opt-in IDE per-expression type recording. ZERO overhead
         // when off (single predictable branch, no per-node inference). POST-ORDER — the inner
         // walk has finished, so the semantic `resolved_types_buf` channel this node depends on
@@ -18657,6 +18668,7 @@ impl<'a> TypeCheckCtx<'a> {
                     None => arm_rt(e)?,
                 }),
                 MatchArmBody::Block(b) => {
+                    if block_diverges(b) { continue; }
                     let t = b.trailing.as_deref()?;
                     (t.span, t, if b.stmts.is_empty() {
                         if let Some(tr) = self.infer_expr_type(t, scope) {
@@ -28872,7 +28884,7 @@ impl<'a> TypeCheckCtx<'a> {
         let scope = hidden.as_ref().unwrap_or(scope);
         match &b.trailing {
             Some(t) => self.infer_expr_type(t, scope),
-            None => b.stmts.iter().rev().find_map(|s| {
+            None => b.stmts.last().and_then(|s| {
                 if let Stmt::Expr(e) = s { self.infer_expr_type(e, scope) } else { None }
             }),
         }
@@ -30596,6 +30608,7 @@ impl<'a> TypeCheckCtx<'a> {
                     let arm_scope = hidden.as_ref().unwrap_or(scope);
                     let ty = match &arm.body {
                         MatchArmBody::Expr(e) => self.infer_expr_type(e, arm_scope),
+                        MatchArmBody::Block(b) if block_diverges(b) => continue,
                         MatchArmBody::Block(b) => self.block_value_type(b, arm_scope),
                     };
                     if let Some(t) = ty {
@@ -47202,10 +47215,8 @@ fn stmt_diverges(s: &Stmt) -> bool {
         // E_MISSING_RETURN ниже ложно срабатывает на живых фикстурах, где
         // значение законно уходит через `return` изнутри блока.
         Stmt::ConsumeScope { body, .. } => block_diverges(body),
-        // Break/Continue exit'ят loop, не handler-fn — не diverge для
-        // handler-purposes (handler body должен иметь exit к caller'у
-        // операции, не к outer loop).
-        Stmt::Break(_) | Stmt::Continue(_) => false,
+        // D25: neither edge reaches the block's value position.
+        Stmt::Break(_) | Stmt::Continue(_) => true,
         _ => false,
     }
 }
