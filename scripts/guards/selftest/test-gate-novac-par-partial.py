@@ -13,6 +13,17 @@ def main():
     with tempfile.TemporaryDirectory(dir=sys.argv[1]) as tmp:
         work = pathlib.Path(tmp)
         source = (root / "scripts/gate-novac.sh").read_text(encoding="utf-8")
+        # Run 50215114979 reached 312 of 353 behaviour verdicts in the
+        # 1410 seconds left after phase 1. Replay that rate without a compiler.
+        floor = re.search(r"^floor_for\(\) \{.*?^\}", source, re.M | re.S)[0]
+        probe = floor + """
+for NOVAC_DIFF_TIER in push full; do
+    floor_for check-novac-differential.sh
+done
+"""
+        push, full = map(int, subprocess.check_output(["bash", "-c", probe]).split())
+        assert (push - 90) * 312 >= 1410 * 353, f"cold differential cut short at {push}s"
+        assert full >= push + 300, f"missing corpus allowance: {push}s / {full}s"
         names = ["par_snapshot", "par_add", "par_run", "_novac_write_verdict"]
         functions = "\n".join(re.search(r"^" + n + r"\(\) \{.*?^\}", source, re.M | re.S)[0] for n in names)
         functions = functions.replace('$ROOT/target/novac-partial', '$W/snapshots')

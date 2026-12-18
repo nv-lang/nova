@@ -237,10 +237,15 @@ floor_for() {
         # 23:46Z) -> 186 (e41b47d44), время идёт линейно с корпусом — 600с не
         # хватило уже в push-ярусе (этапы 1–2), без этапа 3. Поэтому пол 1200
         # теперь и в push; рост дальше — шардинг/кэш оракула (реестр №1717).
-        # Run 50117934293, cold Oracle executable cache: after 74s for phase 1,
-        # only 314/353 phase-2 verdicts fit in 1200s. Allow 1500s for push
-        # within the existing gate budget. Full also runs the corpus.
-        check-novac-differential.sh)           if [ "${NOVAC_DIFF_TIER:-push}" = full ]; then echo 1800; else echo 1500; fi ;;
+        # Cold Oracle cache, run 50215114979: 90s for phase 1 and 312/353
+        # phase-2 verdicts in 1410s. Projected total 1686s, rounded up to
+        # 30 minutes. Full runs the same phases plus the corpus.
+        check-novac-differential.sh)
+            _diff_seconds=1800
+            if [ "${NOVAC_DIFF_TIER:-push}" = full ]; then
+                _diff_seconds=$(( _diff_seconds + 300 ))
+            fi
+            echo "$_diff_seconds" ;;
         # Тот же класс, что и дифференциал: корпус вырос 226 -> 284 фикстуры
         # за тот же день, обрыв 600с на e41b47d44 (замер 2026-10-03 выше).
         check-novac-no-panic.sh)               echo 1200 ;;
