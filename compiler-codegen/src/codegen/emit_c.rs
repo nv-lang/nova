@@ -16181,14 +16181,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // directly в scope's parallel array).
         let _ = writeln!(self.lambda_forward_decls,
             "    NovaEffectSnapshot* _nova_init_snapshot;");
-        // Vela V1 (mn-coding-conventions 16): a layout mirror of a field the
-        // runtime no longer reads or writes (`_nova_fiber_state`; the fiber's
-        // ONE status word is `_nova_park_state` below). It is here ONLY so
-        // that every later field keeps the offset it has in fibers.h: the
-        // runtime casts user_data to NovaSpawnCtxBase* and reaches each field
-        // at a fixed offset. Removing it is a change of BOTH layouts in one
-        // commit; the self-check emitted by `emit_spawn_ctx_layout_check`
-        // turns a one-sided removal into a compile error.
+        // Legacy ABI name. The owner generation is zero in worker contexts.
+        // The only park status word remains _nova_park_state.
         let _ = writeln!(self.lambda_forward_decls,
             "    nova_atomic_int _nova_fiber_state;");
         // Plan 83.6 (2026-05-24): allocation size — used by free path для
@@ -32626,8 +32620,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("_nova_main_ctx->_nova_parent_slot = -1;");
         self.line("_nova_main_ctx->_nova_parent_scope = NULL;");
         self.line("_nova_main_ctx->_nova_init_snapshot = NULL;");
+        self.line("nova_owner_enter(_nova_main_ctx, true);");
         self.line("nova_fiber_spawn_into(&_nova_main_scope, _nova_main_fiber_entry, _nova_main_ctx);");
         self.line("nova_supervised_run(&_nova_main_scope);");
+        self.line("nova_owner_leave();");
         self.indent -= 1;
         self.line("}");
         // D92: drain implicit main-scope до quiescence перед exit.

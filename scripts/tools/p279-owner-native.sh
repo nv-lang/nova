@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Linux. Run through nova-heavy-slot --targeted. Mutate scratch copies only.
+set -euo pipefail
+ulimit -c 0
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R compiler-codegen/nova_rt "$work/"
+src=spec_tests/conformance/standalone/p279_owner/owner.c
+export GC_MARKERS=2
+for fault in none owner wait slot route; do
+    echo "Testing $fault"
+    cp compiler-codegen/nova_rt/runtime.c "$work/nova_rt/"
+    case $fault in
+        owner) sed -i 's/if (slot->generation != ticket.generation) continue;/if (false) continue;/' "$work/nova_rt/runtime.c" ;;
+        wait) sed -i 's/ticket.wait != slot->wait/false/' "$work/nova_rt/runtime.c" ;;
+        slot) sed -i 's/ticket.slot != (uintptr_t)slot/false/' "$work/nova_rt/runtime.c" ;;
+        route) sed -i 's/if (uv_async_send(slot->bell)) abort();/nova_runtime_signal_main();/' "$work/nova_rt/runtime.c" ;;
+    esac
+    clang -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -D_GNU_SOURCE \
+        -DNOVA_USE_LIBUV=1 -DNOVA_GC_BOEHM -DGC_THREADS -I "$work" -I /usr/include/gc \
+        "$src" "$work"/nova_rt/{alloc_boehm,effects,fibers,fiber_arena,fiber_arena_win,fiber_stats,runtime,driver,typeid,segv_diag,net,fs,process,eventloop}.c \
+        -luv -lgc -pthread -ldl -lrt -lm -o "$work/test"
+    for workers in 1 4; do
+        rc=0
+        NOVA_MAXPROCS=$workers timeout -k 2 6 "$work/test" || rc=$?
+        echo "$fault/$workers: $rc"
+        case "$fault/$rc" in
+            none/0|owner/134|wait/134|slot/134|route/124) ;;
+            *) exit 1 ;;
+        esac
+    done
+done

@@ -109,6 +109,7 @@ void  nova_runtime_set_watchdog_scope(struct NovaFiberQueue* q);
 bool  nova_runtime_has_stuck_fibers(void);
 bool  nova_driver_is_started(void);
 int   nova_runtime_current_worker_id(void);
+int   nova_owner_join_target(void);
 void  nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope);
 void  nova_spawn_pool_release(void* ctx, size_t size);
 void  nova_runtime_poke_bootstrap_driver(void);

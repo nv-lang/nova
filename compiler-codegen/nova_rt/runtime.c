@@ -886,6 +886,14 @@ static bool _nova_autoarm_env_disabled(void) {
             || env[0] == 'n' || env[0] == 'N');
 }
 
+/* The startup thread is known even with NOVA_AUTOARM=0. A negative
+ * worker id also describes the driver and arbitrary libuv threads. */
+#ifdef _MSC_VER
+static __declspec(thread) bool _nova_is_main_thread = false;
+#else
+static __thread bool _nova_is_main_thread = false;
+#endif
+
 /* Public entry — Plan 83.2 Ф.1 codegen-emit'нутый вызов в main().
  * Plan 83.4.5.9: respect `NOVA_AUTOARM=0` escape hatch (positive
  * env-name; replaces legacy `NOVA_NO_AUTOARM=1`).
@@ -906,6 +914,7 @@ static bool _nova_autoarm_env_disabled(void) {
  * единственным способом получить 0 worker-потоков — материализация
  * достижима только через arm. */
 void nova_runtime_auto_arm(void) {
+    _nova_is_main_thread = true;
     if (_nova_autoarm_env_disabled()) return;
     _auto_arm_if_needed();
     _ensure_materialized();
@@ -916,17 +925,6 @@ void nova_runtime_auto_arm(void) {
  * nova_runtime_init на nova_evloop (main thread's default loop). */
 static uv_async_t      _main_wake;
 static bool            _main_wake_inited = false;
-
-/* 221.1 №1406: true only on the thread that initialised `_main_wake` — the
- * main OS thread, whose `uv_run(UV_RUN_ONCE)` pump drives every bootstrap
- * scope (`dispatch_ready == NULL`). Read by `nova_runtime_poke_bootstrap_driver`
- * to skip a self-poke; `_current_worker_id` cannot tell main apart, because the
- * driver thread and the libuv threadpool threads are -1 as well. */
-#ifdef _MSC_VER
-static __declspec(thread) bool _nova_is_main_thread = false;
-#else
-static __thread bool _nova_is_main_thread = false;
-#endif
 
 /* Plan 83.10.2 (2026-05-26): deferred close queue for main thread's loop.
  * Init'd alongside _main_wake; drained in _main_wake_cb. */
@@ -996,6 +994,119 @@ static __declspec(thread) int _current_worker_id = -1;
 #else
 static __thread int _current_worker_id = -1;
 #endif
+
+/* One local root per owner. The root stays in its supervised_step queue even
+ * across a yield: it never enters runnext, a worker ring or global overflow.
+ * The registry guards only publication of the doorbell. A ticket contains
+ * no dereferenceable reference to a coroutine, a loop or a suspended frame. */
+typedef struct NovaOwnerSlot {
+    struct NovaOwnerSlot *next;
+    int generation;
+    uint64_t wait;
+    bool armed;
+    uv_async_t *bell;
+} NovaOwnerSlot;
+
+static uv_once_t owner_once = UV_ONCE_INIT;
+static uv_mutex_t owner_mu;
+static NovaOwnerSlot *owners;
+static int owner_serial;
+#ifdef _MSC_VER
+static __declspec(thread) NovaOwnerSlot local_owner;
+#else
+static __thread NovaOwnerSlot local_owner;
+#endif
+
+static void owner_mutex_init(void) {
+    if (uv_mutex_init(&owner_mu)) abort();
+}
+
+static void owner_notified(uv_async_t *bell) { (void)bell; }
+static void owner_closed(uv_handle_t *bell) { free(bell); }
+
+void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread) {
+    NovaOwnerSlot *slot = &local_owner;
+    if (slot->generation || _current_worker_id >= 0 || mco_running()) abort();
+    uv_loop_t *loop = nova_current_loop();
+    if (main_thread != _nova_is_main_thread || main_thread != (loop == nova_evloop())) abort();
+    uv_once(&owner_once, owner_mutex_init);
+    if (!main_thread) {
+        slot->bell = malloc(sizeof(*slot->bell));
+        if (!slot->bell || uv_async_init(loop, slot->bell, owner_notified)) abort();
+        uv_unref((uv_handle_t*)slot->bell);
+    }
+    uv_mutex_lock(&owner_mu);
+    if (owner_serial == INT32_MAX) abort(); /* never recycle an identity */
+    slot->generation = ++owner_serial;
+    slot->wait = 0;
+    slot->next = owners;
+    owners = slot;
+    nova_aint_init(&root->_nova_fiber_state, slot->generation);
+    uv_mutex_unlock(&owner_mu);
+}
+
+void nova_owner_leave(void) {
+    NovaOwnerSlot *slot = &local_owner;
+    if (!slot->generation || mco_running()) abort();
+    uv_mutex_lock(&owner_mu);
+    if (slot->armed) abort();
+    NovaOwnerSlot **link = &owners;
+    while (*link != slot) link = &(*link)->next;
+    *link = slot->next;
+    slot->generation = 0;
+    uv_mutex_unlock(&owner_mu);
+    /* All sends completed before unlink. The close callback owns storage. */
+    if (slot->bell) uv_close((uv_handle_t*)slot->bell, owner_closed);
+    slot->bell = NULL;
+}
+
+int nova_owner_join_target(void) {
+    /* The main pump already has the generated child epilogue signal. */
+    return local_owner.bell ? local_owner.generation : 0;
+}
+
+void nova_owner_assert_current(int generation) {
+    if (generation != local_owner.generation) abort();
+}
+
+NovaOwnerTicket nova_owner_arm(int generation) {
+    if (!generation) return (NovaOwnerTicket){0};
+    nova_owner_assert_current(generation);
+    NovaOwnerSlot *slot = &local_owner;
+    uv_mutex_lock(&owner_mu);
+    if (slot->armed || slot->wait == UINT64_MAX) abort();
+    slot->armed = true;
+    NovaOwnerTicket ticket = {(uintptr_t)slot, generation, ++slot->wait};
+    uv_mutex_unlock(&owner_mu);
+    return ticket;
+}
+
+void nova_owner_disarm(NovaOwnerTicket ticket) {
+    if (!ticket.generation) return;
+    nova_owner_assert_current(ticket.generation);
+    uv_mutex_lock(&owner_mu);
+    if (!local_owner.armed || local_owner.wait != ticket.wait) abort();
+    local_owner.armed = false;
+    uv_mutex_unlock(&owner_mu);
+}
+
+bool nova_owner_notify(NovaOwnerTicket ticket) {
+    if (!ticket.generation) return false;
+    bool found = false;
+    uv_mutex_lock(&owner_mu);
+    for (NovaOwnerSlot *slot = owners; slot; slot = slot->next) {
+        if (slot->generation != ticket.generation) continue;
+        if (ticket.wait && (ticket.slot != (uintptr_t)slot || !slot->armed ||
+                            ticket.wait != slot->wait)) break;
+        if (slot->bell) {
+            if (uv_async_send(slot->bell)) abort();
+        } else nova_runtime_poke_bootstrap_driver();
+        found = true;
+        break;
+    }
+    uv_mutex_unlock(&owner_mu);
+    return found;
+}
 
 /* ── Plan 83.6: per-worker SpawnCtx pool implementation ─────────── */
 
@@ -2866,6 +2977,9 @@ static void _pool_refuse_spawn(int from_worker) {
  * population -- marked and counted here, after mco_create and before the
  * push that publishes it to a worker. */
 static void spawn_global_impl(void (*entry)(mco_coro*), void* user, int counted) {
+    /* Owner roots enter via nova_fiber_spawn_into only. Keep them out of
+     * the worker fast path, the overflow ring and work stealing. */
+    if (nova_owner_generation((NovaSpawnCtxBase*)user)) abort();
     /* Rule V8: a spawn after the stop began is refused — before the
      * auto-arm below, which would otherwise arm a fresh pool over a
      * stopped one. STOPPED is final until an explicit runtime.init(). */
@@ -3066,6 +3180,10 @@ void nova_runtime_poke_bootstrap_driver(void) {
  * `nova_runtime_main_wake_unhold`. Both run on the main thread only, the
  * thread that owns the loop, so uv_ref/uv_unref are safe here. */
 bool nova_runtime_main_wake_hold(uv_loop_t* loop) {
+    if (local_owner.bell && local_owner.bell->loop == loop) {
+        uv_ref((uv_handle_t*)local_owner.bell);
+        return true;
+    }
     if (!_nova_is_main_thread || !_main_wake_inited) return false;
     if (loop != _main_wake.loop) return false;
     uv_ref((uv_handle_t*)&_main_wake);
@@ -3073,6 +3191,10 @@ bool nova_runtime_main_wake_hold(uv_loop_t* loop) {
 }
 
 void nova_runtime_main_wake_unhold(void) {
+    if (local_owner.bell) {
+        uv_unref((uv_handle_t*)local_owner.bell);
+        return;
+    }
     uv_unref((uv_handle_t*)&_main_wake);
 }
 

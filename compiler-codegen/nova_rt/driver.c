@@ -537,7 +537,7 @@ static void _nova_driver_handle_arm_sleep(NovaSleepState* st, uint64_t ms) {
         /* By pointer: the sleeper published itself (st->expected_co, set by
          * _nova_sleep_via_driver before the ARM_SLEEP submission) and does
          * not leave the sleep before CLOSED -- published by the wake. */
-        nova_goready_publish(st->expected_co, _nova_sleep_publish_closed, st);
+        nova_goready_publish_to(st->owner, st->expected_co, _nova_sleep_publish_closed, st);
         return;
     }
     st->timer.data = st;
@@ -723,55 +723,14 @@ static void _nova_driver_handle_cancel_timer(NovaSleepState* st,
  * The sub-case A/B split is kept for what it really decides -- whether the
  * slot record of the sleeper must be invalidated (A) -- not for how to wake.
  *
- * [M-driver-sleep-main-thread-wake-gap] (found investigating Plan 259
- * regression in std/src/concurrency/supervised_cancel_direct_body_test.nv
- * test A2 — a direct-body `Time.sleep()` inside `supervised(timeout:)`
- * that should complete NATURALLY within budget was instead blocking for
- * the FULL outer timeout, ~100x its own duration).
- *
- * Root cause: `st->scope` for a direct-body sleep is the OWNER's real
- * (scope,slot) — e.g. `_nova_main_scope` for main-body — which always has
- * `dispatch_ready == NULL` (only an actual `NovaWorker.scope` gets that
- * hook wired, `runtime.c::_materialize_pool`). `nova_goready`'s bootstrap
- * branch (nova_sched.h, `dispatch_ready == NULL`) documents its own
- * contract as "supervised_step sees parked[slot] cleared... and resumes
- * the fiber itself" — true ONLY if whatever drives that fiber is about to
- * poll again SOON. For main-body specifically that driver is main's own
- * `uv_run(nova_current_loop(), UV_RUN_ONCE)` wait loop, which is a REAL
- * blocking syscall wait — it does not "poll again soon" on its own; it
- * only returns when AN EVENT FIRES ON MAIN'S OWN LOOP. This close_cb runs
- * on the DRIVER thread (a different OS thread/loop) — the wake above only
- * flips flags this coroutine's owner reads AFTER it wakes; nothing pokes
- * main's blocked loop to make it check sooner. The fiber is truly ready
- * within `ms` but is not actually resumed until something ELSE
- * independently wakes main's loop — in A2's case, the OUTER
- * `supervised(timeout:)`'s own early-deadline timer (armed directly on
- * `nova_current_loop()`, D451/Plan 221.1 №165), which is what finally let
- * the sleep "return" ~2s late, indistinguishable from a spurious timeout
- * because nothing threw.
- *
- * Fix: `home_worker_id` (captured on the sleep's own fiber thread before
- * submitting ARM_SLEEP, `_nova_sleep_via_driver`) already tells us whether
- * the sleeper's home is a NovaWorker (>=0, whose own loop uses NOWAIT
- * polling — no gap, see `_worker_main`) or the main OS thread (-1, the
- * ONLY genuinely-blocking pump in this runtime). `nova_runtime_signal_main`
- * is the SAME cross-thread poke workers already use for this exact
- * purpose (`nova_runtime_signal_main` doc comment, `runtime.c`) — reuse
- * it here instead of leaving main to depend on an unrelated timer to
- * eventually notice. No-op (checks `_main_wake_inited`) before the pool
- * materializes or after shutdown. Verified: this exact fixture went from
- * a deterministic ~2000ms/spurious-timeout to ~20ms/no-timeout with this
- * one-line addition, reproduced BOTH on this branch and on pristine
- * `main` (pre-existing, driver-mode-only latent bug — merely undetected
- * before because no prior regression test combined driver-already-
- * started + direct-body-sleep + an enclosing timeout/deadline + natural
- * completion; Plan 259 Layer 2 makes driver-mode universal from process
- * start, so this is the first wave where it fires deterministically). */
+ * The owner ticket is copied while the sleeper still owns its frame.
+ * Only the winning dispatch rings the local pump. A late ring must match
+ * both the owner and its outstanding sleep. */
 static void _nova_driver_sleep_close_cb(uv_handle_t* h) {
     NovaSleepState* st = (NovaSleepState*)h->data;
     if (!st) return;
     /* Snapshot before CLOSED permits the sleeping fiber to unwind. */
-    const int home_worker_id = st->home_worker_id;
+    const NovaOwnerTicket ticket = st->owner;
     mco_coro* const expected_co = st->expected_co;
     NovaFiberQueue* const sleep_scope = st->scope;
     const int slot = st->slot;
@@ -829,7 +788,7 @@ static void _nova_driver_sleep_close_cb(uv_handle_t* h) {
      * sleep, so the pointer above is alive for the whole wake; published
      * first, it let the fiber return, die and have its memory taken by
      * the next spawn while this thread was still in nova_goready. */
-    nova_goready_publish(expected_co, _nova_sleep_publish_closed, st);
+    nova_goready_publish_to(ticket, expected_co, _nova_sleep_publish_closed, st);
 
     /* One wake, by pointer, both sub-cases. By-co wake: goready wins
      * WAIT->DISPATCHED, transitions fiber_state PARKED->IDLE, clears
@@ -851,10 +810,6 @@ static void _nova_driver_sleep_close_cb(uv_handle_t* h) {
      * "wake before park" BY CONSTRUCTION, with no slot resolve. */
     /* The wake itself is the nova_goready_publish call above: the election
      * and (for a suspended fiber) the dispatch, both with the fiber alive. */
-
-    /* [M-driver-sleep-main-thread-wake-gap] — the full writeup is in the
-     * doc comment above; it applies to this wake whichever sub-case it was. */
-    if (home_worker_id < 0) nova_runtime_signal_main();
 }
 
 /* ── Plan 83.11 Ф.4: blocking offload via driver UV loop ──────────

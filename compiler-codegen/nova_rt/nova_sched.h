@@ -203,7 +203,10 @@ static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base) 
             }
         }
     }
-    if (scope && scope->dispatch_ready) {
+    int owner = nova_owner_generation(base);
+    if (owner) {
+        nova_owner_notify((NovaOwnerTicket){0, owner, 0});
+    } else if (scope && scope->dispatch_ready) {
         scope->dispatch_ready(scope->dispatch_ctx, co);
     } else {
         /* Bootstrap (dispatch_ready==NULL, or no fiber scope at all — the
@@ -358,7 +361,7 @@ static inline nova_bool _nova_goready_elect(mco_coro* co, NovaSpawnCtxBase** bas
  * acquire load), through the token, or through the dispatch. The sleeper
  * may leave as soon as the publication is visible -- and the waker, whose
  * publication is done, no longer follows it into its frame. */
-static inline void nova_goready_publish(mco_coro* co,
+static inline void nova_goready_publish_to(NovaOwnerTicket ticket, mco_coro* co,
                                          void (*publish)(void*), void* publish_ctx) {
     NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
     if (!base) {
@@ -385,7 +388,8 @@ static inline void nova_goready_publish(mco_coro* co,
             if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
                                             (int32_t)NOVA_FIBER_STATE_IDLE, false,
                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                _nova_goready_dispatch(co, base);
+                if (ticket.generation) nova_owner_notify(ticket);
+                else _nova_goready_dispatch(co, base);
                 return;
             }
             continue;  /* another waker, or the fiber moved on: re-read */
@@ -408,6 +412,11 @@ static inline void nova_goready_publish(mco_coro* co,
         }
         return;
     }
+}
+
+static inline void nova_goready_publish(mco_coro* co,
+                                         void (*publish)(void*), void* publish_ctx) {
+    nova_goready_publish_to((NovaOwnerTicket){0}, co, publish, publish_ctx);
 }
 
 /* ─── Deferred dispatch (Vela В2; Go's semaphore handoff) ─────────────
