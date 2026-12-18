@@ -76,7 +76,7 @@ def main():
         for path, line, attr in hits:
             print(f"{path}:{line}: #{attr}", file=sys.stderr)
         return 1
-    print(f"PASS E5 ({count} .nv files)")
+    print(f"check-per-thread-needs-samethread ok: scanned {count} .nv files, no #per_thread or #same_thread")
     return 0
 
 

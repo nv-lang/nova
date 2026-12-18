@@ -925,6 +925,9 @@ guard "$ROOT/scripts/guards/check-expect-cc-error-ratchet.sh" "$ROOT" \
     || fail "фикстур, отдающих приёмку сишному компилятору, стало больше (№966)"
 
 
+step loop "SameThread (план 279, условие входа в Э5)"
+guard "$ROOT/scripts/guards/check-per-thread-needs-samethread.py" "$ROOT" || fail "проверь условие входа в Э5 плана 279 и результат обхода .nv"
+
 step loop "invariant-discipline (норма об инвариантах — всеобъемлюща)"
 # №475: ИМЕННО этот страж завис 2026-08-08 на 4 часа (grep-цикл по всему
 # дереву, включая target/ и чужие worktree) и держал gate.sh мёртвым, пока
