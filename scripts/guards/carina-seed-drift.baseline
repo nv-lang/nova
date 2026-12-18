@@ -277,3 +277,5 @@ std/src/prelude/core.nv # task 295 (D47, explicit exports of prelude methods, d1
 std/src/runtime/char/core.nv # task 2480 (D54 and D82, private scalar encoding tests in runtime.char, 7dc2597e9)
 std/src/runtime/char/from_codepoint_invalid_test.nv # task 2480 (D54 and D82, private scalar encoding tests in runtime.char, 7dc2597e9)
 std/src/runtime/char/from_codepoint_test.nv # task 2480 (D54 and D82, private scalar encoding tests in runtime.char, 7dc2597e9)
+std/src/runtime/parse_float_corpus_slow.nv # task 283 (D376, update slow corpus invocation in the header only, 890da0bbd)
+std/src/runtime/sync_test.nv # task 2501 (D174, consume the guard returned by Mutex.try_lock and unlock through it, faec8116c)
