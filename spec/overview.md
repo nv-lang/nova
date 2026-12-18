@@ -17,8 +17,6 @@ A garbage collector manages memory by default. For resources that need
 to be released at a specific point, Nova supports ownership transfer
 and automatic cleanup.
 
-Nova has two compilers. **Nova Oracle** is written in Rust and **Carina** in Nova.
-
 ## How to read the specification
 
 Start with [your first program](syntax.md#your-first-program). It prints

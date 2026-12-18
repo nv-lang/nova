@@ -55,11 +55,6 @@ By reading `fn main() Io -> ()` you can tell that `main` may use the
 console even before you read its instructions. See [Effects](effects.md)
 for other effects and how to handle them.
 
-**Which compiler do the notes refer to?**
-
-Nova has two compilers, **Nova Oracle** and **Carina**. Each note
-names the compiler for which the limitation is known.
-
 <a id="names-values-and-arithmetic"></a>
 
 ## Variables
@@ -294,8 +289,8 @@ Find the first positive integer whose square exceeds `50`. In
 `ro first = loop { … }`, we can exit with `break n`. Then `first`
 gets `8` because `7 * 7 = 49` and `8 * 8 = 64`.
 
-> **Nova Oracle and Carina limitation.** Neither compiler supports `break` with a
-> value yet. In Nova Oracle, use a plain `break` and read `n` after the loop.
+> **Nova Oracle limitation.** The compiler does not yet support `break` with
+> a value. Use a plain `break` and read `n` after the loop.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
 
@@ -389,8 +384,6 @@ a false guard ends the loop. Each iteration binds fresh values.
 The loop has type `()`. The first top-level `&&` starts the guard.
 Parenthesize a Boolean combination in the matched expression, as in
 `if ro ok = (a || b)`. A top-level `||` there is invalid.
-
-> **Carina limitation.** The compiler can reject a name from the pattern after `&&`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
 
