@@ -3,7 +3,7 @@ module neg.d485_mismatch
 fn bad(b bool) -> () {
     loop {
         if b { break 2 }
-        // nova:expect E_LOOP_BREAK_TYPE_MISMATCH
+        // nova:expect E_LOOP_BREAK_TYPE_MISMATCH -- the string exit conflicts with the earlier integer exit
         break "wrong"
     }
 }

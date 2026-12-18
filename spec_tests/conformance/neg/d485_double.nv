@@ -8,6 +8,6 @@ fn bad() {
         break local
     }
     owner.close()
-    // nova:expect D131
+    // nova:expect D131 -- the first close consumed the owner returned by the loop
     owner.close()
 }

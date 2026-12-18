@@ -2,7 +2,7 @@
 module neg.d485_for
 fn bad(b bool) -> () {
     for i in 0..3 {
-        // nova:expect E_BREAK_VALUE_OUTSIDE_LOOP_EXPR
+        // nova:expect E_BREAK_VALUE_OUTSIDE_LOOP_EXPR -- for can terminate by exhausting its iterator
         break i
     }
 }

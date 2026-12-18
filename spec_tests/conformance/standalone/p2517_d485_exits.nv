@@ -3,6 +3,7 @@ module standalone.p2517_d485_exits
 fn send() -> () {}
 fn pick(v Option[int]) -> int {
     loop {
+        // nova:allow W_MANUAL_COALESCE -- #2517 exercise match inference after a call followed by continue
         ro n = match v {
             None => {
                 send()
@@ -23,6 +24,7 @@ fn main() Io -> () {
 type BoxedOp { op int }
 fn other_edges(v Option[int], stop bool) -> int {
     loop {
+        // nova:allow W_MANUAL_COALESCE -- #2517 exercise match inference with nested break and return arms
         ro n = match v {
             None => {
                 send()
