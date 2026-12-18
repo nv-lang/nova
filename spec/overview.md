@@ -5,41 +5,63 @@ source_date: 2026-08-03
 
 > **Informative translation; the Russian text is normative.**
 >
-> Russian original (normative): [overview.md](overview.md)
+> Russian original (normative): [overview.ru.md](overview.ru.md)
 
 # Nova — overview
 
-See the [consolidated specification](nova-spec.md) for the concurrency pilot.
+[Specification contents](nova-spec.md)
+
+Nova is a compiled language for systems programming. The Nova compiler
+translates a program into C, then a C compiler produces an executable.
+A garbage collector manages memory by default. For resources that need
+to be released at a specific point, Nova supports ownership transfer
+and automatic cleanup.
+
+## How to read the specification
+
+If you are new to Nova, read the six chapters in order. Start with the
+[first program](syntax.md#minimal-examples). Find the functions `main`
+and `double`. Why does the signature of `main` include `Io` while the
+signature of `double` omits it?
+
+1. [Syntax](syntax.md). Read the function declaration, identify the
+   result type and follow the call to `double(21)`.
+2. [Type conversions](conversions.md). Learn when you can pass a value
+   as it is and when you need an explicit conversion.
+3. [Modules](modules.md). Divide a program into modules and choose
+   which names other modules can import.
+4. [Effects](effects.md). Trace the operations a function performs
+   and see how the caller selects a handler.
+5. [Runtime semantics](runtime.md). Identify who owns a resource and
+   the order in which cleanup actions run on scope exit.
+6. [Concurrency](concurrency.md). Learn how to start fibers, exchange
+   data over channels and cancel work in a group.
 
 ## Central idea
 
-Network, disk, time, randomness, logging, errors, mutation — in Nova these
-are all **effects**. A function declares in its signature the effects it
-uses itself; calls to other functions do not pull those functions' effects
-up into the caller's signature (the exception is `Fail` — errors are visible
-transitively). Each effect has a **handler** that intercepts its operations.
+The call `double(21)` computes `42`. The function `main` calls `println`
+twice to print `hello` and then `42`. It uses the `Io` effect declared
+in its signature for this output.
+An effect describes a set of operations. A handler determines how to
+perform them.
 
-Everything else in the language follows from a single abstraction (algebraic
-effects in the Koka/Effekt style, brought to a production-ready state).
-See [revolutionary.md](revolutionary.md) for the full treatment.
+If an exported function calls an effect operation directly, declare
+the effect in its signature. For a private function, the compiler can
+infer direct effects from the body. See [Effects](effects.md) for the
+rules governing calls to other functions and failures of type `Fail[E]`.
+Use `mut` for a writable parameter. This requires no separate `Mut` effect.
 
 ### `effect` vs `protocol`
 
-Nova has two different ways to describe "something with operations":
+If the caller chooses an implementation through `with`, declare an effect
+using `type X effect { ... }`. For example, a test handler can read data
+from memory instead of a database.
 
-- **"How to do something"** — a function declares that it needs certain
-  operations, and which implementation sits underneath them is decided by
-  the calling code via a `with`-block (for production — Postgres, for
-  tests — in-memory). This is an **effect**, declared via
-  `type X effect { ... }`.
-- **"What a value can do"** — the implementation is tightly bound to the
-  type: `int` hashes this way, `str` that way, and that cannot be changed.
-  This is a **protocol**, declared via `type X protocol { ... }`.
+If the operations describe what a value can do, declare a protocol using
+`type X protocol { ... }`. For example, the `Hash` protocol specifies a
+hashing operation whose implementation depends on the type of the value.
 
-**When to use an effect and when a protocol in code:** if you want a
-different implementation for testing — it is an effect. If testing just
-means working with values of the type and there is nothing to substitute —
-it is a protocol.
+See the [design rationale](revolutionary.md) for more background.
 
 ## Killer use-case
 

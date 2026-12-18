@@ -4,17 +4,21 @@
 
 > Русская и английская редакции имеют равную силу.
 
+## Знакомство с языком
+
+Начните с [обзора языка](overview.ru.md). Если вы уже знакомы с Nova,
+можно сразу открыть нужную главу.
+
 ## Главы
 
-- [Конкурентность](concurrency.ru.md)
-- [Модули](modules.ru.md)
-- [Семантика рантайма](runtime.ru.md)
-- [Эффекты](effects.ru.md)
-- [Преобразования типов](conversions.ru.md)
-- [Синтаксис](syntax.ru.md)
+1. [Синтаксис](syntax.ru.md)
+2. [Преобразования типов](conversions.ru.md)
+3. [Модули](modules.ru.md)
+4. [Эффекты](effects.ru.md)
+5. [Семантика рантайма](runtime.ru.md)
+6. [Конкурентность](concurrency.ru.md)
 
 ## Справочные материалы
 
-- [Обзор языка](overview.ru.md)
 - [Журнал D-блоков](decisions/README.md)
 - [Индекс решений по возможностям](decisions/INDEX-by-feature.md)
