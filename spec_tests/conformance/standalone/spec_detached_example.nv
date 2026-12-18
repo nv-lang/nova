@@ -5,7 +5,9 @@ module standalone.spec_detached_example
 
 fn main() Io Detach -> () {
     ro (tx, rx) = Channel[int].new(1)
-    detach { ro _ = tx.send(7) }
+    detach {
+        if !tx.send(7) { panic("channel closed") }
+    }
     select {
         Some(value) = rx => { println(value) }
         None = rx => { println("closed") }

@@ -9,4 +9,4 @@ fn platform() -> str => "linux"
 #cfg(!os.linux)
 fn platform() -> str => "other"
 
-fn main() Io -> () { println(platform().byte_len() > 0) }
+fn main() Io -> () { println(!platform().is_empty()) }

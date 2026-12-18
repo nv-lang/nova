@@ -1156,7 +1156,7 @@ fn platform() -> str => "linux"
 #cfg(!os.linux)
 fn platform() -> str => "other"
 
-fn main() Io -> () { println(platform().byte_len() > 0) }
+fn main() Io -> () { println(!platform().is_empty()) }
 ```
 
 A filename suffix before `.nv` selects a target system for a peer file
@@ -1269,7 +1269,9 @@ module standalone.spec_detached_example
 
 fn main() Io Detach -> () {
     ro (tx, rx) = Channel[int].new(1)
-    detach { ro _ = tx.send(7) }
+    detach {
+        if !tx.send(7) { panic("channel closed") }
+    }
     select {
         Some(value) = rx => { println(value) }
         None = rx => { println("closed") }
