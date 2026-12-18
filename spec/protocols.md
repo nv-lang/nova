@@ -52,6 +52,8 @@ protocol. Oracle 0.1.18 built the generic call to the default method
 without the attribute (plan 296, finding 70).
 [D183](decisions/02-types.md#current-d183)
 
+For protocol and method names and when `E_PROTOCOL_RENAMED` applies, see [D237](decisions/02-types.md#current-d237).
+
 To check conformance at the type declaration, put one nonempty list
 such as `#impl(Reader + Writer)` before the type. Before a method,
 `#impl(Measured)` checks its signature and associates the protocol with

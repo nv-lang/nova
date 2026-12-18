@@ -497,15 +497,30 @@ D109 provides `hash() -> u64` and `eq(other) -> bool` for `int`, `u8`, `char`, `
 Except on `bool`, use `lt`, `le`, `gt` and `ge` with an operand of the same type.
 For strings, use `hash()`, `equal(other)` and `compare(other)` (D254).
 
-For prelude protocols, D237 pairs the protocol name with the method
-name. Examples include `Hash` and `@hash`, `Equal` and `@equal`,
-`Compare` and `@compare`, and `Clone` and `@clone`. Use `@equal` to
-implement `Equal`, even though the integer test is spelled `eq`.
-`Display` and `Debug` take `mut f Fmt` in `@display` and `@debug`
-(D422). Domain-specific protocols such as `Consumable` can use other names.
+[D237](decisions/02-types.md#current-d237) capitalizes the method name to form the prelude protocol name.
+Domain-specific protocols such as `Consumable` can use other names.
 
-Oracle suggests `Hash` for the old name `Hashable` in both `#impl`
-and generic bounds. For `ro a = 5`, use `a.eq(5)`. The checker rejects
+| Former protocol | Protocol | Former method | Method |
+|---|---|---|---|
+| `Hashable` | `Hash` | `@hash` | `@hash` |
+| `Comparable` | `Compare` | `@compare` | `@compare` |
+| `Cloneable` | `Clone` | `@clone` | `@clone` |
+| `Equatable` | `Equal` | `@equals` | `@equal` |
+| `Printable` | `Display` | `@fmt` | `@display` |
+| `DebugPrintable` | `Debug` | `@debug_fmt` | `@debug` |
+
+Use `@equal` to implement `Equal`. The methods `@display` and `@debug`
+take `mut f Fmt` ([D422](decisions/02-types.md#current-d422)).
+
+In a generic bound, the compiler first resolves the protocol name.
+If an unqualified former name fails to resolve, the compiler reports
+`E_PROTOCOL_RENAMED` and suggests the replacement from the table.
+If a user-defined protocol named `Printable` is in scope, `[T Printable]`
+refers to it. In `#impl` on a type or method, a former name triggers
+`E_PROTOCOL_RENAMED` even in this case. For example, the compiler suggests
+`#impl(Display)` for `#impl(Printable)`.
+
+For `ro a = 5`, use `a.eq(5)`. The checker rejects
 `a.equal(5)` because `int` has no such method.
 
 For built-in protocols that support derivation, `#impl` requests a
