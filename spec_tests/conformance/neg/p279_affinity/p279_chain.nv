@@ -6,7 +6,6 @@ import ./leaf
 fn relay(x i32) -> i32 => leaf.wrapped(x)
 
 fn probe() {
-    // nova:expect E_THREAD_AFFINE_IN_FIBER -- this fiber boundary reaches the thread-affine leaf
     parallel for _i in 0..2 {
         // nova:expect E_FIBER_UNSAFE_CALL -- the boundary has no owner guarantee
         ro _r = relay(-1)

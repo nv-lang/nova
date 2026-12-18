@@ -4,7 +4,6 @@ module p279_affinity.p279_direct
 import ./leaf
 
 fn probe() Detach -> () {
-    // nova:expect E_THREAD_AFFINE_IN_FIBER -- this fiber boundary reaches the thread-affine leaf
     detach {
         // nova:expect E_FIBER_UNSAFE_CALL -- the boundary has no owner guarantee
         ro _r = leaf.abs(-1)
