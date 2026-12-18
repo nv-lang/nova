@@ -7,7 +7,7 @@ module standalone.spec_assignment_example
 
 fn main() Io -> () {
     mut count = 7
-    count = count + 1
+    count += 1
     println(count)
 
     ro price = 7

@@ -748,7 +748,7 @@ An integer literal cannot supply a pointer implicitly. D227 specifies `E_LIT_PTR
 An assignment changes the value of an existing variable. A declaration
 creates a new variable, even if it uses the same name.
 
-In this example, `count = count + 1` changes the original variable.
+In this example, `count += 1` changes the original variable.
 Inside the `if` block, `ro price = price + 1` declares a second variable
 named `price`.
 
@@ -759,7 +759,7 @@ module standalone.spec_assignment_example
 
 fn main() Io -> () {
     mut count = 7
-    count = count + 1
+    count += 1
     println(count)
 
     ro price = 7

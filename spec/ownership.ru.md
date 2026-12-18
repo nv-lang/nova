@@ -259,8 +259,8 @@ fn main() Io -> () {
 ## Копирование и передача владения
 
 Билет можно использовать один раз. Объявление `consume ticket` делает
-`ticket` владельцем билета. Метод `redeem` забирает билет и возвращает
-его номер. Программа выводит `42`. Вызвать `ticket.redeem()` ещё раз
+`ticket` владельцем билета. Метод `into_number` забирает билет и возвращает
+его номер. Программа выводит `42`. Вызвать `ticket.into_number()` ещё раз
 нельзя, потому что билет уже передан методу.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_ticket_example.nv -->
@@ -270,11 +270,11 @@ module standalone.spec_ticket_example
 
 type Ticket consume { number int }
 
-fn Ticket consume @redeem() -> int => @number
+fn Ticket consume @into_number() -> int => @number
 
 fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
-    println(ticket.redeem())
+    println(ticket.into_number())
 }
 ```
 

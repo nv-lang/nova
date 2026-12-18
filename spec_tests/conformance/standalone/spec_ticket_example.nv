@@ -5,9 +5,9 @@ module standalone.spec_ticket_example
 
 type Ticket consume { number int }
 
-fn Ticket consume @redeem() -> int => @number
+fn Ticket consume @into_number() -> int => @number
 
 fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
-    println(ticket.redeem())
+    println(ticket.into_number())
 }

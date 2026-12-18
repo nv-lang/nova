@@ -247,7 +247,7 @@ allocation on the managed heap. For cleanup and placement, see
 ## Copying and transferring ownership
 
 A ticket can be redeemed once. The declaration `consume ticket` makes
-`ticket` the owner. The call to `redeem` takes the ticket and returns
+`ticket` the owner. The call to `into_number` takes the ticket and returns
 its number. The program prints `42`. A second call would use a ticket
 that the caller no longer owns.
 
@@ -258,11 +258,11 @@ module standalone.spec_ticket_example
 
 type Ticket consume { number int }
 
-fn Ticket consume @redeem() -> int => @number
+fn Ticket consume @into_number() -> int => @number
 
 fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
-    println(ticket.redeem())
+    println(ticket.into_number())
 }
 ```
 
