@@ -22301,7 +22301,8 @@ impl<'a> TypeCheckCtx<'a> {
                         crate::ast::ParamIsolation::Unspecified | crate::ast::ParamIsolation::Borrow)
                     && callee.params.len() == 1 && callee.receiver.is_none()
                     && callee.generics.is_empty() && callee.contracts.is_empty()
-                    && !callee.blocking_attr && !callee.thread_affine_attr
+                    && !callee.blocking_attr
+                    && !callee.effects.iter().any(|e| effect_named(e, "SameThread"))
                     && fixed_view_reader(&callee.body, &param.name)
                 {
                     if let Some(ty) = self.infer_expr_type(source, scope) {

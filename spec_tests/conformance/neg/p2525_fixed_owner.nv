@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.p2525_fixed_owner
+
+fn fixed() -> [3]int => [1, 2, 3]
+fn read_owner(xs []int) SameThread -> int => xs[1] + xs.len()
+
+fn main() {
+    // nova:expect E7301 -- the restricted D500 proof excludes owner-bound readers
+    ro value = read_owner(fixed())
+}

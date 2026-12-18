@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 55
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2525_fixed_clean
+
+fn fixed() -> [3]int => [1, 2, 3]
+fn read_clean(xs []int) -> int => xs[1] + xs.len()
+fn read_owner(xs []int) SameThread -> int => xs[1] + xs.len()
+
+fn main() Io {
+    ro borrowed = read_clean(fixed())
+    ro owned []int = [1, 2, 3]
+    ro local = read_owner(owned)
+    print("${borrowed}${local}")
+}
