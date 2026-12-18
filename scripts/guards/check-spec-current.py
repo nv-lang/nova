@@ -143,8 +143,17 @@ def render_index(decisions):
     return "\n".join(out) + "\n"
 
 
+# The journal keeps a single syntax feature. Its chapters have independent
+# citation sets, paired examples and review snapshots.
+SYNTAX_PAGES = {"syntax", "types", "functions", "ownership", "protocols", "contracts"}
+
+
+def feature_pages(feature):
+    return SYNTAX_PAGES if feature == "syntax" else {feature}
+
+
 def tracked_features(decisions):
-    return {entry.feature for entry in decisions.values()}
+    return {page for entry in decisions.values() for page in feature_pages(entry.feature)}
 
 
 def without_code_fences(body):
@@ -166,7 +175,8 @@ def check_provenance(root, decisions):
             if key not in decisions or match[0] != decisions[key].link(key, "decisions/"):
                 raise ValueError(f"{filename}: invalid decision link {match[0]}")
             citations.add(key)
-        required = {key for key, entry in decisions.items() if entry.feature == feature}
+        required = {key for key, entry in decisions.items()
+                    if entry.feature == feature and feature != "syntax"}
         if required - citations:
             raise ValueError(f"{filename}: missing sources {sorted(required - citations)}")
         if feature in chapter_sources and chapter_sources[feature] != citations:
@@ -180,6 +190,11 @@ def check_provenance(root, decisions):
         for old, new in edges:
             if new not in decisions[old].successors:
                 raise ValueError(f"{filename}: revision {old} → {new} is absent from the index")
+    if "syntax" in chapter_sources:
+        required = {key for key, entry in decisions.items() if entry.feature == "syntax"}
+        cited = set().union(*(chapter_sources[page] for page in SYNTAX_PAGES))
+        if required - cited:
+            raise ValueError(f"syntax: missing sources {sorted(required - cited)}")
     return chapter_sources
 
 
@@ -382,8 +397,11 @@ def check_commit_discipline(root, base):
                     if covers:
                         raise ValueError(f"{commit}: tag {number}; it revises {', '.join(sorted(covers))}")
                 features = set(by_source.get(number, ()))
-                for tag in (prev_tag, next_tag):
-                    if tag:
+                # Every citing page is already in by_source. Fall back to the
+                # tagged page only when the corresponding snapshot has no owner.
+                for tag, snapshot in zip((prev_tag, next_tag), reviews):
+                    if tag and not any(number in snapshot.get(page, {})
+                                       for page in feature_pages(tag[1])):
                         features.add(tag[1])
                 if not features:
                     continue
@@ -396,7 +414,8 @@ def check_commit_discipline(root, base):
                 if prior_fields != next_fields or before_hash != after_hash:
                     for feature in features:
                         still_cited = number in reviews[1].get(feature, {})
-                        primary = next_tag and next_tag[1] == feature
+                        primary = (next_tag and next_tag[1] == feature and not any(
+                            number in reviews[1].get(page, {}) for page in feature_pages(feature)))
                         required[feature, number] = after_hash if still_cited or primary else None
         for feature in reviews[0].keys() | reviews[1].keys():
             old = reviews[0].get(feature, {})

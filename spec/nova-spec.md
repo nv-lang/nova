@@ -11,12 +11,17 @@ you can go straight to the chapter you need.
 
 ## Chapters
 
-1. [Syntax](syntax.md)
-2. [Type conversions](conversions.md)
-3. [Modules](modules.md)
-4. [Effects](effects.md)
-5. [Runtime semantics](runtime.md)
-6. [Concurrency](concurrency.md)
+1. [Language basics and syntax](syntax.md)
+2. [Type system](types.md)
+3. [Functions and closures](functions.md)
+4. [Ownership and borrowing](ownership.md)
+5. [Protocols and generics](protocols.md)
+6. [Contracts](contracts.md)
+7. [Type conversions](conversions.md)
+8. [Modules](modules.md)
+9. [Effects](effects.md)
+10. [Runtime semantics](runtime.md)
+11. [Concurrency](concurrency.md)
 
 ## References
 
