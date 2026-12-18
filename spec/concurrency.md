@@ -253,8 +253,8 @@ corresponding guard to be live on every reachable path. Branches, early
 unlock, ownership transfer, failure and cancellation affect that lifetime.
 
 The block form `mutex.with_lock() { … }` follows the same protection
-rules as the call with an explicit closure. A boolean success result
-from `try_lock` or `lock_for` alone does not prove that a guard is live.
+rules as the call with an explicit closure. The presence of a value in the result
+of `try_lock` or `lock_for` alone does not prove that its guard is live.
 
 `Condvar.wait` and `Condvar.wait_for` temporarily release the supplied
 `Mutex` and reacquire that same lock before returning. Release ends

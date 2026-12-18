@@ -260,6 +260,7 @@ Several effects in a type argument are written with spaces:
 Lock isolation requires a checked contract when a call accepts a
 protected view or takes ownership. The effect row is checked separately.
 A protected view cannot escape in an effect payload.
+Access requires a live guard even after a successful lock attempt.
 [Mutex lock isolation](concurrency.md#mutex-lock-isolation) ·
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
