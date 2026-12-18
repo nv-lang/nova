@@ -5,9 +5,9 @@ module standalone.spec_loop_result_example
 
 fn main() Io -> () {
     mut n = 0
-    loop {
+    ro first = loop {
         n += 1
-        if n * n > 50 { break }
+        if n * n > 50 { break n }
     }
-    println(n)
+    println(first)
 }

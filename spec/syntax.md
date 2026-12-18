@@ -289,9 +289,6 @@ Find the first positive integer whose square exceeds `50`. In
 `ro first = loop { … }`, we can exit with `break n`. Then `first`
 gets `8` because `7 * 7 = 49` and `8 * 8 = 64`.
 
-> **Nova Oracle limitation.** The compiler does not yet support `break` with
-> a value. Use a plain `break` and read `n` after the loop.
-
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
 
 ```nova
@@ -299,11 +296,11 @@ module standalone.spec_loop_result_example
 
 fn main() Io -> () {
     mut n = 0
-    loop {
+    ro first = loop {
         n += 1
-        if n * n > 50 { break }
+        if n * n > 50 { break n }
     }
-    println(n)
+    println(first)
 }
 ```
 

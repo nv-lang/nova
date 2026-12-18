@@ -301,9 +301,6 @@ fn main() Io -> () {
 В записи `ro first = loop { … }` можно выйти из цикла с помощью `break n`.
 Тогда `first` получит значение `8`, поскольку `7 * 7 = 49`, а `8 * 8 = 64`.
 
-> **Ограничение Nova Oracle.** Компилятор пока не поддерживает `break`
-> со значением. Используйте обычный `break` и прочитайте значение `n` после цикла.
-
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
 
 ```nova
@@ -311,11 +308,11 @@ module standalone.spec_loop_result_example
 
 fn main() Io -> () {
     mut n = 0
-    loop {
+    ro first = loop {
         n += 1
-        if n * n > 50 { break }
+        if n * n > 50 { break n }
     }
-    println(n)
+    println(first)
 }
 ```
 
