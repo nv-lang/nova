@@ -309,7 +309,7 @@ fn normalize_stmt(s: &mut Stmt, sigs: &Sigs) {
             normalize_expr(target, sigs);
             normalize_expr(value, sigs);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { normalize_expr(v, sigs); }
         }
         Stmt::Throw { value, .. } => normalize_expr(value, sigs),
@@ -326,7 +326,7 @@ fn normalize_stmt(s: &mut Stmt, sigs: &Sigs) {
             }
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => normalize_expr(expr, sigs),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Continue(_) => {}
         // Ф.4.1: apply — ghost, аргументы нормализуем.
         Stmt::Apply { args, .. } => {
             for a in args { normalize_expr(a, sigs); }
@@ -1277,7 +1277,7 @@ fn rename_idents_block(b: &mut Block, map: &std::collections::HashMap<String, St
                 rename_idents(target, map);
                 rename_idents(value, map);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { rename_idents(v, map); }
             }
             Stmt::Throw { value, .. } => rename_idents(value, map),
@@ -1291,7 +1291,7 @@ fn rename_idents_block(b: &mut Block, map: &std::collections::HashMap<String, St
                 rename_idents_block(body, map);
             }
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => rename_idents(expr, map),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             // Ф.4.1: apply — ghost, аргументы переименовываем.
             Stmt::Apply { args, .. } => {
                 for a in args { rename_idents(a, map); }

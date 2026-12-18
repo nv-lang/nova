@@ -284,7 +284,7 @@ impl<'a> Analyzer<'a> {
                     self.walk_expr(cur, recv, scope, e);
                 }
             }
-            Stmt::Return { value: Some(v), .. } => self.walk_expr(cur, recv, scope, v),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.walk_expr(cur, recv, scope, v),
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => {
                 // A `throw value` may heap-box a value-type payload (F0 survey)
@@ -313,7 +313,7 @@ impl<'a> Analyzer<'a> {
                     self.walk_expr(cur, recv, scope, &st.expr);
                 }
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Break { .. } | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
 

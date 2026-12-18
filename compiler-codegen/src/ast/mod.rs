@@ -2418,7 +2418,7 @@ pub enum Stmt {
         value: Option<Expr>,
         span: Span,
     },
-    Break(Span),
+    Break { value: Option<Expr>, span: Span },
     Continue(Span),
     Throw {
         value: Expr,
@@ -3902,3 +3902,5 @@ mod typeref_uses_any_type_param_tests {
         assert!(!ty.uses_any_type_param(&params));
     }
 }
+
+mod loop_exits;

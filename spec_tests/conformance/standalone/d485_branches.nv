@@ -1,0 +1,47 @@
+// EXPECT_STDOUT nested ok
+module standalone.d485_branches
+fn maybe(flag bool) -> int {
+    loop {
+        match flag {
+            true => break 42
+            false => break 0
+        }
+    }
+}
+fn narrow(flag bool) -> u8 {
+    loop {
+        if flag { break 42 }
+        break 0
+    }
+}
+fn bottom(flag bool) -> str {
+    if flag { loop { return "ok" } } else { loop { break "else" } }
+}
+fn main() Io -> () {
+    assert(maybe(true) == 42 && maybe(false) == 0)
+    assert(narrow(true) == 42 && narrow(false) == 0)
+    assert(bottom(true) == "ok" && bottom(false) == "else")
+    mut step = 0
+    ro value = loop {
+        step += 1
+        ro fallback Option[int] = None
+        if step == 1 {
+            ro skipped = fallback ?? continue
+            assert(skipped == 0)
+        }
+        ro unused = fallback ?? break 42
+        assert(unused == 0)
+    }
+    assert(step == 2 && value == 42)
+    ro pair = loop { break (42, "ok") }
+    ro (n, s) = pair
+    assert(n == 42 && s == "ok")
+    ro result = loop {
+        ro word = loop { break "nested" }
+        for i in 0..3 {
+            if i == 1 { break }
+        }
+        break word
+    }
+    println("${result} ${s}")
+}

@@ -369,7 +369,8 @@ impl Analysis<'_, '_> {
                     self.flow.dead = true;
                     break;
                 }
-                Stmt::Break(_) | Stmt::Continue(_) => {
+                Stmt::Break { .. } | Stmt::Continue(_) => {
+                    if let Stmt::Break { value: Some(v), .. } = st { self.expr(v); }
                     if let Some(edges) = self.loops.last_mut() {
                         let mut edge = self.flow.clone();
                         // Only bindings live at the loop head cross its edges.
@@ -380,7 +381,7 @@ impl Analysis<'_, '_> {
                             }
                         }
                         edge.declared = edges.entry.declared.clone();
-                        if matches!(st, Stmt::Break(_)) {
+                        if matches!(st, Stmt::Break { .. }) {
                             edges.exits.join(edge);
                         } else {
                             edges.continues.join(edge);

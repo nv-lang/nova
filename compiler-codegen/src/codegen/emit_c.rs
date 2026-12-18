@@ -274,7 +274,7 @@ pub fn infer_handler_interrupt_ty(emitter: &CEmitter, handler: &Expr) -> Option<
     fn walk_stmt(emitter: &CEmitter, s: &Stmt, out: &mut Option<String>) {
         match s {
             Stmt::Expr(e) => walk_expr(emitter, e, out),
-            Stmt::Return { value: Some(e), .. } => walk_expr(emitter, e, out),
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => walk_expr(emitter, e, out),
             _ => {}
         }
     }
@@ -2260,6 +2260,8 @@ pub struct CEmitter {
     /// ([M-217-break-continue-loop-boundary-bleed]), under which a loop with
     /// no defer of its own skipped the walk and lost the scopes nested in it.
     loop_scope_floor: Vec<usize>,
+    // D485: a valued break is legal only for the nearest loop expression.
+    loop_results: Vec<(String, String)>,
     /// [221.1 #2050 / #2032] Bodies of `supervised(cancel:/timeout:/
     /// deadline:)` blocks that are open right now, outermost first. The
     /// block's exit code (token unbind, early-deadline disarm, pre-cancel
@@ -3336,6 +3338,7 @@ impl CEmitter {
             consume_receiver_methods: HashMap::new(),
             zero_on_move_types: HashMap::new(),
             loop_scope_floor: Vec::new(),
+            loop_results: Vec::new(),
             sup_exits: Vec::new(),
             var_boxed: HashMap::new(),
             capture_scopes: Vec::new(),
@@ -6011,7 +6014,7 @@ impl CEmitter {
             | Stmt::Calc { span, .. }
             | Stmt::Reveal { span, .. }
             | Stmt::ConsumeScope { span, .. } => *span,
-            Stmt::Break(s) | Stmt::Continue(s) => *s,
+            Stmt::Break { span: s, .. } | Stmt::Continue(s) => *s,
             Stmt::TupleAssign { span, .. } => *span,
         }
     }
@@ -18572,7 +18575,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Stmt::Let(d) => self.scan_expr_fwd(&d.value, h, s),
             Stmt::Expr(e) => self.scan_expr_fwd(e, h, s),
             Stmt::Assign { value, .. } => self.scan_expr_fwd(value, h, s),
-            Stmt::Return { value: Some(v), .. } => self.scan_expr_fwd(v, h, s),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.scan_expr_fwd(v, h, s),
             Stmt::Throw { value, .. } => self.scan_expr_fwd(value, h, s),
             _ => Ok(()),
         }
@@ -19205,7 +19208,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.collect_resolved_call_target_names_expr(target, out);
                 self.collect_resolved_call_target_names_expr(value, out);
             }
-            Stmt::Return { value: Some(v), .. } => self.collect_resolved_call_target_names_expr(v, out),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.collect_resolved_call_target_names_expr(v, out),
             Stmt::Throw { value, .. } => self.collect_resolved_call_target_names_expr(value, out),
             Stmt::ConsumeScope { init, body, .. } => {
                 self.collect_resolved_call_target_names_expr(init, out);
@@ -19228,7 +19231,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 Self::collect_idents_expr(target, out);
                 Self::collect_idents_expr(value, out);
             }
-            Stmt::Return { value: Some(v), .. } => Self::collect_idents_expr(v, out),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => Self::collect_idents_expr(v, out),
             Stmt::Throw { value, .. } => Self::collect_idents_expr(value, out),
             // Plan 173.3 Ф.3 (D415 §4): `spawn consume c = e { body }` desugar —
             // idents referenced by the scope's init AND body must count as
@@ -22346,7 +22349,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 for e in lhs { Self::collect_array_elem_typerefs_in_expr(e, out); }
                 for e in rhs { Self::collect_array_elem_typerefs_in_expr(e, out); }
             }
-            Stmt::Return { value: Some(e), .. }
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. }
             | Stmt::Throw { value: e, .. }
             | Stmt::Defer { body: e, .. } => {
                 Self::collect_array_elem_typerefs_in_expr(e, out);
@@ -22360,7 +22363,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             // Ghost / proof statements — no runtime TypeRefs
             Stmt::Return { value: None, .. }
-            | Stmt::Break(_) | Stmt::Continue(_)
+            | Stmt::Break { .. } | Stmt::Continue(_)
             | Stmt::AssertStatic { .. } | Stmt::Assume { .. }
             | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         }
@@ -34969,6 +34972,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         tmp
     }
 
+    // A return or valued break moves an independent copy out of the scope.
+    fn zero_moved_exit_source(&mut self, v: &Expr, val: String) -> String {
+        if let ExprKind::Ident(ret_name) = &v.kind {
+            let c_ty = self.var_types.get(ret_name).cloned().unwrap_or_default();
+            match self.zero_on_move_safe_source_name(&c_ty).map(|s| s.to_string()) {
+                Some(zom_name) => self.zero_on_move_hoist_and_zero(ret_name, &zom_name, &val),
+                None => val,
+            }
+        } else {
+            val
+        }
+    }
+
     /// №465 (A8.29): consume-param-arg auto-inject. Mirrors the position-
     /// detection in `disarm_auto_cleanup_receiver_call` branch (b) — same
     /// `resolved_consume_positions` channel (#1100) — but REWRITES the call's arg list (copy-out-then-zero-
@@ -37136,15 +37152,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // as part of the `return` statement itself (which
                     // cannot sequence "copy, then zero, then return" on its
                     // own).
-                    let val = if let ExprKind::Ident(ret_name) = &v.kind {
-                        let c_ty = self.var_types.get(ret_name).cloned().unwrap_or_default();
-                        match self.zero_on_move_safe_source_name(&c_ty).map(|s| s.to_string()) {
-                            Some(zom_name) => self.zero_on_move_hoist_and_zero(ret_name, &zom_name, &val),
-                            None => val,
-                        }
-                    } else {
-                        val
-                    };
+                    let val = self.zero_moved_exit_source(v, val);
                     if let Some(label) = post_label {
                         // Contracts mode: stash в _nova_result, defer cleanup,
                         // потом goto. Если defers пустой — просто assign + goto.
@@ -37180,14 +37188,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
             }
-            Stmt::Break(_) | Stmt::Continue(_) => {
+            Stmt::Break { .. } | Stmt::Continue(_) => {
+                if let Stmt::Break { value: Some(v), .. } = stmt {
+                    let (slot, ty) = self.loop_results.last().cloned()
+                        .ok_or("valued break without a loop result")?;
+                    self.mark_return_branches(v);
+                    let moves = self.collect_reconsume_disarm_names(v, &self.reconsume_active_names());
+                    let val = if moves.is_empty() || matches!(v.kind, ExprKind::Ident(_)) {
+                        self.emit_expr_with_target_type(v, &ty)?
+                    } else {
+                        self.emit_expr_with_reconsume_disarm(v, &moves)?
+                    };
+                    let val = self.zero_moved_exit_source(v, val);
+                    // Materialize before cleanup: a defer can modify the source.
+                    self.line(&format!("{} = {};", slot, val));
+                    self.disarm_returned_value(v, false);
+                }
                 // Leave exactly the scopes opened inside the nearest loop body
                 // (`loop_scope_floor`), `with` bodies included (#1402).
                 let floor = self.loop_scope_floor.last().copied().unwrap_or(0);
                 if let Some(sup) = self.needs_exit_cleanup(Some(floor)) {
                     self.emit_early_exit_cleanup(floor, Some(sup));
                 }
-                self.line(if matches!(stmt, Stmt::Break(_)) { "break;" } else { "continue;" });
+                self.line(if matches!(stmt, Stmt::Break { .. }) { "break;" } else { "continue;" });
             }
             Stmt::Throw { value, span } => {
                 // `throw expr` — Fail.fail(expr). D25/D62/D65.
@@ -37258,9 +37281,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Stmt::Defer { .. } => {
                 let scope = self.defer_scopes.last_mut()
                     .expect("defer outside defer scope (enter_defer_scope missed?)");
-                let idx = scope.next_idx;
+                // D432 auto-cleanups occupy slots in textual order but are armed
+                // independently at their binding. Only source defers use this cursor.
+                let idx = (scope.next_idx..scope.entries.len())
+                    .find(|&i| scope.entries[i].consume_policy.is_none())
+                    .expect("defer missing from scope pre-scan");
                 let var = scope.entries[idx].active_var.clone();
-                scope.next_idx += 1;
+                scope.next_idx = idx + 1;
                 self.line(&format!("{} = 1;", var));
             }
             // Plan 173 Ф.2.B3-merge (D314 §3): `consume X = e { body }` = sugar over
@@ -37902,7 +37929,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let diverges = self.expr_diverges_125(expr);
         let bare_int_dummy_already_correct =
             target_ty_c == "nova_int" && !matches!(&expr.kind,
-                ExprKind::Match { .. } | ExprKind::Loop { .. } | ExprKind::While { .. });
+                ExprKind::Match { .. } | ExprKind::Loop { .. } | ExprKind::While { .. } | ExprKind::Block(_));
         if diverges && !bare_int_dummy_already_correct {
             return self.emit_divergent_with_target_125(expr, target_ty_c);
         }
@@ -40432,13 +40459,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
             ExprKind::Loop { body, .. } => {
                 let tmp = self.fresh_tmp_named("loop");
-                self.line(&format!("nova_unit {};", tmp));
+                let ty = self.infer_expr_c_type(expr);
+                self.line(&format!("{} {};", ty, tmp));
                 self.line("for (;;) {");
                 self.indent += 1;
-                self.emit_loop_body_inline(body)?;
+                self.loop_results.push((tmp.clone(), ty.clone()));
+                let emitted = self.emit_loop_body_inline(body);
+                self.loop_results.pop();
+                emitted?;
                 self.indent -= 1;
                 self.line("}");
-                self.line(&format!("{} = NOVA_UNIT;", tmp));
+                if ty == "nova_unit" { self.line(&format!("{} = NOVA_UNIT;", tmp)); }
                 Ok(tmp)
             }
 
@@ -51222,172 +51253,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // divergent. Parser/type-checker enforce that
                 // break/continue are syntactically valid only inside
                 // a loop, so we trust that invariant here.
-                Some(Stmt::Break(_)) | Some(Stmt::Continue(_)) => true,
+                Some(Stmt::Break { .. }) | Some(Stmt::Continue(_)) => true,
                 // Recursive: trailing-equivalent expr-statement
                 Some(Stmt::Expr(e)) => self.expr_diverges_125(e),
                 _ => false,
             }
-        }
-    }
-
-    /// Plan 125.2 Ф.1 ([M-125-loop-no-break-divergence]): walks a Block
-    /// looking for any `break` statement that targets THIS loop scope.
-    ///
-    /// **Scope rules:**
-    /// - Descend through `Stmt::Expr/Let/Const/Assign/Throw/Defer/...`
-    ///   and through control-flow `Expr` containers (If/IfLet/Match/Block).
-    /// - **DO NOT descend** into nested `Loop`/`While`/`WhileLet`/`For`/
-    ///   `ParallelFor` bodies — their `break`s target the inner scope.
-    /// - **DO NOT descend** into `Lambda`/`ClosureLight`/`ClosureFull`/
-    ///   `HandlerLit`/`ProtocolLit` bodies — their breaks belong to a
-    ///   different (or invalid) lexical loop scope.
-    ///
-    /// Conservative: any expression variant not explicitly traversed
-    /// returns `false` (no break found) — safe under-approximation.
-    fn loop_body_has_break(&self, b: &Block) -> bool {
-        for s in &b.stmts {
-            if Self::stmt_has_break_in_scope(s) {
-                return true;
-            }
-        }
-        if let Some(t) = b.trailing.as_ref() {
-            if Self::expr_has_break_in_scope(t) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn stmt_has_break_in_scope(s: &Stmt) -> bool {
-        match s {
-            Stmt::Break(_) => true,
-            Stmt::Expr(e)
-            | Stmt::Throw { value: e, .. }
-            | Stmt::Defer { body: e, .. }
-            | Stmt::AssertStatic { expr: e, .. }
-            | Stmt::Assume { expr: e, .. } => Self::expr_has_break_in_scope(e),
-            Stmt::Let(l) => Self::expr_has_break_in_scope(&l.value),
-            Stmt::Const(c) => Self::expr_has_break_in_scope(&c.value),
-            Stmt::Assign { target, value, .. } => {
-                Self::expr_has_break_in_scope(target)
-                    || Self::expr_has_break_in_scope(value)
-            }
-            Stmt::Return { value, .. } => value.as_ref()
-                .map(Self::expr_has_break_in_scope)
-                .unwrap_or(false),
-            // Continue belongs to enclosing loop scope but does not
-            // break out — does NOT count as break.
-            Stmt::Continue(_) => false,
-            // ConsumeScope opens new block-scope but same loop scope —
-            // a break inside still targets enclosing loop.
-            Stmt::ConsumeScope { init, body, .. } => {
-                Self::expr_has_break_in_scope(init)
-                    || Self::block_has_break_in_scope(body)
-            }
-            // Ghost / unused-here statement kinds — no break possible.
-            Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
-            // Plan 136: tuple destructuring — check all lhs + rhs.
-            Stmt::TupleAssign { lhs, rhs, .. } => {
-                lhs.iter().any(Self::expr_has_break_in_scope)
-                    || rhs.iter().any(Self::expr_has_break_in_scope)
-            }
-        }
-    }
-
-    fn block_has_break_in_scope(b: &Block) -> bool {
-        for s in &b.stmts {
-            if Self::stmt_has_break_in_scope(s) {
-                return true;
-            }
-        }
-        if let Some(t) = b.trailing.as_ref() {
-            if Self::expr_has_break_in_scope(t) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn expr_has_break_in_scope(e: &Expr) -> bool {
-        match &e.kind {
-            // Control-flow descents within same loop scope:
-            ExprKind::If { cond, then, else_ } => {
-                if Self::expr_has_break_in_scope(cond) { return true; }
-                if Self::block_has_break_in_scope(then) { return true; }
-                match else_ {
-                    Some(ElseBranch::Block(b)) => Self::block_has_break_in_scope(b),
-                    Some(ElseBranch::If(e)) => Self::expr_has_break_in_scope(e),
-                    None => false,
-                }
-            }
-            ExprKind::IfLet { scrutinee, then, else_, .. } => {
-                if Self::expr_has_break_in_scope(scrutinee) { return true; }
-                if Self::block_has_break_in_scope(then) { return true; }
-                match else_ {
-                    Some(ElseBranch::Block(b)) => Self::block_has_break_in_scope(b),
-                    Some(ElseBranch::If(e)) => Self::expr_has_break_in_scope(e),
-                    None => false,
-                }
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                if Self::expr_has_break_in_scope(scrutinee) { return true; }
-                arms.iter().any(|a| match &a.body {
-                    MatchArmBody::Expr(e) => Self::expr_has_break_in_scope(e),
-                    MatchArmBody::Block(b) => Self::block_has_break_in_scope(b),
-                })
-            }
-            ExprKind::Block(b) => Self::block_has_break_in_scope(b),
-            // Same-loop-scope wrappers (do not introduce new loop):
-            ExprKind::With { body, .. }
-            | ExprKind::Forbid { body, .. }
-            | ExprKind::Realtime { body, .. }
-            | ExprKind::Supervised { body, .. } => Self::block_has_break_in_scope(body),
-            ExprKind::Detach(b) | ExprKind::Blocking(b) => Self::block_has_break_in_scope(b),
-            // Compositional expressions — recurse into sub-exprs:
-            ExprKind::Throw(inner) | ExprKind::Try(inner) | ExprKind::Bang(inner)
-            | ExprKind::Spawn(inner) => Self::expr_has_break_in_scope(inner),
-            ExprKind::Coalesce(a, b) => Self::expr_has_break_in_scope(a)
-                || Self::expr_has_break_in_scope(b),
-            ExprKind::As(inner, _) | ExprKind::Is(inner, _) => {
-                Self::expr_has_break_in_scope(inner)
-            }
-            ExprKind::Binary { left, right, .. } => Self::expr_has_break_in_scope(left)
-                || Self::expr_has_break_in_scope(right),
-            ExprKind::Unary { operand, .. } => Self::expr_has_break_in_scope(operand),
-            ExprKind::Member { obj, .. } => Self::expr_has_break_in_scope(obj),
-            ExprKind::Index { obj, index } => Self::expr_has_break_in_scope(obj)
-                || Self::expr_has_break_in_scope(index),
-            ExprKind::TurboFish { base, .. } => Self::expr_has_break_in_scope(base),
-            ExprKind::Call { func, args, .. } => {
-                if Self::expr_has_break_in_scope(func) { return true; }
-                args.iter().any(|a| Self::expr_has_break_in_scope(a.expr()))
-            }
-            ExprKind::Interrupt(inner) => inner.as_ref()
-                .map(|e| Self::expr_has_break_in_scope(e))
-                .unwrap_or(false),
-            ExprKind::TupleLit(elems) => elems.iter().any(Self::expr_has_break_in_scope),
-            // ArrayLit/MapLit/RecordLit value positions — break could
-            // appear inside e.g. `[if c { break } else { x }]`, so recurse.
-            ExprKind::ArrayLit(elems) => elems.iter().any(|el| match el {
-                ArrayElem::Item(e) | ArrayElem::Spread(e) => Self::expr_has_break_in_scope(e),
-            }),
-            // **STOP**: nested loop bodies — their breaks target inner
-            // scope, not ours. Conservative: do NOT descend.
-            ExprKind::Loop { .. }
-            | ExprKind::While { .. }
-            | ExprKind::WhileLet { .. }
-            | ExprKind::For { .. }
-            | ExprKind::ParallelFor { .. } => false,
-            // **STOP**: closure/handler bodies — different scope.
-            ExprKind::Lambda { .. }
-            | ExprKind::ClosureLight { .. }
-            | ExprKind::ClosureFull(_)
-            | ExprKind::HandlerLit { .. }
-            | ExprKind::ProtocolLit { .. } => false,
-            // Everything else — literals, idents, paths, range, ghost
-            // quantifiers, tagged templates, etc. — cannot contain a
-            // break targeting the enclosing loop.
-            _ => false,
         }
     }
 
@@ -51519,7 +51389,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // `loop { ... }` without any break targeting this loop scope
             // is provably divergent (infinite loop). Conservative — if
             // body contains a reachable break (in same scope), bail.
-            ExprKind::Loop { body, .. } => !self.loop_body_has_break(body),
+            ExprKind::Loop { body, .. } => !body.has_loop_break(),
             // Plan 125.2 Ф.2 [M-125-while-true-divergence]:
             // `while true { ... }` with constant-true condition AND no
             // break targeting this loop scope is divergent. Match
@@ -51527,7 +51397,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // condition (even constant-fold-equivalent) falls through.
             ExprKind::While { cond, body, .. } => {
                 matches!(&cond.kind, ExprKind::BoolLit(true))
-                    && !self.loop_body_has_break(body)
+                    && !body.has_loop_break()
             }
             _ => false,
         }
@@ -59118,7 +58988,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Stmt::Let(d) => { Self::collect_free_idents(&d.value, out); }
             Stmt::Assign { target, value, .. } => { Self::collect_free_idents(target, out); Self::collect_free_idents(value, out); }
             Stmt::Expr(e) => Self::collect_free_idents(e, out),
-            Stmt::Return { value: Some(e), .. } => Self::collect_free_idents(e, out),
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => Self::collect_free_idents(e, out),
             _ => {}
         }
     }
@@ -63543,7 +63413,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ve(target, out);
                 ve(value, out);
             }
-            Stmt::Return { value: Some(v), .. } => ve(v, out),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => ve(v, out),
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => ve(value, out),
             Stmt::Defer { body, .. } => ve(body, out),
@@ -66874,8 +66744,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
-        // #1384: a loop's C value is unit, also when the checker types a no-exit loop `never`.
-        if matches!(&expr.kind, ExprKind::Loop { .. } | ExprKind::While { .. }) { return "nova_unit".to_string(); }
+        if matches!(&expr.kind, ExprKind::Loop { .. } | ExprKind::While { .. }) {
+            return self.resolved_types.get(&expr.id)
+                .filter(|rt| !matches!(rt, crate::types::ResolvedType::Never))
+                .and_then(|rt| self.resolved_type_to_c(rt).ok())
+                .unwrap_or_else(|| "nova_unit".into());
+        }
         // Plan 194 Ф.3 (vrange-роутинг): a bare closed `ExprKind::Range` VALUE
         // (both bounds present — the only shape that can appear as a plain
         // argument) is a CONCRETE type whose C representation doesn't depend on

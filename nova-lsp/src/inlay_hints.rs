@@ -235,7 +235,7 @@ impl<'a> Ctx<'a> {
                     self.visit_expr(e);
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(e) = value {
                     self.visit_expr(e);
                 }

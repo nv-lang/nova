@@ -279,7 +279,7 @@ fn normalize_chains_stmt(s: &mut Stmt, counter: &mut ChainCounter, ctx: &ChainNo
             normalize_chains_expr(target, counter, ctx);
             normalize_chains_expr(value, counter, ctx);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { normalize_chains_expr(v, counter, ctx); }
         }
         Stmt::Throw { value, .. } => normalize_chains_expr(value, counter, ctx),
@@ -293,7 +293,7 @@ fn normalize_chains_stmt(s: &mut Stmt, counter: &mut ChainCounter, ctx: &ChainNo
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             normalize_chains_expr(expr, counter, ctx);
         }
-        Stmt::Break(_) | Stmt::Continue(_)
+        Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment — walk all lhs + rhs exprs.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -726,7 +726,7 @@ mod tests {
                     walk_expr(target, field, count);
                     walk_expr(value, field, count);
                 }
-                Stmt::Return { value, .. } => {
+                Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                     if let Some(v) = value { walk_expr(v, field, count); }
                 }
                 Stmt::Throw { value, .. } => walk_expr(value, field, count),

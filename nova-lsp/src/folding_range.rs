@@ -275,12 +275,12 @@ impl<'a> Collector<'a> {
                     self.walk_expr(e);
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(e) = value {
                     self.walk_expr(e);
                 }
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Throw { value, .. } => self.walk_expr(value),
             Stmt::Defer { body, .. } => self.walk_expr(body),
             Stmt::ConsumeScope { init, body, .. } => {

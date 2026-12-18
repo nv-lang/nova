@@ -393,13 +393,13 @@ impl Walker {
                     self.expr(e);
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.expr(v);
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Defer { body, outcome_binding, span } => {
                 if let Some(o) = outcome_binding {
                     self.decl(o, *span, "binding");

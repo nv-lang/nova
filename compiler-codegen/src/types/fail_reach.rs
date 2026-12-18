@@ -244,7 +244,7 @@ fn walk_stmt<K: Eq + Hash + Clone>(s: &Stmt, ctx: &Ctx<K>, fail_ok: bool, sink: 
             walk_expr(target, ctx, fail_ok, sink);
             walk_expr(value, ctx, fail_ok, sink);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 walk_expr(v, ctx, fail_ok, sink);
             }
@@ -271,7 +271,7 @@ fn walk_stmt<K: Eq + Hash + Clone>(s: &Stmt, ctx: &Ctx<K>, fail_ok: bool, sink: 
                 walk_expr(e, ctx, fail_ok, sink);
             }
         }
-        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
     }
 }
 

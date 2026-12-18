@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.d485_unit
+fn bad() {
+    // nova:expect E7301
+    ro wrong int = loop { break }
+}

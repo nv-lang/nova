@@ -1,0 +1,53 @@
+// EXPECT_STDOUT 112
+module standalone.d485_cleanup
+import std.runtime.sync.{AtomicIntCell}
+#zero_on_move
+type Token consume value { data int }
+fn Token consume @finish() -> () => ()
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+fn count(hits AtomicIntCell) -> int => hits.fetch_add(1)
+fn nested(hits AtomicIntCell) -> Ticket {
+    loop {
+        consume held = Ticket { hits }
+        consume inner = loop {
+            consume selected = Ticket { hits }
+            defer { hits.fetch_add(100) }
+            break selected
+        }
+        assert(hits.load() == 100)
+        break inner
+    }
+}
+fn main() {
+    ro hits = AtomicIntCell.new(0)
+    consume outer = Ticket { hits }
+    consume result = loop {
+        consume other = Ticket { hits }
+        consume chosen = Ticket { hits }
+        defer { hits.fetch_add(100) }
+        break chosen
+    }
+    assert(hits.load() == 110)
+    result.close()
+    outer.close()
+    ro released = hits.load()
+    ro old = loop {
+        defer { hits.fetch_add(100) }
+        break count(hits)
+    }
+    assert(old == 112 && hits.load() == 213)
+    ro more = AtomicIntCell.new(0)
+    consume returned = nested(more)
+    assert(more.load() == 110)
+    returned.close()
+    assert(more.load() == 111)
+    consume moved = loop {
+        consume token = Token { data: 42 }
+        break token
+    }
+    assert(moved.data == 42)
+    moved.finish()
+    println(released)
+}

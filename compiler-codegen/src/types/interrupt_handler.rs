@@ -401,7 +401,7 @@ impl<'a> TypeCheckCtx<'a> {
                 Stmt::Expr(e) => Some(e.span),
                 Stmt::Let(d) => Some(d.value.span),
                 Stmt::Return { span, .. } | Stmt::Throw { span, .. } => Some(*span),
-                Stmt::Break(span) | Stmt::Continue(span) => Some(*span),
+                Stmt::Break { span, .. } | Stmt::Continue(span) => Some(*span),
                 _ => None,
             }
         }

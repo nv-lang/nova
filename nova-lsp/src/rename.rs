@@ -713,7 +713,7 @@ fn collect_stmt_bindings(stmt: &Stmt, out: &mut HashSet<String>) {
                 collect_expr_bindings(e, out);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(e) = value {
                 collect_expr_bindings(e, out);
             }

@@ -94,6 +94,7 @@ impl<'a> TypeCheckCtx<'a> {
                             ElseBranch::If(x) => of_expr(x, out),
                         }
                 }
+                ExprKind::Loop { body, .. } => !body.any_loop_break(|v| !v.is_some_and(|v| of_expr(v, out))),
                 ExprKind::Match { arms, .. } => arms.iter().all(|a| match &a.body {
                     MatchArmBody::Expr(x) => of_expr(x, out),
                     MatchArmBody::Block(b) => of_block(b, out),
@@ -101,7 +102,7 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => false,
             }
         }
-        if !matches!(e.kind, ExprKind::If { .. } | ExprKind::Match { .. }) {
+        if !matches!(e.kind, ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Loop { .. }) {
             return None;
         }
         let mut out = Vec::new();

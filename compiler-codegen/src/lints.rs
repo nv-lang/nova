@@ -356,7 +356,7 @@ fn walk_stmt_for_cancel_unsafe(
             walk_expr_for_cancel_unsafe(target, external_fns, warnings);
             walk_expr_for_cancel_unsafe(value, external_fns, warnings);
         }
-        Stmt::Return { value: Some(v), .. } => walk_expr_for_cancel_unsafe(v, external_fns, warnings),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_expr_for_cancel_unsafe(v, external_fns, warnings),
         Stmt::Throw { value, .. } => walk_expr_for_cancel_unsafe(value, external_fns, warnings),
         Stmt::Defer { body, .. } => walk_expr_for_cancel_unsafe(body, external_fns, warnings),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -1099,13 +1099,13 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             collect_expr(target, out);
             collect_expr(value, out);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 collect_expr(v, out);
             }
         }
         Stmt::Throw { value, .. } => collect_expr(value, out),
-        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => {
             collect_expr(body, out)
         }
@@ -1985,11 +1985,11 @@ fn walk_stmt_lints(s: &Stmt, out: &mut Vec<LintWarning>) {
             walk_expr_lints(target, out);
             walk_expr_lints(value, out);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { walk_expr_lints(v, out); }
         }
         Stmt::Throw { value, .. } => walk_expr_lints(value, out),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => walk_expr_lints(body, out),
         // Plan 110 D188: lint walk through init + body block.
         Stmt::ConsumeScope { init, body, .. } => {
@@ -2118,7 +2118,7 @@ fn mhpr_stmt(s: &Stmt, names: &mut std::collections::HashSet<String>, out: &mut 
             }
             mhpr_expr(value, names, out);
         }
-        Stmt::Return { value: Some(v), .. } => mhpr_expr(v, names, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => mhpr_expr(v, names, out),
         _ => {}
     }
 }
@@ -2196,7 +2196,7 @@ fn walk_view_push_stmt(
             walk_view_push_expr(target, slice_views, out);
             walk_view_push_expr(value, slice_views, out);
         }
-        Stmt::Return { value: Some(v), .. } => walk_view_push_expr(v, slice_views, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_view_push_expr(v, slice_views, out),
         Stmt::Throw { value, .. } => walk_view_push_expr(value, slice_views, out),
         Stmt::Defer { body, .. } => {
             walk_view_push_expr(body, slice_views, out);
@@ -2329,7 +2329,7 @@ fn walk_view_extend_stmt(
             walk_view_extend_expr(target, view_parents, out);
             walk_view_extend_expr(value, view_parents, out);
         }
-        Stmt::Return { value: Some(v), .. } => walk_view_extend_expr(v, view_parents, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_view_extend_expr(v, view_parents, out),
         Stmt::Throw { value, .. } => walk_view_extend_expr(value, view_parents, out),
         Stmt::Defer { body, .. } => {
             walk_view_extend_expr(body, view_parents, out);
@@ -2552,7 +2552,7 @@ fn walk_new_then_cap_stmt(s: &Stmt, out: &mut Vec<LintWarning>) {
             walk_new_then_cap_expr(target, out);
             walk_new_then_cap_expr(value, out);
         }
-        Stmt::Return { value: Some(v), .. } => walk_new_then_cap_expr(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_new_then_cap_expr(v, out),
         Stmt::Throw { value, .. } => walk_new_then_cap_expr(value, out),
         Stmt::Defer { body, .. } => walk_new_then_cap_expr(body, out),
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
@@ -3185,7 +3185,7 @@ fn collect_marked_spans_stmt(
     match s {
         Stmt::Expr(e) => collect_marked_spans_expr(e, matcher, out),
         Stmt::Let(ld) => collect_marked_spans_expr(&ld.value, matcher, out),
-        Stmt::Return { value: Some(v), .. } => collect_marked_spans_expr(v, matcher, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_marked_spans_expr(v, matcher, out),
         Stmt::Throw { value, .. } => collect_marked_spans_expr(value, matcher, out),
         Stmt::Defer { body, .. } => {
             collect_marked_spans_expr(body, matcher, out)
@@ -4034,7 +4034,7 @@ fn conv_walk_stmt(
                 conv_walk_expr(e, in_loop, on_stmt, on_expr);
             }
         }
-        Stmt::Return { value: Some(v), .. } => conv_walk_expr(v, in_loop, on_stmt, on_expr),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => conv_walk_expr(v, in_loop, on_stmt, on_expr),
         Stmt::Throw { value, .. } => conv_walk_expr(value, in_loop, on_stmt, on_expr),
         Stmt::Defer { body, .. } => conv_walk_expr(body, in_loop, on_stmt, on_expr),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -5554,7 +5554,7 @@ fn conv_walk_stmt_for_while_counter(s: &Stmt, out: &mut Vec<LintWarning>) {
                 conv_walk_expr_for_while_counter(e, out);
             }
         }
-        Stmt::Return { value: Some(v), .. } => conv_walk_expr_for_while_counter(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => conv_walk_expr_for_while_counter(v, out),
         Stmt::Throw { value, .. } => conv_walk_expr_for_while_counter(value, out),
         Stmt::Defer { body, .. } => conv_walk_expr_for_while_counter(body, out),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -7437,7 +7437,7 @@ fn conv_coerce_explicit_redundant(m: &Module, _o: &ConvLintOptions, out: &mut Ve
                         check_value(&d.value, ty, &shape_of, &mut local.borrow_mut());
                     }
                 }
-                Stmt::Return { value: Some(v), .. } => {
+                Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => {
                     if let Some(ret) = &f.return_type {
                         check_value(v, ret, &shape_of, &mut local.borrow_mut());
                     }
@@ -8187,7 +8187,7 @@ fn conv_walk_stmt_for_destructure(s: &Stmt, out: &mut Vec<LintWarning>) {
                 conv_walk_expr_for_destructure(e, out);
             }
         }
-        Stmt::Return { value: Some(v), .. } => conv_walk_expr_for_destructure(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => conv_walk_expr_for_destructure(v, out),
         Stmt::Throw { value, .. } => conv_walk_expr_for_destructure(value, out),
         Stmt::Defer { body, .. } => conv_walk_expr_for_destructure(body, out),
         Stmt::ConsumeScope { init, body, .. } => {

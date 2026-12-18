@@ -152,11 +152,11 @@ impl DesugarCtx {
                 self.desugar_expr(target);
                 self.desugar_expr(value);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.desugar_expr(v); }
             }
             Stmt::Throw { value, .. } => self.desugar_expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.desugar_expr(body),
             // Plan 110 D188: desugar init + body block.
             Stmt::ConsumeScope { init, body, .. } => {

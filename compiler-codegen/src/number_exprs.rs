@@ -464,13 +464,13 @@ impl Numberer {
                 self.expr(target);
                 self.expr(value);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.expr(v);
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { init, body, .. } => {
                 self.expr(init);

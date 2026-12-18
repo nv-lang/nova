@@ -120,7 +120,7 @@ impl<'a> Walk<'a> {
             Stmt::TupleAssign { lhs, rhs, .. } => {
                 for e in lhs.iter().chain(rhs) { self.expr(e); }
             }
-            Stmt::Return { value, .. } => { if let Some(v) = value { self.expr(v); } }
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => { if let Some(v) = value { self.expr(v); } }
             Stmt::Throw { value, .. } | Stmt::AssertStatic { expr: value, .. }
             | Stmt::Assume { expr: value, .. } => self.expr(value),
             Stmt::Defer { outcome_binding, body, .. } => {

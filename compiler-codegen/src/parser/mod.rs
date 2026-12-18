@@ -10672,6 +10672,17 @@ impl Parser {
             TokenKind::KwFor => self.parse_for(),
             TokenKind::KwWhile => self.parse_while(),
             TokenKind::KwLoop => self.parse_loop(),
+            // D25: use the same terminating block as a bare match arm.
+            TokenKind::KwBreak | TokenKind::KwContinue => {
+                let StmtOrExpr::Stmt(stmt) = self.parse_stmt_or_expr()? else { unreachable!() };
+                let span = match &stmt {
+                    Stmt::Break { span, .. } | Stmt::Continue(span) => *span,
+                    _ => unreachable!(),
+                };
+                Ok(Expr::new(ExprKind::Block(Block {
+                    stmts: vec![stmt], trailing: None, span, is_unsafe: false,
+                }), span))
+            }
             TokenKind::KwWith => self.parse_with(),
             TokenKind::KwInterrupt => self.parse_interrupt_expr(),
             TokenKind::KwSpawn => self.parse_spawn(),
@@ -11895,7 +11906,7 @@ impl Parser {
                 };
                 let last_span = stmts.last().map(|s| match s {
                     Stmt::Return { span, .. } => *span,
-                    Stmt::Break(s) | Stmt::Continue(s) => *s,
+                    Stmt::Break { span: s, .. } | Stmt::Continue(s) => *s,
                     Stmt::Expr(e) => e.span,
                     _ => pattern.span(),
                 }).unwrap_or_else(|| pattern.span());
@@ -13288,7 +13299,16 @@ impl Parser {
             }
             TokenKind::KwBreak => {
                 self.bump();
-                Ok(StmtOrExpr::Stmt(Stmt::Break(start)))
+                let value = if self.at_newline() || matches!(self.peek().kind,
+                    TokenKind::RBrace | TokenKind::RParen | TokenKind::RBracket | TokenKind::Comma
+                    | TokenKind::Semicolon | TokenKind::Eof)
+                {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
+                let span = value.as_ref().map_or(start, |e| start.merge(e.span));
+                Ok(StmtOrExpr::Stmt(Stmt::Break { value, span }))
             }
             TokenKind::KwContinue => {
                 self.bump();

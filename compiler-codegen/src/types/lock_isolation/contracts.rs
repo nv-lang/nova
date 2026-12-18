@@ -258,7 +258,7 @@ impl Body<'_, '_, '_> {
                         self.store(origins, value.span);
                     }
                 }
-                Stmt::Return { value: Some(e), .. } => {
+                Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => {
                     let origins = self.expr(e, &mut inner);
                     if Self::contains_local_view(&origins) {
                         self.view_errors.push(e.span);
@@ -267,7 +267,7 @@ impl Body<'_, '_, '_> {
                     reaches_tail = false;
                     break;
                 }
-                Stmt::Return { value: None, .. } | Stmt::Break(_) | Stmt::Continue(_) => {
+                Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Continue(_) => {
                     reaches_tail = false;
                     break;
                 }

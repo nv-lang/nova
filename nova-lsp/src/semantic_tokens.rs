@@ -624,7 +624,7 @@ impl Context {
                     self.walk_expr(e, params, idents);
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(e) = value {
                     self.walk_expr(e, params, idents);
                 }

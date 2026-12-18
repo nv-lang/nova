@@ -3497,7 +3497,12 @@ fn check_const_fn_block(
             // Checker не отслеживает context — evaluator catches stray
             // break/continue outside loop scope at runtime через
             // ControlFlow propagation.
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Break { value, .. } => {
+                if let Some(v) = value {
+                    check_const_fn_expr(v, param_consts, const_fn_names, &locals, current_fn, call_targets)?;
+                }
+            }
+            Stmt::Continue(_) => {}
             // Ghost statements (assume/assert_static/apply/calc/reveal) — reject
             // в const fn V1 как unsupported.
             Stmt::AssertStatic { span, .. } | Stmt::Assume { span, .. }
@@ -4302,6 +4307,14 @@ fn check_or_pattern_bindings(p: &Pattern, errors: &mut Vec<Diagnostic>) {
     }
 }
 
+#[derive(Default)]
+struct LoopExits {
+    accepts_value: bool,
+    expected: Option<TypeRef>,
+    first: Option<(Span, bool)>,
+    values: Vec<(Span, ResolvedType, Option<i128>)>,
+}
+
 struct TypeCheckCtx<'a> {
     /// Ф.2: имя типа → объявленная арность.
     arity: HashMap<String, ArityInfo>,
@@ -4752,11 +4765,8 @@ struct TypeCheckCtx<'a> {
     handler_lit_sites: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(ResolvedType, crate::diag::Span)>>>,
     handler_lit_bindings: std::cell::RefCell<Vec<(String, crate::ast::ExprId)>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
-    /// Registry #1384: one flag per loop the walk is inside, innermost last --
-    /// "a `break` targeting this loop was seen". A `break` has no label, so it
-    /// always targets the innermost loop. Read by `f1_loop_body` to type a
-    /// loop that cannot exit as `never` in `resolved_types_buf`.
-    f1_loop_breaks: std::cell::RefCell<Vec<bool>>,
+    /// D485: each break contributes only to the innermost lexical loop.
+    f1_loop_breaks: std::cell::RefCell<Vec<LoopExits>>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
     /// resolved-SUM-NAME channel (bare `Pattern::Variant`'s OWN `span` → the
     /// Nova sum type's simple name it was resolved against, e.g.
@@ -6880,7 +6890,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_consume_scopes_in_expr(target, current_fn_effects, errors);
                 self.check_consume_scopes_in_expr(value, current_fn_effects, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.check_consume_scopes_in_expr(v, current_fn_effects, errors); }
             }
             Stmt::Throw { value, .. } => self.check_consume_scopes_in_expr(value, current_fn_effects, errors),
@@ -6890,7 +6900,7 @@ impl<'a> TypeCheckCtx<'a> {
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
                 self.check_consume_scopes_in_expr(expr, current_fn_effects, errors);
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. }
+            Stmt::Continue(_) | Stmt::Reveal { .. }
             | Stmt::Apply { .. } | Stmt::Calc { .. } => {}
             // Plan 136: tuple destructuring assignment.
             Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -7256,7 +7266,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_no_manual_on_exit_call_in_expr(names, target, errors);
                 self.check_no_manual_on_exit_call_in_expr(names, value, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.check_no_manual_on_exit_call_in_expr(names, v, errors); }
             }
             Stmt::Throw { value, .. } => self.check_no_manual_on_exit_call_in_expr(names, value, errors),
@@ -9523,13 +9533,13 @@ impl<'a> TypeCheckCtx<'a> {
                 self.walk_expr(target, gs, errors);
                 self.walk_expr(value, gs, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.walk_expr(v, gs, errors);
                 }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, gs, errors),
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, gs, errors);
             }
@@ -11451,15 +11461,42 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_throw_payload(value, gs, scope, errors);
             }
             // Registry #1384: the innermost loop can be left.
-            Stmt::Break(span) => {
-                if let Some(top) = self.f1_loop_breaks.borrow_mut().last_mut() {
-                    *top = true;
+            Stmt::Break { span, value } => {
+                // Check the operand before borrowing the frame: it may contain another loop.
+                let expected = self.f1_loop_breaks.borrow().last().and_then(|f| f.expected.clone());
+                let ty = value.as_ref().and_then(|v| {
+                    self.f1_expr_expected(v, gs, scope, errors, expected.as_ref());
+                    self.f4_check_value(v, scope, errors);
+                    if let Some(t) = &expected {
+                        self.materialize_literal_coercion(v, t);
+                        self.record_bare_variant_ctor(v, t, scope);
+                    }
+                    let rt = self.infer_expr_type(v, scope).map(|t| ResolvedType::from_type_ref(&t))
+                        .or_else(|| self.resolved_types_buf.borrow().get(&v.id).cloned())?;
+                    let rt = expected.as_ref().map(ResolvedType::from_type_ref)
+                        .filter(|target| Self::bare_int_literal_value(v)
+                            .is_some_and(|n| Self::literal_fits_scalar(n, target)))
+                        .unwrap_or(rt);
+                    Some((rt, Self::bare_int_literal_value(v)))
+                });
+                let mut frames = self.f1_loop_breaks.borrow_mut();
+                if value.is_some() && frames.last().is_some_and(|f| !f.accepts_value) {
+                    errors.push(Diagnostic::new("[E_BREAK_VALUE_OUTSIDE_LOOP_EXPR] only loop accepts a break value", *span));
+                } else if let Some(frame) = frames.last_mut() {
+                    let (first, valued) = *frame.first.get_or_insert((*span, value.is_some()));
+                    if valued != value.is_some() {
+                        errors.push(Diagnostic::new("[E_LOOP_BREAK_MIXED] cannot mix bare and valued breaks", *span)
+                            .with_note_at("first break in this loop", first));
+                    }
+                    if let Some((rt, lit)) = ty {
+                        if rt != ResolvedType::Never { frame.values.push((*span, rt, lit)); }
+                    }
                 } else {
                     errors.push(Diagnostic::new("[E_BREAK_OUTSIDE_LOOP] break requires an enclosing loop", *span));
                 }
             }
             Stmt::Continue(span) if self.f1_loop_breaks.borrow().is_empty() => {
-                errors.push(Diagnostic::new("[E_CONTINUE_OUTSIDE_LOOP] continue requires an enclosing loop", *span));
+                errors.push(Diagnostic::new("[E_BREAK_OUTSIDE_LOOP] continue requires an enclosing loop", *span));
             }
             Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Defer { body, .. } => {
@@ -11780,9 +11817,9 @@ impl<'a> TypeCheckCtx<'a> {
     /// `f1_loop_breaks`; returns whether a `break` targeting THIS loop was seen
     /// (a break inside a nested loop sets the nested loop's flag, not this one).
     fn f1_loop_body(&self, walk: impl FnOnce()) -> bool {
-        self.f1_loop_breaks.borrow_mut().push(false);
+        self.f1_loop_breaks.borrow_mut().push(LoopExits::default());
         walk();
-        self.f1_loop_breaks.borrow_mut().pop().unwrap_or(true)
+        self.f1_loop_breaks.borrow_mut().pop().unwrap().first.is_some()
     }
 
     /// Registry #1384: a loop that cannot exit is of type `never` (D25 bottom),
@@ -11991,7 +12028,8 @@ impl<'a> TypeCheckCtx<'a> {
     ) {
         // A nested function or task cannot jump to the creator's loop.
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
-            | ExprKind::ClosureFull(_) | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
+            | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
+            | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
         let outer = boundary.then(|| self.f1_loop_breaks.take());
         self.f1_expr_inner(e, gs, scope, errors, expected);
         if let Some(outer) = outer { self.f1_loop_breaks.replace(outer); }
@@ -12491,7 +12529,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        // P67: control-flow loops always evaluate to unit — annotate directly.
+        // D485: loop gets its result after checking its exits.
         // Plan 173.1 Ф.2 (D71): `parallel for` with a trailing expression is the
         // EXCEPTION — it evaluates to `[]T` (≡ `Vec[T]`, D239) where T is the
         // trailing's type. Annotating it Unit here poisoned Channel 2 downstream:
@@ -12508,7 +12546,6 @@ impl<'a> TypeCheckCtx<'a> {
                 ExprKind::For { .. }
                     | ExprKind::While { .. }
                     | ExprKind::WhileLet { .. }
-                    | ExprKind::Loop { .. }
             );
             if is_unit_loop {
                 self.resolved_types_buf.borrow_mut().insert(e.id, ResolvedType::Unit);
@@ -15687,10 +15724,25 @@ impl<'a> TypeCheckCtx<'a> {
                 restore_scope_entries(scope, saved);
             }
             ExprKind::Loop { body, .. } => {
-                // Registry #1384: `loop` without a break cannot exit.
-                if !self.f1_loop_body(|| self.f1_block(body, gs, scope, errors)) {
-                    self.f1_mark_never(e);
-                }
+                self.f1_loop_breaks.borrow_mut().push(LoopExits {
+                    accepts_value: true, expected: expected.cloned(), ..Default::default()
+                });
+                self.f1_block(body, gs, scope, errors);
+                let frame = self.f1_loop_breaks.borrow_mut().pop().unwrap();
+                let result = match frame.first {
+                    None => ResolvedType::Never,
+                    Some((_, false)) => ResolvedType::Unit,
+                    Some((_, true)) => match Self::join_branch_types(&frame.values) {
+                        Ok(Some(rt)) => rt,
+                        Ok(None) => return,
+                        Err((first, other)) => {
+                            errors.push(Diagnostic::new("[E_LOOP_BREAK_TYPE_MISMATCH] incompatible break values", other)
+                                .with_note_at("incompatible break in this loop", first));
+                            return;
+                        }
+                    },
+                };
+                if e.id.is_set() { self.resolved_types_buf.borrow_mut().insert(e.id, result); }
             }
             ExprKind::Select { arms } => {
                 // Plan 244 Ф.2 (owner, 2026-12-05): one `select` arbitrates
@@ -18701,18 +18753,16 @@ impl<'a> TypeCheckCtx<'a> {
         b.changes_int_type_into(a) && a.changes_int_type_into(b)
     }
 
-    fn infer_match_common_primitive(
-        &self,
-        arms: &[MatchArm],
-        scope: &HashMap<String, TypeRef>,
-        scrut_ty: Option<&TypeRef>,
-    ) -> Option<ResolvedType> {
-        let arm_types = self.match_arm_value_types(arms, scope, scrut_ty)?;
+    // D485: match arms and loop exits share literal fitting and widening.
+    fn join_branch_types(arm_types: &[(Span, ResolvedType, Option<i128>)])
+        -> Result<Option<ResolvedType>, (Span, Span)>
+    {
         let mut common: Option<ResolvedType> = None;
+        let mut common_span = None;
         let mut common_lit: Option<i128> = None; // Some iff `common` came from a bare literal arm
-        for (_, rt, lit) in arm_types {
+        for (span, rt, lit) in arm_types.iter().cloned() {
             match &common {
-                None => { common = Some(rt); common_lit = lit; }
+                None => { common = Some(rt); common_span = Some(span); common_lit = lit; }
                 Some(c) if *c == rt => {}
                 Some(c) => {
                     // [M-match-arm-mixed-int-width-sentinel-coerce] amend (mega-CU
@@ -18733,6 +18783,7 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     if let Some(cv) = common_lit {
                         if Self::literal_fits_scalar(cv, &rt) {
+                            common_span = Some(span);
                             common = Some(rt); // established literal adopts the new, more concrete `rt`
                             common_lit = None;
                             continue;
@@ -18747,7 +18798,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // is the single source, `int_width_sign` gates int-family-only).
                     let both_int = c.int_width_sign().is_some() && rt.int_width_sign().is_some();
                     if !both_int || Self::int_arms_incompatible(c, &rt) {
-                        return None; // genuine mismatch (or non-int) → bail, as before
+                        return Err((common_span.expect("common type has an origin"), span));
                     }
                     // `rt` does NOT narrow into `c` ⇒ `c` is wide enough for `rt`,
                     // keep it. Otherwise (not incompatible ⇒ the OTHER direction
@@ -18755,13 +18806,24 @@ impl<'a> TypeCheckCtx<'a> {
                     if !rt.changes_int_type_into(c) {
                         // c already wide enough — no change.
                     } else {
+                        common_span = Some(span);
                         common = Some(rt); // upgrade to rt, the wider (or equal-C-type) side
                     }
                     common_lit = None; // common is now a concrete (non-literal-flexible) type
                 }
             }
         }
-        let rt = common?;
+        Ok(common)
+    }
+
+    fn infer_match_common_primitive(
+        &self,
+        arms: &[MatchArm],
+        scope: &HashMap<String, TypeRef>,
+        scrut_ty: Option<&TypeRef>,
+    ) -> Option<ResolvedType> {
+        let arm_types = self.match_arm_value_types(arms, scope, scrut_ty)?;
+        let rt = Self::join_branch_types(&arm_types).ok()??;
         // NON-UNIT primitive only (Unit excluded: a statement-position all-unit /
         // unit-dominated match must stay on the legacy path, §0-safe minimal subset).
         // 2026-07-02 (tally АТОМ 2c): гейт расширен зеркалом f3_check_member —
@@ -24417,6 +24479,29 @@ impl<'a> TypeCheckCtx<'a> {
         }
         self.note_expected_lock_callback(value, expected);
         match &value.kind {
+            ExprKind::Loop { body, .. } => {
+                // Call arguments and function tails can acquire their target after
+                // the body walk. Reuse the contextual types of the exit operands
+                // (notably a bare None, which has no payload to infer from).
+                let rt = ResolvedType::from_type_ref(expected);
+                let mut saw_value = false;
+                let mut incompatible = false;
+                body.any_loop_break(|v| {
+                    let Some(v) = v else { incompatible = true; return false };
+                    saw_value = true;
+                    self.materialize_literal_coercion(v, expected);
+                    incompatible |= if let Some(n) = Self::bare_int_literal_value(v) {
+                        !Self::literal_fits_scalar(n, &rt)
+                    } else {
+                        !matches!(self.resolved_types_buf.borrow().get(&v.id),
+                            Some(found) if *found == rt || *found == ResolvedType::Never)
+                    };
+                    false // continue contextualizing the remaining exits
+                });
+                if value.id.is_set() && saw_value && !incompatible {
+                    self.resolved_types_buf.borrow_mut().insert(value.id, rt);
+                }
+            }
             // Registry 221.1 #1532: an array literal of untyped literals at a known
             // `[]T` / `Vec[T]` position with a primitive `T` -- `f([1, 2, 3])` with
             // `f(data []u8)`. `assignable` judges it element by element (D44: the
@@ -26051,6 +26136,10 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Compat {
+        // D25: a terminating block has no value to convert at the use site.
+        if matches!(&expr.kind, ExprKind::Block(b) if block_diverges(b)) {
+            return Compat::Ok;
+        }
         if mono_door_disabled() {
             return self.assignable_no_mono(expr, expected, expr_gs, exp_gs, scope);
         }
@@ -26959,6 +27048,13 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 return;
             }
+            ExprKind::Loop { body, .. } => {
+                body.any_loop_break(|v| {
+                    if let Some(v) = v { self.record_bare_variant_ctor(v, expected, scope); }
+                    false
+                });
+                return;
+            }
             ExprKind::Block(b) => {
                 self.record_bare_variant_ctor_block(b, expected, scope);
                 return;
@@ -27264,7 +27360,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             // #1692 (D489): an `if`/`match` value made of numeric literals is its literals.
-            ExprKind::If { .. } | ExprKind::Match { .. } if Self::literal_tails(expr).is_some() => {
+            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Loop { .. } if Self::literal_tails(expr).is_some() => {
                 for t in Self::literal_tails(expr).unwrap_or_default() {
                     match self.assignable_direct(t, expected, expr_gs, exp_gs, scope) {
                         Compat::Ok | Compat::Unknown => {}
@@ -28911,6 +29007,14 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Option<TypeRef> {
         match &expr.kind {
+            ExprKind::Loop { .. } => {
+                let rt = self.resolved_types_buf.borrow().get(&expr.id).cloned()?;
+                match rt {
+                    ResolvedType::Unit => Some(TypeRef::Unit(expr.span)),
+                    ResolvedType::Never => Some(prim_ref("never", expr.span)),
+                    _ => Self::resolved_to_typeref(&rt, expr.span),
+                }
+            }
             ExprKind::Ident(name) => {
                 if let Some(tr) = scope.get(name).cloned() {
                     return Some(tr);
@@ -30618,6 +30722,7 @@ impl<'a> TypeCheckCtx<'a> {
                 None
             }
             // Plan 172.1 P67 D45: Block expr type = its tail (#1572, `block_value_type`).
+            ExprKind::Block(b) if block_diverges(b) => Some(prim_ref("never", expr.span)),
             ExprKind::Block(b) => self.block_value_type(b, scope),
             // #1488: `Type.K` / `m.K` / `CR.field` folded into a path (`const_names.rs`).
             ExprKind::Path(parts) if parts.len() >= 2 => self.value_path_type(parts, expr.span, scope),
@@ -36099,7 +36204,7 @@ fn walk_default_body_block(b: &Block, tname: &str, ok: &mut bool, probe: &dyn De
 fn walk_default_body_stmt(s: &Stmt, tname: &str, ok: &mut bool, probe: &dyn DefaultBodyProbe) {
     match s {
         Stmt::Expr(e) => walk_default_body_expr(e, tname, ok, probe),
-        Stmt::Return { value: Some(e), .. } => walk_default_body_expr(e, tname, ok, probe),
+        Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => walk_default_body_expr(e, tname, ok, probe),
         Stmt::Let(d) => walk_default_body_expr(&d.value, tname, ok, probe),
         Stmt::Const(_) => {}
         Stmt::Assign { target, value, .. } => {
@@ -36899,11 +37004,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 self.walk_expr(target, scope, errors);
                 self.walk_expr(value, scope, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.walk_expr(v, scope, errors); }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, scope, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             // D90 Plan 20 Ф.2: body парсится, walk'аем — bound-checker
             // получит call'ы внутри body. Body-constraint проверки
             // (no Fail, no suspend, no exit-control) добавляются в Ф.3.
@@ -40793,11 +40898,11 @@ impl<'a> CapabilityCtx<'a> {
                 self.walk_expr(target, state, errors);
                 self.walk_expr(value, state, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.walk_expr(v, state, errors); }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, state, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             // D90 Plan 20 Ф.2: проверяем capability'и внутри body
             // defer'а. Полные constraints (no Fail/suspend/exit-control)
             // — Ф.3.
@@ -42718,11 +42823,11 @@ fn capture_scan_stmt(s: &Stmt, shadow: &mut HashSet<String>, free: &mut HashSet<
             capture_scan_expr(target, shadow, free);
             capture_scan_expr(value, shadow, free);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { capture_scan_expr(v, shadow, free); }
         }
         Stmt::Throw { value, .. } => capture_scan_expr(value, shadow, free),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => capture_scan_expr(body, shadow, free),
         // Plan 173.3 (D415 §4): the ONE sanctioned move-capture exception —
         // `init`'s referenced names are exempt (explicit visible move); the
@@ -42952,7 +43057,7 @@ fn stmt_contains_fiber_boundary(s: &Stmt) -> bool {
         Stmt::Assign { target, value, .. } => {
             expr_contains_fiber_boundary(target) || expr_contains_fiber_boundary(value)
         }
-        Stmt::Return { value, .. } => value.as_ref().map_or(false, expr_contains_fiber_boundary),
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => value.as_ref().map_or(false, expr_contains_fiber_boundary),
         Stmt::Throw { value, .. } => expr_contains_fiber_boundary(value),
         Stmt::Defer { body, .. } => expr_contains_fiber_boundary(body),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -42961,7 +43066,7 @@ fn stmt_contains_fiber_boundary(s: &Stmt) -> bool {
         Stmt::TupleAssign { lhs, rhs, .. } => {
             lhs.iter().any(expr_contains_fiber_boundary) || rhs.iter().any(expr_contains_fiber_boundary)
         }
-        Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
+        Stmt::Const(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
     }
 }
@@ -43207,7 +43312,7 @@ fn own_fiber_calls_stmt(s: &Stmt, out: &mut dyn FnMut(&Expr)) {
             own_fiber_calls_expr(target, out);
             own_fiber_calls_expr(value, out);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { own_fiber_calls_expr(v, out); }
         }
         Stmt::Throw { value, .. } => own_fiber_calls_expr(value, out),
@@ -43220,7 +43325,7 @@ fn own_fiber_calls_stmt(s: &Stmt, out: &mut dyn FnMut(&Expr)) {
             for e in lhs { own_fiber_calls_expr(e, out); }
             for e in rhs { own_fiber_calls_expr(e, out); }
         }
-        Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
+        Stmt::Const(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
     }
 }
@@ -43937,7 +44042,7 @@ impl NameResCtx {
                 self.walk_expr(target, file_id, scope, errors);
                 self.walk_expr(value, file_id, scope, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.walk_expr(v, file_id, scope, errors); }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, file_id, scope, errors),
@@ -43986,7 +44091,7 @@ impl NameResCtx {
             }
             // Plan 33.2 Ф.8: assert_static — walk expr.
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => self.walk_expr(expr, file_id, scope, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             // Ф.4.1: apply — ghost, args walk для name-resolution.
             Stmt::Apply { args, .. } => {
                 for a in args { self.walk_expr(a, file_id, scope, errors); }
@@ -45575,11 +45680,11 @@ fn collect_raw_effect_ops_stmt(s: &Stmt, known: &HashSet<String>, out: &mut Hash
             collect_raw_effect_ops_expr(target, known, out);
             collect_raw_effect_ops_expr(value, known, out);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { collect_raw_effect_ops_expr(v, known, out); }
         }
         Stmt::Throw { value, .. } => collect_raw_effect_ops_expr(value, known, out),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Continue(_) => {}
         // D90: defer/errdefer body — как и has_throw, отдельный scope с
         // ограничениями; сырые опы там всё равно принадлежат ЭТОЙ fn
         // (defer не заводит своей сигнатуры) — сканируем.
@@ -45834,13 +45939,13 @@ fn has_throw_in_stmt(s: &Stmt) -> bool {
         Stmt::Const(_) => false,
         Stmt::Assign { target, value, .. } =>
             has_throw_in_expr(target) || has_throw_in_expr(value),
-        Stmt::Return { value, .. } => value.as_ref().map_or(false, has_throw_in_expr),
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => value.as_ref().map_or(false, has_throw_in_expr),
         Stmt::Throw { value, .. } => {
             // Statement-level throw: явный сигнал, что Fail нужен.
             let _ = value;
             true
         }
-        Stmt::Break(_) | Stmt::Continue(_) => false,
+        Stmt::Continue(_) => false,
         // D90: defer/errdefer body **запрещают** throw внутри (Ф.3
         // body-constraint). Throw в body — compile error. Поэтому
         // body не считается throw-носителем — он отдельный scope с
@@ -46815,7 +46920,7 @@ fn walk_block_for_handler_lits(b: &Block, never_ops: &HashSet<(String, String)>,
                 walk_expr_for_handler_lits(target, never_ops, in_supervisor, errors);
                 walk_expr_for_handler_lits(value, never_ops, in_supervisor, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { walk_expr_for_handler_lits(v, never_ops, in_supervisor, errors); }
             }
             Stmt::Throw { value, .. } => walk_expr_for_handler_lits(value, never_ops, in_supervisor, errors),
@@ -46828,7 +46933,7 @@ fn walk_block_for_handler_lits(b: &Block, never_ops: &HashSet<(String, String)>,
                 walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
             }
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_handler_lits(expr, never_ops, in_supervisor, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
                 for a in args { walk_expr_for_handler_lits(a, never_ops, in_supervisor, errors); }
             }
@@ -47184,7 +47289,7 @@ fn expr_diverges(e: &Expr) -> bool {
         // Block-as-expr.
         ExprKind::Block(b) => block_diverges(b),
         // Loop без condition — diverges (если нет break).
-        ExprKind::Loop { .. } => true,
+        ExprKind::Loop { body, .. } => !body.has_loop_break(),
         _ => false,
     }
 }
@@ -47216,7 +47321,7 @@ fn stmt_diverges(s: &Stmt) -> bool {
         // значение законно уходит через `return` изнутри блока.
         Stmt::ConsumeScope { body, .. } => block_diverges(body),
         // D25: neither edge reaches the block's value position.
-        Stmt::Break(_) | Stmt::Continue(_) => true,
+        Stmt::Break { .. } | Stmt::Continue(_) => true,
         _ => false,
     }
 }
@@ -49558,6 +49663,7 @@ struct ConsumeCtx<'a> {
     reg: &'a ConsumeRegistry,
     checked_callback_bodies: &'a HashMap<Span, FnDecl>,
     checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
+    loop_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
     /// №598: приёмник ТЕКУЩЕГО метода — `(имя типа, объявлен ли consume)`.
     ///
     /// Нужен, чтобы поймать заимствующий метод, потребляющий СВОЙ ЖЕ
@@ -49768,6 +49874,7 @@ impl<'a> ConsumeCtx<'a> {
         variant_ctor_names: &'a HashSet<String>,
         checked_callback_bodies: &'a HashMap<Span, FnDecl>,
         checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
+        loop_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
     ) -> Self {
         ConsumeCtx {
             advice,
@@ -49775,6 +49882,7 @@ impl<'a> ConsumeCtx<'a> {
             reg,
             checked_callback_bodies,
             checked_slots,
+            loop_types,
             self_recv: None,
             lin_reg,
             rebind_shadows,
@@ -49984,6 +50092,9 @@ impl<'a> ConsumeCtx<'a> {
                 return Some(path[0].clone());
             }
         }
+        if matches!(decl.value.kind, ExprKind::Loop { .. }) {
+            return self.infer_let_type_ref(decl).as_ref().and_then(TypeCheckCtx::typeref_to_name);
+        }
         self.infer_value_type(&decl.value)
     }
 
@@ -50015,6 +50126,9 @@ impl<'a> ConsumeCtx<'a> {
         // Явная аннотация уже несёт generics as-is.
         if let Some(ty @ TypeRef::Named { .. }) = &decl.ty {
             return Some(ty.clone());
+        }
+        if matches!(decl.value.kind, ExprKind::Loop { .. }) {
+            return TypeCheckCtx::resolved_to_typeref(self.loop_types.get(&decl.value.id)?, decl.value.span);
         }
         turbofish_ctor_type_ref(&decl.value)
     }
@@ -51422,7 +51536,7 @@ impl<'a> VrEscapeCtx<'a> {
                 self.walk_expr(target, errors);
                 self.walk_expr(value, errors);
             }
-            crate::ast::Stmt::Return { value: Some(v), .. } => self.walk_expr(v, errors),
+            crate::ast::Stmt::Return { value: Some(v), .. } | crate::ast::Stmt::Break { value: Some(v), .. } => self.walk_expr(v, errors),
             crate::ast::Stmt::Throw { value, .. } => self.walk_expr(value, errors),
             crate::ast::Stmt::Defer { body, .. } => self.walk_expr(body, errors),
             crate::ast::Stmt::ConsumeScope { init, body, .. } => {
@@ -51629,7 +51743,7 @@ impl RefEscapeCtx {
         use crate::ast::Stmt;
         for s in &b.stmts {
             match s {
-                Stmt::Return { value: Some(v), .. } => self.walk(v, true, errors),
+                Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.walk(v, true, errors),
                 Stmt::Assign { target, value, .. } => {
                     // RHS присваивания в ПОЛЕ (не локал) — потенциальный escape в кучу.
                     let to_field = matches!(target.kind, crate::ast::ExprKind::Member { .. });
@@ -51716,7 +51830,7 @@ impl RefEscapeCtx {
         use crate::ast::Stmt;
         for s in &b.stmts {
             match s {
-                Stmt::Return { value: Some(v), .. } => self.walk(v, true, errors),
+                Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.walk(v, true, errors),
                 Stmt::Assign { target, value, .. } => {
                     let to_field = matches!(target.kind, crate::ast::ExprKind::Member { .. });
                     self.walk(value, to_field, errors);
@@ -52030,7 +52144,7 @@ impl<'a, 'b> NoCopyWalk<'a, 'b> {
                 for e in lhs { self.walk_expr(e, errors); }
                 for e in rhs { self.walk_expr(e, errors); }
             }
-            Stmt::Return { value: Some(v), .. } => self.walk_expr(v, errors),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.walk_expr(v, errors),
             Stmt::Throw { value, .. } => self.walk_expr(value, errors),
             Stmt::Defer { body, .. } => self.walk_expr(body, errors),
             Stmt::ConsumeScope { init, body, .. } => {
@@ -52240,7 +52354,7 @@ fn nc_scan_block(b: &Block, name: &str, is_fn_top_level: bool) -> bool {
 
 fn nc_scan_stmt(s: &Stmt, name: &str) -> bool {
     match s {
-        Stmt::Return { value: Some(v), .. } => nc_value_escapes(v, name) || nc_scan_expr(v, name),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => nc_value_escapes(v, name) || nc_scan_expr(v, name),
         Stmt::Assign { target, value, .. } => {
             (matches!(target.kind, ExprKind::Member { .. } | ExprKind::Index { .. })
                 && nc_value_escapes(value, name))
@@ -52391,6 +52505,7 @@ fn check_consume(
     checked_slots: &HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     errors: &mut Vec<Diagnostic>,
 ) {
+    let loop_types = types.resolved_types_buf.borrow();
     let mut reg = ConsumeRegistry::build(module, &types.colliding_type_names);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
     let mut lin_reg = LinearityRegistry::build(module);
@@ -52480,7 +52595,7 @@ fn check_consume(
                 let field_types = |name: &str| fields_for(f.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
                     &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
-                    checked_callback_bodies, checked_slots,
+                    checked_callback_bodies, checked_slots, &loop_types,
                 );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
                 // effects, consulted by `check_obligations_at_exit` against
@@ -52662,7 +52777,7 @@ fn check_consume(
                 let field_types = |name: &str| fields_for(t.body.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
                     &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
-                    checked_callback_bodies, checked_slots,
+                    checked_callback_bodies, checked_slots, &loop_types,
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
                 // Plan 100.1 (D133): exit-point checks for test scope.
@@ -54136,7 +54251,7 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
                 _ => consume_walk_expr(ctx, target, errors),
             }
         }
-        Stmt::Return { value, span } => {
+        Stmt::Return { value, span } | Stmt::Break { value, span } => {
             if let Some(v) = value {
                 if let ExprKind::Ident(name) = &v.kind {
                     consume_walk_expr(ctx, v, errors);
@@ -54176,7 +54291,7 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
             }
         }
         Stmt::Throw { value, .. } => consume_walk_expr(ctx, value, errors),
-        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         // defer/errdefer/okdefer/defer-with-result исполняются на scope-exit.
         // Plan 100.4.5 (D162): тело walk'ается изолированно (use-after-consume
         // ловится, consume наружу не протекает), НО любой consume-call над
@@ -54688,7 +54803,7 @@ fn d162_collect_covers_stmt(s: &Stmt, pre_obligations: &HashSet<String>,
                             ctx: &ConsumeCtx, out: &mut Vec<(String, Span)>) {
     match s {
         Stmt::Expr(e) | Stmt::Throw { value: e, .. } => d162_collect_covers(e, pre_obligations, ctx, out),
-        Stmt::Return { value: Some(v), .. } => d162_collect_covers(v, pre_obligations, ctx, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => d162_collect_covers(v, pre_obligations, ctx, out),
         Stmt::Let(decl) => d162_collect_covers(&decl.value, pre_obligations, ctx, out),
         Stmt::Const(_) => {}
         _ => {}
@@ -54766,7 +54881,7 @@ fn d157_scan_block(b: &Block, outer: &HashSet<String>, ctx: &ConsumeCtx, out: &m
     for s in &b.stmts {
         match s {
             Stmt::Expr(e) | Stmt::Throw { value: e, .. } => d157_scan_expr(e, outer, ctx, out),
-            Stmt::Return { value: Some(v), .. } => d157_scan_expr(v, outer, ctx, out),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => d157_scan_expr(v, outer, ctx, out),
             Stmt::Let(decl) => d157_scan_expr(&decl.value, outer, ctx, out),
             Stmt::Const(_) => {}
             _ => {}
@@ -55432,7 +55547,7 @@ fn scan_guard_block(
         match s {
             Stmt::Expr(e) | Stmt::Throw { value: e, .. } =>
                 scan_guard_rec(ctx, e, canon, occ, closures),
-            Stmt::Return { value: Some(v), .. } => scan_guard_rec(ctx, v, canon, occ, closures),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => scan_guard_rec(ctx, v, canon, occ, closures),
             Stmt::Let(decl) => scan_guard_rec(ctx, &decl.value, canon, occ, closures),
             Stmt::Assign { value, .. } => scan_guard_rec(ctx, value, canon, occ, closures),
             _ => {}
@@ -57384,12 +57499,12 @@ fn walk_block_for_defers(b: &Block, fn_effects: &HashMap<String, Vec<TypeRef>>, 
                 walk_expr_for_defers(target, fn_effects, current_fn_effects, errors);
                 walk_expr_for_defers(value, fn_effects, current_fn_effects, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { walk_expr_for_defers(v, fn_effects, current_fn_effects, errors); }
             }
             Stmt::Throw { value, .. } => walk_expr_for_defers(value, fn_effects, current_fn_effects, errors),
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_defers(expr, fn_effects, current_fn_effects, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
                 for a in args { walk_expr_for_defers(a, fn_effects, current_fn_effects, errors); }
             }
@@ -57602,7 +57717,7 @@ fn check_try_return_only_block(b: &Block, ret_ok: bool, errors: &mut Vec<Diagnos
                 check_try_return_only_expr(target, ret_ok, errors);
                 check_try_return_only_expr(value, ret_ok, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { check_try_return_only_expr(v, ret_ok, errors); }
             }
             Stmt::Throw { value, .. } => check_try_return_only_expr(value, ret_ok, errors),
@@ -57617,7 +57732,7 @@ fn check_try_return_only_block(b: &Block, ret_ok: bool, errors: &mut Vec<Diagnos
                 for e in lhs { check_try_return_only_expr(e, ret_ok, errors); }
                 for e in rhs { check_try_return_only_expr(e, ret_ok, errors); }
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
     if let Some(t) = &b.trailing {
@@ -58033,7 +58148,8 @@ fn check_defer_body_block(b: &Block, kw: &str, fn_effects: &HashMap<String, Vec<
                     check_defer_body_inner(v, kw, fn_effects, current_fn_effects, ctx, errors);
                 }
             }
-            Stmt::Break(span) => {
+            Stmt::Break { span, value } => {
+                if let Some(v) = value { check_defer_body_inner(v, kw, fn_effects, current_fn_effects, ctx, errors); }
                 if ctx.loop_depth == 0 {
                     errors.push(Diagnostic::new(
                         format!("`break` is not allowed at the top level of `{}` body (D90): defer body cannot hijack the enclosing loop. \
@@ -58668,7 +58784,7 @@ fn check_ghost_in_stmt(s: &Stmt, ghosts: &HashSet<String>, errors: &mut Vec<Diag
             check_ghost_in_expr(target, ghosts, errors);
             check_ghost_in_expr(value, ghosts, errors);
         }
-        Stmt::Return { value: Some(v), .. } => check_ghost_in_expr(v, ghosts, errors),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => check_ghost_in_expr(v, ghosts, errors),
         Stmt::Throw { value, .. } => check_ghost_in_expr(value, ghosts, errors),
         Stmt::Defer { body, .. } => check_ghost_in_expr(body, ghosts, errors),
         // assert_static/assume — это spec-уровень, ghost-vars там OK.
@@ -59250,7 +59366,7 @@ impl MapLitCtx {
                 self.walk_expr(target, None, errors);
                 self.walk_expr(value, None, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 // Return-выражение — known-target-type, но return_type здесь
                 // недоступен (walk_block не несёт его). Walk без expected;
                 // FnBody::Expr-возврат покрыт в check_module отдельно.
@@ -59259,7 +59375,7 @@ impl MapLitCtx {
                 }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, None, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, None, errors);
             }
@@ -60552,7 +60668,8 @@ impl MapLitAnnotator<'_> {
                 }
             }
             Stmt::Throw { value, .. } => self.walk_sum_slot(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Break { value, .. } => { if let Some(v) = value { self.walk_expr(v, None); } }
+            Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, None);
             }
@@ -62389,7 +62506,7 @@ fn direct_suspend_call_in_stmt(s: &Stmt) -> Option<(String, Span)> {
         Stmt::Assign { target, value, .. } => {
             direct_suspend_call_in_expr(target).or_else(|| direct_suspend_call_in_expr(value))
         }
-        Stmt::Return { value, .. } => value.as_ref().and_then(direct_suspend_call_in_expr),
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => value.as_ref().and_then(direct_suspend_call_in_expr),
         Stmt::Throw { value, .. } => direct_suspend_call_in_expr(value),
         Stmt::Defer { body, .. } => direct_suspend_call_in_expr(body),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -62399,7 +62516,7 @@ fn direct_suspend_call_in_stmt(s: &Stmt) -> Option<(String, Span)> {
             lhs.iter().find_map(direct_suspend_call_in_expr)
                 .or_else(|| rhs.iter().find_map(direct_suspend_call_in_expr))
         }
-        Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
+        Stmt::Const(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => None,
     }
 }
@@ -62781,7 +62898,7 @@ fn walk_block_for_handler_op_decls(
                 walk_expr_for_handler_op_decls(target, effect_decls, errors);
                 walk_expr_for_handler_op_decls(value, effect_decls, errors);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { walk_expr_for_handler_op_decls(v, effect_decls, errors); }
             }
             Stmt::Throw { value, .. } => walk_expr_for_handler_op_decls(value, effect_decls, errors),
@@ -62791,7 +62908,7 @@ fn walk_block_for_handler_op_decls(
                 walk_block_for_handler_op_decls(body, effect_decls, errors);
             }
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_handler_op_decls(expr, effect_decls, errors),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
                 for a in args { walk_expr_for_handler_op_decls(a, effect_decls, errors); }
             }
@@ -63134,7 +63251,7 @@ fn default_handler_collect_idents_block(block: &crate::ast::Block, out: &mut Has
                 default_handler_collect_idents_expr(target, out);
                 default_handler_collect_idents_expr(value, out);
             }
-            Stmt::Return { value: Some(e), .. } => default_handler_collect_idents_expr(e, out),
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => default_handler_collect_idents_expr(e, out),
             _ => {}
         }
     }
@@ -64049,7 +64166,7 @@ impl UnsafeCtx {
                 }
                 self.walk_expr(value, errors);
             }
-            Stmt::Return { value: Some(e), .. } => self.walk_expr(e, errors),
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => self.walk_expr(e, errors),
             // Plan 118 Ф.3.5: остальные stmt-варианты не имеют sub-expressions
             // или covered downstream walks (`for`/`while`/`loop` body — Expr).
             _ => {}

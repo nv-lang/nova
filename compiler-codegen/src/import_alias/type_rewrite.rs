@@ -376,12 +376,12 @@ impl<'a> Rw<'a> {
                 self.exprs(lhs);
                 self.exprs(rhs);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.expr(v);
                 }
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Throw { value, .. } => self.expr(value),
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { type_annot, init, body, .. } => {

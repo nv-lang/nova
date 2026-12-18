@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_LOOP_BREAK_MIXED
+module neg.d485_mixed
+fn bad(b bool) -> () {
+    loop {
+        if b { break 2 }
+        // nova:expect E_LOOP_BREAK_MIXED
+        break
+    }
+}

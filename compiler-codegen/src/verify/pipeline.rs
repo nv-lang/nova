@@ -1532,7 +1532,7 @@ fn stmt_has_effects(s: &Stmt) -> bool {
         Stmt::Expr(e) => expr_has_effects(e),
         Stmt::Let(ld) => expr_has_effects(&ld.value),
         Stmt::Assign { value, .. } => expr_has_effects(value),
-        Stmt::Return { value: Some(v), .. } => expr_has_effects(v),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => expr_has_effects(v),
         Stmt::Throw { value, .. } => expr_has_effects(value),
         _ => false,
     }
@@ -1686,7 +1686,7 @@ fn find_recursive_calls_in_stmt(s: &Stmt, fn_name: &str, out: &mut Vec<(Span, Ve
             find_recursive_calls_in_expr(&ld.value, fn_name, out);
         }
         Stmt::Expr(e) => find_recursive_calls_in_expr(e, fn_name, out),
-        Stmt::Return { value: Some(v), .. } => find_recursive_calls_in_expr(v, fn_name, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => find_recursive_calls_in_expr(v, fn_name, out),
         Stmt::Return { value: None, .. } => {}
         Stmt::Assign { value, .. } => find_recursive_calls_in_expr(value, fn_name, out),
         Stmt::Throw { value, .. } => find_recursive_calls_in_expr(value, fn_name, out),
@@ -2162,7 +2162,7 @@ fn collect_loop_invariants_in_stmt(s: &Stmt, out: &mut Vec<(Span, Expr)>) {
     match s {
         Stmt::Expr(e) => collect_loop_invariants_in_expr(e, out),
         Stmt::Let(ld) => collect_loop_invariants_in_expr(&ld.value, out),
-        Stmt::Return { value: Some(v), .. } => collect_loop_invariants_in_expr(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_loop_invariants_in_expr(v, out),
         Stmt::Assign { value, .. } => collect_loop_invariants_in_expr(value, out),
         _ => {}
     }
@@ -2242,7 +2242,7 @@ fn collect_loop_decreases_in_stmt(s: &Stmt, out: &mut Vec<(Span, Expr, Vec<(Stri
     match s {
         Stmt::Expr(e) => collect_loop_decreases_in_expr(e, out),
         Stmt::Let(ld) => collect_loop_decreases_in_expr(&ld.value, out),
-        Stmt::Return { value: Some(v), .. } => collect_loop_decreases_in_expr(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_loop_decreases_in_expr(v, out),
         Stmt::Assign { value, .. } => collect_loop_decreases_in_expr(value, out),
         _ => {}
     }
@@ -2370,7 +2370,7 @@ fn collect_loop_preservation_in_stmt(s: &Stmt, out: &mut Vec<LoopPreservationTar
     match s {
         Stmt::Expr(e) => collect_loop_preservation_in_expr(e, out),
         Stmt::Let(ld) => collect_loop_preservation_in_expr(&ld.value, out),
-        Stmt::Return { value: Some(v), .. } => collect_loop_preservation_in_expr(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_loop_preservation_in_expr(v, out),
         Stmt::Assign { value, .. } => collect_loop_preservation_in_expr(value, out),
         _ => {}
     }
@@ -2524,7 +2524,7 @@ fn stmt_has_assignment(s: &Stmt) -> bool {
         // Plan 114.4 Ф.2: scope-local const — constexpr-only, no assignment.
         Stmt::Const(_) => false,
         Stmt::Expr(e) => expr_has_assignment(e),
-        Stmt::Return { value, .. } => value.as_ref().map_or(false, expr_has_assignment),
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => value.as_ref().map_or(false, expr_has_assignment),
         Stmt::Throw { value, .. } => expr_has_assignment(value),
         Stmt::Defer { body, .. } => expr_has_assignment(body),
         // Plan 110 D188: consume scope-block — assignment в init или body
@@ -2533,7 +2533,7 @@ fn stmt_has_assignment(s: &Stmt) -> bool {
             expr_has_assignment(init) || block_has_assignment(body)
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => expr_has_assignment(expr),
-        Stmt::Break(_) | Stmt::Continue(_)
+        Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
         // Plan 136: tuple destructuring assignment — counts as assignment.
         Stmt::TupleAssign { .. } => true,
@@ -4281,7 +4281,7 @@ fn collect_used_idents_in_stmt(s: &Stmt, out: &mut std::collections::HashSet<Str
             collect_used_idents_in_expr(value, out);
             collect_used_idents_in_expr(target, out);
         }
-        Stmt::Return { value: Some(v), .. } => collect_used_idents_in_expr(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_used_idents_in_expr(v, out),
         _ => {}
     }
 }
@@ -4416,7 +4416,7 @@ fn collect_bv_arith_in_stmt(
         }
         Stmt::Expr(e) => collect_bv_arith_in_expr(e, ctx, scope, out),
         Stmt::Assign { value, .. } => collect_bv_arith_in_expr(value, ctx, scope, out),
-        Stmt::Return { value: Some(v), .. } => collect_bv_arith_in_expr(v, ctx, scope, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_bv_arith_in_expr(v, ctx, scope, out),
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             collect_bv_arith_in_expr(expr, ctx, scope, out);
         }
@@ -4613,7 +4613,7 @@ fn idx_stmt_len_safe(stmt: &Stmt, v: &str) -> bool {
                 _ => idx_expr_len_safe(target, v) && idx_expr_len_safe(value, v),
             }
         }
-        Stmt::Break(_) | Stmt::Continue(_) => true,
+        Stmt::Break { .. } | Stmt::Continue(_) => true,
         // `return` (может «вынести»/алиасить v) и прочие stmt — консервативно.
         _ => false,
     }
@@ -4719,7 +4719,7 @@ fn idx_collect_index_objs_block(block: &Block, out: &mut std::collections::HashS
             Stmt::Expr(e) => idx_collect_index_objs_expr(e, out),
             Stmt::Let(decl) => idx_collect_index_objs_expr(&decl.value, out),
             Stmt::Assign { target, value, .. } => { idx_collect_index_objs_expr(target, out); idx_collect_index_objs_expr(value, out); }
-            Stmt::Return { value: Some(e), .. } => idx_collect_index_objs_expr(e, out),
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => idx_collect_index_objs_expr(e, out),
             _ => {}
         }
     }
@@ -4783,7 +4783,7 @@ fn idx_walk_stmt(stmt: &Stmt, ctx: &super::encode::EncodeCtx, backend: &mut dyn 
             }
             idx_walk_expr(value, ctx, backend, frame_safe, proven);
         }
-        Stmt::Return { value: Some(e), .. } => idx_walk_expr(e, ctx, backend, frame_safe, proven),
+        Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => idx_walk_expr(e, ctx, backend, frame_safe, proven),
         _ => {}
     }
 }
@@ -4901,7 +4901,7 @@ fn ovf_block_has_arith(block: &Block) -> bool {
         Stmt::Expr(e) => ovf_expr_has_arith(e),
         Stmt::Let(d) => ovf_expr_has_arith(&d.value),
         Stmt::Assign { target, value, .. } => ovf_expr_has_arith(target) || ovf_expr_has_arith(value),
-        Stmt::Return { value: Some(e), .. } => ovf_expr_has_arith(e),
+        Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => ovf_expr_has_arith(e),
         _ => false,
     }) || block.trailing.as_ref().is_some_and(|t| ovf_expr_has_arith(t))
 }
@@ -4935,7 +4935,7 @@ fn ovf_walk_stmt(stmt: &Stmt, ctx: &super::encode::EncodeCtx, backend: &mut dyn 
             ovf_walk_expr(target, ctx, backend, proven);
             ovf_walk_expr(value, ctx, backend, proven);
         }
-        Stmt::Return { value: Some(e), .. } => ovf_walk_expr(e, ctx, backend, proven),
+        Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => ovf_walk_expr(e, ctx, backend, proven),
         _ => {}
     }
 }

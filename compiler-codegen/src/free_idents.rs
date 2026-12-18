@@ -415,7 +415,7 @@ pub fn collect_truly_free_idents_block(
                 for e in lhs.iter().chain(rhs) { collect_truly_free_idents(e, bound, out); }
             }
             Stmt::Throw { value: e, .. } |
-            Stmt::Return { value: Some(e), .. } =>
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } =>
                 collect_truly_free_idents(e, bound, out),
             _ => {}
         }

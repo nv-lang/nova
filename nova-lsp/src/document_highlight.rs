@@ -377,7 +377,7 @@ fn walk_stmt_writes(stmt: &Stmt, name: &str, text: &str, out: &mut HashSet<usize
                 walk_expr_writes(e, name, text, out);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(e) = value {
                 walk_expr_writes(e, name, text, out);
             }
