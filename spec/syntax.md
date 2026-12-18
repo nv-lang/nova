@@ -38,7 +38,7 @@ The program prints one line. The Russian greeting means “Hello, world!”
 | --- | --- |
 | `module standalone.greeting` | A module groups related declarations. This example belongs to the module named `standalone.greeting`. |
 | `fn main` | The keyword `fn` declares a function. Its name is `main`. |
-| `()` after `main` | The function takes no input values from its caller. |
+| `()` after `main` | The parentheses enclose the function’s parameters. In this example, `main` has no parameters. |
 | `Io` | The function can use console input and output. |
 | `-> ()` | The function returns no data to its caller. |
 | `{ }` | The braces enclose the instructions that run when the function is called. |
