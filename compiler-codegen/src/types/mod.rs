@@ -972,6 +972,8 @@ pub struct CheckedSelectEndpoint {
 
 #[derive(Debug, Default)]
 pub struct ModuleEnv {
+    /// D500: proven direct argument sites and their storage and view types.
+    pub fixed_views: HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     pub types: HashMap<String, TypeDecl>,
     pub fns: HashMap<String, Vec<FnDecl>>,
     pub consts: HashMap<String, ConstDecl>,
@@ -2353,6 +2355,7 @@ fn check_module_impl(
     // #1451/#1452: lift the `#coerce` channel (read by `annotate_map_literals`).
     // #1480: a view no read-only-by-mode position judged sits in an owned one.
     type_check_ctx.report_coerce_view_into_owned(&mut errors);
+    env.fixed_views = type_check_ctx.fixed_views.take();
     env.coerce_sites = type_check_ctx.coerce_sites_buf.take();
     // Plan 104.10 Ф.2 (D379): lift the opt-in IDE per-expression type map. Empty unless
     // `record_expr_types` was set (i.e. via check_module_with_expr_types) — zero-overhead
@@ -4791,6 +4794,7 @@ struct TypeCheckCtx<'a> {
     sum_slots_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     sum_name_wraps_buf: std::cell::RefCell<HashMap<Span, SumNameWrap>>,
     sum_wrap_kinds_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, WrapKind>>,
+    fixed_views: std::cell::RefCell<HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>>,
     /// Registry 221.1 #1451/#1452: lifted into `ModuleEnv.coerce_sites` (see there).
     coerce_sites_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, coerce_door::CoerceSite>>,
     /// Registry 221.1 #1451/#1452: >0 while `assignable` is asked speculatively
@@ -5870,6 +5874,7 @@ impl<'a> TypeCheckCtx<'a> {
             sum_slots_buf: Default::default(),
             sum_name_wraps_buf: Default::default(),
             sum_wrap_kinds_buf: std::cell::RefCell::new(HashMap::new()),
+            fixed_views: Default::default(),
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
             unsafe_gated_casts: std::cell::RefCell::new(HashMap::new()),
@@ -22157,6 +22162,30 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None => checked_ty,
             };
+            // D500: only after overload selection. A returned array has fresh
+            // caller storage, so no sibling argument can invalidate its place.
+            if let TypeRef::Array(elem, _) = checked_ty {
+                let source = arg.expr();
+                if matches!(source.kind, ExprKind::Call { .. }) && source.id.is_set()
+                    && !param.is_mut && !param.consume && !param.is_variadic
+                    && matches!(crate::ast::ParamIsolation::from_param(param),
+                        crate::ast::ParamIsolation::Unspecified | crate::ast::ParamIsolation::Borrow)
+                    && callee.params.len() == 1 && callee.receiver.is_none()
+                    && callee.generics.is_empty() && callee.contracts.is_empty()
+                    && !callee.blocking_attr && !callee.thread_affine_attr
+                    && fixed_view_reader(&callee.body, &param.name)
+                {
+                    if let Some(ty) = self.infer_expr_type(source, scope) {
+                        let storage = self.spell_through_aliases(&ty);
+                        if let TypeRef::FixedArray(_, item, _) = &storage {
+                            if typeref_equal(item, elem) {
+                                self.fixed_views.borrow_mut().insert(source.id, (storage, checked_ty.clone()));
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
             let arg_compat = self.assignable(arg.expr(), checked_ty, gs, &callee_gs, scope);
             // #1452: a `#coerce` view accepted just above must not bind a writable param.
             self.check_coerce_view_into_mut(
@@ -22168,20 +22197,25 @@ impl<'a> TypeCheckCtx<'a> {
             match arg_compat
             {
                 Compat::Bad { found } => {
-                    errors.push(
-                        Diagnostic::new(
-                            format!(
-                                "[E7301] cannot pass `{}` as argument `{}` \
-                                 of type `{}`",
-                                found, param.name, typeref_display(checked_ty),
-                            ),
-                            arg.expr().span,
-                        )
-                        .with_note_at(
-                            format!("parameter `{}` declared here", param.name),
-                            param.span,
+                    let mut diagnostic = Diagnostic::new(
+                        format!(
+                            "[E7301] cannot pass `{}` as argument `{}` of type `{}`",
+                            found, param.name, typeref_display(checked_ty),
                         ),
+                        arg.expr().span,
+                    ).with_note_at(
+                        format!("parameter `{}` declared here", param.name),
+                        param.span,
                     );
+                    if matches!(checked_ty, TypeRef::Array(..))
+                        && self.infer_expr_type(arg.expr(), scope).is_some_and(|t|
+                            matches!(self.spell_through_aliases(&t), TypeRef::FixedArray(..)))
+                    {
+                        diagnostic = diagnostic.with_note(
+                            "D500 requires a verified read-only, non-escaping view with the same element type. Create an owned `[]T` explicitly."
+                        );
+                    }
+                    errors.push(diagnostic);
                 }
                 // Plan 142 (D227): литерал-аргумент вне диапазона sized-param.
                 Compat::OutOfRange { msg } => {
@@ -45826,6 +45860,32 @@ fn has_throw_in_expr(e: &Expr) -> bool {
 // Plan 172.1 U.5.4: `ty_of_ref` (TypeRef → lossy `Ty`) was deleted — its sole consumer
 // (the `never` propagation check) now uses `ResolvedType::from_type_ref` (which mirrors
 // `ty_of_ref`'s `never`/collapse rules losslessly). `Ty` enum deleted with it.
+
+// A closed proof for leaf readers. No address-taking, forwarding,
+// captures, stores or slices. Only the element value or length can leave.
+fn fixed_view_reader(body: &FnBody, param: &str) -> bool {
+    fn read(e: &Expr, param: &str) -> bool {
+        let root = |e: &Expr| matches!(&e.kind, ExprKind::Ident(id) if id == param);
+        match &e.kind {
+            ExprKind::IntLit(_) => true,
+            ExprKind::Index { obj, index } => root(obj) && read(index, param),
+            ExprKind::Call { func, args, trailing, .. } =>
+                args.is_empty() && trailing.is_none() &&
+                matches!(&func.kind, ExprKind::Member { obj, name } if name == "len" && root(obj)),
+            ExprKind::Binary { left, right, .. } => read(left, param) && read(right, param),
+            ExprKind::As(inner, _) => read(inner, param),
+            _ => false,
+        }
+    }
+    match body {
+        FnBody::Expr(e) => read(e, param),
+        FnBody::Block(b) => match (b.stmts.as_slice(), b.trailing.as_deref()) {
+            ([], Some(e)) | ([Stmt::Return { value: Some(e), .. }], None) => read(e, param),
+            _ => false,
+        },
+        _ => false,
+    }
+}
 
 /// D84: structural equality для TypeRef (игнорирует Span'ы).
 ///

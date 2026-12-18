@@ -1,0 +1,18 @@
+// EXPECT_STDOUT once5
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.r1983_fixed_view
+
+fn fixed() Io -> [3]int {
+    print("once")
+    [1, 2, 3]
+}
+
+fn readit(xs []int) -> int => xs[1] + xs.len()
+
+fn bytes4() -> [4]u8 => [1, 2, 3, 4]
+fn last(xs []u8) -> u8 { return xs[3] }
+
+fn main() Io {
+    assert(last(bytes4()) == 4)
+    println("${readit(fixed())}")
+}

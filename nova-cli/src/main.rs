@@ -5643,6 +5643,7 @@ fn cmd_build_oracle(
                 emitter.set_resolved_types(&build_env.resolved_types);
                 emitter.set_select_endpoints(&build_env.select_endpoints);
                 emitter.set_resolved_callees(&build_env.resolved_callees);
+                emitter.fixed_views.clone_from(&build_env.fixed_views);
                 emitter.set_lock_codegen_facts(&build_env.lock_transfer_calls, &build_env.lock_synchronous_callbacks);
                 // #669 (2026-08-15, third occurrence of the F.4c class): the two
                 // OTHER checker channels the test/standalone drivers feed were still

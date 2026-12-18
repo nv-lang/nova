@@ -1426,6 +1426,8 @@ pub struct CEmitter {
     /// [M-172.1-U4-typedir-substrate]
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_callees: std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
+    /// D500 direct arguments proven by the type checker.
+    pub fixed_views: std::collections::HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
     lock_synchronous_callbacks: HashMap<crate::ast::ExprId, Span>,
     /// №658 (реестр 221.1): the bare-variant-ctor channel (bare `Variant(args)`
@@ -3190,6 +3192,7 @@ impl CEmitter {
             resolved_types: std::collections::HashMap::new(),
             select_endpoints: std::collections::HashMap::new(),
             pattern_variant_types: std::collections::HashMap::new(),
+            fixed_views: Default::default(),
             resolved_callees: std::collections::HashMap::new(),
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
@@ -38238,6 +38241,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             None => self.emit_expr_inner(expr),
         }?;
         if transferred { self.disarm_returned_value(expr, false); }
+        // D500: both compound literals live in the enclosing C block.
+        // Keep the producer inline so conditional execution is preserved.
+        if let Some((storage @ TypeRef::FixedArray(n, _, _), view)) = self.fixed_views.get(&expr.id) {
+            let array = self.type_ref_to_c(storage)?;
+            let vec_ptr = self.type_ref_to_c(view)?;
+            let vec = vec_ptr.trim_end_matches('*');
+            return Ok(format!("(&({vec}){{ .data = (({array}[]){{ {result} }})[0].data, .len = {n}, .cap = {n} }})"));
+        }
         Ok(result)
     }
 
