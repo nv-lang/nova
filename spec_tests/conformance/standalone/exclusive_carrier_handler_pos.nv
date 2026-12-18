@@ -12,7 +12,7 @@
 // bound), neg/exclusive_carrier_handler_neg_marked.nv (a marked handler).
 module standalone.exclusive_carrier_handler_pos
 
-type ExclHandler[E forbid Exclusive] fn(int) -> int
+type ExclHandler[E forbid Exclusive SameThread] fn(int) -> int
 
 fn excl_serve(h ExclHandler) {
     supervised {

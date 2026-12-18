@@ -6,8 +6,7 @@
 // annotated `fn() forbid Exclusive -> ()` and bound to a closure whose
 // row carries the marker: a second closure of the same frame holds the
 // same boxed `excl_count`. The outer closure captures `excl_i`, the marker
-// travels with the value (D493 §4), and the boundary refuses the call —
-// the annotation does not erase it.
+// travels with the value (D493 §4). Both the binding and the call fail.
 
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
@@ -16,6 +15,7 @@ module neg.exclusive_local_forbid_annot_marked_neg
 fn main() {
     mut excl_count = 0
     ro excl_first = || { excl_count += 1 }
+    // nova:expect E_FIBER_UNSAFE_ARG -- the local slot forbids the captured marker (D493 §3)
     ro excl_i fn() forbid Exclusive -> () = || { excl_count += 1 }
     ro excl_outer = || { excl_i() }
     supervised {

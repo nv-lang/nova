@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 421
+module p279_detach.transfer
+type Ticket consume { id int }
+fn Ticket.new(id int) -> Ticket => { id }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) Io -> () { print("${@id}") }
+fn launch() Detach Io -> () {
+    consume a = Ticket.new(1)
+    consume b = Ticket.new(2)
+    detach consume a, b { print("4") }
+}
+fn main() Detach Io -> () { launch() }

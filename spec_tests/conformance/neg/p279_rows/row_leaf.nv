@@ -1,0 +1,4 @@
+module p279_rows.row_leaf
+
+export fn affine() SameThread -> () {}
+export fn relay() -> () { affine() }

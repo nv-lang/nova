@@ -116,8 +116,15 @@ fn Checker @type_seen(name str) -> bool {
 /// declaration rule refuses, the parameter binder only asks whether the
 /// declaration rule already spoke (and stays silent if so -- the cascade class).
 fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Node] {
+    mut row_end = at
     for i in at..kids.len() {
         ro c = kids[i]
+        if i < row_end { continue }
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.RParen {
+            mut j = i + 1
+            while j < kids.len() && kids[j].is_ident() { j += 1 }
+            if j < kids.len() && kids[j].kind_of() == NodeKind.LeafNode && leaf_kind(kids[j]) == TokenKind.Arrow { row_end = j }
+        }
         match c {
             Leaf(t) => {
                 if t.kind == TokenKind.Assign { return None }
@@ -255,6 +262,7 @@ fn param_shape_is_plain(pk []Node) -> bool {
         match c {
             Leaf(t) => match t.kind {
                 Assign => { return idents <= 2 }
+                KwFn => { return idents == 1 }
                 LParen => { depth += 1 }
                 RParen => { depth -= 1 }
                 Ident => {
@@ -352,6 +360,9 @@ fn Checker mut @report_if_decl_types_undeclared(kids []Node) -> () {
             Leaf(_) => {}
             Branch { kind, .. } => {
                 ro ck = branch_children(c)
+                if kind == NodeKind.Generics || kind == NodeKind.Param || kind == NodeKind.RetType {
+                    @check_forbid_names(ck, kids)
+                }
                 if kind == NodeKind.Recv {
                     // The receiver's type stands first in the group; its
                     // generics are the declaration's own parameters, read above.
@@ -463,3 +474,39 @@ fn Checker mut @report_if_type_body_undeclared(kids []Node) -> () {
         i += 1
     }
 }
+
+/// Resolve every negative row entry, including a bound on a row variable.
+/// An unknown prohibition cannot serve as a proof of absence.
+fn Checker mut @check_forbid_names(kids []Node, decl []Node) -> () {
+    mut negative = false
+    for c in kids {
+        if !c.is_ident() {
+            negative = false
+            continue
+        }
+        ro name = leaf_text(c)
+        if name == "forbid" {
+            negative = true
+            continue
+        }
+        if !negative || safety_builtin(name) || @ctx.effects.def_of(name).is_some() { continue }
+        mut param = false
+        for g in decl {
+            if g.kind_of() != NodeKind.Generics { continue }
+            ro gk = branch_children(g)
+            for i in 1..gk.len() {
+                if !gk[i].is_ident() || leaf_text(gk[i]) != name { continue }
+                if i == 1 || leaf_kind(gk[i - 1]) == TokenKind.Comma { param = true }
+            }
+        }
+        if !param {
+            @report_first_leaf_kind([]Node.of(c), "unknown effect in `forbid`: `${name}` (D493)", DiagKind.UnknownForbid)
+        }
+    }
+}
+
+fn safety_builtin(name str) -> bool =>
+    name == "Exclusive" || name == "SameThread" || name == "Fail" ||
+    name == "Io" || name == "Net" || name == "Db" || name == "Fs" ||
+    name == "Time" || name == "Random" || name == "Log" || name == "Trace" ||
+    name == "Ask" || name == "Alloc" || name == "Detach" || name == "Blocking"

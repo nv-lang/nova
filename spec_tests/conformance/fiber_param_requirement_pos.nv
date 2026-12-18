@@ -8,7 +8,7 @@
 //      that captures nothing dangerous (`ro` state only) is legal.
 //      Plan 279 (D493, amendment 2026-12-08): the slot of a value executed
 //      in a fiber body has to forbid the marker itself, so `g` is written
-//      `fn() forbid Exclusive -> ()`; a parameter without the forbid is
+//      `fn() forbid Exclusive SameThread -> ()`; a parameter without the forbid is
 //      `Undecided` on the boundary (D5).
 //   2. `p238f3_seed_middleware`'s parameter `f` is required TRANSITIVELY
 //      (rule 2 — forwarded, unchanged, into the helper's own required
@@ -24,7 +24,7 @@
 
 module spec_tests.conformance
 
-fn p238f3_seed_helper(g fn() forbid Exclusive -> ()) {
+fn p238f3_seed_helper(g fn() forbid Exclusive SameThread -> ()) {
     supervised {
         spawn {
             g()
@@ -32,7 +32,7 @@ fn p238f3_seed_helper(g fn() forbid Exclusive -> ()) {
     }
 }
 
-fn p238f3_seed_middleware(f fn() forbid Exclusive -> ()) {
+fn p238f3_seed_middleware(f fn() forbid Exclusive SameThread -> ()) {
     p238f3_seed_helper(f)
 }
 
@@ -44,7 +44,7 @@ fn p238f3_seed_middleware(f fn() forbid Exclusive -> ()) {
 // («undefined nova_fn_p238f3_run_on_worker») — фикстура даёт телу заглушку;
 // проверяется ровно то же: атрибут на параметре функционального типа виден
 // проверке передачи, вывод внутрь тела не нужен.
-export fn p238f3_run_on_worker(#fiber_safe task fn() forbid Exclusive -> ()) -> () => task()
+export fn p238f3_run_on_worker(#fiber_safe task fn() forbid Exclusive SameThread -> ()) -> () => task()
 
 test "p238f3: passing a Safe closure directly into a required parameter — legal (rule 1)" {
     ro shared_count = 42

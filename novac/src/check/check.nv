@@ -297,16 +297,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     ro fk = past_field_ro(past_field_visibility(children))
                     @report_if_missing_type(fk,
                         "outside the E1 subset: field must declare a type")
-                    // A FN-TYPED field (task 134, the parameter door's own
-                    // class): the type READS (D43) as a flat leaf run whose
-                    // first leaf is KwFn, and an own record's every field is
-                    // printed through `c_type`, which ices on a function type
-                    // (mangle.nv). Refused by name here, where the
-                    // declaration is judged, so the ice path stays unarmed.
-                    if fk.len() >= 2 && fk[1].kind_of() == NodeKind.LeafNode &&
-                        leaf_kind(fk[1]) == TokenKind.KwFn {
-                        @report_first_leaf_of(fk, FN_FIELD_MSG)
-                    }
+                    // Function fields have the same NovaClosBase layout as
+                    // parameters. Check writes and projections after typing.
                 }
                 RetType => {
                     // The return type is a type reference too, and it was
@@ -725,7 +717,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         leaf_kind(children[2]) == TokenKind.KwRo
                     ro typed = children.len() > 4 && !view && init_k != NodeKind.RecordCtor
                     if typed && is_ty(@declared_local_type(children)) {
-                        @walk(children[children.len() - 1], init_pos: true, handler_pos: true)
+                        @walk(children[children.len() - 1], init_pos: true, handler_pos: true, closure_pos: true)
                         return
                     } else if children.len() > 4 {
                         // THE NAME IS READ AND JUDGED, not just the shape: the
@@ -751,7 +743,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     mut i = 0
                     for c in children {
                         @walk(c, init_pos: i == children.len() - 1,
-                              handler_pos: i == children.len() - 1)
+                              closure_pos: i == children.len() - 1, handler_pos: i == children.len() - 1)
                         i += 1
                     }
                     return
@@ -762,7 +754,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // `init_pos` carries.
                     mut i = 0
                     for c in children {
-                        @walk(c, init_pos: i == children.len() - 1)
+                        @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1)
                         i += 1
                     }
                     return

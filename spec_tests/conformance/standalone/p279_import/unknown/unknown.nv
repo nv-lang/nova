@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_import.unknown
+
+import ./leaf
+
+fn cross(task fn() -> ()) -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- invoke calls the open parameter on another fiber
+    supervised { spawn { leaf.invoke(task) } }
+}

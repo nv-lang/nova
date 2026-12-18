@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_relay.unknown
+
+fn clean() -> () {}
+fn marked() -> () {}
+fn relay(task fn() -> (), choose bool) -> fn() -> () {
+    return || { task() }
+}
+fn take(f fn() forbid Exclusive SameThread -> ()) -> () { f() }
+fn outer(task fn() -> ()) Io -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- every possible returned value must meet the slot contract
+    take(relay(task, true))
+    print("ok")
+}

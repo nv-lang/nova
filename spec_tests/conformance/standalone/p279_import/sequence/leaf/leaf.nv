@@ -1,0 +1,4 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
+module sequence.leaf
+fn marked() Exclusive -> () {}
+export fn relay() -> () { marked() }

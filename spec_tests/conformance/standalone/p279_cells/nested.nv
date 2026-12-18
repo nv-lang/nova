@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 12
+module p279_cells.nested
+
+fn make() -> fn() -> int {
+    mut n = 0
+    ro factory = || { || { n += 1; n } }
+    return factory()
+}
+fn main() Io -> () {
+    ro get = make()
+    print("${get()}")
+    print("${get()}")
+}

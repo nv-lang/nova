@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 6
+module p279_parallel.inherited
+
+import std.time.duration
+
+fn job(n int) -> int {
+    1.to_millis().sleep()
+    n
+}
+
+fn main() Io -> () {
+    ro values = parallel for i in 0..4 { job(i) }
+    mut total = 0
+    for v in values { total += v }
+    print("${total}")
+}

@@ -39,7 +39,7 @@ import ../names.{NameTable, NamespaceId}
 import ../builtins.{ENTRY_FN, TypeKind, is_derived_proto}
 import ../types.{TyId, is_ty, Interner}
 import ../sem.{FnTable, FnDef, FnRow, raw_row, no_row, Ctx, ProtoSig, ArgSpec, CallForm, bind_fault, ParamMode}
-import ../sem.{FieldTable, FieldRow, raw_frow, is_frow}
+import ../sem.{SafetyMarks, no_marks, FieldTable, FieldRow, raw_frow, is_frow}
 import ../sem.{bind_slot_of, mode_admits, type_admits, lit_admits, slot_binding_in}
 import ../sem.{ty_source_name, decl_of_ty, gate_names}
 
@@ -234,7 +234,8 @@ fn FnIndex @free_view(fns FnTable, name str) -> int {
 
 /// May a FREE call of the asker reach `row` under the view of its name?
 #realtime nogc
-fn FnIndex @in_view(fns FnTable, row FnRow, view int) -> bool {
+fn FnIndex @in_view(fns FnTable, row FnRow, view int, home str) -> bool {
+    if home != "" { return fns.rows[raw_row(row)].handed_from == home && fns.safety[raw_row(row)].exported }
     if view == 0 { return true }
     if view == 2 { return @is_home(fns, row) }
     @sees_row(fns, row)
@@ -245,7 +246,7 @@ fn FnIndex @in_view(fns FnTable, row FnRow, view int) -> bool {
 /// call of its name, from this asker?
 #realtime nogc
 export fn FnIndex @free_candidate(fns FnTable, row FnRow) -> bool =>
-    @in_view(fns, row, @free_view(fns, fns.rows[raw_row(row)].name))
+    @in_view(fns, row, @free_view(fns, fns.rows[raw_row(row)].name), "")
 
 /// The byte index where the last segment of a dotted module name starts.
 #realtime nogc
@@ -426,6 +427,17 @@ export fn FieldIndex @field_is_owned(fields FieldTable, owner_id TyId, fname str
         r = @next[raw_frow(r)]
     }
     false
+}
+
+/// D493: a field and its safety contract have the same owner.
+export fn FieldIndex @field_ban(fields FieldTable, owner_id TyId, fname str) -> SafetyMarks {
+    mut r = FieldRow(@names.find(fname))
+    while is_frow(r) {
+        ro i = raw_frow(r)
+        if fields.rows[i].owner_id == owner_id { return fields.safety[i] }
+        r = @next[i]
+    }
+    no_marks()
 }
 
 /// Type id of `owner_id`.`fname` — an unknown field past check is an ice.
@@ -688,7 +700,12 @@ fn linear_dominates(fns FnTable, fa FnDef, fb FnDef) -> bool {
 /// argument BOTH ways. The winner is the most specific one (P14 filter 4), and
 /// only a TIE at the top is a set -- which is what the spec says to refuse.
 #realtime nogc
-export fn FnIndex @lookup(fns FnTable, tys Interner, name str, args []ArgSpec, form CallForm) -> FnLookup {
+export fn FnIndex @lookup(fns FnTable, tys Interner, name str, args []ArgSpec, form CallForm) -> FnLookup =>
+    @lookup_in(fns, tys, name, args, form, "")
+
+/// A qualified call ranks only the exported declarations of the selected module.
+#realtime nogc
+export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec, form CallForm, home str) -> FnLookup {
     mut first = no_row()
     // A CANDIDATE for the winner, raised whenever a fitting row beats it. One
     // walk cannot finish the job: a row met later may beat the candidate while
@@ -713,7 +730,7 @@ export fn FnIndex @lookup(fns FnTable, tys Interner, name str, args []ArgSpec, f
     while r >= 0 {
         ro row = FnRow(r)
         r = raw_row(@next[r])
-        if !@in_view(fns, row, view) { continue }
+        if !@in_view(fns, row, view, home) { continue }
         if !fits(fns, tys, row, args, form) { continue }
         if raw_row(first) < 0 {
             first = row
@@ -752,7 +769,7 @@ export fn FnIndex @lookup(fns FnTable, tys Interner, name str, args []ArgSpec, f
     while v >= 0 {
         ro row = FnRow(v)
         v = raw_row(@next[v])
-        if !@in_view(fns, row, view) { continue }
+        if !@in_view(fns, row, view, home) { continue }
         if !fits(fns, tys, row, args, form) { continue }
         if row == winner { continue }
         if !dominates(fns, tys, winner, row) {

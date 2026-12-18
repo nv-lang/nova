@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_rows.row_option_owner
+
+fn affine() SameThread -> () {}
+fn check_value() -> () {
+    ro saved = Some(|| { affine() })
+    supervised {
+        spawn {
+            match saved {
+                // nova:expect E_FIBER_UNSAFE_CALL -- an unproved projection cannot authorize this call
+                Some(task) => task()
+                None => {}
+            }
+        }
+    }
+}

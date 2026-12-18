@@ -2,11 +2,11 @@
 //
 // Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
 // `exclusive_forbid_row_var`, positive side: the proof of a parameter is a
-// row variable with the bound — `serve[E forbid Exclusive](h fn([]u8) E ->
-// int)`. The same contract as `forbid Exclusive` in the concrete row
+// row variable with the bound — `serve[E forbid Exclusive SameThread](h fn([]u8) E ->
+// int)`. The same contract as `forbid Exclusive SameThread` in the concrete row
 // (exclusive_forbid_pos.nv), spelled on the bound: D493 §2 names both forms
 // as the proof a boundary requires, and the Polaris carrier
-// `Handler[E forbid Exclusive]` has this shape.
+// `Handler[E forbid Exclusive SameThread]` has this shape.
 //
 // E3: what passes at the call and at the `detach`:
 //   - a clean named handler — its row is its own;
@@ -19,7 +19,7 @@
 
 module conformance.exclusive
 
-fn excl_serve_row[E forbid Exclusive](h fn([]u8) E -> int) Detach -> () {
+fn excl_serve_row[E forbid Exclusive SameThread](h fn([]u8) E -> int) Detach -> () {
     detach {
         ro excl_hit = h([])
         ro _ = excl_hit

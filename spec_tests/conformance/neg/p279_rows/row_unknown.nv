@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_rows.row_unknown
+
+fn cross[E effects](f fn() E -> ()) E -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- D493 requires proof for every prohibited marker
+    supervised { spawn { f() } }
+}

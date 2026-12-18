@@ -200,7 +200,7 @@ or with `transit_effects = "off"` in `nova.toml`. In
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
 functions. The mode still applies the minimum rule for function slots;
 at a fiber boundary a function slot also needs an explicit
-`forbid Exclusive` (D493).
+`forbid Exclusive SameThread` (D493).
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
@@ -242,10 +242,16 @@ from a fiber boundary, a function slot still accepts any value whose
 row contains the slot's effects, marker or not (D448). To restrict
 ordinary effect operations while a block runs, use a `forbid` block.
 
-In Oracle 0.1.15 the slot contract is checked for `Exclusive`.
-Implementation of `SameThread` is deferred. Capture analysis derives
-the marker for the value. Sequential calls to a marked closure outside
-the boundary are allowed.
+The independent marker `SameThread` requires the same OS thread. Write
+it without arguments in an effect row or a prohibition. The compiler
+infers the owner separately and preserves it through calls, captures,
+storage and returns. A matching type or effect row cannot establish
+that two owners are the same. A local call on the proven owner is legal.
+
+Each prohibition applies independently when storing a value. A slot
+that forbids only `Exclusive` can accept a value carrying only `SameThread`.
+Crossing a boundary without an owner guarantee requires proof that both
+markers are absent, for example `[E forbid Exclusive SameThread]`.
 
 A forbid is written without a comma before `forbid`: in a function
 type's row, `fn() Net Time forbid Exclusive -> ServerResponse`. A forbid

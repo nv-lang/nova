@@ -402,3 +402,28 @@ fn Checker mut @type_closure_arg(c Node, row FnRow, at int, recv_t TyId, pre []T
     }
     @record(c, sig)
 }
+/// A local nullary closure has no parameter types to guess. A statement
+/// block produces unit. For a value tail use the existing inference door.
+fn Checker mut @type_local_closure(e Node) -> () {
+    ro kids = branch_children(e)
+    if closure_param_count(e) != 0 || kids.len() < 2 {
+        @report_first_leaf_of(kids, CLOSURE_LIT_POSITION_MSG)
+        return
+    }
+    ro body = kids[kids.len() - 1]
+    if body.kind_of() == NodeKind.Block {
+        ro bk = branch_children(body)
+        ro last = last_branch_of(bk)
+        if last < 0 || !block_tail_can_place_value(bk[last]) {
+            ro sig = @ctx.tys.fn_type([]TyId.of(@ctx.prims.unit_id))
+            @type_closure_lit(e, sig)
+            // SILENT-OK: type_closure_lit checks and records the unit closure.
+            return
+        }
+    }
+    ro result = @type_closure_core(e, []TyId.new(), no_ty(), true)
+    if is_ty(result) {
+        ro sig = @ctx.tys.fn_type([]TyId.of(result))
+        @record(e, sig)
+    }
+}

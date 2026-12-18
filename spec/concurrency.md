@@ -172,7 +172,11 @@ that every mutating operation of a shared mutable type is atomic or
 protected. The safety requirement also applies at a `#blocking` boundary.
 For a function value read from a parameter, field, local, pattern or
 factory result, the slot must explicitly forbid every marker effect,
-including `Exclusive`. This also applies to indirect calls. Without the
+including `Exclusive` and `SameThread`. An indirect call has the same
+requirement. Only unbound data can cross between different owners.
+The main thread and a resource's creation thread must be distinguished.
+The compiler rejects an unproven owner, even at an FFI boundary.
+Resumption and cleanup, including cancellation, preserve the owner. Without the
 required prohibition the compiler reports `E_FIBER_UNSAFE_CALL`.
 The switch `NOVA_FIBER_INDIRECT` and the diagnostic
 `E_FIBER_INDIRECT_CALL` have been retired. See the [marker rules](effects.md).

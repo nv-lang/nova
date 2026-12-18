@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_import.restricted
+
+import ./leaf as source
+
+fn relay() -> () {}
+fn take(g fn() forbid Exclusive -> ()) {}
+fn main() -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the function value itself carries Exclusive
+    take(source.relay)
+}

@@ -3928,14 +3928,40 @@ fn markers() -> &'static [&'static str] {
     crate::strict_effects::MARKER_EFFECTS
 }
 
+/// D493: a partial contract tests only the markers it forbids. Keep both
+/// facts through closure capture and joins of function-valued returns.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Marks {
+    exclusive: bool,
+    same_thread: bool,
+}
+
+impl Marks {
+    fn union(self, other: Self) -> Self {
+        Self {
+            exclusive: self.exclusive || other.exclusive,
+            same_thread: self.same_thread || other.same_thread,
+        }
+    }
+
+    fn from_names(names: &[&str]) -> Self {
+        Self { exclusive: names.contains(&"Exclusive"), same_thread: names.contains(&"SameThread") }
+    }
+
+    fn violates(self, allowed: &[&str]) -> bool {
+        (self.exclusive && !allowed.contains(&"Exclusive"))
+            || (self.same_thread && !allowed.contains(&"SameThread"))
+    }
+}
+
 /// The row of a fn value as seen at one point of the module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Row {
     /// A closure literal or a named fn: the row IS the value's row.
-    Exact { marked: bool },
+    Exact { marked: Marks },
     /// A value read from a slot (a parameter, a field, a channel, a local
     /// with a fn-type annotation): the row is a LOWER bound (D448 §2). It
-    /// proves the marker absent only by an explicit `forbid Exclusive`.
+    /// proves each marker absent only by an explicit prohibition.
     Slot {
         proven: bool,
         /// The marker effects the slot does NOT forbid (empty when proven).
@@ -4067,7 +4093,9 @@ struct Frame<'a> {
 type WithId = usize;
 
 enum Site<'a> {
+    LocalAssign { target: &'a Expr, value: &'a Expr },
     Call {
+        id: ExprId,
         func: &'a Expr,
         args: Vec<&'a Expr>,
         /// The row of a trailing `fn(..) { .. }` closure, by its span.
@@ -4432,6 +4460,7 @@ fn carrier_fn_type_inner(
 /// Does a (chain of) carrier(s) declare a row variable that forbids the
 /// marker? `Handler[E forbid Exclusive] fn(int) E -> int` — yes; the bound
 /// travels to every instantiation of the name.
+#[cfg(test)]
 fn carrier_row_variable_forbids(
     ty: &TypeRef,
     type_decls: &HashMap<String, &TypeDecl>,
@@ -4512,7 +4541,7 @@ fn fn_row_of_type_in(
     // `Handler[E forbid Exclusive] fn(int) E -> int` is proven for EVERY
     // instantiation, and a written argument (`Handler[Io]`) says nothing
     // about the bound — it is read off the declaration, not the expansion.
-    let carrier_bound = expanded.is_some() && carrier_row_variable_forbids(ty, type_decls, 0, markers);
+    let carrier_missing = expanded.as_ref().map(|_| carrier_unforbidden(ty, type_decls, 0, markers));
     // A written argument (`Open[E]`, `E` being the frame's row variable) is
     // the frame's name; an unwritten one is the carrier's own parameter.
     let unwritten = matches!(peel_ty(ty), TypeRef::Named { generics: args, .. } if args.is_empty());
@@ -4538,8 +4567,8 @@ fn fn_row_of_type_in(
     let by_effects = unbound_markers(effects, &vars, markers);
     let mut missing: Vec<&'static str> =
         by_forbid.iter().filter(|m| by_effects.contains(m)).copied().collect();
-    if carrier_bound {
-        missing.clear();
+    if let Some(open) = carrier_missing {
+        missing.retain(|m| open.contains(m));
     }
     Some(Row::Slot { proven: missing.is_empty(), missing, what, param })
 }
@@ -4851,11 +4880,16 @@ impl<'a> Collector<'a> {
             Stmt::Assign { target, value, .. } => {
                 if let ExprKind::Member { obj, name } = &target.kind {
                     self.sites.push(Site::FieldAssign { obj, field: name, value });
+                } else {
+                    self.sites.push(Site::LocalAssign { target, value });
                 }
                 self.expr(target, Role::Mut, ic);
                 self.expr(value, Role::Read, ic);
             }
             Stmt::TupleAssign { lhs, rhs, .. } => {
+                for (target, value) in lhs.iter().zip(rhs) {
+                    self.sites.push(Site::LocalAssign { target, value });
+                }
                 for e in lhs {
                     self.expr(e, Role::Mut, ic);
                 }
@@ -5007,6 +5041,7 @@ impl<'a> Collector<'a> {
                     _ => None,
                 };
                 self.sites.push(Site::Call {
+                    id: e.id,
                     func,
                     args: args.iter().map(|a| a.expr()).collect(),
                     trailing_fn,
@@ -5269,8 +5304,7 @@ impl<'a> Collector<'a> {
 /// closure it returns is known, or it is not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetVerdict {
-    Clean,
-    Marked,
+    Known(Marks),
     Unknown,
 }
 
@@ -5286,6 +5320,10 @@ struct JudgeCtx<'a> {
     type_decls: &'a HashMap<String, &'a TypeDecl>,
     fn_decls: &'a HashMap<String, Vec<&'a FnDecl>>,
     resolved_types: &'a HashMap<ExprId, super::ResolvedType>,
+    targets: HashMap<ExprId, &'a FnDecl>,
+    resolved: &'a HashMap<ExprId, Span>,
+    by_span: HashMap<Span, &'a FnDecl>,
+    affine: HashSet<Span>,
     all: &'a [Collected<'a>],
     /// A named fn's declaration, by address, to its collected frame.
     frame_of: HashMap<usize, usize>,
@@ -5294,20 +5332,22 @@ struct JudgeCtx<'a> {
 }
 
 struct Judge<'a> {
+    /// Actual callable arguments indexed by declaration, local to this invocation.
+    actuals: HashMap<usize, Row>,
+    frame_index: usize,
     f: &'a Frame<'a>,
     cx: &'a JudgeCtx<'a>,
-    marked: std::cell::RefCell<HashMap<Span, bool>>,
+    marked: std::cell::RefCell<HashMap<Span, Marks>>,
     marking: std::cell::RefCell<Vec<Span>>,
     judged_handlers: HashSet<WithId>,
     errors: Vec<crate::diag::Diagnostic>,
 }
 
-/// `Unknown` over `Marked` over `Clean`.
+/// Any unknown return keeps the result unknown.
 fn worst_of(vs: impl IntoIterator<Item = RetVerdict>) -> RetVerdict {
-    vs.into_iter().fold(RetVerdict::Clean, |worst, v| match (worst, v) {
-        (RetVerdict::Unknown, _) | (_, RetVerdict::Unknown) => RetVerdict::Unknown,
-        (RetVerdict::Marked, _) | (_, RetVerdict::Marked) => RetVerdict::Marked,
-        _ => RetVerdict::Clean,
+    vs.into_iter().fold(RetVerdict::Known(Marks::default()), |a, b| match (a, b) {
+        (RetVerdict::Known(x), RetVerdict::Known(y)) => RetVerdict::Known(x.union(y)),
+        _ => RetVerdict::Unknown,
     })
 }
 
@@ -5612,6 +5652,9 @@ impl<'a> Judge<'a> {
 
     /// The named fn a call resolves to by name and arity.
     fn callee_decl(&self, func: &Expr, argc: Option<usize>) -> Option<&'a FnDecl> {
+        if let Some(fd) = self.cx.targets.get(&func.id) {
+            return Some(*fd);
+        }
         let (name, recv): (&str, Option<String>) = match &func.kind {
             ExprKind::TurboFish { base, .. } => return self.callee_decl(base, argc),
             ExprKind::Ident(n) => {
@@ -5671,7 +5714,20 @@ impl<'a> Judge<'a> {
     }
 
     fn row_of_decl(&self, di: usize, depth: u32) -> Option<Row> {
+        if let Some(row) = self.actuals.get(&di) {
+            return Some(row.clone());
+        }
         let d = &self.f.decls[di];
+        // An initializer is no longer an exact description after a write.
+        // Fall back to the slot contract, checked on every assignment.
+        if d.mutable && self.cx.all[self.frame_index].sites.iter().any(|site| {
+            let Site::LocalAssign { target, .. } = site else { return false };
+            matches!(&target.kind, ExprKind::Ident(name) if self.decl_at(name, target.span.start) == Some(di))
+        }) {
+            return d.ty.as_ref().and_then(|ty| {
+                slot_of_type(ty, self.cx.type_decls, &self.f.generics, "a reassigned binding")
+            }).or_else(|| d.init.and_then(|e| self.resolved_fn_slot(e, "a reassigned binding")));
+        }
         if let Some(ty) = &d.ty {
             let what = if d.is_param {
                 format!("parameter `{}`", d.name)
@@ -5848,6 +5904,11 @@ impl<'a> Judge<'a> {
         if depth > 16 {
             return None;
         }
+        if matches!(e.kind, ExprKind::Member { .. } | ExprKind::Ident(_)) {
+            if let Some(fd) = self.cx.resolved.get(&e.id).and_then(|span| self.cx.by_span.get(span)) {
+                return Some(Row::Exact { marked: self.decl_marked(fd) });
+            }
+        }
         match &e.kind {
             ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. } => {
                 Some(Row::Exact { marked: self.closure_marked(e.span) })
@@ -5862,14 +5923,14 @@ impl<'a> Judge<'a> {
             ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
                 Some(di) => self.row_of_decl(di, depth)
                     .or_else(|| self.resolved_fn_slot(e, &format!("the local `{name}`"))),
-                None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: self.decl_marked(c[0]) }),
             },
             ExprKind::Path(p) => {
                 let n = p.last()?;
                 match self.decl_at(n, e.span.start) {
                     Some(di) => self.row_of_decl(di, depth)
                         .or_else(|| self.resolved_fn_slot(e, &format!("the local `{n}`"))),
-                    None => self.cx.fn_decls.get(n).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                    None => self.cx.fn_decls.get(n).map(|c| Row::Exact { marked: self.decl_marked(c[0]) }),
                 }
             }
             ExprKind::Member { obj, name } => {
@@ -5881,15 +5942,33 @@ impl<'a> Judge<'a> {
             }
             ExprKind::TurboFish { base, .. } => self.row_of_expr(base, depth + 1),
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
-            ExprKind::Call { func, .. } => {
+            ExprKind::Call { func, args, .. } => {
+                if let Some(fd) = self.cx.targets.get(&func.id) {
+                    if let Some(verdict) = self.instantiated_return(fd, args, depth) {
+                        if let RetVerdict::Known(marked) = verdict {
+                            return Some(Row::Exact { marked });
+                        }
+                        return fd.return_type.as_ref().and_then(|ret| {
+                            slot_of_type(ret, self.cx.type_decls, &fd.generics, "a factory result")
+                        }).or_else(|| self.resolved_fn_slot(e, "an unknown factory result"));
+                    }
+                }
                 // A closure that left its frame through a return of a named
                 // fn of this module: the row it was created with (plan 279
                 // P12, holders counted at creation).
                 let picked = self.callee_decl(func, None);
                 match self.verdict_of_call(func, picked) {
-                    RetVerdict::Clean => return Some(Row::Exact { marked: false }),
-                    RetVerdict::Marked => return Some(Row::Exact { marked: true }),
+                    RetVerdict::Known(marked) => return Some(Row::Exact { marked }),
                     RetVerdict::Unknown => {}
+                }
+                // A callable parameter or field is opaque. Only the result
+                // row constrains what comes out, never the factory's own row.
+                if picked.is_none() {
+                    if let Some(ty) = self.expr_type(func, depth + 1) {
+                        if let Some(row) = self.factory_result(&ty, &self.f.generics) {
+                            return Some(row);
+                        }
+                    }
                 }
                 // A factory of this frame — a closure whose body evaluates
                 // to a closure (`ro inner = mk()` with `ro mk = || { || { .. } }`):
@@ -5905,7 +5984,9 @@ impl<'a> Judge<'a> {
                     });
                 }
                 // Any other return: the declared return row is a slot.
-                let fd = picked?;
+                let Some(fd) = picked else {
+                    return self.resolved_fn_slot(e, "an indirect call result");
+                };
                 let ret = fd.return_type.as_ref()?;
                 slot_of_type(ret, self.cx.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
                     // No declared return row: the checker's type of the call.
@@ -5931,19 +6012,22 @@ impl<'a> Judge<'a> {
         }
     }
 
-    fn decl_marked(fd: &FnDecl) -> bool {
-        fd.effects.iter().any(|x| effect_name(x).as_deref().is_some_and(|n| markers().contains(&n)))
+    fn decl_marked(&self, fd: &FnDecl) -> Marks {
+        Marks {
+            exclusive: fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("Exclusive")),
+            same_thread: self.cx.affine.contains(&fd.span),
+        }
     }
 
     // ── Э3.б: the marker of a closure literal ──────────────────────────
 
-    fn closure_marked(&self, span: Span) -> bool {
+    fn closure_marked(&self, span: Span) -> Marks {
         if let Some(m) = self.marked.borrow().get(&span) {
             return *m;
         }
-        let Some(idx) = self.f.closures.iter().position(|c| c.span == span) else { return false };
+        let Some(idx) = self.f.closures.iter().position(|c| c.span == span) else { return Marks::default() };
         if self.marking.borrow().contains(&span) {
-            return false;
+            return Marks::default();
         }
         // A closure created earlier cannot capture one created later, so a
         // closure never waits on its own verdict here.
@@ -5954,23 +6038,34 @@ impl<'a> Judge<'a> {
         m
     }
 
-    fn infer_closure(&self, idx: usize) -> bool {
+    fn infer_closure(&self, idx: usize) -> Marks {
         let c = &self.f.closures[idx];
+        let mut marks = Marks::default();
+        marks.same_thread = !self.cx.affine.is_empty()
+            && self.cx.all[self.frame_index].sites.iter().any(|site| {
+                let Site::Call { func, .. } = site else { return false };
+                c.span.start <= func.span.start && func.span.end <= c.span.end
+                    && self.cx.targets.get(&func.id).is_some_and(|fd| self.cx.affine.contains(&fd.span))
+            });
         for name in &c.free {
             let Some(di) = self.decl_at(name, c.span.start) else { continue };
             // A captured fn value: the marker travels with it (D493 §4).
-            if matches!(self.row_of_decl(di, 0), Some(Row::Exact { marked: true })) {
-                return true;
+            if let Some(row) = self.row_of_decl(di, 0) {
+                match row {
+                    Row::Exact { marked } => marks = marks.union(marked),
+                    Row::Slot { missing, .. } => marks = marks.union(Marks::from_names(&missing)),
+                }
+                continue;
             }
             let mutable = self.f.decls[di].mutable;
             match self.value_kind(self.decl_ty(di, 0), mutable) {
                 ValueKind::Managed => {}
                 // A binding of a type this pass cannot see, `ro` too.
-                ValueKind::Undecided | ValueKind::UndecidedRo => return true,
+                ValueKind::Undecided | ValueKind::UndecidedRo => { marks.exclusive = true; continue; }
                 _ => continue,
             };
             if self.touched_after(di, c.span) || self.other_closure_captures(idx, di) || self.escapes(idx) {
-                return true;
+                marks.exclusive = true;
             }
             // A returned closure leaves its frame — a `mut` parameter of
             // that frame does not: the caller's own binding holds it still,
@@ -5980,10 +6075,10 @@ impl<'a> Judge<'a> {
             // touch is marked above): two readers are the table's single
             // holder (plan 279 P15, the boundary of the P12 rule).
             if c.returned && self.f.decls[di].is_param && mutable {
-                return true;
+                marks.exclusive = true;
             }
         }
-        false
+        marks
     }
 
     /// The frame uses the name again after the closure is created, in a way
@@ -6038,6 +6133,35 @@ impl<'a> Judge<'a> {
 
 // ── what a named fn returns ─────────────────────────────────────────
 
+/// Substitute only for the resolved declaration. A summary containing actuals
+/// must never enter the declaration-only cache, including its closure marks.
+fn instantiated_return(&self, fd: &'a FnDecl, args: &[crate::ast::CallArg], depth: u32) -> Option<RetVerdict> {
+    let key = std::ptr::from_ref(fd) as usize;
+    let ci = *self.cx.frame_of.get(&key)?;
+    if !fd.params.iter().any(|p| matches!(peel_ty(&p.ty), TypeRef::Func { .. })) {
+        return None;
+    }
+    let mut callee = self.for_frame(ci);
+    for (pos, arg) in args.iter().enumerate() {
+        if arg.is_spread() { break; }
+        let index = match arg.arg_name() {
+            Some(name) => fd.params.iter().position(|p| p.name == name)?,
+            None => pos,
+        };
+        let Some(p) = fd.params.get(index) else { continue };
+        if p.is_mut || !matches!(peel_ty(&p.ty), TypeRef::Func { .. }) { continue; }
+        if let Some(row) = self.row_of_expr(arg.expr(), depth + 1) {
+            callee.actuals.insert(index, row);
+        }
+    }
+    if callee.actuals.is_empty() { return None; }
+    if self.cx.judging.borrow().contains(&key) { return Some(RetVerdict::Unknown); }
+    self.cx.judging.borrow_mut().push(key);
+    let verdict = callee.returned_row();
+    self.cx.judging.borrow_mut().pop();
+    Some(verdict)
+}
+
 fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
     let key = std::ptr::from_ref(fd) as usize;
     if let Some(v) = self.cx.verdicts.borrow().get(&key) {
@@ -6057,6 +6181,9 @@ fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
 
 /// Every named fn a call resolves to must answer the same.
 fn verdict_of_call(&self, func: &Expr, picked: Option<&'a FnDecl>) -> RetVerdict {
+    if let Some(fd) = self.cx.targets.get(&func.id) {
+        return self.verdict_of(fd);
+    }
     let Some(fd) = picked else { return RetVerdict::Unknown };
     let name = match &func.kind {
         ExprKind::TurboFish { base, .. } => return self.verdict_of_call(base, picked),
@@ -6075,6 +6202,8 @@ fn verdict_of_call(&self, func: &Expr, picked: Option<&'a FnDecl>) -> RetVerdict
 
 fn for_frame(&self, ci: usize) -> Judge<'a> {
     Judge {
+        actuals: HashMap::new(),
+        frame_index: ci,
         f: &self.cx.all[ci].frame,
         cx: self.cx,
         marked: std::cell::RefCell::new(HashMap::new()),
@@ -6094,8 +6223,7 @@ fn returned_row(&self) -> RetVerdict {
     // A block, an `if`, a `match` is not a value of its own: its branches
     // are.
     worst_of(self.f.returns.iter().filter(|e| !is_branching(e)).map(|e| match self.row_of_expr(e, 0) {
-        Some(Row::Exact { marked: false }) => RetVerdict::Clean,
-        Some(Row::Exact { marked: true }) => RetVerdict::Marked,
+        Some(Row::Exact { marked }) => RetVerdict::Known(marked),
         _ => RetVerdict::Unknown,
     }))
 }
@@ -6104,8 +6232,12 @@ fn returned_row(&self) -> RetVerdict {
 
     fn refuse_boundary(&mut self, row: &Row, site: Span, bd: &str, callee: &str) {
         let msg = match row {
-            Row::Exact { marked: false } | Row::Slot { proven: true, .. } => return,
-            Row::Exact { marked: true } => format!(
+            Row::Slot { proven: true, .. } => return,
+            Row::Exact { marked } if *marked == Marks::default() => return,
+            Row::Exact { marked } if marked.same_thread => format!(
+                "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body requires `SameThread` (D493). The boundary does not guarantee the owner thread."
+            ),
+            Row::Exact { .. } => format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
                  carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08): \
                  it holds an alias that needs exclusive access, and under M:N \
@@ -6113,12 +6245,9 @@ fn returned_row(&self) -> RetVerdict {
                  does not write the marker: it is inferred where a closure is created over such an \
                  alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
             ),
-            Row::Slot { proven: false, param: Some(p), .. } => format!(
-                "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body — the parameter \
-                 may carry `Exclusive`: its row does not forbid the marker, and it has no row \
-                 variable with the bound `[E forbid Exclusive]` (D493 §4, D446). \
-                 Fix: declare the parameter as `fn() forbid Exclusive -> ()`, or give the function \
-                 a row variable with that bound, so a marked argument is refused where it is passed."
+            Row::Slot { proven: false, param: Some(p), missing, .. } => format!(
+                "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body is `Undecided`: the row lacks `forbid {}` (D493). The boundary requires every marker to be forbidden.",
+                forbid_text(missing)
             ),
             Row::Slot { proven: false, missing, what, param: None } => format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value is read \
@@ -6138,17 +6267,9 @@ fn returned_row(&self) -> RetVerdict {
         // changes a foreign signature (the choice between `forbid Exclusive`
         // and a row variable is the author's).
         let advice = match row {
-            Row::Exact { marked: true } => CURE,
-            Row::Slot { param: Some(_), .. } => {
-                "declare the parameter `fn(..) forbid Exclusive -> ..`, or give its function a row \
-                 variable whose bound contains `forbid Exclusive` (`[E forbid Exclusive]`); \
-                 `[E effects]` carries the effects of the actual value and none of its \
-                 prohibitions, so it does not prove the slot"
-            }
-            _ => {
-                "add `forbid Exclusive` to the row of the slot the value is read from, or \
-                 `[E forbid Exclusive]` to the function that declares it"
-            }
+            Row::Exact { marked } if marked.same_thread => "keep the call on its owner thread",
+            Row::Exact { .. } => CURE,
+            _ => "use `forbid Exclusive SameThread` on the slot or its row variable",
         };
         self.errors.push(
             crate::diag::Diagnostic::new(msg, site).with_suggestion(
@@ -6160,21 +6281,27 @@ fn returned_row(&self) -> RetVerdict {
     /// Д3: a value stored into a slot whose row forbids the marker. `code` is
     /// `E_FIBER_UNSAFE_ARG` at a contract and `E_FIBER_UNSAFE_CALL` where the
     /// store is itself a boundary (`send`).
-    fn refuse_unfit(&mut self, row: &Option<Row>, site: Span, value: &str, target: &str, code: &str) {
-        let msg = match row {
-            Some(Row::Exact { marked: true }) => format!(
-                "[{code}] {value} passed to {target} carries the marker effect \
-                 `Exclusive`, which that row forbids (`forbid Exclusive`; D493 §3–§4). \
-                 Fix: {CURE}."
-            ),
-            Some(Row::Slot { proven: false, missing, what, .. }) => unfit_undecided_msg(code, value, target, what, missing),
+    fn refuse_unfit(&mut self, row: &Option<Row>, allowed: &[&str], site: Span, value: &str, target: &str, code: &str) {
+        // The target may forbid a strict subset. Compare just that subset,
+        // even when a value comes from another partially bounded slot.
+        let (msg, advice) = match row {
+            Some(Row::Exact { marked }) if marked.violates(allowed) => {
+                let (name, advice) = if marked.same_thread && !allowed.contains(&"SameThread") {
+                    ("SameThread", "keep the value on its owner thread")
+                } else {
+                    ("Exclusive", CURE)
+                };
+                (format!(
+                    "[{code}] {value} passed to {target} carries the marker effect `{name}`, which that row forbids (`forbid {name}`; D493 §3–§4). Fix: {advice}."
+                ), advice.to_string())
+            }
+            Some(Row::Slot { missing, what, .. }) => {
+                let absent: Vec<_> = missing.iter().copied().filter(|m| !allowed.contains(m)).collect();
+                if absent.is_empty() { return; }
+                (unfit_undecided_msg(code, value, target, what, &absent),
+                 format!("add `forbid {}` to the source slot", forbid_text(&absent)))
+            }
             _ => return,
-        };
-        // Plan 279 Э3.г, Д3: no edit — the cure is `#share`, `consume` or
-        // an honest marker somewhere else (plan 279 «Диагностика и fixit»).
-        let advice = match row {
-            Some(Row::Exact { marked: true }) => CURE,
-            _ => "add `forbid Exclusive` to the row of the slot the value is read from",
         };
         self.errors.push(
             crate::diag::Diagnostic::new(msg, site).with_suggestion(
@@ -6208,15 +6335,35 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
+    fn factory_result(&self, ty: &TypeRef, generics: &[GenericParam]) -> Option<Row> {
+        let TypeRef::Func { return_type: Some(ret), .. } = peel_ty(ty) else { return None };
+        slot_of_type(ret, self.cx.type_decls, generics, "the result of a callable slot")
+    }
+
+    /// Check the guarantee when writing a factory, before using it on a read.
+    fn check_factory_store(&mut self, slot: &TypeRef, generics: &[GenericParam], value: &Expr, code: &str) {
+        let Some(Row::Slot { missing, .. }) = self.factory_result(slot, generics) else { return };
+        if missing.len() == markers().len() { return; }
+        let row = self.expr_type(value, 0)
+            .and_then(|ty| self.factory_result(&ty, &self.f.generics))
+            .unwrap_or_else(|| Row::Slot {
+                proven: false, missing: markers().to_vec(),
+                what: "an unknown factory result".to_string(), param: None,
+            });
+        self.refuse_unfit(&Some(row), &missing, value.span, "this result", "the factory result slot", code);
+    }
+
     /// Д3 at a call: every parameter whose row is a `forbid Exclusive`
     /// contract judges the argument written against it.
     fn check_contract(&mut self, func: &Expr, args: &[&Expr], trailing_fn: Option<Span>) {
         let argc = args.len() + usize::from(trailing_fn.is_some());
         let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
         for (p, a) in fd.params.iter().zip(args.iter()) {
-            if let Some(Row::Slot { proven: true, .. }) =
+            self.check_factory_store(&p.ty, &fd.generics, a, "E_FIBER_UNSAFE_ARG");
+            if let Some(Row::Slot { missing, .. }) =
                 fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
+                if missing.len() == markers().len() { continue; }
                 let row = self.row_of_expr(a, 0);
                 let target = format!(
                     "`{}`'s parameter `{}` (row `{}`)",
@@ -6225,16 +6372,16 @@ fn returned_row(&self) -> RetVerdict {
                     render_fn_row(&carrier_fn_type(&p.ty, self.cx.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| p.ty.clone()))
                 );
                 let value = Self::describe_value(a);
-                self.refuse_unfit(&row, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
+                self.refuse_unfit(&row, &missing, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
             }
         }
         if let (Some(span), Some(p)) = (trailing_fn, fd.params.last()) {
-            if let Some(Row::Slot { proven: true, .. }) =
+            if let Some(Row::Slot { missing, .. }) =
                 fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
                 let row = Some(Row::Exact { marked: self.closure_marked(span) });
                 let target = format!("`{}`'s parameter `{}`", fd.name, p.name);
-                self.refuse_unfit(&row, span, "this closure", &target, "E_FIBER_UNSAFE_ARG");
+                self.refuse_unfit(&row, &missing, span, "this closure", &target, "E_FIBER_UNSAFE_ARG");
             }
         }
     }
@@ -6252,12 +6399,14 @@ fn returned_row(&self) -> RetVerdict {
         target: &str,
         code: &str,
     ) {
-        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, self.cx.type_decls, generics, String::new(), None) else {
+        self.check_factory_store(slot, generics, value, code);
+        let Some(Row::Slot { missing, .. }) = fn_row_of_type(slot, self.cx.type_decls, generics, String::new(), None) else {
             return;
         };
+        if missing.len() == markers().len() { return; }
         let row = self.row_of_expr(value, 0);
         let what = Self::describe_value(value);
-        self.refuse_unfit(&row, value.span, &what, target, code);
+        self.refuse_unfit(&row, &missing, value.span, &what, target, code);
     }
 
     /// Entry point (b): `tx.send(g)` — the channel's element row must forbid
@@ -6313,6 +6462,23 @@ fn returned_row(&self) -> RetVerdict {
     }
 
     fn run(&mut self, sites: &[Site<'a>]) {
+        // A local annotation and a return type are contracts too. The
+        // incoming value must be checked before its visible row changes.
+        let frame = self.f;
+        for decl in &frame.decls {
+            if let (Some(ty), Some(init)) = (&decl.ty, decl.init) {
+                self.check_slot_store(ty, &frame.generics, init, "the local slot");
+            }
+        }
+        if let Some(fd) = self.cx.all[self.frame_index].fd {
+            if let Some(ret) = &fd.return_type {
+                for value in &frame.returns {
+                    if !is_branching(value) {
+                        self.check_slot_store(ret, &fd.generics, value, "the return slot");
+                    }
+                }
+            }
+        }
         for site in sites {
             match site {
                 Site::Boundary { withs } => {
@@ -6325,6 +6491,11 @@ fn returned_row(&self) -> RetVerdict {
                     }
                 }
                 Site::Handler { .. } => {}
+                Site::LocalAssign { target, value } => {
+                    if let Some(ty) = self.expr_type(target, 0) {
+                        self.check_slot_store(&ty, &frame.generics, value, "the assignment target");
+                    }
+                }
                 Site::RecordField { type_name, field, value } => {
                     let Some(td) = self.cx.type_decls.get(*type_name).copied() else { continue };
                     let Some(fty) = td_field_ty(td, field) else { continue };
@@ -6339,7 +6510,7 @@ fn returned_row(&self) -> RetVerdict {
                     let target = format!("field `{field}` of `{base}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
                 }
-                Site::Call { func, args, trailing_fn, bd, member } => {
+                Site::Call { func, args, trailing_fn, bd, member, .. } => {
                     if let Some((obj, name)) = member {
                         if *name == "send" {
                             if let Some(v) = args.first() {
@@ -6350,7 +6521,10 @@ fn returned_row(&self) -> RetVerdict {
                         }
                     }
                     if let Some(bd) = bd {
-                        if let Some(row) = self.row_of_expr(func, 0) {
+                        let row = self.cx.targets.get(&func.id)
+                            .map(|fd| Row::Exact { marked: self.decl_marked(fd) })
+                            .or_else(|| self.row_of_expr(func, 0));
+                        if let Some(row) = row {
                             let callee = match &func.kind {
                                 ExprKind::Ident(n) => n.clone(),
                                 _ => "a fn value".to_string(),
@@ -6367,9 +6541,6 @@ fn returned_row(&self) -> RetVerdict {
                         // parameter, in the fiber of the body.
                         for a in args {
                             let Some(row) = self.row_of_expr(a, 0) else { continue };
-                            if matches!(row, Row::Exact { marked: false } | Row::Slot { proven: true, .. }) {
-                                continue;
-                            }
                             self.refuse_boundary(&row, a.span, bd, &Self::render_value(a));
                         }
                     }
@@ -6428,10 +6599,11 @@ fn check_forbid_names(
     }
 }
 
-/// Plan 279 Э3: the `Exclusive` marker of one module. Unconditional
+/// Plan 279: the independent D493 markers of one module. Unconditional
 /// (plan 279 П29: the rollout switch is gone).
 pub fn check_exclusive(
     module: &Module,
+    resolved: &HashMap<ExprId, Span>,
     resolved_types: &HashMap<ExprId, super::ResolvedType>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -6481,7 +6653,44 @@ pub fn check_exclusive(
             frame_of.insert(std::ptr::from_ref(fd) as usize, ci);
         }
     }
+    // Resolve the callee expression through its parent Call node. The
+    // declaration span identifies the overload even across module aliases.
+    let by_span: HashMap<_, _> = fn_decls.values().flatten().map(|fd| (fd.span, *fd)).collect();
+    let mut targets = HashMap::new();
+    for frame in &collected {
+        for site in &frame.sites {
+            if let Site::Call { id, func, .. } = site {
+                if !func.id.is_set() { continue; }
+                if let Some(fd) = resolved.get(id).and_then(|key| by_span.get(key)) {
+                    targets.insert(func.id, *fd);
+                }
+            }
+        }
+    }
+    let mut affine: HashSet<_> = by_span.values()
+        .filter(|fd| fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("SameThread")))
+        .map(|fd| fd.span).collect();
+    if !affine.is_empty() {
+        let mut callers = HashMap::<Span, Vec<Span>>::new();
+        for fd in by_span.values() {
+            super::own_fiber_calls(fd, &mut |e| {
+                if let Some(&callee) = resolved.get(&e.id) {
+                    callers.entry(callee).or_default().push(fd.span);
+                }
+            });
+        }
+        let mut pending: Vec<_> = affine.iter().copied().collect();
+        while let Some(next) = pending.pop() {
+            for &caller in callers.get(&next).into_iter().flatten() {
+                if affine.insert(caller) { pending.push(caller); }
+            }
+        }
+    }
     let cx = JudgeCtx {
+        resolved,
+        by_span,
+        targets,
+        affine,
         type_decls: &type_decls,
         fn_decls: &fn_decls,
         resolved_types,
@@ -6494,6 +6703,8 @@ pub fn check_exclusive(
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
         let mut judge = Judge {
+            actuals: HashMap::new(),
+            frame_index: ci,
             f: &collected[ci].frame,
             cx: &cx,
             marked: std::cell::RefCell::new(HashMap::new()),
@@ -6596,7 +6807,7 @@ mod exclusive_tests {
     #[test]
     fn named_carrier_is_the_fn_type_it_stands_for() {
         let none: Vec<GenericParam> = Vec::new();
-        let own = handler_decls(&["Exclusive"]);
+        let own = handler_decls(markers());
         let row = |t: &TypeRef, g: &[GenericParam]| {
             fn_row_of_type(t, &own, g, String::new(), None).map(|r| (r.clone(), matches!(r, Row::Slot { proven: true, .. })))
         };
@@ -6611,7 +6822,7 @@ mod exclusive_tests {
             fn_row_of_type(&carrier(&[named("E")]), &open, g, String::new(), None)
                 .map(|r| matches!(r, Row::Slot { proven: true, .. }))
         };
-        assert_eq!(open_row(&[row_var("E", &["Exclusive"], false)]), Some(true));
+        assert_eq!(open_row(&[row_var("E", markers(), false)]), Some(true));
         assert_eq!(open_row(&[row_var("E", &[], true)]), Some(false));
         assert_eq!(open_row(&none), Some(false));
         // The carrier's bound does not forbid the marker: `Undecided`.
@@ -6648,8 +6859,9 @@ mod exclusive_tests {
         assert_eq!(proven(&func(&["Io"], &[]), &none), Some(false));
         // `forbid Db` forbids a capability, not the marker.
         assert_eq!(proven(&func(&["Io"], &["Db"]), &none), Some(false));
-        assert_eq!(proven(&func(&[], &["Exclusive"]), &none), Some(true));
-        assert_eq!(proven(&func(&["Io"], &["Exclusive", "Db"]), &none), Some(true));
+        assert_eq!(proven(&func(&[], &["Exclusive"]), &none), Some(false));
+        assert_eq!(proven(&func(&[], markers()), &none), Some(true));
+        assert_eq!(proven(&func(&["Io"], &["Exclusive", "SameThread", "Db"]), &none), Some(true));
         // A marker NAMED in the effects half is no prohibition (D493,
         // amendment of 2026-12-08 item 5: a plain slot takes a marked value).
         assert_eq!(proven(&func(&["Exclusive"], &[]), &none), Some(false));
@@ -6657,7 +6869,7 @@ mod exclusive_tests {
         // A row variable is proven by its bound only.
         assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &[], true)]), Some(false));
         assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Db"], false)]), Some(false));
-        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Exclusive"], false)]), Some(true));
+        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", markers(), false)]), Some(true));
         // A name that is not a row variable of this fn is an ordinary effect.
         assert_eq!(proven(&func(&["E"], &[]), &none), Some(false));
         // Not a fn type: nothing to judge.
@@ -6666,7 +6878,7 @@ mod exclusive_tests {
 
     // Owner's decision 2026-12-08, «Правило полного запрета»: a slot passes a
     // value only when it forbids EVERY marker of the table. Proven on a table
-    // of two markers; the one-marker table of today is the same rule.
+    // of two markers; also test a synthetic second name.
     #[test]
     fn slot_must_forbid_every_marker_of_the_table() {
         let two: &[&'static str] = &["Exclusive", "Second"];
@@ -6745,12 +6957,29 @@ mod exclusive_tests {
     // stays an unproven slot).
     #[test]
     fn returned_verdict_is_the_worst_row() {
-        assert_eq!(worst_of([]), RetVerdict::Clean);
-        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Clean]), RetVerdict::Clean);
-        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Marked]), RetVerdict::Marked);
-        assert_eq!(worst_of([RetVerdict::Marked, RetVerdict::Clean]), RetVerdict::Marked);
-        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Unknown]), RetVerdict::Unknown);
-        assert_eq!(worst_of([RetVerdict::Unknown, RetVerdict::Marked]), RetVerdict::Unknown);
+        let clean = RetVerdict::Known(Marks::default());
+        let exclusive = RetVerdict::Known(Marks::from_names(&["Exclusive"]));
+        let owner = RetVerdict::Known(Marks::from_names(&["SameThread"]));
+        let both = RetVerdict::Known(Marks::from_names(markers()));
+        assert_eq!(worst_of([]), clean);
+        assert_eq!(worst_of([clean, clean]), clean);
+        assert_eq!(worst_of([clean, exclusive]), exclusive);
+        assert_eq!(worst_of([exclusive, clean]), exclusive);
+        assert_eq!(worst_of([clean, RetVerdict::Unknown]), RetVerdict::Unknown);
+        assert_eq!(worst_of([RetVerdict::Unknown, exclusive]), RetVerdict::Unknown);
+        assert_eq!(worst_of([owner, exclusive]), both);
+        assert_eq!(worst_of([exclusive, owner]), both);
+    }
+
+    #[test]
+    fn partial_contracts_check_only_the_prohibited_markers() {
+        let cases: &[&[&str]] = &[&[], &["Exclusive"], &["SameThread"], markers()];
+        for (value, names) in cases.iter().enumerate() {
+            for (allowed, open) in cases.iter().enumerate() {
+                assert_eq!(Marks::from_names(names).violates(open), value & !allowed != 0,
+                           "value={names:?}, permitted={open:?}");
+            }
+        }
     }
 
     #[test]

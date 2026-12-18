@@ -1,0 +1,4 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
+module qualified.leaf
+fn marked() SameThread -> () {}
+export fn relay() -> () { marked() }

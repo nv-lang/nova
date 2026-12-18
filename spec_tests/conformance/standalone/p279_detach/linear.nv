@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_LINEAR_CAPTURE_IN_FIBER
+module p279_detach.linear
+type Ticket consume { id int }
+fn Ticket.new(id int) -> Ticket => { id }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) Io -> () { print("${@id}") }
+fn launch() Detach Io -> () {
+    consume a = Ticket.new(1)
+    // nova:expect E_LINEAR_CAPTURE_IN_FIBER -- a detached child must own the resource
+    detach { print("${a.id}") }
+}

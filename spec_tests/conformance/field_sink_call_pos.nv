@@ -12,19 +12,19 @@
 // Plan 279 (D493, amendment 2026-12-08): the closure is read from a FIELD in
 // a `spawn` body, so the slot has to forbid the marker itself — the field
 // row and the two parameters that fill or forward it are written
-// `fn() forbid Exclusive -> ()` (point «(г) поле», D4/D5).
+// `fn() forbid Exclusive SameThread -> ()` (point «(г) поле», D4/D5).
 
 module spec_tests.conformance
 
-type FieldSinkCallHolderShare { f fn() forbid Exclusive -> () }
+type FieldSinkCallHolderShare { f fn() forbid Exclusive SameThread -> () }
 
-fn FieldSinkCallHolderShare.new(f fn() forbid Exclusive -> ()) -> FieldSinkCallHolderShare => { f }
+fn FieldSinkCallHolderShare.new(f fn() forbid Exclusive SameThread -> ()) -> FieldSinkCallHolderShare => { f }
 
 type FieldSinkCallOuterShare { inner FieldSinkCallHolderShare }
 
 fn FieldSinkCallOuterShare.new(inner FieldSinkCallHolderShare) -> FieldSinkCallOuterShare => { inner }
 
-fn call_it_share(g fn() forbid Exclusive -> ()) => g()
+fn call_it_share(g fn() forbid Exclusive SameThread -> ()) => g()
 
 test "field-sink call, #share-захват (AtomicInt) во всех формах вызова поля-замыкания — легально" {
     mut counter = AtomicInt.new(0)

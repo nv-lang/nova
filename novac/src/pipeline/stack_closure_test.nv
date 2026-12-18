@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D431 capture identity and D493 boundary checks.
+// Role: distinguish a synchronous local call from an escaping stack reference.
+// Used by: the novac pipeline tests.
+// Guarded by: check-novac-module-tests.
+module novac.pipeline
+
+test "a stack capture cannot escape before shared cell lowering" {
+    ro (bad, _) = compile_to_c("fn make() -> fn() -> int {\n mut n = 0\n ro task = || { n += 1; n }\n return task\n}\nfn main() Io -> () {\n ro get = make()\n println(get())\n}", std_decls())
+    assert(messages(bad).contains("requires shared cell lowering"), messages(bad))
+    ro (good, _) = compile_to_c("fn main() Io -> () {\n mut n = 40\n ro inc = || { n += 1 }\n inc()\n inc()\n println(n)\n}", std_decls())
+    assert(good.len() == 0, messages(good))
+}

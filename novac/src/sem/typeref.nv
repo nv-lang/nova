@@ -165,8 +165,11 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
         if close < 0 { return no_ty() }
         // The result: behind `->`, or unit by omission -- Nova writes unit
         // by writing nothing, and the parser's own note says so.
-        ro res = if close + 1 < pk.len() && is_leaf_kind(pk[close + 1], TokenKind.Arrow) {
-            ty_of_type_ref(pk, close + 2, recv_t, tps, param_rows, types, defs, tys)
+        // The D493 row constrains the value, not its calling convention.
+        mut arrow = close + 1
+        while arrow < pk.len() && pk[arrow].is_ident() { arrow += 1 }
+        ro res = if arrow < pk.len() && is_leaf_kind(pk[arrow], TokenKind.Arrow) {
+            ty_of_type_ref(pk, arrow + 1, recv_t, tps, param_rows, types, defs, tys)
         } else {
             ty_of_type_name(UNIT_TYPE_NAME, tps, param_rows, types, defs)
         }
@@ -392,11 +395,29 @@ export fn tparam_slot(name str, tps []str) -> Option[int] {
 ///
 /// Brackets and commas are leaves too (the tree is lossless), so only
 /// identifier leaves are names.
+fn runtime_params(gk []Node) -> []Node {
+    // Row variables have no runtime type argument. Filter whole entries,
+    // preserving the same positions for names, bounds and linear modes.
+    mut out = []Node.new()
+    mut start = 1
+    for i in 1..gk.len() {
+        if !is_leaf_kind(gk[i], TokenKind.Comma) && !is_leaf_kind(gk[i], TokenKind.RBracket) { continue }
+        ro row = start + 1 < i && gk[start + 1].is_ident() &&
+            (leaf_text(gk[start + 1]) == "effects" || leaf_text(gk[start + 1]) == "forbid")
+        if !row && start < i {
+            if out.len() > 0 { out.push(gk[start - 1]) }
+            for j in start..i { out.push(gk[j]) }
+        }
+        start = i + 1
+    }
+    out
+}
+
 export fn generic_names(kids []Node) -> []str {
     mut out = []str.new()
     for c in kids {
         if c.kind_of() != NodeKind.Generics { continue }
-        out.append(names_of_generics(branch_children(c)))
+        out.append(names_of_generics(runtime_params(branch_children(c))))
     }
     out
 }
@@ -505,8 +526,8 @@ export fn bounds_of_generics(gk []Node) -> []str {
     out
 }
 
-/// The TYPE a declaration's return declares, or `no_ty()` when it declares
-/// none (legal for `main` only; the backends ice on absence rather than invent).
+/// D20: omission in a block means unit. An expression body instead
+/// leaves its result pending for D45. An unreadable annotation stays absent.
 ///
 /// Two spellings, one door: `-> int` names a type, `-> ()` is punctuation. The
 /// caller used to spell both out, which is how the unit could be missed in one
@@ -514,8 +535,13 @@ export fn bounds_of_generics(gk []Node) -> []str {
 export fn ret_ty_of_decl(fk []Node, tps []str, param_rows []TyId,
                          types []TypeDef, defs DefTable, mut tys Interner) -> TyId {
     mut ret = no_ty()
+    mut written = false
     for r in fk {
+        if r.kind_of() == NodeKind.Block && !written {
+            return ty_of_type_name(UNIT_TYPE_NAME, tps, param_rows, types, defs)
+        }
         if r.kind_of() != NodeKind.RetType { continue }
+        written = true
         ro rk = branch_children(r)
         if ret_is_unit(rk) {
             ret = ty_of_type_name(UNIT_TYPE_NAME, tps, param_rows, types, defs)
@@ -553,28 +579,12 @@ fn decl_ret_is_ro(fk []Node) -> bool {
 /// call the unit a tuple, and the collector, which needs its type id), so it is
 /// a door rather than two spellings of one test.
 export fn ret_is_unit(rk []Node) -> bool {
-    mut saw_lparen = false
-    for c in rk {
-        if c.kind_of() != NodeKind.LeafNode { continue }
-        ro k = leaf_kind(c)
-        if k == TokenKind.LParen {
-            saw_lparen = true
-            continue
-        }
-        if k == TokenKind.RParen {
-            if saw_lparen {
-                return true
-            } else {
-                // A closing paren with no opening one before it: recovery
-                // debris, and the walk keeps looking.
-                continue
-            }
-        }
-        if k == TokenKind.Arrow { continue }
-        // Anything else between the parens means this is not the unit.
-        if saw_lparen { return false } else { continue }
-    }
-    false
+    // Only the result head can spell unit. An empty parameter list or
+    // nested unit inside a function result says nothing about that head.
+    mut at = 0
+    if rk.len() > 0 && is_leaf_kind(rk[0], TokenKind.Arrow) { at = 1 }
+    at + 1 < rk.len() && is_leaf_kind(rk[at], TokenKind.LParen) &&
+        is_leaf_kind(rk[at + 1], TokenKind.RParen)
 }
 
 /// The TYPE a protocol signature's parameter declares, or `no_ty()`.
@@ -647,7 +657,7 @@ fn generic_linear(kids []Node) -> []bool {
     mut out = []bool.new()
     for c in kids {
         if c.kind_of() != NodeKind.Generics { continue }
-        out.append(linear_of_generics(branch_children(c)))
+        out.append(linear_of_generics(runtime_params(branch_children(c))))
     }
     out
 }
@@ -657,7 +667,7 @@ export fn generic_bounds(kids []Node) -> []str {
     mut out = []str.new()
     for c in kids {
         if c.kind_of() != NodeKind.Generics { continue }
-        out.append(bounds_of_generics(branch_children(c)))
+        out.append(bounds_of_generics(runtime_params(branch_children(c))))
     }
     out
 }
@@ -695,7 +705,7 @@ export fn generics_have_consume(kids []Node) -> bool {
 export fn generics_have_protocol_bound(kids []Node) -> bool {
     for c in kids {
         if c.kind_of() != NodeKind.Generics { continue }
-        ro gk = branch_children(c)
+        ro gk = runtime_params(branch_children(c))
         mut extra = 0
         mut entries = 1
         mut expect_name = true

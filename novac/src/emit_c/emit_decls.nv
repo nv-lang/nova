@@ -16,6 +16,7 @@
 // (NOVAC_TAG_*, novac_make_*, P24).
 
 module novac.emit_c
+import ../sem.{raw_row}
 
 import ../sem.{Ctx, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
 import ../sem.{VariantRow, variant_range_of, raw_vrow, is_value_sum, is_value_record}
@@ -382,6 +383,17 @@ fn Emitter mut @emit_one_structural_typedef(t TyId, mut fwd []str) -> () {
 fn Emitter @option_typedef_ids(insts []Instantiation) -> []int {
     mut cands = []TyId.new()
     cands.append(@unit_types(insts))
+    // A signature alone can introduce Option[fn]. All callable signatures
+    // use the same pointer layout. Deduplicate their typedef by C name.
+    for row in @out.selected_fns {
+        if !@ctx.fns.compiles_body(row) || !@reach.has(row) { continue }
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        if is_ty(fd.ret_id) && @is_option_inst(fd.ret_id) && @ctx.tys.kind_of(@ctx.tys.arg(fd.ret_id, 0)) == TypeKind.TkFn { cands.push(fd.ret_id) }
+        for i in 0..fd.param_cnt {
+            ro pt = @ctx.fns.params[fd.param_off + i].type_id
+            if is_ty(pt) && @is_option_inst(pt) && @ctx.tys.kind_of(@ctx.tys.arg(pt, 0)) == TypeKind.TkFn { cands.push(pt) }
+        }
+    }
     for d in @ctx.foreign_types_cnt..@ctx.types.len() {
         ro td = @ctx.types[d]
         ro frange = field_range_of(td) ?? (no_frow(), 0)
@@ -418,7 +430,7 @@ fn Emitter @option_typedef_ids(insts []Instantiation) -> []int {
         // own struct bodies by the instance's NAME, the same question
         // emit_instance_structs.nv asks of a record instance. Reachable since
         // the type reader stopped flattening `Option[[]int]` into `Option[int]`.
-        if pk != TypeKind.TkApp {
+        if pk != TypeKind.TkApp && pk != TypeKind.TkFn {
             ro declared = pk == TypeKind.TkRecord || pk == TypeKind.TkSum || pk == TypeKind.TkNewtype
             // A STRUCTURAL STACK TERM (registry #1788) answers `declared` false
             // too, yet its body does print, through `emit_structural_typedefs`
@@ -449,7 +461,7 @@ fn Emitter @option_typedef_ids(insts []Instantiation) -> []int {
         ro rid = raw_ty(t)
         mut dup = false
         for seen in ids {
-            if seen == rid {
+            if seen == rid || (pk == TypeKind.TkFn && c_type(@ctx, TyId(seen)) == c_type(@ctx, t)) {
                 dup = true
             } else {
                 // Not this one; the flag only ever turns on (P31).

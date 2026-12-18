@@ -1,0 +1,10 @@
+// EXPECT_STDOUT ok
+module p279_field_calls.local
+
+type Box value { task fn() -> () }
+fn affine() SameThread -> () {}
+fn main() Io -> () {
+    ro box = Box { task: affine }
+    box.task()
+    print("ok")
+}

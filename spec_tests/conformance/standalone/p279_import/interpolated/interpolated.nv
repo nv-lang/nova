@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 4243
+module p279_import.interpolated
+
+import ./leaf as other
+
+fn relay(x int) -> int => x + 2
+fn main() Io -> () {
+    print("${other.relay(41)}")
+    print("${relay(41)}")
+}

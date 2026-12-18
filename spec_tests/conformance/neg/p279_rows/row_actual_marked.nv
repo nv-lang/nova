@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_rows.row_actual_marked
+
+fn affine() SameThread -> () {}
+fn invoke(task fn() -> ()) -> () { task() }
+fn relay(task fn() -> ()) -> () { invoke(task) }
+
+fn check_value() -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- the called argument retains its owner through two calls
+    supervised { spawn { relay(affine) } }
+}

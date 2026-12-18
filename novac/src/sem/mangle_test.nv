@@ -247,3 +247,18 @@ test "a literal's line continuation eats the break AND the next line's indentati
     assert(literal_as_c_text("\"a\\\\nb\"") == "\"a\\\\nb\"", literal_as_c_text("\"a\\\\nb\""))
     assert(literal_as_c_text("\"plain\"") == "\"plain\"", "a literal with no continuation must pass through")
 }
+
+test "function instance arguments distinguish parameters and result despite a shared layout (#2504)" {
+    mut ctx = collect_types(empty_file())
+    ro i = ctx.prims.int_id
+    ro b = ctx.prims.bool_id
+    ro ii = ctx.tys.fn_type([]TyId.of(i, i))
+    ro ib = ctx.tys.fn_type([]TyId.of(i, b))
+    ro bb = ctx.tys.fn_type([]TyId.of(b, b))
+    ro zero = ctx.tys.fn_type([]TyId.of(b))
+    assert(instance_arg_spelling(ctx, i) == "nova_int")
+    assert(instance_arg_spelling(ctx, ii) != instance_arg_spelling(ctx, ib))
+    assert(instance_arg_spelling(ctx, ib) != instance_arg_spelling(ctx, bb))
+    assert(instance_arg_spelling(ctx, bb) != instance_arg_spelling(ctx, zero))
+    assert(c_type(ctx, ii) == c_type(ctx, bb))
+}

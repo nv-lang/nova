@@ -28,7 +28,7 @@ module novac.emit_c
 
 import ../tree.{Node, NodeKind}
 import ../builtins.{UNIT_C_NAME, SUPERVISOR_EFFECT}
-import ../sem.{branch_children, leaf_text, effect_slot_c, c_type, is_unit_ty}
+import ../sem.{parallel_scope, branch_children, leaf_text, effect_slot_c, c_type, is_unit_ty}
 import ../types.{TyId}
 import ../lower.{FnBuilder, Terminator, BlockId}
 
@@ -203,7 +203,7 @@ fn Emitter mut @emit_sup_join(u int, has_cancel bool = false) -> () {
 /// live children holding pointers into a queue whose stack frame was about to
 /// die (registry 221.1, the body-fail row). The outer label restores the scope
 /// and leaves the handler/rethrow to `@emit_sup_outer_fail`.
-fn Emitter mut @emit_sup_end_ok(u int, has_cancel bool = false, has_outer bool = true) -> () {
+fn Emitter mut @emit_sup_end_ok(u int, has_cancel bool = false, has_outer bool = true, collecting bool = false) -> () {
     if has_cancel {
         @body.append("        _novac_supok${u}: ;\n")
     } else {
@@ -217,6 +217,9 @@ fn Emitter mut @emit_sup_end_ok(u int, has_cancel bool = false, has_outer bool =
     @emit_sup_restore_fail(u, has_cancel)
     @body.append("        goto _novac_supdone${u};\n")
     @body.append("        _novac_sgfail${u}: ;\n")
+    if collecting {
+        @body.append("        nova_chan_writer_close(_novac_pair${u}.tx);\n")
+    }
     @body.append("        nova_fail_pop();\n")
     @body.append("        nova_scope_disarm_early_deadline(_novac_sedl${u});\n")
     // Registry 221.1 №2060 (D442 / D75 / D408): a CANCEL out of the body is
@@ -347,6 +350,7 @@ fn Emitter mut @emit_sup_outer_fail(u int, ot_at int, res str, ot_ret str, has_o
 /// after the join, so its body runs EAGERLY, before the join (the statement
 /// form's own shape); it answers `NOVA_UNIT`, a value of the unit type.
 fn Emitter mut @emit_supervised_value(e Node, ty TyId) -> str {
+    if parallel_scope(e) { return @emit_parallel_value(e, ty) }
     ro kids = branch_children(e)
     ro body = kids[kids.len() - 1]
     ro idx = sup_arg_indexes(kids)

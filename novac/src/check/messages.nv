@@ -68,14 +68,7 @@ const NESTING_TOO_DEEP_MSG = "outside the subset: nesting is deeper than 512 lev
 /// reg 1089; the 118-corpus sweep's consume_tour).
 const DEFER_MSG = "outside the subset: `defer` is not compiled yet -- running the body at scope exit, LIFO, on every way out (D90) is the effects/consume horizon's debt (E2)"
 
-/// The fn-typed FIELD of an own record (task 134 hunt, finding
-/// fn-field-no-door). The type reads since that day -- and an own record's
-/// every field is printed through `c_type` (emit_decls.nv), which has no
-/// layout for a function type: without this door the declaration ices in
-/// mangling, no fn VALUE needed. Alias/newtype over a fn type is refused
-/// earlier by the composite-representation door (reg 1514). Same class and
-/// stage as the parameter above.
-const FN_FIELD_MSG = "outside the subset: a field of function type `fn(...) -> ...` is not compiled yet -- closure values arrive with the handler-value wave (E4; the type form is D43's)"
+
 
 const DUP_DECL_MSG = "this top-level name is declared twice in one file -- one namespace, so the second declaration collides (E_DUP_DEFINITION, D29); the oracle drops the second body in silence (#811)"
 

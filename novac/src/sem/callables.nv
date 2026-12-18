@@ -367,6 +367,8 @@ export type FnTable {
     tbounds []str /// the BOUND of each type parameter (`""` = none), same grouping as `tparams` -- a parallel pool, so a slot's bound is one index away
     tlinear []bool /// each type parameter is `T consume` (D84 linearity axis), same grouping as `tparams`; `@add` fills it plain, `@mark_linear` marks
     rows []FnDef /// every callable, in registration order; a row index is what `DefTarget.DefFn` carries
+    relative []RelativeModule /// explicit module qualifiers bound to declarations by the program
+    safety []SafetyContract /// D493, indexed by the same resolved FnRow
     params []ParamDef /// parameters of every callable -- type AND mode in one row, addressed by FnDef.param_off/param_cnt
     own_cnt int /// how many LEADING rows this file declared; the rest are signatures read from declarations
     own_methods NameTable /// method name -> the first of this file's own rows declaring a method of that name (sealed with own_cnt)
@@ -375,7 +377,7 @@ export type FnTable {
 
 /// An empty callable registry.
 export fn FnTable.new() -> FnTable =>
-    { rows: []FnDef.new(), params: []ParamDef.new(),
+    { rows: []FnDef.new(), safety: []SafetyContract.new(), relative: []RelativeModule.new(), params: []ParamDef.new(),
       tparams: []str.new(), tbounds: []str.new(), tlinear: []bool.new(), own_cnt: 0,
       own_methods: NameTable.new(NamespaceId.NsDefs), own_next: []int.new() }
 
@@ -488,6 +490,7 @@ export fn FnTable mut @add(name str, ret_id TyId, has_recv bool, param_ids []Par
         @tbounds.push(if i < tparam_bounds.len() { tparam_bounds[i] } else { "" })
         @tlinear.push(false)
     }
+    @safety.push(safety_contract([]Node.new()))
     @rows.push(FnDef { name, ret_id, param_off: off, param_cnt: param_ids.len(), has_recv,
                         tparam_off: toff, tparam_cnt: tparam_names.len(), ret_ro, ret_self, handed_from,
                         owner: no_ty(), target_mask, target_unknown_mask, extern_c: false })
@@ -827,4 +830,16 @@ export fn variants_named(ctx Ctx, name str) -> (VariantRow, int) {
     if n_file > 0 { return (first_file, n_file) }
     if n_program > 0 { return (first_program, n_program) }
     (first_all, n_all)
+}
+
+/// Complete an inferred expression result without changing row identity.
+export fn FnTable mut @resolve_result(row FnRow, result TyId) -> () {
+    assert(is_ty(result))
+    ro fd = @rows[raw_row(row)]
+    @rows[raw_row(row)] = FnDef { name: fd.name, ret_id: result, param_off: fd.param_off,
+                                      param_cnt: fd.param_cnt, has_recv: fd.has_recv,
+                                      tparam_off: fd.tparam_off, tparam_cnt: fd.tparam_cnt,
+                                      ret_ro: fd.ret_ro, ret_self: fd.ret_self, handed_from: fd.handed_from,
+                                      owner: fd.owner, target_mask: fd.target_mask,
+                                      target_unknown_mask: fd.target_unknown_mask, extern_c: fd.extern_c }
 }

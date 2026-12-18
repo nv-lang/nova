@@ -24,7 +24,7 @@ import ../tree.{Node, NodeKind, raw_node}
 import ../diag.{ice_at}
 import ../lex.{TokenKind}
 import ../sem.{branch_children, leaf_text, leaf_kind, file_decls, decl_fn_row}
-import ../sem.{c_type, c_ident, is_unit_ty}
+import ../sem.{CheckOut, c_callable, c_type, c_ident, is_unit_ty}
 import ../types.{is_ty}
 import ../builtins.{TypeKind}
 import ../lower.{FnBuilder}
@@ -54,7 +54,7 @@ fn Emitter mut @collect_closures_raw(file Node) -> () {
             Some(row) => {
                 if !@has_selected_fn(row) { continue }
                 if !@reach.has(row) { continue }
-                collect_closure_nodes(c, @closures)
+                collect_closure_nodes(c, @out, @closures)
             }
         }
     }
@@ -70,15 +70,15 @@ fn Emitter @is_closure_handler(lit Node) -> bool {
 }
 
 /// The closure literals under `n`, pre-order.
-fn collect_closure_nodes(n Node, mut out []Node) -> () {
+fn collect_closure_nodes(n Node, chan CheckOut, mut out []Node) -> () {
     if n.kind_of() == NodeKind.LeafNode { return }
-    if n.kind_of() == NodeKind.ClosureLit {
+    if n.kind_of() == NodeKind.ClosureLit || ((n.kind_of() == NodeKind.Name || n.kind_of() == NodeKind.FieldAccess) && named_closure(n, chan)) {
         out.push(n)
     } else {
         // Not a closure itself; one may stand below it.
     }
     for c in branch_children(n) {
-        collect_closure_nodes(c, out)
+        collect_closure_nodes(c, chan, out)
     }
 }
 
@@ -102,6 +102,7 @@ fn Emitter @closure_number(lit Node) -> int {
 /// beside the typist's `#realtime` counter (`closure_param_count`, sem).
 fn closure_param_names(lit Node) -> []str {
     mut out = []str.new()
+    if lit.kind_of() != NodeKind.ClosureLit { return out }
     ro kids = branch_children(lit)
     if kids.len() < 2 { return out }
     if leaf_kind(kids[0]) == TokenKind.PipePipe { return out }
@@ -188,6 +189,18 @@ fn Emitter mut @emit_closure_fn(n int) -> () {
     } else {
         @body.append("    (void)_env_ptr;\n")
     }
+    if lit.kind_of() == NodeKind.Name || lit.kind_of() == NodeKind.FieldAccess {
+        // A named value shares the noncapturing closure singleton. Its thunk
+        // drops the environment argument before entering the Nova function.
+        ro row = @out.callee_of(lit.id_of()).callable_row()
+        @body.append("    return ${c_callable(@ctx, row, no_subst())}(")
+        for i in 0..arity {
+            if i > 0 { @body.append(", ") }
+            @body.append("_novac_p${i}")
+        }
+        @body.append(");\n}\n")
+        return
+    }
     ro saved = @lo.ir
     @lo.ir = FnBuilder.new(ret)
     @lo.seed_source_bindings(lit)
@@ -245,4 +258,12 @@ fn Emitter mut @emit_closure_value(e Node) -> () {
         // Hoisted: the temporary carries the closure value.
     }
     @body.append(tmp)
+}
+
+fn named_closure(n Node, chan CheckOut) -> bool {
+    if !chan.has_callee(n.id_of()) { return false }
+    match chan.callee_of(n.id_of()).target {
+        CalleeFn(_) => true
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => false
+    }
 }

@@ -1,0 +1,3 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
+module passed.leaf
+export fn relay() Exclusive -> () {}

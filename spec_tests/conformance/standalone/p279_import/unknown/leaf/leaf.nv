@@ -1,0 +1,3 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
+module unknown.leaf
+export fn invoke(task fn() -> ()) -> () { task() }

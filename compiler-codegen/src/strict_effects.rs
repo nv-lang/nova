@@ -62,7 +62,7 @@
 // `CAPABILITY_EXAMPLES` is documentation, not a membership list: an effect
 // declared with the `effect` keyword is a capability by the criterion, so
 // the classifier reads only the marker set and `Fail`. `MARKER_EFFECTS` is
-// the closed list; `SameThread` (D493 §4) is deferred to Э5 and is NOT here.
+// the closed list of independent restrictions (D493 §4, E5).
 
 /// Effect classes of D493 §1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub enum EffectClass {
 
 /// Marker effects without a handler (D493 §1, §4). The only members of
 /// [`EffectClass::Marker`].
-pub const MARKER_EFFECTS: &[&'static str] = &["Exclusive"];
+pub const MARKER_EFFECTS: &[&'static str] = &["Exclusive", "SameThread"];
 
 /// Capabilities named in D493 §1 — examples; the class is defined by the
 /// criterion (has a handler), not by this list.
@@ -95,13 +95,8 @@ pub fn classify(name: &str) -> EffectClass {
     }
 }
 
-/// Plan 279 П29 (D493, owner decision 2026-12-09): the `Exclusive` path is
-/// the only one. The marker rule of `fiber_safety::check_exclusive` — the
-/// marker is inferred where a closure is created and judged where the value
-/// is passed to a `forbid Exclusive` slot or crosses a fiber boundary — is
-/// unconditional. It is never an obligation of the caller:
-/// `CapabilityCtx::check_transitive_effect_strict` skips the marker class
-/// (plan 279 П22, D493 third addition of 2026-12-08).
+/// D493: both marker checks run regardless of ordinary effect strictness.
+/// A caller need not repeat the marker in its declared effect row.
 /// Plan 279 Э3.г, Д3–Д5: the advice of an `E_FIBER_UNSAFE_*` refusal as a
 /// structured suggestion. NOT machine-applicable on purpose (plan 279
 /// «Диагностика и fixit»: the cure edits a foreign signature, and the
@@ -137,8 +132,7 @@ mod classify_tests {
         assert_eq!(classify("Counter"), EffectClass::Capability);
         assert_eq!(classify("Fail"), EffectClass::Control);
         assert_eq!(classify("Exclusive"), EffectClass::Marker);
-        // Deferred to Э5: not a marker until it is implemented.
-        assert_eq!(classify("SameThread"), EffectClass::Capability);
+        assert_eq!(classify("SameThread"), EffectClass::Marker);
         // The table is closed: no name is in two classes.
         for name in MARKER_EFFECTS {
             assert_eq!(classify(name), EffectClass::Marker, "{name}");

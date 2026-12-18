@@ -384,9 +384,10 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         TkPtr => ice_at(
             "novac/src/sem/mangle_instance.nv:384",
             "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
-        TkFn => ice_at(
-            "novac/src/sem/mangle_instance.nv:387",
-            "mangle: a FUNCTION type as an instance argument — its in-name spelling is not measured on the shell (task 134)")
+        // A closure travels as NovaClosBase*, but that layout erases both
+        // parameter and result types. This case previously iced (#2504).
+        // Use the callable tag for the new Carina-only specialization.
+        TkFn => fn_tag(ctx, a, []TyId.new())
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice_at(

@@ -20,12 +20,12 @@ This index covers decisions tagged for the consolidated specification.
 | [D414](06-concurrency.md#current-d414) | — | [D71](06-concurrency.md#current-d71), [D94](06-concurrency.md#current-d94) |
 | [D415](06-concurrency.md#current-d415) | [D441](06-concurrency.md#current-d441), [D446](06-concurrency.md#current-d446), [D503](06-concurrency.md#current-d503) | — |
 | [D439](06-concurrency.md#current-d439) | [D442](06-concurrency.md#current-d442) | — |
-| [D441](06-concurrency.md#current-d441) | [D446](06-concurrency.md#current-d446), [D503](06-concurrency.md#current-d503) | [D415](06-concurrency.md#current-d415) |
+| [D441](06-concurrency.md#current-d441) | [D446](06-concurrency.md#current-d446), [D493](04-effects.md#current-d493), [D503](06-concurrency.md#current-d503) | [D415](06-concurrency.md#current-d415) |
 | [D442](06-concurrency.md#current-d442) | [D501](06-concurrency.md#current-d501) | [D75](06-concurrency.md#current-d75), [D408](06-concurrency.md#current-d408), [D439](06-concurrency.md#current-d439) |
 | [D446](06-concurrency.md#current-d446) | [D493](04-effects.md#current-d493) | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 | [D449](06-concurrency.md#current-d449) | [D455](06-concurrency.md#current-d455) | [D408](06-concurrency.md#current-d408) |
 | [D455](06-concurrency.md#current-d455) | — | [D75](06-concurrency.md#current-d75), [D449](06-concurrency.md#current-d449) |
-| [D493](04-effects.md#current-d493) | — | [D62](04-effects.md#current-d62), [D63](04-effects.md#current-d63), [D446](06-concurrency.md#current-d446), [D448](04-effects.md#current-d448) |
+| [D493](04-effects.md#current-d493) | — | [D62](04-effects.md#current-d62), [D63](04-effects.md#current-d63), [D441](06-concurrency.md#current-d441), [D446](06-concurrency.md#current-d446), [D448](04-effects.md#current-d448) |
 | [D501](06-concurrency.md#current-d501) | — | [D50](06-concurrency.md#current-d50), [D442](06-concurrency.md#current-d442) |
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 | [D508](06-concurrency.md#current-d508) | — | — |

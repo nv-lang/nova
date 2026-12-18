@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_rows.row_annotated
+
+fn affine() SameThread -> () {}
+fn store() -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the annotation forbids the value's marker
+    ro task fn() forbid SameThread -> () = affine
+    task()
+}

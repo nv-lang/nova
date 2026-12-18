@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 42
+module p279_import.provided
+
+import ./leaf as source
+
+fn relay() SameThread -> int => 0
+fn main() Io -> () {
+    ro task = source.relay
+    print("${task()}")
+}

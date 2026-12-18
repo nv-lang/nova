@@ -93,3 +93,28 @@ fn main() {\n println(1)\n}", std)
     assert(d2.len() >= 1, "two payloads for Some must be refused")
     assert(messages(d2).contains("different number of payload values"), messages(d2))
 }
+
+test "D493 local Option callables share a single layout before their first use (#2510)" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    ro (d0, c0) = compile_to_c("fn clean() -> () {}\nfn answer() -> int => 42\nfn main() Io -> () {\n    ro saved = Some(|| { clean() })\n    ro another = Some(|| { answer() })\n    match saved {\n        Some(task) => { task() }\n        None => {}\n    }\n    match another {\n        Some(get) => { println(get()) }\n        None => {}\n    }\n}\n", std)
+    assert(d0.len() == 0, messages(d0))
+    check_option_closure_layout(c0)
+    ro (d1, c1) = compile_to_c("fn empty() -> Option[fn() -> int] => None\nfn main() Io -> () {\n    match empty() {\n        Some(get) => { println(get()) }\n        None => { print(\"none\") }\n    }\n}\n", std)
+    assert(d1.len() == 0, messages(d1))
+    check_option_closure_layout(c1)
+    ro (d2, c2) = compile_to_c("\nfn clean() -> () {}\nfn main() Io -> () {\n    ro saved = Some(|| { clean() })\n    match saved {\n        Some(task) => { task() }\n        None => {}\n    }\n    print(\"ok\")\n}\n", std)
+    assert(d2.len() == 0, messages(d2))
+    check_option_closure_layout(c2)
+}
+
+fn check_option_closure_layout(c str) -> () {
+    mut defs = 0
+    for line in c.split("\n") {
+        if line.contains("typedef struct NovaOpt_NovaClosBase_p ") { defs += 1 }
+        if line.contains("NovaOpt_NovaClosBase_p ") && !line.starts_with("#") {
+            assert(defs == 1, line)
+        }
+    }
+    assert(defs == 1, c)
+}

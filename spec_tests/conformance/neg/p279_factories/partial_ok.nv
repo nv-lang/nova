@@ -1,0 +1,13 @@
+// EXPECT_STDOUT ok
+module p279_factories.partial_ok
+
+fn task() SameThread -> () {}
+fn make() -> fn() forbid Exclusive -> () => task
+fn take(f fn() forbid Exclusive -> ()) -> () { f() }
+fn indirect(factory fn() -> fn() forbid Exclusive -> ()) -> () {
+    take(factory())
+}
+fn main() Io -> () {
+    indirect(make)
+    print("ok")
+}

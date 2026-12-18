@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 42
+module p279_rows.row_capture_clean
+
+type Cell { mut n int }
+fn make(c Cell) -> fn() -> int {
+    ro task = || { c.n }
+    return task
+}
+fn invoke(task fn() forbid Exclusive SameThread -> int) Io -> () {
+    println(task())
+}
+fn main() Io -> () {
+    invoke(make(Cell { n: 42 }))
+}
