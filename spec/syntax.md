@@ -6,36 +6,54 @@
 
 Read the first program, then follow how expressions, names and control flow fit together.
 
-## Minimal examples
+<a id="minimal-examples"></a>
 
-A program starts in the function named `main`. The first line below names
-the module that contains the program. The keyword `fn` declares a function.
+## Your first program
 
-This program prints `hello` on one line and `42` on the next.
+Let’s print a greeting in the console. You can use the console to enter
+text and read the program’s responses.
 
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_hello_example.nv -->
+A **function** is a part of a program you can call. Nova starts by running
+the function called `main`. To print a line, `main` calls `println`.
+The name `Io` in the declaration of `main` tells you that the function
+can read from or write to the console.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/greeting.nv -->
 
 ```nova
-module standalone.spec_hello_example
-
-fn double(x int) -> int => x * 2
+module standalone.greeting
 
 fn main() Io -> () {
-    println("hello")
-    println(double(21))
+    println("Привет, мир!")
 }
 ```
 
-The function `println` prints a value and starts a new line. The first call
-prints the text in double quotes. The second prints the result of `double(21)`.
+The program prints one line. The Russian greeting means “Hello, world!”
 
-- `x int` declares a parameter named `x` that takes an integer.
-- `-> int` says the function returns an integer.
-- `=> x * 2` computes the result. For `x = 21`, the result is `42`.
+```text
+Привет, мир!
+```
 
-In `main`, the empty parentheses mean the function takes no arguments.
-The effect `Io` allows output. The result type `()` means the caller gets
-no data back.
+| Notation | Meaning |
+| --- | --- |
+| `module standalone.greeting` | A module groups related declarations. This example belongs to the module named `standalone.greeting`. |
+| `fn main` | The keyword `fn` declares a function. Its name is `main`. |
+| `()` after `main` | The function takes no input values from its caller. |
+| `Io` | The function can use console input and output. |
+| `-> ()` | The function returns no data to its caller. |
+| `{ }` | The braces enclose the instructions that run when the function is called. |
+| `println("Привет, мир!")` | Print the text between the quotes and start a new line. |
+
+**Why declare `Io`?**
+
+Printing a line changes what you see in the console. Nova groups
+operations such as reading and printing text under a name. Such a group
+is called an **effect**. The effect for console input and output is
+`Io`, short for *input/output*.
+
+By reading `fn main() Io -> ()` you can tell that `main` may use the
+console even before you read its instructions. See [Effects](effects.md)
+for other effects and how to handle them.
 
 ## Names, values and arithmetic
 
@@ -69,6 +87,38 @@ If you replace `mut count` with `ro count`, the compiler rejects
 `count += 1` with [`E_LOCAL_NOT_MUT`](../spec_tests/conformance/neg/spec_bindings_readonly_neg.nv).
 Use `ro` when you only need to read a value. Declaring the
 [same name again](#rebinding-a-name) creates a new binding.
+
+## Passing a number to a function
+
+Let’s write a function called `double` that takes an integer and returns
+twice its value. An integer is a whole number, such as `21`. In Nova
+the type `int` tells you that a value is an integer.
+
+In `double(21)`, the value `21` is the **argument** you pass to the
+function. Inside the function, the **parameter** `x` names that value.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_hello_example.nv -->
+
+```nova
+module standalone.spec_hello_example
+
+fn double(x int) -> int => x * 2
+
+fn main() Io -> () {
+    println("hello")
+    println(double(21))
+}
+```
+
+Read the declaration of `double` from left to right.
+
+- `x int` declares an integer parameter named `x`.
+- `-> int` says the function returns an integer.
+- `=> x * 2` gives the expression that computes the result.
+
+The program prints `hello` and then `42` on the next line. The function
+`double` only multiplies numbers, so it needs no `Io`. The function
+`main` prints the result, so it declares `Io`.
 
 ## Choosing a branch with `if` and `else`
 

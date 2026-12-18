@@ -19,10 +19,9 @@ and automatic cleanup.
 
 ## How to read the specification
 
-If you are new to Nova, read the chapters in order. Start with the
-[first program](syntax.md#minimal-examples). Find the functions `main`
-and `double`. Why does the signature of `main` include `Io` while the
-signature of `double` omits it?
+Start with [your first program](syntax.md#your-first-program). It prints
+a greeting in the console. Then learn how to name values and
+[pass a number to a function](syntax.md#passing-a-number-to-a-function).
 
 1. [Language basics and syntax](syntax.md). Read the first program, then follow how expressions, names and control flow fit together.
 2. [Type system](types.md). Start with annotations and declarations, then construct values, arrays and collections.
@@ -43,11 +42,13 @@ signature of `double` omits it?
 
 ## Central idea
 
-The call `double(21)` computes `42`. The function `main` calls `println`
-twice to print `hello` and then `42`. It uses the `Io` effect declared
-in its signature for this output.
-An effect describes a set of operations. A handler determines how to
-perform them.
+In the first program, `main` prints a greeting. Its declaration includes
+`Io`, the name for console input and output. Nova calls a group of
+operations like these an **effect**. A **handler** determines how to
+perform the operations.
+
+In the later example, `double(21)` computes `42` without using the
+console. Only `main` prints the result, so only `main` needs `Io`.
 
 If an exported function calls an effect operation directly, declare
 the effect in its signature. For a private function, the compiler can
