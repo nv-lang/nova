@@ -25,7 +25,7 @@
 module standalone.exclusive_chan_end_pos
 
 // A slot that forbids the marker: a marked closure is refused here (D3).
-fn excl_run(task fn() forbid Exclusive -> ()) -> () {
+fn excl_run(task fn() forbid Exclusive SameThread -> ()) -> () {
     supervised {
         spawn {
             task()

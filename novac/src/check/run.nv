@@ -153,6 +153,7 @@ export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) 
         // statement's type, and a refused one (an unknown `panic`) is not trusted.
         if c.out.len() == 0 {
             c.check_consume_flow(file)
+            if c.out.len() == 0 { c.check_safety_rows(file_decls(file)) }
         } else {
             // Typing refused: the types the obligation would read are not trusted.
         }
@@ -398,6 +399,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         // file pass skipped the generic declaration, whose types exist only here.
         if c.out.len() == 0 {
             c.check_consume_flow_instance(decl, body_file)
+            if c.out.len() == 0 { c.check_safety_rows([]Node.of(decl)) }
         } else {
             // Typing refused: the types the obligation would read are not trusted.
         }

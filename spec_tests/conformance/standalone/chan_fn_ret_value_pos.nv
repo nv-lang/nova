@@ -10,7 +10,7 @@
 module standalone.chan_fn_ret_value_pos
 
 fn main() Io -> () {
-    ro { tx, rx } = Channel[fn() forbid Exclusive -> int].new(4)
+    ro { tx, rx } = Channel[fn() forbid Exclusive SameThread -> int].new(4)
     tx.send(|| { 40 + 2 })
     tx.close()
     while Some(f) = rx.recv() { println("vi:${f()}") }

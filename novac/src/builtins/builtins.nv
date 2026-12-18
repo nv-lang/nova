@@ -824,6 +824,8 @@ export const WITH_WORD = "with"
 export const SUPERVISED_WORD = "supervised"
 /// `spawn { .. }`, read by spelling.
 export const SPAWN_WORD = "spawn"
+export const DETACH_WORD = "detach"
+export const PARALLEL_WORD = "parallel"
 /// `defer { .. }` (D90) -- a KEYWORD since 2026-10-31 (task 134), but the
 /// word itself stays in the one registry: it entered RESERVED_WORDS before
 /// the lexer, so the keyword table names it through this constant (P5).

@@ -437,7 +437,12 @@ fn Emitter mut @emit_expr(e Node) -> () {
                 }
                 // A local fn callee (door A) is recorded on free CALLS
                 // only -- a field access never carries one.
-                CalleeFn(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) =>
+                CalleeFn(_) => {
+                    ro singleton = @closure_clos_value(e)
+                    @body.append(singleton)
+                    return
+                }
+                CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) =>
                     ice_at("novac/src/emit_c/emit_expr.nv:441", "emit: a field access resolved to a non-variant callee")
             }
         } else {
@@ -520,9 +525,10 @@ fn Emitter mut @emit_expr(e Node) -> () {
             CalleeSynthDisplay(_) => ice_at(
                 "novac/src/emit_c/emit_expr.nv:520",
                 "emit: a method call resolved to a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, and a written call has a row")
-            CalleeLocal(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:523",
-                "emit: a method call resolved to a local fn callee -- door A records locals on free calls only; a method resolves by its receiver type's rows")
+            CalleeLocal(t) => {
+                @emit_field_call(e, kids, t)
+                return
+            }
             CalleeEffectOp(op) => {
                 // `Os.arg_count()` (E.9 step 2): the shell's dispatcher, which
                 // runs the installed handler or the effect's default one --
@@ -538,7 +544,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // carries an empty one, so there is no branch here to get wrong.
         // `body_ours`: the file's own, a program module's, or an instance this
         // unit makes from a handed body (274.11 E.10 step 4c).
-        ro static = is_ty(@ctx.fns.rows[raw_row(cr.callable_row())].owner)
+        ro static = !@ctx.fns.rows[raw_row(cr.callable_row())].has_recv
         // A fluent `-> @` of a `value` receiver by pointer returns the POINTER (1654).
         ro deref = !static && row_returns_recv_pointer(@ctx, cr.callable_row())
         @body.append(if deref { "(*" } else { "" })

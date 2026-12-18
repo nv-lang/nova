@@ -1,0 +1,2 @@
+module passed.leaf
+export fn relay() Exclusive -> () {}

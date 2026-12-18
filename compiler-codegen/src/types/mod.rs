@@ -2299,7 +2299,7 @@ fn check_module_impl(
     // Plan 279 Э3 (D493 + amendment 2026-12-08): the `Exclusive` marker —
     // inferred at closure creation, judged at fiber boundaries and
     // `forbid Exclusive` contracts. Unconditional (plan 279 П29).
-    fiber_safety::check_exclusive(module, &type_check_ctx.resolved_types_buf.borrow(), &mut errors);
+    fiber_safety::check_exclusive(module, &type_check_ctx.resolved_callees.borrow(), &type_check_ctx.resolved_types_buf.borrow(), &mut errors);
     perf.mark("fiber_safety::check_exclusive (279 Э3)");
 
     // Plan 174.6 M1 (D282 rule 2 / D353): validate that `extern "C" fn`
@@ -28829,6 +28829,20 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    fn free_value_type(f: &FnDecl, span: Span) -> TypeRef {
+        let params: Vec<TypeRef> = f.params.iter().map(|p| p.ty.clone()).collect();
+        TypeRef::Func {
+            param_isolation: crate::ast::ParamIsolation::for_signature(&f.params),
+            return_isolated: f.return_isolated,
+            params,
+            effects: f.effects.clone(),
+            return_type: f.return_type.clone().map(Box::new),
+            extern_abi: None,
+            forbid: Vec::new(),
+            span,
+        }
+    }
+
     /// Ф.1: best-effort вывод типа выражения (для не-литералов).
     fn infer_expr_type(
         &self,
@@ -28901,17 +28915,7 @@ impl<'a> TypeCheckCtx<'a> {
                         .filter(|f| f.receiver.is_none() && f.generics.is_empty())
                         .collect();
                     if let [f] = candidates.as_slice() {
-                        let params: Vec<TypeRef> = f.params.iter().map(|p| p.ty.clone()).collect();
-                        return Some(TypeRef::Func {
-                            param_isolation: crate::ast::ParamIsolation::for_signature(&f.params),
-                            return_isolated: f.return_isolated,
-                            params,
-                            effects: f.effects.clone(),
-                            return_type: f.return_type.clone().map(Box::new),
-                            extern_abi: None,
-                            forbid: Vec::new(),
-                            span: expr.span,
-                        });
+                        return Some(Self::free_value_type(f, expr.span));
                     }
                 }
                 // Last resort: if name = a unit-variant of a known sum type, infer as that type.
@@ -29428,6 +29432,24 @@ impl<'a> TypeCheckCtx<'a> {
                 if let ExprKind::Ident(q) = &obj.kind {
                     if let Some(tr) = self.qualified_value_type(q, name, scope) {
                         return Some(tr);
+                    }
+                    // #2516. Keep the declaration identity for both D493 and the C thunk.
+                    if !scope.contains_key(q) && !scope.contains_key(&local_shadow_key(q)) {
+                        if let (Some(module), Some(overloads)) =
+                            (self.import_prefix_to_module_last.get(q), self.sig.fn_decls.get(name))
+                        {
+                            let files = self.file_modules.borrow();
+                            let mut eligible = overloads.iter().filter(|f| {
+                                f.is_export && !f.file_private && f.receiver.is_none() && f.generics.is_empty()
+                                    && files.get(&f.span.file_id).and_then(|path| path.last()) == Some(module)
+                            });
+                            if let (Some(f), None) = (eligible.next(), eligible.next()) {
+                                if expr.id.is_set() {
+                                    self.resolved_callees.borrow_mut().insert(expr.id, f.span);
+                                }
+                                return Some(Self::free_value_type(f, expr.span));
+                            }
+                        }
                     }
                 }
                 if let Some(method_bare) = name.strip_prefix('@') {

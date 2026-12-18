@@ -1,0 +1,9 @@
+// EXPECT_STDOUT 30
+module p279_parallel.range
+fn main() Io -> () {
+    ro scale = 2
+    ro values = parallel for i in 1..6 { i * scale }
+    mut total = 0
+    for v in values { total += v }
+    print("${total}")
+}

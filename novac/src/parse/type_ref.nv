@@ -102,6 +102,15 @@ fn Cursor mut @type_ref() -> []Node {
             // keyword leaf is already in `out`; refusing what follows is the
             // caller's grammar, not this reader's job.
         }
+        // A row belongs to this function type only when the arrow
+        // follows it. Keep the written row for D493 contract checks.
+        mut ahead = 0
+        while @peek(skip: ahead) == TokenKind.Ident {
+            ahead += 1
+        }
+        if @peek(skip: ahead) == TokenKind.Arrow {
+            for _ in 0..ahead { out.push(@take()) }
+        }
         if @peek() == TokenKind.Arrow {
             out.push(@take())
             out.append(@type_ref())

@@ -2,7 +2,7 @@
 // `CancelToken`.
 //
 // API (этот файл):
-//   race2[T](a fn() forbid Exclusive -> T, b fn() forbid Exclusive -> T) -> T
+//   race2[T](a fn() forbid Exclusive SameThread -> T, b fn() forbid Exclusive SameThread -> T) -> T
 //     — два fiber'а соревнуются, возвращается первый завершившийся;
 //       second отменяется через CancelToken. Аналог Go `select` для
 //       двух операций. (`race[T](competitors []fn() -> T)` — V2,
@@ -65,7 +65,7 @@ module concurrency.cancellation
 /// an alias of a non-`#share` value is refused at the call site; the cure is
 /// shared state (`Mutex`, atomics, channel ends) or `consume`.
 #stable(since = "0.1")
-export fn race2[T](a fn() forbid Exclusive -> T, b fn() forbid Exclusive -> T) -> T {
+export fn race2[T](a fn() forbid Exclusive SameThread -> T, b fn() forbid Exclusive SameThread -> T) -> T {
     ro tok = CancelToken.new()
     // Победитель — через канал, НЕ mut-захват. Старый код
     // (`winner = Some(r)` из двух sibling-fiber'ов под

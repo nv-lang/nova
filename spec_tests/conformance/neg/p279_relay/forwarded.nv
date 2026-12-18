@@ -1,0 +1,14 @@
+// EXPECT_STDOUT ok
+module p279_relay.forwarded
+
+fn clean() -> () {}
+fn marked() -> () {}
+fn relay(task fn() -> (), choose bool) -> fn() -> () {
+    return || { task() }
+}
+fn wrap(f fn() -> ()) -> fn() -> () => relay(f, true)
+fn take(f fn() forbid Exclusive SameThread -> ()) -> () { f() }
+fn main() Io -> () {
+    take(wrap(clean))
+    print("ok")
+}

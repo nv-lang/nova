@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D493 and the Oracle's independent safety markers.
+// Role: preserve function contracts separately from the executable signature.
+// Used by: collect, harvest and check.
+// Guarded by: spec_tests/conformance/neg/p279_rows.
+module novac.sem
+
+import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
+import ../builtins.{DETACH_WORD, PARALLEL_WORD}
+
+export fn detached(n Node) -> bool =>
+    n.kind_of() == NodeKind.SpawnStmt && branch_children(n).len() > 1 && leaf_text(branch_children(n)[0]) == DETACH_WORD
+
+export fn parallel_scope(n Node) -> bool =>
+    n.kind_of() == NodeKind.SupervisedStmt && leaf_text(branch_children(n)[0]) == PARALLEL_WORD
+
+export fn parallel_child(n Node) -> bool =>
+    n.kind_of() == NodeKind.SpawnStmt && branch_children(n).len() == 1
+
+export fn iteration_of(n Node) -> Node {
+    ro loop_node = branch_children(branch_children(n)[1])[0]
+    branch_children(branch_children(loop_node)[4])[0]
+}
+
+export type SafetyMarks value {
+    exclusive bool
+    same bool
+}
+
+export type RelativeModule {
+    qualifier str
+    home str
+}
+
+export type SafetyContract {
+    exported bool
+    invoked []int
+    declared SafetyMarks
+    slots []SafetyMarks
+    factory_results []SafetyMarks
+    result SafetyMarks
+}
+
+export fn no_marks() -> SafetyMarks => { exclusive: false, same: false }
+
+export fn SafetyMarks @join_marks(other SafetyMarks) -> SafetyMarks =>
+    { exclusive: @exclusive || other.exclusive, same: @same || other.same }
+
+export fn SafetyMarks @possible() -> SafetyMarks =>
+    { exclusive: !@exclusive, same: !@same }
+
+export fn SafetyMarks @conflicts(other SafetyMarks) -> bool =>
+    (@exclusive && other.exclusive) || (@same && other.same)
+
+fn marker(name str) -> SafetyMarks =>
+    { exclusive: name == "Exclusive", same: name == "SameThread" }
+
+fn row_bound(kids []Node, name str) -> SafetyMarks {
+    mut out = no_marks()
+    for c in kids {
+        if c.kind_of() != NodeKind.Generics { continue }
+        ro g = branch_children(c)
+        mut active = false
+        for i in 1..g.len() {
+            if !g[i].is_ident() {
+                active = false
+                continue
+            }
+            if active {
+                out = out.join_marks(marker(leaf_text(g[i])))
+            } else if leaf_text(g[i]) == "forbid" && g[i - 1].is_ident() && leaf_text(g[i - 1]) == name {
+                active = true
+            }
+        }
+    }
+    out
+}
+
+/// Only the outer row constrains this slot. Skip nested argument types.
+export fn slot_forbids(pk []Node, kids []Node) -> SafetyMarks {
+    slot_layer(pk, kids, false)
+}
+
+/// The factory's own prohibition does not constrain its returned callable.
+export fn result_forbids(pk []Node, kids []Node) -> SafetyMarks => slot_layer(pk, kids, true)
+
+fn slot_layer(pk []Node, kids []Node, result bool) -> SafetyMarks {
+    mut past_arrow = false
+    mut depth = 0
+    mut started = false
+    mut forbid_row = false
+    mut out = no_marks()
+    for c in pk {
+        if c.kind_of() != NodeKind.LeafNode { continue }
+        ro k = leaf_kind(c)
+        if k == TokenKind.Assign { break }
+        if started && k == TokenKind.Arrow && depth == 0 {
+            if !result || past_arrow { break }
+            past_arrow = true
+            started = false
+            continue
+        }
+        if k == TokenKind.KwFn { started = true }
+        if !started { continue }
+        if k == TokenKind.LParen { depth += 1 }
+        if k == TokenKind.RParen { depth -= 1 }
+        if result != past_arrow || depth != 0 || !c.is_ident() { continue }
+        ro name = leaf_text(c)
+        if name == "forbid" {
+            forbid_row = true
+        } else if forbid_row {
+            out = out.join_marks(marker(name))
+        } else {
+            out = out.join_marks(row_bound(kids, name))
+        }
+    }
+    out
+}
+
+fn safety_contract(kids []Node) -> SafetyContract {
+    mut slots = []SafetyMarks.new()
+    mut declared = no_marks()
+    mut factory_results = []SafetyMarks.new()
+    mut result = no_marks()
+    for c in kids {
+        if c.kind_of() == NodeKind.EffectItem { declared = declared.join_marks(marker(first_ident_of(c))) }
+        if c.kind_of() == NodeKind.Param {
+            slots.push(slot_forbids(branch_children(c), kids))
+            factory_results.push(result_forbids(branch_children(c), kids))
+        }
+        if c.kind_of() == NodeKind.RetType { result = slot_forbids(branch_children(c), kids) }
+    }
+    SafetyContract { declared, slots, factory_results, result, exported: false, invoked: []int.new() }
+}

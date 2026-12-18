@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_rows.row_field
+
+type OnlyHere value {
+    task fn() forbid SameThread -> ()
+}
+fn affine() SameThread -> () {}
+fn store() -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the field forbids the marker
+    ro box = OnlyHere { task: affine }
+}

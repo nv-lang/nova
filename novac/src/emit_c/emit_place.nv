@@ -547,6 +547,7 @@ fn Emitter mut @build_value(e Node, ty TyId) -> Option[str] {
         return Some(@emit_array_lit(e, ty))
     }
     if k == NodeKind.ClosureLit {
+        if !@is_closure_handler(e) { return Some(@closure_clos_value(e)) }
         // THE WITH-SLOT HANDLER-LAMBDA (E.13 wave, D31): its value is a
         // vtable built from the literal's body -- the handler machinery.
         return Some(@emit_handler_lit(e))

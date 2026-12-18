@@ -37,7 +37,7 @@ import ../sem.{raw_crow}
 import ../sem.{variant_range_of, VariantRow, variant_named_in}
 import ../resolve.{FnLookup}
 import ../names.{NameTable, NamespaceId}
-import ../sem.{CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
+import ../sem.{identity_slots, CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
 import ../sem.{decl_of_ty}
 import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
@@ -564,7 +564,7 @@ fn Checker mut @type_expr(e Node) -> () {
                     } else {
                         // Not a variant: decided below as an unknown name.
                     }
-                    if !is_variant {
+                    if !is_variant && !@named_fn_value(e, t.text) {
                         @refuse(t, "unknown name: nothing with this name is bound at this point")
                     } else {
                         // The variant branch above already decided this
@@ -594,6 +594,7 @@ fn Checker mut @type_expr(e Node) -> () {
                 Leaf(t) => {
                     ro owner = @scope.type_of_name(RECV_BINDING)
                     if @fres.has_field(@ctx.fields, @field_owner(owner), t.text) {
+                        @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, @field_owner(owner), t.text)
                         @record(e, @field_under(owner, @fres.field_type(@ctx.fields, @field_owner(owner), t.text)))
                     } else {
                         @refuse(t, "unknown field: this type has no field with this name")
@@ -626,6 +627,7 @@ fn Checker mut @type_expr(e Node) -> () {
         // visible. The name walk below would say "nothing is bound" -- true
         // about values and silent about types, which is half the answer when
         // the author meant a type (registry #1150).
+        if @qualified_value(e, kids) { return }
         if @report_if_path_head_unknown(kids) { return }
         if @judge_type_head_variant(e, kids, -1) { return }
         ro before = @out.len()
@@ -706,6 +708,7 @@ fn Checker mut @type_expr(e Node) -> () {
                     // step 3): recorded here, read by everyone. Until this
                     // wave the lattice re-resolved the field NAME on every
                     // ask -- the same second door the method calls had.
+                    @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, @field_owner(owner), t.text)
                     @record(e, @field_under(owner, @fres.field_type(@ctx.fields, @field_owner(owner), t.text)))
                 }
             }
@@ -896,13 +899,13 @@ fn Checker mut @type_expr(e Node) -> () {
         // this typist, the match precedent).
         @type_handler_lit(e)
     } else if k == NodeKind.ClosureLit {
-        // A CLOSURE LITERAL reaches this dispatcher only when NO door with a
-        // signature claimed it (E.11 wave): the call's argument slot is typed
-        // by `@type_arg_expecting` before this chain runs, and `on_timeout:`
-        // by `@type_supervised_value`. Refuse by name here -- the `Try`
-        // precedent: a form admitted by `is_expr_kind` must have its own
-        // refusal door, or the walk that gates on that list never reaches it.
-        @report_first_leaf_of(branch_children(e), CLOSURE_LIT_POSITION_MSG)
+        // A written function type constrains the literal. Without one only
+        // a nullary closure has all parameter types available here.
+        if @fn_slot(@value_expect) {
+            @type_closure_lit(e, @value_expect)
+        } else {
+            @type_local_closure(e)
+        }
     } else {
         // The kinds `is_expr_kind` admits and this chain does not name are
         // Lit and MatchExpr, and neither has work HERE: a literal's type is

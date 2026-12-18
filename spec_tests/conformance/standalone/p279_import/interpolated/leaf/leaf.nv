@@ -1,0 +1,2 @@
+module interpolated.leaf
+export fn relay(x int) -> int => x + 1

@@ -1,0 +1,2 @@
+module slotted.leaf
+export fn relay() SameThread -> () {}

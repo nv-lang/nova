@@ -1,0 +1,2 @@
+module localonly.leaf
+export fn relay() -> int => 42

@@ -1,0 +1,2 @@
+module provided.leaf
+export fn relay() -> int => 42

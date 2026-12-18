@@ -31232,7 +31232,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             FnBody::Block(b) => crate::free_idents::collect_truly_free_idents_block(b, bd, fr),
             FnBody::External => {}
         }));
+        // A parameter or local from a previous body must not shadow an
+        // imported module in this one (#2515). Preserve the enclosing scope.
+        let saved_types = self.var_types.begin_scope();
         let r = self.emit_fn_scoped_inner(f);
+        self.var_types.restore(saved_types);
         // D432 rev-2: also on the error path (`?` inside the body) — a fn that
         // never reached its body must not leave its params pending for the
         // next body (`main`/test/lambda bodies do not go through emit_fn_scoped_inner).
@@ -40069,6 +40073,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::Member { obj, name } => {
+                if self.resolved_callees.contains_key(&expr.id)
+                    && matches!(&obj.kind, ExprKind::Ident(q) if self.imported_modules.contains(q))
+                    && matches!(self.resolved_types.get(&expr.id), Some(crate::types::ResolvedType::Func { .. }))
+                {
+                    if let Some(value) = self.emit_free_fn_value(name, expr.id) {
+                        return Ok(value);
+                    }
+                }
                 // Resolve qualified module constants after locals.
                 if !name.starts_with('@') {
                     if let ExprKind::Ident(prefix) = &obj.kind {

@@ -30,10 +30,8 @@ fn Checker mut @walk_import(children []Node) -> () {
     // swallowed: the refusal used to be the first of a cascade
     // whose rest said nothing (29 of novac's own 34 files).
     //
-    // The ALIAS is the one part still refused: it is a statement
-    // about identity (section 9.1d point 2), and there is nothing to
-    // point it at until cross-file resolution lands.
-    if import_renames(children) {
+    // Accept a module alias only after linking it to its defining tree.
+    if import_renames(children) && !@known_module_alias(children) {
         @report_first_leaf_of(children, IMPORT_ALIAS_MSG)
     } else {
         // A plain import: nothing here to judge.
@@ -151,7 +149,6 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
     @report_if_generic_decl(children)
     @report_if_tail_has_no_value(children)
     @report_if_explicit_self_return(children)
-    @report_if_return_type_undeclared(children)
     @report_if_decl_types_undeclared(children)
     false
 }

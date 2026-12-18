@@ -1,0 +1,7 @@
+// EXPECT_STDOUT 42
+module p279_parallel.joined
+fn publish(n int) Io -> () { print("${n}") }
+fn main() Io -> () {
+    parallel for i in 4..5 { publish(i) }
+    print("2")
+}

@@ -11,7 +11,7 @@
 
 module neg.exclusive_carrier_handler_neg_marked
 
-type ExclHandler[E forbid Exclusive] fn(int) E -> int
+type ExclHandler[E forbid Exclusive SameThread] fn(int) E -> int
 
 fn excl_marked() Exclusive -> () {}
 

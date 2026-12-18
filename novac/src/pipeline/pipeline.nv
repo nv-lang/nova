@@ -66,6 +66,7 @@ fn context_with_embeds(tree Node, decls []Node, interop InteropTable, embeds Emb
     // The door's `embed` findings (D412) are HANDED, like the interop surface:
     // the collector reads no file (sem/embeds.nv).
     ctx.embeds = embeds
+    link_relative(tree, decls, ctx, []int.new())
     ctx
 }
 

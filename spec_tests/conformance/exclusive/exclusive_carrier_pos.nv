@@ -2,7 +2,7 @@
 //
 // Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
 // `exclusive_carrier`, positive side: a NAMED carrier of an fn type with the
-// bound `[E forbid Exclusive]` — `Handler[E forbid Exclusive] fn(int) E ->
+// bound `[E forbid Exclusive SameThread]` — `Handler[E forbid Exclusive SameThread] fn(int) E ->
 // int`, the shape of Polaris's `Handler` — is the proof of its slot in every
 // entry point, written bare (`h Handler`) or with the argument (`Handler[E]`).
 // What passes:
@@ -16,14 +16,14 @@
 
 module conformance.exclusive
 
-type Handler[E forbid Exclusive] fn(int) E -> int
+type Handler[E forbid Exclusive SameThread] fn(int) E -> int
 type Slot value { h Handler }
 
 fn excl_carrier_get(h Handler[]) -> int {
     h(1)
 }
 
-fn excl_carrier_drive[E forbid Exclusive](h Handler[E]) Detach -> () {
+fn excl_carrier_drive[E forbid Exclusive SameThread](h Handler[E]) Detach -> () {
     detach {
         ro _ = h(1)
     }

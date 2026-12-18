@@ -304,7 +304,7 @@ fn ro_param_return_msg(name str) -> str =>
 fn Checker mut @walk_ret_stmt(children []Node) -> () {
     mut i = 0
     for c in children {
-        @walk(c, init_pos: i == children.len() - 1)
+        @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1)
         i += 1
     }
 }

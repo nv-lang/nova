@@ -15,7 +15,7 @@
 module standalone.chan_fn_value_call_pos
 
 fn main() Io -> () {
-    ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    ro { tx, rx } = Channel[fn() forbid Exclusive SameThread -> ()].new(4)
     tx.send(|| { println("fn from channel") })
     tx.close()
     supervised { spawn { while Some(f) = rx.recv() { f() } } }

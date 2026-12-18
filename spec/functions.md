@@ -92,13 +92,13 @@ Availability follows the enclosing function's effects and active
 A full closure declares its own effect row under
 [D62](decisions/04-effects.md#current-d62). Omitting the effect position declares
 an empty row. An undeclared direct effect is an error. An undeclared
-transitive effect is an error with `--strict-effects`. A marker effect
-is an exception: nobody declares it, and a named function that only
-calls a marked value in sequence gets no error (D493). In a function
+transitive effect is an error with `--strict-effects`. A sequential call
+does not require a transitive marker declaration. The compiler still
+checks the owner required by `SameThread` (D493). In a function
 value's type, the row specifies a minimum under
 [D448](decisions/04-effects.md#current-d448). At a fiber boundary the
 minimum rule has one exception: a function value passes only from a
-slot whose row explicitly says `forbid Exclusive` (D493).
+slot that forbids both `Exclusive` and `SameThread` (D493).
 
 A full closure does not inherit the enclosing function’s effects.
 A handler inside the body can handle an operation. A handler active

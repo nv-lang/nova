@@ -1,0 +1,2 @@
+module unknown.leaf
+export fn invoke(task fn() -> ()) -> () { task() }

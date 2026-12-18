@@ -227,6 +227,11 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     // prototypes, so every call site below compiles against a declaration.
     e.emit_extern_c_protos()
     ro at_bodies = e.body.byte_len()
+    mut field_calls = []TyId.new()
+    e.emit_field_helpers(out.field_calls, field_calls)
+    for k in 0..insts.len() {
+        if ours[k] { e.emit_field_helpers(insts[k].chan.field_calls, field_calls) }
+    }
     e.emit_file(file)
     for k in 0..insts.len() {
         if ours[k] { e.emit_instance(insts[k]) } else { continue }

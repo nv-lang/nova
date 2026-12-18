@@ -28,9 +28,9 @@ test "exclusive_boundary: closure over state created inside the boundary body" {
 }
 
 // Entry point (a), proven side (D493 §2 amendment 2026-12-08): the parameter's
-// row carries `forbid Exclusive`, so `handler()` inside the `spawn` body is
+// row carries `forbid Exclusive SameThread`, so `handler()` inside the `spawn` body is
 // proven free of the marker; the clean closure satisfies the contract.
-fn excl_run_proven(handler fn() forbid Exclusive -> ()) {
+fn excl_run_proven(handler fn() forbid Exclusive SameThread -> ()) {
     supervised {
         spawn {
             handler()
@@ -38,6 +38,6 @@ fn excl_run_proven(handler fn() forbid Exclusive -> ()) {
     }
 }
 
-test "exclusive_boundary: parameter with a `forbid Exclusive` row crosses spawn" {
+test "exclusive_boundary: parameter with a `forbid Exclusive SameThread` row crosses spawn" {
     excl_run_proven(|| {})
 }

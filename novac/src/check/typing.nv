@@ -114,17 +114,31 @@ fn Checker mut @type_file(file Node) -> () {
                     // Not a module value; functions are typed below.
                 }
             }
+            // D45: schedule expression bodies before callers. A name is a
+            // scheduling hint only. The ordinary call door resolves a row.
+            mut pending = []Node.new()
+            mut rest = []Node.new()
             for c in file_decls(file) {
-                if c.kind_of() != NodeKind.FnDecl { continue }
-                if @is_inactive_fn_node(c.id_of()) { continue }
+                if c.kind_of() != NodeKind.FnDecl || @is_inactive_fn_node(c.id_of()) { continue }
                 if Some(row) = decl_fn_row(c, @ctx) {
                     if !@has_selected_fn(row) { continue }
-                } else {
-                    // No FnRow (the subset did not collect this signature):
-                    // selection cannot be judged, the fn is typed below.
                 }
-                @type_fn(c)
+                if inferred_result(branch_children(c)) { pending.push(c) } else { rest.push(c) }
             }
+            while pending.len() > 0 {
+                mut wait = []Node.new()
+                for c in pending {
+                    if @awaits_result(c, pending) { wait.push(c) } else { @type_fn(c) }
+                }
+                if wait.len() == pending.len() {
+                    // A cycle or ambiguous spellings. Type once, reporting
+                    // unresolved results through the normal inference door.
+                    for c in wait { @type_fn(c) }
+                    break
+                }
+                pending = wait
+            }
+            for c in rest { @type_fn(c) }
         }
     }
 }
@@ -366,7 +380,19 @@ fn Checker mut @type_fn(f Node) -> () {
                 // A recovery shape: the parser's gap already named it.
             }
         } else if ck == NodeKind.Block {
+            ro before = @out.len()
             @type_block(c)
+            if @out.len() == before && !written_result(kids) && !@ctx.fns.is_entry_row(row) {
+                ro bk = branch_children(c)
+                ro at = last_branch_of(bk)
+                if at >= 0 {
+                    ro last = bk[at]
+                    ro k = last.kind_of()
+                    if is_value_tail_kind(k) && k != NodeKind.Call && k != NodeKind.MethodCall && k != NodeKind.UnitLit {
+                        @reject_first_leaf_of([]Node.of(last), "a block ending in a value needs an explicit result type (D45)")
+                    }
+                }
+            }
         } else if ck == NodeKind.FnExprBody {
             ro ek = branch_children(c)
             ro e = ek[ek.len() - 1]
@@ -400,7 +426,14 @@ fn Checker mut @type_fn(f Node) -> () {
             }
             // THE RETURN DOOR, after the tail is typed and only if nothing was
             // refused on the way (asking the lattice after a refusal is #902).
-            if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
+            if @out.len() == rmark && inferred_result(kids) {
+                ro result = @tail_type_of(e)
+                if is_ty(result) {
+                    @ctx.fns.resolve_result(row, result)
+                } else {
+                    @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
+                }
+            } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
                 @judge_return(e, @tail_type_of(e))
             } else {
                 // A refused or non-expression tail: the walk already spoke.
@@ -809,3 +842,36 @@ fn Checker mut @type_call_stmt(call Node) -> () {
 
 /// A fn declaration with no name -- one refusal, asked at two doors.
 const FN_NAME_MSG = "outside the subset: a fn declaration needs a name"
+
+fn written_result(kids []Node) -> bool {
+    for k in kids {
+        if k.kind_of() == NodeKind.RetType { return true }
+    }
+    false
+}
+
+fn inferred_result(kids []Node) -> bool {
+    if written_result(kids) { return false }
+    for k in kids {
+        if k.kind_of() == NodeKind.FnExprBody { return true }
+    }
+    false
+}
+
+fn Checker @awaits_result(n Node, pending []Node) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    ro kids = branch_children(n)
+    if n.kind_of() == NodeKind.Call || n.kind_of() == NodeKind.MethodCall {
+        ro name = if n.kind_of() == NodeKind.Call { call_callee_text(kids) }
+            else if kids.len() > 2 && kids[2].is_ident() { leaf_text(kids[2]) } else { "" }
+        for d in pending {
+            if Some(row) = decl_fn_row(d, @ctx) {
+                if @ctx.fns.rows[raw_row(row)].name == name { return true }
+            }
+        }
+    }
+    for child in kids {
+        if @awaits_result(child, pending) { return true }
+    }
+    false
+}

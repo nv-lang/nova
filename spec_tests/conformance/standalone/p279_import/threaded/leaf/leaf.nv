@@ -1,0 +1,2 @@
+module threaded.leaf
+export fn relay() SameThread -> () {}

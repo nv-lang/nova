@@ -147,7 +147,11 @@ fn Cursor mut @import_decl() -> Node {
             if depth == 0 { break }
         }
     } else {
-        // No brace list: the whole module is imported under its own name.
+        // D29 permits an alias for the module itself.
+        if @peek() == TokenKind.KwAs {
+            kids.push(@take())
+            if @peek() == TokenKind.Ident { kids.push(@take()) } else { kids.push(@error_node(TokenKind.Ident)) }
+        }
     }
     @node(NodeKind.ImportDecl, kids)
 }

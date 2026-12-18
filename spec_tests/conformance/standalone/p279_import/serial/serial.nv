@@ -1,0 +1,11 @@
+// EXPECT_STDOUT ok
+module p279_import.serial
+
+import ./leaf as source
+
+fn relay() -> () {}
+fn main() Io -> () {
+    ro task = source.relay
+    task()
+    print("ok")
+}

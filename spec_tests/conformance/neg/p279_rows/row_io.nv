@@ -1,0 +1,6 @@
+// EXPECT_STDOUT ok
+module p279_rows.row_io
+
+fn write_line() Io -> () { println("ok") }
+fn run_local(task fn() Io forbid Exclusive SameThread -> ()) Io -> () { task() }
+fn main() Io -> () { run_local(write_line) }

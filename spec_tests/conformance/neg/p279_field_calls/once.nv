@@ -1,0 +1,10 @@
+// EXPECT_STDOUT x42
+module p279_field_calls.once
+
+type Box { task fn(int) -> int }
+fn inc(x int) -> int => x + 1
+fn make() Io -> Box {
+    print("x")
+    return Box { task: inc }
+}
+fn main() Io -> () { print("${make().task(41)}") }

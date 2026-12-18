@@ -1,0 +1,3 @@
+module renamed.leaf
+fn marked() Exclusive -> () {}
+export fn relay() Exclusive -> () { marked() }

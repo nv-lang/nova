@@ -30,7 +30,9 @@ module novac.emit_c
 import ../tree.{Node}
 import ../diag.{ice_at}
 import ../sem.{c_type, no_row}
-import ../types.{TyId}
+import ../types.{TyId, raw_ty}
+import ../sem.{leaf_text, is_value_record, is_unit_ty, c_ident}
+import ../lower.{no_local}
 
 /// The indirect call: cast, fn read, env, then the written arguments in
 /// slot order through the one bound-args door (a local has no defaults).
@@ -61,5 +63,39 @@ fn Emitter mut @emit_local_call(e Node, kids []Node, t TyId) -> () {
     @emit_name(e)
     @body.append("))->env")
     @emit_bound_args(kids, 1, false, e.id_of(), no_row(), true)
+    @body.append(")")
+}
+/// Passing the closure pointer once avoids evaluating a computed receiver
+/// twice to fetch its code and environment. One helper per signature and unit.
+fn Emitter mut @emit_field_helpers(types []TyId, mut seen []TyId) -> () {
+    for t in types {
+        mut duplicate = false
+        for prior in seen {
+            if prior == t { duplicate = true }
+        }
+        if duplicate { continue }
+        seen.push(t)
+        ro arity = @ctx.tys.arg_count(t) - 1
+        ro ret = @ctx.tys.arg(t, arity)
+        ro result = c_type(@ctx, ret)
+        @body.append("static ${result} novac_field_${@tag}${raw_ty(t)}(NovaClosBase* f")
+        for i in 0..arity { @body.append(", ${c_type(@ctx, @ctx.tys.arg(t, i))} a${i}") }
+        @body.append(") { ")
+        if !is_unit_ty(@ctx, ret) { @body.append("return ") }
+        @body.append("((${result}(*)(void*")
+        for i in 0..arity { @body.append(", ${c_type(@ctx, @ctx.tys.arg(t, i))}") }
+        @body.append("))f->fn)(f->env")
+        for i in 0..arity { @body.append(", a${i}") }
+        @body.append("); }\n")
+    }
+}
+
+fn Emitter mut @emit_field_call(e Node, kids []Node, t TyId) -> () {
+    @body.append("novac_field_${@tag}${raw_ty(t)}((")
+    ro local = @lo.ir.local_of_node(kids[0].id_of())
+    if local == no_local() { @emit_expr(kids[0]) } else { @body.append(@lo.ir.decl_of(local).name) }
+    @body.append(if is_value_record(@ctx, @out.type_if_known(kids[0].id_of())) { ")." } else { ")->" })
+    @body.append(c_ident(leaf_text(kids[2])))
+    @emit_bound_args(kids, 3, false, e.id_of(), no_row(), true)
     @body.append(")")
 }

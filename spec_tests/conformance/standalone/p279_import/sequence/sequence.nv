@@ -1,0 +1,9 @@
+// EXPECT_STDOUT ok
+module p279_import.sequence
+
+import ./leaf
+
+fn main() Io -> () {
+    supervised { spawn { leaf.relay() } }
+    print("ok")
+}

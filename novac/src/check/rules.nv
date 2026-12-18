@@ -20,7 +20,7 @@ import ../source.{SourceText}
 import ../lex.{Token, TokenKind, spelling_of}
 import ../tree.{Node, NodeKind, NodeId, no_node, bin_op_of, un_op_of, raw_node}
 import ../diag.{Diagnostic, Severity, ice_at}
-import ../builtins.{ENTRY_FN, CALLER_LOC_FN, is_bool_literal, is_ptr_method, is_reserved_word}
+import ../builtins.{CALLER_LOC_FN, is_bool_literal, is_ptr_method, is_reserved_word}
 import ../builtins.{is_field_visibility_word}
 import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics_have_protocol_bound, param_type_at}
 // The tree question that decides what a hoist must order (F65).
@@ -226,7 +226,7 @@ fn Checker mut @report_typed_local(children []Node, tname str, known bool) -> ()
 }
 
 /// The SHAPE of a declared return type: `-> []int`, `-> Vec[T]`, `-> (a, b)`,
-/// `-> fn(int) -> str` are read by the parser and refused by name here.
+/// and function results are read by the signature door. Reject unsupported heads.
 fn Checker mut @report_if_return_form(kids []Node) -> () {
     if kids.len() < 2 { return }
     // THE UNIT IS NOT A TUPLE. `-> ()` and `-> (a, b)` both start with `(`, and
@@ -256,8 +256,7 @@ fn Checker mut @report_if_return_form(kids []Node) -> () {
             ro is_form = t.kind == TokenKind.LBracket ||
                 t.kind == TokenKind.Star ||
                 t.kind == TokenKind.KwRo ||
-                t.kind == TokenKind.KwMut ||
-                t.kind == TokenKind.KwFn
+                t.kind == TokenKind.KwMut
             if !is_form { return }
             @report_first_leaf_of(kids, TYPE_FORM_MSG)
         }
@@ -665,24 +664,6 @@ fn Checker mut @report_if_generic_decl(kids []Node) -> () {
     }
 }
 
-/// Every fn except main must declare `-> T` in the subset.
-fn Checker mut @report_if_return_type_undeclared(kids []Node) -> () {
-    if kids.len() < 2 { return }
-    match kids[1] {
-        Leaf(t) => {
-            if t.text == ENTRY_FN { return }
-            for c in kids {
-                match c {
-                    Leaf(_) => {}
-                    Branch { kind, .. } => { if kind == NodeKind.RetType { return } }
-                }
-            }
-            @refuse(t, "outside the subset: a function without a declared return type is not compiled yet (E2, the basics horizon) -- write the type the body returns")
-        }
-        Branch { .. } => {}
-    }
-}
-
 /// Does every bound in this generics list name a protocol the registry holds?
 ///
 /// Split from the refusal itself so the two questions stay apart: "is there a
@@ -777,6 +758,10 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
             // the name's existence is judged; the exact pair (receiver
             // type, name) is finding C9 of plan 274.3, wave 3.
             if @res.has_name(t.text) { return false }
+            // Only the typing pass can select the receiver's field.
+            for field in @ctx.fields.rows {
+                if field.name == t.text && @fn_slot(field.type_id) { return false }
+            }
             // A VARIANT of a declared sum wears the method-call shape when it
             // carries a payload (`Sum.On(3)`). It is a construction, not a
             // method, and the callable index has never heard of it -- asking

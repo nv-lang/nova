@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29, D84 and the ordinary free-call checker.
+// Role: resolve relative module qualifiers before method dispatch.
+// Used by: methods.nv, decl_forms.nv.
+// Guarded by: spec_tests/conformance/standalone/p279_import.
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../sem.{leaf_text, expr_leaf_name, CallForm, raw_row, no_row, arg_expr_of, is_arg_node}
+import ../types.{no_ty, TyId, is_ty}
+import ../sem.{FnRow, CalleeTarget, ParamMode, identity_slots, branch_children}
+
+fn Checker @known_module_alias(kids []Node) -> bool {
+    if kids.len() < 4 || !kids[kids.len() - 1].is_ident() { return false }
+    ro alias_name = leaf_text(kids[kids.len() - 1])
+    for m in @ctx.fns.relative {
+        if m.qualifier == alias_name { return true }
+    }
+    false
+}
+
+fn Checker mut @qualified_call(e Node, kids []Node) -> bool {
+    if @ctx.fns.relative.len() == 0 || kids[0].kind_of() != NodeKind.Name { return false }
+    ro prefix = expr_leaf_name(kids[0])
+    if @scope.is_bound(prefix) { return false }
+    mut home = ""
+    for m in @ctx.fns.relative {
+        if m.qualifier != prefix { continue }
+        if home != "" && home != m.home {
+            @reject_first_leaf_of(kids, "ambiguous relative module qualifier (D29)")
+            return true
+        }
+        home = m.home
+    }
+    if home == "" { return false }
+    ro name = leaf_text(kids[2])
+    mut args = []Node.new()
+    for i in 2..kids.len() { args.push(kids[i]) }
+    ro mark = @out.len()
+    ro saved = @value_expect
+    @value_expect = no_ty()
+    ro row = match @res.lookup_in(@ctx.fns, @ctx.tys, name, free_call_key(args, @scope), CallForm.FreeCall, home) {
+        FnFound(r) => r
+        FnUnknown | FnOverloaded(_) => no_row()
+    }
+    ro pre = @expected_ids(row, saved)
+    mut i = 0
+    for a in args {
+        if !is_arg_node(a) { continue }
+        ro want = if a.kind_of() == NodeKind.NamedArg { no_ty() } else { @param_expect(row, i, pre) }
+        i += 1
+        if !@is_deferred_arg(a) { @type_arg_expecting(arg_expr_of(a), want) }
+    }
+    @value_expect = saved
+    if @out.len() != mark { return true }
+    @record_arg_types(args, 1)
+    ro key = typed_free_key(args, @ctx, @scope, @chan, @fres)
+    match @res.lookup_in(@ctx.fns, @ctx.tys, name, key, CallForm.FreeCall, home) {
+        FnFound(target) => {
+            @record_free_callee(e, args, target, key)
+            if @out.len() == mark { @type_deferred_args(args, 1, false, target, key) }
+        }
+        FnUnknown => @reject_first_leaf_of(kids, "no matching exported function in the imported module (D29)")
+        FnOverloaded(_) => @reject_first_leaf_of(kids, "ambiguous call in the imported module (D84)")
+    }
+    true
+}
+
+/// Resolve a bare function once, before mono walks the channel. The closure
+/// ABI has no mode slots, so only ordinary read-only parameters can enter it.
+fn Checker mut @named_fn_value(e Node, name str) -> bool => @function_value(e, name, "")
+
+fn Checker @imported_target(e Node, row FnRow) -> bool {
+    if e.kind_of() != NodeKind.MethodCall { return false }
+    ro prefix = expr_leaf_name(branch_children(e)[0])
+    for m in @ctx.fns.relative {
+        if m.qualifier == prefix && @ctx.fns.rows[raw_row(row)].handed_from == m.home {
+            return @ctx.fns.safety[raw_row(row)].exported && !@scope.is_bound(prefix)
+        }
+    }
+    false
+}
+
+fn Checker mut @qualified_value(e Node, kids []Node) -> bool {
+    if @ctx.fns.relative.len() == 0 || kids[0].kind_of() != NodeKind.Name { return false }
+    ro prefix = expr_leaf_name(kids[0])
+    if @scope.is_bound(prefix) { return false }
+    for m in @ctx.fns.relative {
+        if m.qualifier != prefix { continue }
+        if !@function_value(e, leaf_text(kids[2]), m.home) {
+            @reject_first_leaf_of(kids, "expected a unique exported function value in the imported module (D29)")
+        }
+        return true
+    }
+    false
+}
+
+fn Checker mut @function_value(e Node, name str, home str) -> bool {
+    mut row = @res.first_row_of(name)
+    mut found = []FnRow.new()
+    while raw_row(row) >= 0 {
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        ro visible = if home == "" { @res.free_candidate(@ctx.fns, row) } else {
+            fd.handed_from == home && @ctx.fns.safety[raw_row(row)].exported
+        }
+        if !fd.has_recv && !is_ty(fd.owner) && visible {
+            found.push(row)
+        }
+        row = @res.next_row_of(row)
+    }
+    if found.len() != 1 { return false }
+    ro winner = found[0]
+    ro fd = @ctx.fns.rows[raw_row(winner)]
+    if fd.extern_c || fd.tparam_cnt != 0 || !is_ty(fd.ret_id) ||
+        @ctx.fns.is_entry_row(winner) || (!@ctx.fns.compiles_body(winner) && !@ctx.in_program(winner)) { return false }
+    mut sig = []TyId.new()
+    for i in 0..fd.param_cnt {
+        ro p = @ctx.fns.params[fd.param_off + i]
+        if p.mode != ParamMode.ModeRo || !is_ty(p.type_id) { return false }
+        sig.push(p.type_id)
+    }
+    sig.push(fd.ret_id)
+    ro ty = @ctx.tys.fn_type(sig)
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(winner), []TyId.new(), identity_slots(fd.param_cnt))
+    @record(e, ty)
+    true
+}

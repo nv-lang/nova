@@ -14,6 +14,8 @@
 
 module novac.check
 
+import ../sem.{is_never_ty}
+
 import ../lex.{Token, TokenKind}
 import ../source.{Span}
 import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of, raw_node}
@@ -174,7 +176,12 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
             // Not an expression tail: the subset walk already refused this form.
         }
         if @out.len() == rmark {
-            @judge_return(rv, @tail_type_of(rv))
+            ro value = @tail_type_of(rv)
+            if @ret_unit && is_ty(value) && value != @ctx.prims.unit_id && !is_never_ty(@ctx.tys, value) {
+                @reject_first_leaf_of(kids, "a unit function cannot return a value of type `${ty_source_name(@ctx, value)}` (D20)")
+            } else {
+                @judge_return(rv, value)
+            }
         } else {
             // The operand was refused: the walk already spoke.
         }

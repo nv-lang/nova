@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_factories.outer_only
+
+fn task() -> () {}
+fn make() -> fn() -> () => task
+fn take(f fn() forbid SameThread -> ()) -> () { f() }
+fn indirect(factory fn() forbid Exclusive SameThread -> fn() -> ()) -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the result lacks a required prohibition
+    take(factory())
+}
+fn main() Io -> () {
+    print("ok")
+}

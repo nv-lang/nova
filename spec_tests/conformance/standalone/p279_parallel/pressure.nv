@@ -1,0 +1,9 @@
+// EXPECT_STDOUT 2016
+module p279_parallel.pressure
+fn main() Io -> () {
+    ro scale = 1
+    ro values = parallel for i in 0..64 { i * scale }
+    mut total = 0
+    for v in values { total += v }
+    print("${total}")
+}

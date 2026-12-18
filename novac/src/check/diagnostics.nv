@@ -36,6 +36,12 @@ import ../diag.{Diagnostic, Severity}
 /// The census of 2026-09-13 found 43 refusal texts carrying the debt wording and 29 not,
 /// most of the 29 being permanent errors wearing the debt's code.
 export type DiagKind enum
+    | LinearCapture
+    | MissingDetach
+    | ConcurrentCapture
+    | UnsafeCall
+    | UnsafeArg
+    | UnknownForbid
     | SubsetDebt /// legal form, not compiled yet -- owes a stage
     | LangError /// the spec forbids it -- nothing to wait for
 
@@ -80,6 +86,12 @@ fn Checker mut @refuse_span_kind(lo int, hi int, msg str, kind DiagKind) -> ()
     ro code = match kind {
         DiagKind.SubsetDebt => "E_NOVAC_SUBSET"
         DiagKind.LangError => "E_NOVAC_LANG"
+        DiagKind.LinearCapture => "E_LINEAR_CAPTURE_IN_FIBER"
+        DiagKind.MissingDetach => "E_DETACH_REQUIRES_EFFECT"
+        DiagKind.ConcurrentCapture => "E_CONCURRENT_MUT_CAPTURE"
+        DiagKind.UnsafeCall => "E_FIBER_UNSAFE_CALL"
+        DiagKind.UnsafeArg => "E_FIBER_UNSAFE_ARG"
+        DiagKind.UnknownForbid => "E_FORBID_UNKNOWN_EFFECT"
     }
     @out.push(Diagnostic {
         code,

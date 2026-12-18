@@ -207,16 +207,18 @@ export type FieldDef value {
 /// names, and the emitter is a holder of Ctx. The chain rationale (integer
 /// compares, no text keys, no allocation) moved with it.
 export type FieldTable {
+    safety []SafetyMarks /// D493 slot prohibitions by resolved field row
     rows []FieldDef /// The field rows, grouped per type via TypeDef.rows (the FieldRows arm)
 }
 
 /// Empty field registry.
 fn FieldTable.new() -> FieldTable =>
-    { rows: []FieldDef.new() }
+    { rows: []FieldDef.new(), safety: []SafetyMarks.new() }
 
 /// Register one field of `owner_id`. The same-name chain is not grown here:
 /// the resolver builds its index FROM these rows (274.4 step 3).
 export fn FieldTable mut @add(owner_id TyId, name str, type_id TyId, ro_view bool = false, owned bool = false) -> () {
+    @safety.push(no_marks())
     @rows.push(FieldDef { name, type_id, owner_id, ro_view, private: false, private_to: "", owned })
 }
 
@@ -225,6 +227,7 @@ export fn FieldTable mut @add(owner_id TyId, name str, type_id TyId, ro_view boo
 /// `home` only (274.11 E.10 step 4c-2).
 fn FieldTable mut @add_private(owner_id TyId, name str, type_id TyId, ro_view bool, home str,
                                       owned bool = false) -> () {
+    @safety.push(no_marks())
     @rows.push(FieldDef { name, type_id, owner_id, ro_view, private: true, private_to: home, owned })
 }
 

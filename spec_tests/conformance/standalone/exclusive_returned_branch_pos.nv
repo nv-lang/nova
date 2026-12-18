@@ -24,7 +24,7 @@ type Counter effect {
 
 fn read_counter() Counter -> int => Counter.read()
 
-fn excl_use(f fn() forbid Exclusive -> int) {
+fn excl_use(f fn() forbid Exclusive SameThread -> int) {
     supervised {
         spawn { print(" ${f()}") }
     }

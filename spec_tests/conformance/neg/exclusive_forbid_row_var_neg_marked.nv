@@ -3,7 +3,7 @@
 // Plan 279 E3 (D493 §3–§4, amendment 2026-12-08), pair
 // `exclusive_forbid_row_var`, negative side (D3): a handler whose row
 // carries the marker is passed to a row variable with the bound
-// `[E forbid Exclusive]`. The contract is the same as `forbid Exclusive` in
+// `[E forbid Exclusive SameThread]`. The contract is the same as `forbid Exclusive SameThread` in
 // a concrete row (neg/exclusive_forbid_neg_marked_arg.nv), so the code is
 // the same: `E_FIBER_UNSAFE_ARG` on the argument, and no second code for the
 // one cause (plan 279 "Diagnostika i fixit": one code per cause class).
@@ -12,7 +12,7 @@
 
 module neg.exclusive_forbid_row_var_neg_marked
 
-fn excl_serve_row[E forbid Exclusive](h fn([]u8) E -> int) Detach -> () {
+fn excl_serve_row[E forbid Exclusive SameThread](h fn([]u8) E -> int) Detach -> () {
     detach {
         ro excl_hit = h([])
         ro _ = excl_hit
@@ -24,6 +24,6 @@ fn excl_marked(req []u8) Exclusive -> int {
 }
 
 fn main() Detach -> () {
-    // nova:expect E_FIBER_UNSAFE_ARG -- the row variable `E` is bounded `forbid Exclusive`, and `excl_marked` carries it
+    // nova:expect E_FIBER_UNSAFE_ARG -- the row variable `E` is bounded `forbid Exclusive SameThread`, and `excl_marked` carries it
     excl_serve_row(excl_marked)
 }

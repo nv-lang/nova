@@ -680,6 +680,7 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
         // A bodied declaration, or an extern of another ABI: no FFI mark.
     }
     fns.mark_linear(linear)
+    fns.safety[fns.rows.len() - 1] = safety_contract(kids)
     if is_free && !row_only {
         defs.add(mname, DefTarget.DefFn(FnRow(fns.rows.len() - 1)))
     } else {

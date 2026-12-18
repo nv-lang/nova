@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29, D493 and the program's relative import graph.
+// Role: bind qualified relative calls to handed trees and their checked summaries.
+// Used by: context_with_embeds.
+// Guarded by: spec_tests/conformance/standalone/p279_import.
+module novac.pipeline
+
+import ../tree.{Node, NodeKind}
+import ../sem.{Ctx, file_decls, branch_children, leaf_text, module_dotted, file_exported_fns}
+import ../sem.{RelativeModule, embed_join, embed_dir_of, embed_normalize, EmbedTable, collect}
+import ../sem.{decl_fn_row, FnRow, raw_row}
+import ../source.{SourceText}
+import ../check.{check}
+
+/// Only whole-module imports introduce a qualifier. Never select by suffix.
+fn link_relative(tree Node, decls []Node, mut ctx Ctx, mut stack []int) -> () {
+    for imp in file_decls(tree) {
+        if imp.kind_of() != NodeKind.ImportDecl { continue }
+        ro path = import_path_text(imp)
+        if !path.starts_with("./") && !path.starts_with("../") { continue }
+        if relative_head(path) != path { continue }
+        ro parts = branch_children(imp)
+        if parts.len() < 3 || !parts[parts.len() - 1].is_ident() { continue }
+        ro qualifier = leaf_text(parts[parts.len() - 1])
+        ro full = embed_join(ctx.embeds.home, path)
+        for t in 0..decls.len() {
+            ro src = ctx.interop.decl_name(t)
+            if src == "" { continue }
+            if embed_normalize(src) != "${full}.nv" && embed_normalize(embed_dir_of(src)) != full { continue }
+            ro owner = module_dotted(decls[t])
+            if owner == "" || !ctx.interop.has_module(owner) { continue }
+            mut active = false
+            for ancestor in stack {
+                if ancestor == t { active = true }
+            }
+            if active { continue }
+            stack.push(t)
+            ctx.fns.relative.push(RelativeModule { qualifier, home: owner })
+            check_owner(t, decls, ctx, stack)
+            ro _ = stack.pop()
+        }
+    }
+}
+
+/// Node ids are local to the defining tree. Join on that tree and declaration,
+/// never on the spelling of a function in a different module.
+fn check_owner(t int, decls []Node, mut ctx Ctx, mut stack []int) -> () {
+    ro tree = decls[t]
+    mut owner = collect(tree, decls, ctx.interop, target_os: ctx.target_os)
+    mut embeds = EmbedTable.new()
+    embeds.home = embed_dir_of(ctx.interop.decl_name(t))
+    owner.embeds = embeds
+    link_relative(tree, decls, owner, stack)
+    ro text = ctx.interop.decl_text(t) ?? ""
+    ro (errors, facts) = check(tree, SourceText { text }, owner)
+    if errors.len() > 0 { return }
+    for f in file_exported_fns(tree) {
+        if Some(local) = decl_fn_row(f, owner) {
+            ro index = raw_row(local)
+            if index < 0 || index >= facts.inferred.len() { continue }
+            for i in ctx.fns.own_cnt..ctx.fns.rows.len() {
+                if ctx.handed.tree_of(FnRow(i)) != t { continue }
+                if Some(d) = ctx.handed.decl_of(FnRow(i)) {
+                    if d.id_of() != f.id_of() { continue }
+                    ctx.fns.safety[i].exported = true
+                    ctx.fns.safety[i].declared = facts.inferred[index].declared
+                    ctx.fns.safety[i].invoked = facts.inferred[index].invoked
+                }
+            }
+        }
+    }
+}

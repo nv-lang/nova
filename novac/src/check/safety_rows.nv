@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D493, Oracle fiber_safety.rs.
+// Role: resolve safety marks over the typed call graph and binding identities.
+// Used by: check and check_instance after typing.
+// Guarded by: spec_tests/conformance/neg/p279_rows.
+module novac.check
+
+import ../tree.{Node, NodeKind, is_node, raw_node}
+import ../sem.{detached, first_ident_of, SafetyContract, SafetyMarks, no_marks, slot_forbids, result_forbids, branch_children, leaf_text}
+import ../sem.{param_name_at, decl_fn_row, raw_row, call_arg_at, pattern_head_text, for_head_elem, ctor_field_name, arg_count}
+
+import ../types.{TyId, is_ty}
+import ../sem.{is_value_record}
+import ../builtins.{TypeKind}
+
+/// A summary is expressed in the callee's parameter positions. A local
+/// call substitutes actuals. Only a boundary asks for the upper bound.
+type RowTerm {
+    fixed SafetyMarks
+    sources []int
+}
+
+fn term(m SafetyMarks) -> RowTerm => RowTerm { fixed: m, sources: []int.new() }
+
+fn RowTerm @union_term(other RowTerm) -> RowTerm {
+    if !has_marks(other.fixed) && other.sources.len() == 0 { return @ }
+    mut ids = []int.new()
+    ids.append(@sources)
+    for i in other.sources {
+        mut seen = false
+        for j in ids {
+            if i == j { seen = true }
+        }
+        if !seen { ids.push(i) }
+    }
+    RowTerm { fixed: @fixed.join_marks(other.fixed), sources: ids }
+}
+
+fn RowTerm @grew(old RowTerm) -> bool =>
+    @fixed.same != old.fixed.same || @fixed.exclusive != old.fixed.exclusive ||
+        @sources.len() != old.sources.len()
+
+type RowFlow {
+    closure_binding []bool
+    crossed []RowTerm
+    detach_allowed bool
+    calls []RowTerm
+    results []RowTerm
+    known []bool
+    passed []bool
+    last_read []int
+    values []RowTerm
+    result_bans []SafetyMarks
+    bans []SafetyMarks
+    changed bool
+    report bool
+}
+
+fn Checker @fn_slot(t TyId) -> bool => is_ty(t) && @ctx.tys.kind_of(t) == TypeKind.TkFn
+
+fn Checker @upper(v RowTerm, r int) -> SafetyMarks {
+    mut out = v.fixed
+    ro slots = @ctx.fns.safety[r].slots
+    ro recv = if @ctx.fns.rows[r].has_recv { 1 } else { 0 }
+    for i in v.sources {
+        if i < recv || i - recv >= slots.len() { return no_marks().possible() }
+        out = out.join_marks(slots[i - recv].possible())
+    }
+    out
+}
+
+fn Checker mut @substitute_row(n Node, v RowTerm, mut fl RowFlow, r int) -> RowTerm {
+    if v.sources.len() == 0 { return term(v.fixed) }
+    ro slots = @chan.callee_slots_of(n.id_of())
+    ro kids = branch_children(n)
+    ro method = n.kind_of() == NodeKind.MethodCall
+    ro receiver = method && @ctx.fns.rows[@safety_target(n)].has_recv
+    mut out = term(v.fixed)
+    for i in v.sources {
+        if i >= slots.len() || slots[i].arg_row < 0 { return term(no_marks().possible()) }
+        ro at = slots[i].arg_row
+        ro arg = if receiver && at == 0 { kids[0] } else if method { call_arg_at(kids, 3, if receiver { at - 1 } else { at }) }
+            else { call_arg_at(kids, 1, at) }
+        ro val = @row_value(arg, fl, r)
+        out = out.union_term(val)
+    }
+    out
+}
+
+fn has_marks(m SafetyMarks) -> bool => m.same || m.exclusive
+
+fn Checker @safety_target(n Node) -> int {
+    if !is_node(n.id_of()) || !@chan.has_callee(n.id_of()) { return -1 }
+    match @chan.callee_of(n.id_of()).target {
+        CalleeFn(r) => raw_row(r)
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => -1
+    }
+}
+
+fn Checker mut @check_safety_rows(decls []Node) -> () {
+    mut fl = RowFlow { closure_binding: []bool.new(), crossed: []RowTerm.new(), detach_allowed: false, passed: []bool.new(), known: []bool.new(), last_read: []int.new(), calls: []RowTerm.new(), values: []RowTerm.new(), results: []RowTerm.new(),
+        result_bans: []SafetyMarks.new(), bans: []SafetyMarks.new(), changed: true, report: false }
+    for contract in @ctx.fns.safety {
+        fl.crossed.push(term(no_marks()))
+        fl.calls.push(RowTerm { fixed: contract.declared, sources: contract.invoked })
+        fl.results.push(term(contract.result.possible()))
+    }
+    for _ in @chan.binding_defs {
+        fl.closure_binding.push(false)
+        fl.known.push(false)
+        fl.last_read.push(-1)
+        fl.passed.push(false)
+        fl.values.push(term(no_marks()))
+        fl.bans.push(no_marks())
+        fl.result_bans.push(no_marks())
+    }
+    for d in decls {
+        if d.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if !@has_selected_fn(row) { continue }
+            ro r = raw_row(row)
+            @note_row_reads(d, fl)
+            ro fd = @ctx.fns.rows[r]
+            if !fd.extern_c && fd.tparam_cnt == 0 { fl.results[r] = term(no_marks()) }
+        }
+    }
+    // Monotone joins over two marks and finite parameter sets. Report once
+    // after convergence, including recursive cycles and forward references.
+    while fl.changed || !fl.report {
+        fl.report = !fl.changed
+        fl.changed = false
+        for d in decls {
+            if d.kind_of() != NodeKind.FnDecl { continue }
+            if Some(row) = decl_fn_row(d, @ctx) {
+                if !@has_selected_fn(row) { continue }
+                ro r = raw_row(row)
+                ro kids = branch_children(d)
+                ro fd = @ctx.fns.rows[r]
+                mut pos = if fd.has_recv { 1 } else { 0 }
+                for c in kids {
+                    if c.kind_of() == NodeKind.Param {
+                        ro pk = branch_children(c)
+                        if Some(i) = param_name_at(pk) {
+                            ro id = @chan.binding_site_first(c.id_of(), @chan.source_name_id(leaf_text(pk[i])))
+                            if id >= 0 && pos < fd.param_cnt && @fn_slot(@ctx.fns.params[fd.param_off + pos].type_id) {
+                                ro ban = slot_forbids(pk, kids)
+                                fl.known[id] = true
+                                fl.bans[id] = ban
+                                fl.result_bans[id] = result_forbids(pk, kids)
+                                fl.values[id] = RowTerm { fixed: no_marks(), sources: []int.of(pos) }
+                            }
+                        }
+                        pos += 1
+                    }
+                    if c.kind_of() == NodeKind.Block && @fn_slot(fd.ret_id) {
+                        ro bk = branch_children(c)
+                        ro last = last_branch_of(bk)
+                        if last >= 0 && bk[last].kind_of() != NodeKind.RetStmt {
+                            @row_result(bk[last], bk[last], fl, r)
+                        }
+                    }
+                }
+                fl.detach_allowed = admits_detach(kids)
+                ro body = @row_walk(d, fl, false, r)
+                ro old = fl.calls[r]
+                // D493. Sequential calls propagate SameThread. Exclusive
+                // belongs to the declared function or the actual callback.
+                ro inherited = SafetyMarks { exclusive: false, same: body.fixed.same }
+                ro next = old.union_term(RowTerm { fixed: inherited, sources: body.sources })
+                if next.grew(old) {
+                    fl.calls[r] = next
+                    fl.changed = true
+                }
+            }
+        }
+    }
+    for i in 0..@ctx.fns.own_cnt {
+        ro shape = @ctx.fns.safety[i]
+        ro calls = fl.calls[i]
+        @chan.inferred.push(SafetyContract { declared: calls.fixed, invoked: calls.sources,
+            exported: false, slots: shape.slots, result: shape.result, factory_results: shape.factory_results })
+    }
+    // Give D493 precedence over a temporary backend restriction.
+    if @out.len() == 0 {
+        for cap in @chan.captures {
+            ro binding = @chan.capture_binding(cap)
+            if binding >= 0 { fl.passed[binding] = true }
+        }
+        for d in decls {
+            if d.kind_of() != NodeKind.FnDecl { continue }
+            if Some(row) = decl_fn_row(d, @ctx) {
+                if @has_selected_fn(row) { @check_stack_closures(d, fl, false) }
+            }
+        }
+    }
+}
+
+/// The current backend takes the address of a mutable local. Allow an
+/// immediate local binding whose only reads are calls. A value read or
+/// a capture by another environment needs D431 shared cell lowering.
+fn Checker mut @check_stack_closures(n Node, fl RowFlow, local_only bool) -> () {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode { return }
+    ro kids = branch_children(n)
+    if k == NodeKind.ClosureLit && !local_only {
+        for cap in @chan.captures_of(n.id_of()) {
+            if cap.by_ref {
+                @report_first_leaf_of(kids, "outside the subset: a closure with a reference capture may outlive its binding and requires shared cell lowering (D431)")
+                return
+            }
+        }
+    }
+    mut bound = false
+    if k == NodeKind.BindStmt && kids.len() > 2 && kids[1].kind_of() == NodeKind.LeafNode {
+        ro id = @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1])))
+        bound = id >= 0 && !fl.passed[id]
+    }
+    for c in kids {
+        @check_stack_closures(c, fl, bound && c.kind_of() == NodeKind.ClosureLit)
+    }
+}
+
+fn Checker mut @row_value(n Node, mut fl RowFlow, r int) -> RowTerm {
+    ro k = n.kind_of()
+    if k == NodeKind.SelfField || k == NodeKind.FieldAccess {
+        ro target = @safety_target(n)
+        if target >= 0 { return term(@upper(fl.calls[target], target)) }
+        return term(@chan.field_bans[raw_node(n.id_of())].possible())
+    }
+    if k == NodeKind.Name {
+        ro id = @chan.binding_read(n.id_of())
+        if id >= 0 { return fl.read_slot(id) }
+        ro target = @safety_target(n)
+        if target >= 0 { return term(@upper(fl.calls[target], target)) }
+    }
+    if k == NodeKind.ClosureLit {
+        ro saved = fl.report
+        fl.report = false
+        mut marks = @row_walk(branch_children(n)[branch_children(n).len() - 1], fl, false, r)
+        fl.report = saved
+        for cap in @chan.captures_of(n.id_of()) {
+            if cap.by_ref { marks = marks.union_term(term(SafetyMarks { exclusive: true, same: false })) }
+            ro b = @chan.capture_binding(cap)
+            if b < 0 { continue }
+            if @fn_slot(cap.type_id) { marks = marks.union_term(fl.read_slot(b)) }
+            if is_ty(cap.type_id) && @ctx.tys.kind_of(cap.type_id) == TypeKind.TkRecord &&
+                !is_value_record(@ctx, cap.type_id) &&
+                fl.last_read[b] >= @run_end_of(branch_children(n), 0) {
+                marks = marks.union_term(term(SafetyMarks { exclusive: true, same: false }))
+            }
+        }
+        return marks
+    }
+    if k == NodeKind.Call || k == NodeKind.MethodCall {
+        ro target = @safety_target(n)
+        if target >= 0 {
+            ro result = fl.results[target]
+            return @substitute_row(n, result, fl, r)
+        }
+        ro id = @chan.binding_read(n.id_of())
+        if id >= 0 { return term(fl.result_bans[id].possible()) }
+    }
+    term(no_marks().possible())
+}
+
+/// A named factory's declared return slot or a verified local contract.
+fn Checker @factory_ban(n Node, fl RowFlow) -> SafetyMarks {
+    if n.kind_of() != NodeKind.Name { return no_marks() }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 { return fl.result_bans[id] }
+    ro target = @safety_target(n)
+    if target >= 0 { return @ctx.fns.safety[target].result }
+    no_marks()
+}
+
+fn Checker mut @row_result(site Node, expr Node, mut fl RowFlow, r int) -> () {
+    ro val = @row_value(expr, fl, r)
+    if fl.report { @row_store(site, @ctx.fns.safety[r].result, @upper(val, r)) }
+    ro old = fl.results[r]
+    ro next = old.union_term(val)
+    if next.grew(old) {
+        fl.results[r] = next
+        fl.changed = true
+    }
+}
+
+fn Checker mut @row_store(n Node, ban SafetyMarks, value SafetyMarks) -> () {
+    if ban.conflicts(value) {
+        @report_first_leaf_kind([]Node.of(n), "function value may require a marker forbidden by this slot (D493)", DiagKind.UnsafeArg)
+    }
+}
+
+/// Projections read the contract attached by the resolver. A local alias
+/// of a queue retains the same write obligations as its source.
+fn Checker @place_ban(n Node, fl RowFlow) -> SafetyMarks {
+    if !is_node(n.id_of()) { return no_marks() }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 { return fl.bans[id] }
+    if n.kind_of() == NodeKind.Index { return @place_ban(branch_children(n)[0], fl) }
+    @chan.field_bans[raw_node(n.id_of())]
+}
+
+fn Checker @closure_actual(n Node, fl RowFlow) -> bool {
+    if n.kind_of() == NodeKind.ClosureLit { return true }
+    if n.kind_of() != NodeKind.Name { return false }
+    ro id = @chan.binding_read(n.id_of())
+    id >= 0 && fl.closure_binding[id]
+}
+
+fn admits_detach(kids []Node) -> bool {
+    for c in kids {
+        if c.kind_of() == NodeKind.EffectItem && first_ident_of(c) == "Detach" { return true }
+    }
+    false
+}
+
+fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode { return term(no_marks()) }
+    ro kids = branch_children(n)
+    mut out = term(no_marks())
+    if k == NodeKind.ForStmt && kids.len() >= 5 {
+        ro head = kids[3]
+        ro ht = @chan.type_if_known(head.id_of())
+        if is_ty(ht) && @fn_slot(for_head_elem(@ctx, ht)) {
+            ro pat = kids[1]
+            ro id = @chan.binding_site_first(pat.id_of(), @chan.source_name_id(pattern_head_text(pat)))
+            if id >= 0 {
+                ro ban = @place_ban(head, fl)
+                fl.known[id] = true
+                fl.values[id] = term(ban.possible())
+            }
+        }
+    }
+    if k == NodeKind.RecordCtor && fl.report {
+        ro ty = @chan.type_if_known(n.id_of())
+        if is_ty(ty) {
+            for c in kids {
+                if c.kind_of() != NodeKind.CtorField { continue }
+                ro fk = branch_children(c)
+                ro ban = @fres.field_ban(@ctx.fields, @field_owner(ty), ctor_field_name(c))
+                if !has_marks(ban) { continue }
+                ro x = fk[fk.len() - 1]
+                if x.kind_of() == NodeKind.ArrayLit && branch_children(x).len() == 2 { continue }
+                ro val = @row_value(x, fl, r)
+                @row_store(c, ban, @upper(val, r))
+            }
+        }
+    }
+    if k == NodeKind.AssignStmt && fl.report && kids[0].kind_of() != NodeKind.Name {
+        ro ban = @place_ban(kids[0], fl)
+        if has_marks(ban) {
+            ro val = @row_value(kids[2], fl, r)
+            @row_store(n, ban, @upper(val, r))
+        }
+    }
+    if k == NodeKind.MethodCall && fl.report && kids.len() > 3 && arg_count(kids, 3) > 0 {
+        ro ban = @place_ban(kids[0], fl)
+        if has_marks(ban) && @safety_target(n) >= 0 && @ctx.fns.rows[@safety_target(n)].has_recv {
+            for i in 0..arg_count(kids, 3) {
+                ro arg = call_arg_at(kids, 3, i)
+                if !@fn_slot(@chan.type_if_known(arg.id_of())) { continue }
+                ro val = @row_value(arg, fl, r)
+                @row_store(arg, ban, @upper(val, r))
+            }
+        }
+    }
+    if k == NodeKind.Call || k == NodeKind.MethodCall {
+        ro target = @safety_target(n)
+        if target >= 0 {
+            ro summary = fl.calls[target]
+            out = @substitute_row(n, summary, fl, r)
+            ro contract = @ctx.fns.safety[target]
+            if fl.report && contract.slots.len() > 0 {
+                ro slots = @chan.callee_slots_of(n.id_of())
+                ro recv = if @ctx.fns.rows[target].has_recv { 1 } else { 0 }
+                for i in 0..contract.slots.len() {
+                    mut ban = contract.slots[i]
+                    mut crosses = false
+                    for source in fl.crossed[target].sources {
+                        if source == i + recv { crosses = true }
+                    }
+                    ro nested = contract.factory_results[i]
+                    if (!crosses && !has_marks(ban) && !has_marks(nested)) || i + recv >= slots.len() { continue }
+                    ro at = slots[i + recv].arg_row - recv
+                    if at < 0 { continue }
+                    ro from = if k == NodeKind.MethodCall { 3 } else { 1 }
+                    ro arg = call_arg_at(kids, from, at)
+                    // The extra capture diagnostic belongs to closure arguments.
+                    // Named declarations are checked at the remote call and
+                    // against the written contract, as in cpp_check_call.
+                    if crosses && @closure_actual(arg, fl) { ban = no_marks().possible() }
+                    if has_marks(nested) { @row_store(arg, nested, @factory_ban(arg, fl).possible()) }
+                    if !has_marks(ban) { continue }
+                    ro val = @row_value(arg, fl, r)
+                    @row_store(arg, ban, @upper(val, r))
+                }
+            }
+        } else {
+            ro id = @chan.binding_read(n.id_of())
+            if id >= 0 { out = fl.read_slot(id) }
+            if k == NodeKind.MethodCall && @chan.has_callee(n.id_of()) {
+                match @chan.callee_of(n.id_of()).target {
+                    CalleeLocal(_) => { out = term(@chan.field_bans[raw_node(n.id_of())].possible()) }
+                    CalleeFn(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) => {}
+                }
+            }
+        }
+        // Preserve the parameter positions invoked on a different fiber.
+        // The call site must also reject a known marked actual (D493).
+        if remote && !fl.report && out.sources.len() > 0 {
+            ro old = fl.crossed[r]
+            ro next = old.union_term(RowTerm { fixed: no_marks(), sources: out.sources })
+            if next.grew(old) {
+                fl.crossed[r] = next
+                fl.changed = true
+            }
+        }
+        if remote && fl.report && has_marks(@upper(out, r)) {
+            @report_first_leaf_kind(kids, "fiber call requires proof excluding Exclusive and SameThread (D493)", DiagKind.UnsafeCall)
+        }
+    }
+    if k == NodeKind.BindStmt || k == NodeKind.AssignStmt {
+        ro bind = k == NodeKind.BindStmt
+        ro id = if bind { @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1]))) }
+            else { @chan.binding_read(kids[0].id_of()) }
+        if id >= 0 {
+            if bind { fl.bans[id] = slot_forbids(kids, []Node.new()) }
+            ro init = kids[kids.len() - 1]
+            if bind { fl.result_bans[id] = result_forbids(kids, []Node.new()) }
+            if fl.report && has_marks(fl.result_bans[id]) {
+                @row_store(n, fl.result_bans[id], @factory_ban(init, fl).possible())
+            }
+            if bind && !@fn_slot(@chan.type_if_known(init.id_of())) && !has_marks(fl.bans[id]) {
+                fl.bans[id] = @place_ban(init, fl)
+                return @row_walk(init, fl, remote, r)
+            }
+            if @closure_actual(init, fl) { fl.closure_binding[id] = true }
+            ro value = @row_value(init, fl, r)
+            fl.known[id] = true
+            if fl.report { @row_store(n, fl.bans[id], @upper(value, r)) }
+            ro old = fl.values[id]
+            ro next = old.union_term(value)
+            if next.grew(old) {
+                fl.changed = true
+                fl.values[id] = next
+            }
+        }
+    }
+    if (k == NodeKind.RetStmt || k == NodeKind.FnExprBody) && @fn_slot(@ctx.fns.rows[r].ret_id) {
+        @row_result(n, kids[kids.len() - 1], fl, r)
+    }
+    if detached(n) && fl.report && !fl.detach_allowed {
+        @report_first_leaf_kind(kids, "detach requires Detach in the effect row or an enclosing handler", DiagKind.MissingDetach)
+    }
+    ro allowed = fl.detach_allowed
+    for child in kids {
+        if k == NodeKind.WithStmt && child.kind_of() == NodeKind.Block && admits_detach(kids) {
+            fl.detach_allowed = true
+        }
+        // A consume initializer runs in the launching frame.
+        ro launch = k == NodeKind.SpawnStmt && child.kind_of() == NodeKind.Block
+        ro marks = @row_walk(child, fl, remote || launch, r)
+        fl.detach_allowed = allowed
+        if k != NodeKind.ClosureLit && k != NodeKind.SpawnStmt { out = out.union_term(marks) }
+    }
+    out
+}
+
+/// A pattern can introduce a callable without a declaration slot. Treat
+/// an unproved projection like an open row, including through local aliases.
+fn RowFlow @read_slot(id int) -> RowTerm {
+    if !@known[id] { return term(no_marks().possible()) }
+    @values[id]
+}
+
+/// Compare source positions using binding identity. A later read by the
+/// creating frame keeps a reference shared even for a read-only parameter.
+fn Checker @note_row_reads(n Node, mut fl RowFlow) -> () {
+    if n.kind_of() == NodeKind.LeafNode { return }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 && n.kind_of() == NodeKind.Name { fl.passed[id] = true }
+    if id >= 0 { fl.last_read[id] = fl.last_read[id].max(@first_leaf_offset(n)) }
+    for c in branch_children(n) { @note_row_reads(c, fl) }
+}

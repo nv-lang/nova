@@ -1,0 +1,2 @@
+module restricted.leaf
+export fn relay() Exclusive -> () {}

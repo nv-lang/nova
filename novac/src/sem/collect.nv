@@ -673,9 +673,8 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             for pslot in param_rows.len()..tps.len() {
                 param_rows.push(tys.param(pslot))
             }
-            // no_ty() = no declared return. Legal ONLY for main (check
-            // refuses it at `check/rules.nv:653`); backends ice on it as the
-            // second floor — never a silent int (#652 class).
+            // Omitted block results are unit. Pending expression results
+            // are completed in check, never defaulted to int (#652).
             ro ret = ret_ty_of_decl(fk, tps, param_rows, types, defs, tys)
             // A file function is a callable with no receiver (plan 273):
             // same row shape as a read method signature, same table.
@@ -734,6 +733,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
                 // A bodied declaration, or an extern of another ABI: no mark.
             }
             fns.mark_linear(generic_linear(fk))
+            fns.safety[fns.rows.len() - 1] = safety_contract(fk)
             ro frow = FnRow(fns.rows.len() - 1)
             defs.add(fname, DefTarget.DefFn(frow))
             // The DECLARATION's own row, keyed by its node. Asking `defs` by
@@ -841,6 +841,7 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
         } else {
             fields.add(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view: ro_view, owned: owned)
         }
+        fields.safety[fields.rows.len() - 1] = slot_forbids(fk, branch_children(c))
         cnt += 1
     }
     // THE LAYOUT AND THE GATE SURVIVE THE REWRITE: this pass replaces the row

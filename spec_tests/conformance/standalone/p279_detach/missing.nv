@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_DETACH_REQUIRES_EFFECT
+module p279_detach.missing
+fn launch() -> () {
+    // nova:expect E_DETACH_REQUIRES_EFFECT -- no capability
+    detach {}
+}

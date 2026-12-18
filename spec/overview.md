@@ -201,9 +201,9 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    "not consumed before scope-exit" — while its body IS its whole result; std
    worked around it for two months by marking the result `ro`, which is a lie
    about ownership in the signature (`split_pair`, `net/tcp.nv`).
-   separate axis is **`#thread_affine extern fn`** (A-V10, D441 §5): marks an
-   M:N-unsafe C-side list (thread-local state), raised transitively along the
-   call graph, gated at the `spawn`/`detach`/`parallel for` boundary.
+   The independent marker `SameThread` requires the same OS thread.
+   The compiler infers the owner and preserves it across transfers
+   ([D493](decisions/04-effects.md#current-d493)).
 
 A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. Trailing `fn` remains available during migration.
 
