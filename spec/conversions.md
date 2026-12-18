@@ -25,8 +25,10 @@ the expected type if representable. Incompatible numeric widths give
 Each floating-point operation rounds once. Preserve grouping and do not
 fuse `a * b + c`. D498 requires identical bits across build modes and
 between constant evaluation and execution on IEEE 754 targets. D498 names
-`fma` for both widths. For one rounding, Oracle 0.1.18 provides `fma` for
-`f64` and `fma32` for `f32` in `std.math.fma` (registry entry 2078).
+`fma` for both widths.
+
+> **Nova Oracle limitation.** In `std.math.fma`, use `fma` for `f64` and `fma32` for
+> `f32`.
 
 ### Integer arithmetic
 
@@ -106,9 +108,8 @@ operation truncates toward zero before checking the range. Positive
 infinity gives `AboveMax`. Negative infinity and NaN give `BelowMin`.
 [D430](decisions/04-effects.md#current-d430).
 
-In Oracle 0.1.16, `nova check` rejects `to_i16()` and `to_u8()` on
-`f32` and `f64` with `E_TYPE_NOT_IN_SET`.
-See the conversion checks for D430 in plan 296.
+> **Nova Oracle limitation.** Calls to `to_i16()` and `to_u8()` on `f32` and `f64`
+> can fail with `E_TYPE_NOT_IN_SET`.
 
 The example contrasts the result of `as u8` with the error from
 `to_u8()`. It then shows saturation and the result of casting NaN.
@@ -336,7 +337,9 @@ without an explicit import. Import `std.unicode` for free functions
 (D308). Full `to_uppercase()` and `to_lowercase()` return strings
 because one scalar can map to several. Use `c.len_utf8()` for the
 byte count and `c.to_str()` for text. D252 gives `encode_utf8()` the result type `str`.
-Oracle returns `([4]u8, int)`, the bytes and their used length (plan 296, finding 99).
+
+> **Nova Oracle limitation.** `encode_utf8()` returns `([4]u8, int)`, the bytes and
+> the number used.
 
 Import `std.unicode` for the following string methods.
 Use `to_nfd()` for canonical decomposition and `to_nfc()` for
@@ -412,8 +415,9 @@ operation. This rule also applies to compound assignments.
 
 The constructor rejects an argument of the newtype itself. If `r`
 already has type `Row`, use `r`. The required diagnostic for `Row(r)`
-is `E_NEWTYPE_CTOR_SELF`. Oracle 0.1.16 can accept this call during
-checking (issue 1596).
+is `E_NEWTYPE_CTOR_SELF`.
+
+> **Nova Oracle limitation.** The checker may miss this constructor call.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_newtype_conversion_example.nv -->
 
@@ -466,10 +470,10 @@ The program prints one line.
 Conditions in `if` and `while` and the operands of `&&` and `||`
 have type `bool`. To test a number, use a comparison such as `n != 0`.
 
-The `!` operator also requires `bool`. In Oracle 0.1.16, `nova check`
-can miss an integer condition. For `&&` and `||` the build can also
-accept an integer operand.
-[D54](decisions/03-syntax.md#current-d54) · Probes (plan 296, finding 35)
+The `!` operator also requires `bool`. [D54](decisions/03-syntax.md#current-d54)
+
+> **Nova Oracle limitation.** An integer condition can pass checking. Even a build
+> may accept integer operands of `&&` and `||`.
 
 Write a range test as `0 <= i && i < n`. Chaining comparisons at the
 same precedence, as in `0 <= i < n` or `a == b == c`, raises
@@ -533,12 +537,7 @@ The standard library declares `JsonValue` and `SqlValue` with `#coerce`.
 For a target sum without this attribute, wrap a typed value with an
 explicit constructor call.
 
-Oracle 0.1.18 wraps the `ro int` result of `b.read()` in the returned
-sum `ro Boxed` by calling the constructor for `Boxed.Number`. The same
-implicit conversion could cause a crash in Oracle 0.1.17
-(see plan 296, finding 76).
-
-See the conversion checks for D496 in plan 296.
+For example, when a function returns `ro Boxed`, the `ro int` result of `b.read()` is wrapped in `Boxed.Number`.
 
 See [Runtime semantics](runtime.md) for placement and passing.
 [D280](decisions/08-runtime.md#current-d280) gives the size and alignment of a reference. For a sum represented by value, these queries describe the inline representation defined by D477.
@@ -570,8 +569,7 @@ applies inside `if` and `match` branches in the same position. Neighboring
 expressions do not supply this type. Without an expected type, write
 `Type.Variant`. An ambiguity diagnostic must name both sums and request
 qualification. Omit parentheses for a variant without fields.
-Oracle 0.1.18 reports `E_AMBIGUOUS_VARIANT` (plan 296, finding 36).
-[D478](decisions/02-types.md#current-d478)
+The diagnostic for ambiguity is `E_AMBIGUOUS_VARIANT`. [D478](decisions/02-types.md#current-d478)
 
 ### Option of a value-represented sum
 

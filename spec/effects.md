@@ -17,8 +17,10 @@ mutation and parallel execution do not require built-in effects named
 
 For D11 and D18, follow the declaration syntax of D459. Write
 `fn read() -> int` in the effect declaration and `read() -> int => 42`
-in the handler literal. Oracle 0.1.18 also accepted the declaration
-without `fn` (plan 296, finding 111).
+in the handler literal.
+
+> **Nova Oracle limitation.** The compiler can accept an operation declaration
+> without the required `fn`.
 
 Write the effect list after the parameters and before `->`. In the
 example, `read_counter` calls the `Counter` operation directly and
@@ -126,10 +128,7 @@ interrupt values. It rejects incompatible values.
 Each interrupt value must be compatible with `IRT`. Inference applies
 to inline literals and local functions. A public function returning
 a handler that can interrupt must specify `IRT` in its signature.
-Oracle 0.1.18 rejects a factory returning an interrupting handler as
-`Effect[E]` with `E_EFFECT_NEVER_INTERRUPTS`. An exit incompatible with
-the `with` result raises `E_INTERRUPT_WITH_TYPE` (plan 296, finding 66).
-D68 · D87
+A factory returning an interrupting handler as `Effect[E]` triggers `E_EFFECT_NEVER_INTERRUPTS`. An exit incompatible with the `with` result triggers `E_INTERRUPT_WITH_TYPE`. D68 · D87
 
 ## Effects in the standard library
 
@@ -188,9 +187,10 @@ Function values retain their effects by default. Explicit erasure with
 `fn() -> ()`. The caller must keep the handlers valid until the task
 finishes. D12 specifies `EffectSet` and `DynFn` for effects known only at
 runtime. Handlers cannot cross process boundaries.
-Oracle 0.1.15 could not resolve `erase` without an import.
-For the availability checks, see the effects coverage in plan 296.
 D12
+
+> **Nova Oracle limitation.** The compiler may not resolve `erase` without an
+> import.
 
 ## Declaring direct and transitive effects
 
@@ -255,10 +255,12 @@ from a fiber boundary, a function slot still accepts any value whose
 row contains the slot's effects, marker or not (D448). To restrict
 ordinary effect operations while a block runs, use a `forbid` block.
 
-In Oracle 0.1.15 the slot contract is checked for `Exclusive`.
-Implementation of `SameThread` is deferred. Capture analysis derives
+Capture analysis derives
 the marker for the value. Sequential calls to a marked closure outside
 the boundary are allowed.
+
+> **Nova Oracle limitation.** The compiler checks `Exclusive`. It does not yet
+> support `SameThread`.
 
 A forbid is written without a comma before `forbid`: in a function
 type's row, `fn() Net Time forbid Exclusive -> ServerResponse`. A forbid
@@ -319,8 +321,9 @@ D474
 
 An effect can have at most one default factory. Factory dependencies
 must be acyclic. Duplicate factories and cycles are compile errors.
-Oracle 0.1.15 accepted a two-factory cycle (plan 296, finding 33).
 [D431](decisions/04-effects.md#current-d431)
+
+> **Nova Oracle limitation.** The compiler may miss a cycle between two factories.
 
 While creating the handler, the factory must run without suspension.
 This applies to direct and transitive calls before the factory returns
@@ -328,10 +331,11 @@ the handler. The compiler reports such calls with
 `E_DEFAULT_HANDLER_SUSPEND`. Operation bodies run when the operation
 is called. They may suspend under the ordinary rules.
 
-On Oracle 0.1.15, `nova check` rejected `Time.sleep(1.to_millis())`
-in the factory body but accepted `1.to_millis().sleep()`.
-For the default handler factory probe, see the effects coverage in plan 296.
 [D431](decisions/04-effects.md#current-d431)
+
+> **Nova Oracle limitation.** In a factory, the compiler can reject
+> `Time.sleep(1.to_millis())` but miss the same violation in
+> `1.to_millis().sleep()`.
 
 ## Application lifecycle handler
 
@@ -351,13 +355,11 @@ D195 ·
 [D188](decisions/03-syntax.md#current-d188) ·
 [Fiber boundaries](concurrency.md#fiber-boundaries)
 
-In Oracle 0.1.15, a child fiber can read a setting from the active
-`Application` handler yet lose a finalizer it registers through that handler.
-Plan 296, finding 32.
+> **Nova Oracle limitation.** A child fiber can read settings from the active
+> `Application` handler but lose a finalizer registered through it.
 
-In Oracle 0.1.15, calling `exit(code, msg)` inside an active
-`with Application` block can terminate the process without running the
-registered finalizer. Plan 296, finding 31.
+> **Nova Oracle.** Calling `exit(code, msg)` inside `with Application` can terminate
+> the process without running the registered finalizer.
 
 The inherited `Application` handler remains available to the child
 after the parent leaves the binding scope.
@@ -402,9 +404,10 @@ a single JSON line with the `nova_failure` marker.
 
 Use `suppressed()` to read cleanup failures attached to the current
 failure. D463 specifies `report() -> FailureReport` for structured
-access to the failure kind and `cause()` for the preceding failure. These two
-functions are pending implementation in the checked Oracle version.
-[D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
+access to the failure kind and `cause()` for the preceding failure. [D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
+
+> **Nova Oracle limitation.** The compiler does not yet provide `report()` or
+> `cause()`.
 
 ### Multiple failures
 
@@ -422,11 +425,12 @@ failure or an existing suppressed failure. Do not append directly to the suppres
 It holds at most 256 entries. On truncation, `MultiErrorTruncated`
 records the depth and subsequent additions are ignored.
 
-The Oracle prelude represents these failures as strings and returns
-an array from `walk()`. On 0.1.18, `fmt_chain()` printed only the primary
-message (plan 296, finding 98). At the limit the release code stops
-adding entries without a truncation marker. See also
+See also
 [panic precedence during cleanup](runtime.md#exit-outcomes-and-suspended-cleanup).
+
+> **Nova Oracle limitation.** Failures are strings and `walk()` returns an array.
+> `fmt_chain()` may show only the primary error. At the limit the runtime stops
+> adding errors without marking truncation.
 
 ## Roles — `throw` / `Fail[E]` / handler
 
@@ -444,7 +448,7 @@ match its variants. Rethrowing that value skips the current handler
 and preserves the payload for the next one.
 
 In an inline handler, use `interrupt ()` for a unit result. A path that
-never returns, such as `throw`, is also valid. Oracle reports
+never returns, such as `throw`, is also valid. Nova Oracle reports
 `E_FAIL_HANDLER_RETURN` for fallthrough or an explicit `return`.
 
 Within the current fiber boundary, the runtime first looks for the nearest
@@ -455,8 +459,8 @@ An unhandled failure at the outermost boundary panics. A `throw` inside
 a handler continues lookup in the enclosing handlers.
 D65
 
-In Oracle 0.1.18, an inner catch-all `Fail` handler can take precedence
-over an outer handler with an exact type match (plan 296, finding 30).
+> **Nova Oracle limitation.** An inner catch-all `Fail` handler can take precedence
+> over an outer handler with an exact type match.
 
 ## Returning and throwing failures
 

@@ -20,9 +20,10 @@ returns a value, prefer an `if` or `match` expression.
 D23
 
 In a `with` body, `return` exits the enclosing function. In a block
-passed after the call parentheses, it exits that block. If the block
-consists solely of a `return` with a value, Oracle 0.1.16 can fail
-during C compilation (plan 296, finding 55).
+passed after the call parentheses, it exits that block.
+
+> **Nova Oracle limitation.** A block containing only `return` with a value can fail
+> during C compilation.
 
 An expression body can infer its result. An unannotated block returns `()`.
 For any other block result, write `-> T` even if all branches return
@@ -72,9 +73,10 @@ a binding annotation, an expected return type or an element of a typed
 result tuple can supply it. Otherwise the first call fixes the signature.
 In the example below, `inc(41)` fixes the parameter type as `int`.
 Subsequent calls must match. The body must produce the expected result.
-Oracle 0.1.16 can accept a missing context or an incompatible second
-call. Calling closures obtained by destructuring a returned tuple can
-also fail at link time (plan 296, findings 49–50).
+
+> **Nova Oracle limitation.** The compiler can miss a missing type context or an
+> incompatible second call. Calling closures extracted from a returned tuple may
+> fail at link time.
 
 Free names resolve when the closure is created. Parameters of one
 closure are outside the scope of its siblings. Closures capturing the
@@ -194,11 +196,9 @@ Each time a call omits an argument, the default expression is evaluated
 at the call site. It can refer to earlier parameters and module constants.
 A default can call a compile-time function with constant arguments.
 
-Oracle accepts `x: 1` for a required parameter `x`. A default referring
-to a later parameter can pass checking but fail to build when used
-(plan 296, finding 64). The checker also accepts
-`type BadOrder(a int = 7, b int)` (registry entry 1096). For limitations
-on evaluation order, see registry entry 685.
+> **Nova Oracle limitation.** The compiler can accept `x: 1` for a required
+> parameter and allow `type BadOrder(a int = 7, b int)`. A default referring to a
+> later parameter may fail only when used.
 
 [D43](decisions/03-syntax.md#current-d43) · [D484](decisions/03-syntax.md#current-d484) ·
 [D102](decisions/03-syntax.md#current-d102) · [D482](decisions/02-types.md#current-d482)
@@ -244,9 +244,9 @@ infers `T` from the elements or the spread array. For an ordinary parameter
 `items []T`, pass the whole array without `...`. Variadic elements cannot
 be supplied by name.
 
-When building a generic call, Oracle can fail to infer the type from
-individual elements or reject an array spread. Even with explicit `[int]`,
-Clang can reject the argument count in the generated C (plan 296, finding 87).
+> **Nova Oracle limitation.** A generic call can fail to infer a type from
+> individual elements or reject an array spread. Even with `[int]`, the generated C
+> call can have the wrong argument count.
 
 ### Compile-time function evaluation
 
@@ -294,11 +294,10 @@ For a generic function that returns a closure, supply one simple named
 type per type parameter at the call site, as in `make_id[int]()`.
 The expected function type does not supply these arguments.
 
-Oracle can defer evaluation until runtime, even in a default expression.
-A call through a constant alias or a local binding can fail to build.
-The binding can also fail for an ordinary function. Oracle can accept
-runtime input for a `const` parameter and pass both arguments to a mixed
-function without specialization (plan 296, findings 83–86 and 88).
+> **Nova Oracle limitation.** Evaluation may be delayed until runtime, even for
+> default arguments. Calls through a constant alias or local variable may fail to
+> build. This also affects ordinary functions stored in variables. The compiler can
+> accept runtime input for a `const` parameter and omit specialization.
 
 The expression `size_of[T]()` gives the size of a type in bytes and
 `align_of[T]()` gives its alignment. An array `[N]T` occupies `N` times
@@ -334,13 +333,13 @@ A `*T` does not permit that write (D35, D133, D175, D246).
 
 A method or static function is visible in its module by default.
 Export both the type and the method for other packages.
-An instance method cannot use `priv(file)`. Oracle 0.1.18 accepted such a
-declaration and allowed a call from another file of the same module
-(plan 296, finding 67).
-A visible method in the receiver type's module needs no separate import. Explicitly import
+An instance method cannot use `priv(file)`. A visible method in the receiver type's module needs no separate import. Explicitly import
 the module defining an extension. Equally applicable imported
 extensions are ambiguous. See the modules chapter for package scope.
 [Modules](modules.md) (D286, D287, D307, D457).
+
+> **Nova Oracle limitation.** The compiler can accept `priv(file)` on an instance
+> method and allow calls from another file of the same module.
 
 A field's own visibility overrides the type's field default. Fields
 are public by default. A `priv` field is accessible throughout the
@@ -360,7 +359,6 @@ For `&&`, `||` and `??`, the right operand is evaluated only when
 needed. Compound assignment evaluates the left side first.
 
 [Evaluation order tests](../spec_tests/conformance/standalone/p1627_eval_order_hoisted_forms.nv).
-Implementation coverage is tracked under registry entry 685.
 
 ### Method values
 
@@ -374,15 +372,14 @@ the type, as in `fn(mut @Purse, int) -> @`. The result `@` denotes the
 receiver type. The call places the receiver before the dot, as in
 `x.(f)(5)`. The receiver slot comes first and distinguishes this type
 from `fn(mut Purse, int) -> Purse`. Use the slot in a type annotation,
-not in a function declaration. Implementation of the annotation and
-call forms is deferred to v0.2 (plan 273).
+not in a function declaration.
 
-Oracle 0.1.17 rejected `a.(f)(2)` and accepted `f(a, 2)`, contrary to
-the D458 call form. The binding `ro f = Account.new` passed checking
-but failed to build with `E_METHOD_VALUE_STATIC_UNSUPPORTED`.
-In the constructor probe, `ro f fn() -> Account = || Account.new(3)`
-worked. Without the annotation, `f().total` failed to build
-(plan 296, finding 62).
+> **Nova Oracle limitation.** The annotation and call syntax are not fully supported.
+> The compiler can reject `a.(f)(2)` and accept
+> `f(a, 2)` contrary to D458. Storing `Account.new` in `ro f` can fail with
+> `E_METHOD_VALUE_STATIC_UNSUPPORTED`. Use
+> `ro f fn() -> Account = || Account.new(3)`. Without the explicit type, `f().total`
+> can fail to build.
 
 ### Type parameters on methods
 
@@ -404,8 +401,9 @@ same pair reuses it.
 A method type parameter can have its own bounds. If the arguments do not
 determine `U`, supply it explicitly, as in `w.count[str]()` for a method
 returning `Option[U]`. An explicit type must agree with the arguments.
-Oracle 0.1.18 passed both a mismatched explicit type and a missing type
-through `nova check`. The builds failed later (plan 296, findings 105 and 106).
+
+> **Nova Oracle limitation.** A mismatched or missing type argument may cause an
+> error only at build time.
 
 ## Delegation with `use name Type`
 
@@ -433,10 +431,9 @@ D39 requires distinct field names. Call `w.left.read()` or
 `w.right.read()`.
 [D39](decisions/02-types.md#current-d39)
 
-In Oracle, two embedded methods with the same name can cause a build
-failure even without a call (plan 296, finding 61). In the example below, the short call
-`audited.with_bonus(5)` worked. The short field access `audited.total`
-failed during C compilation (plan 296, finding 19).
+> **Nova Oracle limitation.** Two embedded methods with the same name can prevent a
+> build even without a call. In the example below, `audited.with_bonus(5)` works,
+> but `audited.total` can fail during C compilation.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_delegation_example.nv -->
 
@@ -539,7 +536,7 @@ implement `Equal`, even though the integer test is spelled `eq`.
 `Display` and `Debug` take `mut f Fmt` in `@display` and `@debug`
 (D422). Domain-specific protocols such as `Consumable` can use other names.
 
-Oracle suggests `Hash` for the old name `Hashable` in both `#impl`
+Nova Oracle suggests `Hash` for the old name `Hashable` in both `#impl`
 and generic bounds. For `ro a = 5`, use `a.eq(5)`. The checker rejects
 `a.equal(5)` because `int` has no such method.
 
@@ -667,15 +664,12 @@ In a handler operation, `interrupt v` exits the corresponding block with
 value `v`. Execution does not resume at the call site. No code may follow
 `interrupt` in the same branch. If the body returns a string, the `read`
 operation can exit the block with `interrupt "done"`. Using `interrupt 7`
-here is incompatible with the block type. Oracle 0.1.18 reports
-`E_INTERRUPT_WITH_TYPE` for this mismatch.
+here is incompatible with the block type. The diagnostic is `E_INTERRUPT_WITH_TYPE`.
 
 In the handler type `Effect[E, T]`, `T` specifies the type of the
 `interrupt` value, which must be compatible with the block result.
 `Effect[E]` means `Effect[E, never]` and rules out this exit.
-Oracle 0.1.18 rejects the factory with `E_EFFECT_NEVER_INTERRUPTS` and
-code after the exit with `E_HANDLER_DEAD_CODE` (plan 296, finding 66).
-D87 · [D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
+The diagnostics are `E_EFFECT_NEVER_INTERRUPTS` for such a factory and `E_HANDLER_DEAD_CODE` for code after the exit. D87 · [D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
 [Executable example](effects.md#declaring-and-handling-effects).
 
 ## Restricting effects

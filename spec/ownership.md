@@ -51,9 +51,8 @@ A typed pointer is non-null. Use `Option[*T]` for a nullable C pointer.
 pointer binding cannot grant write access to the target. An explicit
 `*ro T` raises `E_REDUNDANT_POINTER_RO`.
 
-When reading through a field of type `*int`, Oracle can incorrectly
-require a `mut` receiver or parameter, as in `@p.read()` or `v.p.read()`
-(plan 296, finding 68).
+> **Nova Oracle limitation.** Reading a `*int` field through `@p.read()` or
+> `v.p.read()` can incorrectly require a `mut` receiver or parameter.
 
 Use `p.read()` for a pointer operation and `p*.read()` for a method
 of the target. Access fields as `p*.x`. Write one star per level,
@@ -62,9 +61,7 @@ as in `pp**.x`, with the stars and dot together. Neither `p*` nor
 on the target requires a writable pointer.
 [D483](decisions/02-types.md#current-d483)
 
-Oracle 0.1.17 reported “unexpected `.` in expression” for both
-`p*.x` and `p*.read()`. For the tested value record, `p.x` and
-`p.read().x` passed checking (plan 296, finding 10).
+Use `p.x` and `p.read().x`. The forms `p*.x` and `p*.read()` are invalid.
 
 For initialized storage, `p.read()` and `p.write(v)` follow the pointer
 mode. Use `unsafe` for operations on `*uninit T` and for pointer
@@ -160,10 +157,9 @@ sum payload, collection element, parameter or type argument.
 At an `extern` boundary, use `*T` or `*mut T` for addresses.
 Reference types are invalid there.
 
-Oracle 0.1.18 accepted named local references. The example returning
-a reference to a local passed checking and compilation without a run.
-The checker accepted `ref ro T` and reported `E_REF_TYPE_POSITION`
-for `ro ref T` (plan 296, findings 51–53).
+> **Nova Oracle limitation.** The compiler can accept a reference to a local
+> variable as a return value. It can also accept `ref ro T` and report
+> `E_REF_TYPE_POSITION` for `ro ref T`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_reference_return_example.nv -->
 
@@ -202,8 +198,8 @@ to its target. A frozen pointer field can still point to writable
 storage through `*mut T` (D175, D246).
 [Field rules](runtime.md).
 
-Oracle 0.1.18 allowed `o.inner.n = 4` through an `inner ro Inner` field
-despite the read-only view (registry entry 1495, plan 296, finding 63).
+> **Nova Oracle limitation.** The compiler may allow `o.inner.n = 4` even when
+> `inner ro Inner` forbids that write.
 
 ## Value placement and passing
 

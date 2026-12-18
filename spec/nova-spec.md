@@ -9,6 +9,10 @@
 Start with the [language overview](overview.md). If you already know Nova,
 you can go straight to the chapter you need.
 
+Nova has two compilers. **Nova Oracle** is written in Rust and **Carina**
+in Nova. The chapters describe the language rules. Notes identify known
+limitations of one or both compilers.
+
 ## Chapters
 
 1. [Language basics and syntax](syntax.md)

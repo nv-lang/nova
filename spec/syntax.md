@@ -55,6 +55,11 @@ By reading `fn main() Io -> ()` you can tell that `main` may use the
 console even before you read its instructions. See [Effects](effects.md)
 for other effects and how to handle them.
 
+**Which compiler do the notes refer to?**
+
+Nova has two compilers, **Nova Oracle** and **Carina**. Each note
+names the compiler for which the limitation is known.
+
 <a id="names-values-and-arithmetic"></a>
 
 ## Variables
@@ -274,9 +279,9 @@ have type `int`. When iterating over pairs, you can specify the type of
 one component. In `for (a int, b) in pairs` the compiler checks the type
 of the first component of each pair.
 
-> **Oracle limitation.** The compiler does not yet accept `(a int, b)`
-> in a `for` header. Use `for (a, b) in pairs`. The compiler infers
-> the types of `a` and `b` from the elements of `pairs`.
+> **Nova Oracle limitation.** The compiler does not yet accept `(a int, b)` in a
+> `for` header. Use `for (a, b) in pairs`. The compiler infers the types of `a` and
+> `b` from the elements of `pairs`.
 
 ### Getting a value from `loop`
 
@@ -289,8 +294,8 @@ Find the first positive integer whose square exceeds `50`. In
 `ro first = loop { … }`, we can exit with `break n`. Then `first`
 gets `8` because `7 * 7 = 49` and `8 * 8 = 64`.
 
-> **Oracle limitation.** The compiler does not yet support `break` with a value.
-> Use a plain `break` and read `n` after the loop.
+> **Nova Oracle and Carina limitation.** Neither compiler supports `break` with a
+> value yet. In Nova Oracle, use a plain `break` and read `n` after the loop.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
 
@@ -367,10 +372,8 @@ a false guard ends the loop. Each iteration binds fresh values.
 The loop has type `()`. The first top-level `&&` starts the guard.
 Parenthesize a Boolean combination in the matched expression, as in
 `if ro ok = (a || b)`. A top-level `||` there is invalid.
-Oracle 0.1.18 linked a function called only in such a guard
-(plan 296, finding 59).
-The Carina build tested in plan 296, finding 17, rejected a pattern
-name after `&&`.
+
+> **Carina limitation.** The compiler can reject a name from the pattern after `&&`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
 
@@ -452,8 +455,10 @@ An array pattern without `..` requires an exact length (D59). Each
 `_` skips one element. A single `..` at the start, middle or end
 matches zero or more elements. Thus `[a, .., z]` needs at least two
 elements. For `xs` of type `[]T`, `[head, ..rest]` binds the remaining
-elements as `rest` of type `[]T`. Oracle 0.1.18 also accepted the invalid
-pattern `[.., x, ..]` (plan 296, finding 109).
+elements as `rest` of type `[]T`.
+
+> **Nova Oracle limitation.** The compiler can accept `[.., x, ..]`. Use only one
+> `..`.
 
 A declaration that unpacks a record evaluates its source once (D411).
 In `ro { x: rx, y, .. } = p`, the names are `rx` and `y`.
@@ -475,8 +480,9 @@ Neither a character nor a fractional literal matches an integer type (D489).
 
 Alternatives separated by `|` bind the same names with the same
 types. Each name takes its value from the matching alternative.
-On Oracle 0.1.17, `Pair(a, b) | Swap(b, a)` gave `12` for `a * 10 + b`
-on `Swap(1, 2)` where `21` was expected (registry entry 1510).
+
+> **Nova Oracle limitation.** For `Pair(a, b) | Swap(b, a)`, matching `Swap(1, 2)`
+> can give `12` instead of `21` for `a * 10 + b`. Use separate arms.
 
 | Position | Restrictions |
 |---|---|
@@ -635,9 +641,8 @@ A leading `+` is unary. A newline before a method call starting with
 preceding expression.
 [D49](decisions/03-syntax.md#current-d49)
 
-Oracle 0.1.16 rejects a leading `+` in a separate expression. Keep
-the addition sign after the first operand when continuing a sum.
-See plan 296, finding 45.
+> **Nova Oracle limitation.** The compiler rejects a leading `+` in a separate
+> expression. When splitting a sum across lines, keep `+` after the first operand.
 
 ## Numeric literals
 
@@ -702,12 +707,14 @@ integers are out of range for every unsigned type, including `uint`.
 
 When inferring a type argument from use, `42` contributes `int` (D499).
 If the element type is already `u8`, the same literal is checked against
-`u8`. Oracle 0.1.18 requires a type at `Vec.new()` even if `v.push(42)`
-follows. Use `Vec[int].new()` or `Vec[u8].new()` to specify the type.
+`u8`.
 
-An integer literal cannot supply a pointer implicitly. Oracle 0.1.18
-rejects `ro p *() = 0` with `E7301` (D227 names `E_LIT_PTR_NO_COERCE`).
-Use `None` for an absent pointer of type `Option[*T]`.
+> **Nova Oracle limitation.** The compiler may need the element type at `Vec.new()`
+> even if `v.push(42)` follows. Write `Vec[int].new()`.
+
+An integer literal cannot supply a pointer implicitly. D227 specifies `E_LIT_PTR_NO_COERCE` for `ro p *() = 0`. Use `None` for an absent pointer of type `Option[*T]`.
+
+> **Nova Oracle limitation.** The compiler may report `E7301` instead.
 
 <a id="rebinding-a-name"></a>
 
@@ -796,7 +803,8 @@ can shadow an outer name. Leaving the block restores the outer name.
 
 If the previous binding is still live and the initializer ignores it,
 D347 specifies `W_SHADOW_UNRELATED`, suppressible with `#allow(shadow)`.
-Oracle 0.1.16 does not implement this warning (plan 181, R5).
+
+> **Nova Oracle limitation.** This warning may be missing.
 
 ## String interpolation — `"... ${expr} ..."`
 
@@ -826,9 +834,10 @@ In an ordinary string, `${expr}` uses `Display` and `${expr:?}` uses
 and separate names with `+`. The derived display lists field values
 in declaration order, as in `Point(1, 2)`. Debug includes their names,
 as in `Point { x: 1, y: 2 }`. The alternate form `${p:#?}` requests
-multiline debug output. Oracle 0.1.16 can print it on one line
-for a derived record formatter (plan 296, finding 43).
-[D186](decisions/02-types.md#current-d186) · D229
+multiline debug output. [D186](decisions/02-types.md#current-d186) · D229
+
+> **Nova Oracle limitation.** A derived formatter for a record may print a single
+> line even in multiline mode.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolation_example.nv -->
 
@@ -860,9 +869,11 @@ method. The formatter combines byte output through `Write` with access
 to the format options. Use `f.kind()` to inspect the requested format,
 `f.alternate()` to test `#` and `f.pad(bytes)` to apply padding once.
 Once the formatter has applied padding, the caller must not pad again.
-For composite and user-defined values, Oracle still runs the outer padding
-step unconditionally. Precision does not automatically truncate these
+Precision does not automatically truncate these
 values. A custom formatter can read `f.precision()`.
+
+> **Nova Oracle limitation.** The compiler always applies outer padding to composite
+> and user-defined values.
 
 D374 · D419 → [D422](decisions/02-types.md#current-d422)
 
@@ -1245,8 +1256,9 @@ an ordinary name, including a module path component (D443).
 
 A prelude name such as `int` can be shadowed locally. D83 calls for a
 warning in this case. The specific lint `W_PRELUDE_SHADOW` applies
-to top-level declarations (D125). Oracle issued no warning in a probe
-using the local name `int`.
+to top-level declarations (D125).
+
+> **Nova Oracle limitation.** A local name such as `int` may trigger no warning.
 
 A declared type name must have at least two characters
 (`E_TYPE_NAME_TOO_SHORT`). Reserve single letters for type parameters.
@@ -1458,10 +1470,10 @@ warrants a warning. A comment just before a record's closing brace has
 no field to document. A separate `///` line after the last variant of a
 multiline sum documents the next declaration.
 
-Oracle can reject adjacent `//!` and `///` lines or attach the next
-declaration’s description to the last sum variant. At the end of a file
-an error can replace a warning. An empty block, a late `//!` or repeated
-module documentation can go without a warning (plan 296, findings 80–82).
+> **Nova Oracle limitation.** Adjacent `//!` and `///` lines can cause an error. The
+> last variant can receive the next declaration’s description. At end of file an
+> error can replace a warning. Warnings can be missing for an empty block, a late
+> `//!` or repeated module documentation.
 
 ### Conditional declarations
 
@@ -1500,7 +1512,9 @@ decreasing precedence. Parentheses group tests. For example,
 `#cfg((os.linux || os.macos) && !feature.legacy)`
 requires either system and the absence of the feature. All attributes
 must match when several apply (D99).
-Oracle can reject a second attribute before a function (plan 296, finding 79).
+
+> **Nova Oracle limitation.** The compiler can reject a second `#cfg` before a
+> function.
 
 The compiler checks declaration syntax even for an inactive function,
 but skips semantic checks of its body. Inactive functions do not
@@ -1775,19 +1789,19 @@ With `NOVA_PANIC_FORMAT=json`, the report is one JSON line starting with
 the field `"nova_failure":1`. The `site` field identifies the panic or throw site,
 `trace` lists propagation sites and `trace_dropped` counts omitted sites.
 When `!!` turns an `Err` into a failure, the throw site is the `!!`
-expression. The `Err` value may have been created earlier. Oracle can
-label this site `(?)` in text output.
+expression. The `Err` value may have been created earlier.
 
-For a failed `assert`, Oracle can include the location only in the
-message and omit the `at` line or the `site` field
-(plan 296, finding 77, registry entry 2369).
+> **Nova Oracle limitation.** A text report can label `!!` as `(?)`. For a failed
+> `assert` the location may appear only in the message, without an `at` line or a
+> `site` field.
 
 The `kind` field distinguishes `fail`, `typed`, `panic` and `cancel`.
 For a typed failure, `payload_type` identifies the payload type.
 The `suppressed` field lists suppressed cleanup failures. The format controls output only. Access from a handler through `report()` is
-specified separately. Oracle support is limited (plan 296, finding 9).
-[Report fields and programmatic access](effects.md#failure-reports).
+specified separately. [Report fields and programmatic access](effects.md#failure-reports).
 [D462](decisions/08-runtime.md#current-d462) · [D463](decisions/08-runtime.md#current-d463)
+
+> **Nova Oracle limitation.** Access to the report from code is limited.
 
 ## Topics moved to other chapters
 

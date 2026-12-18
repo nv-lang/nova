@@ -17,6 +17,8 @@ A garbage collector manages memory by default. For resources that need
 to be released at a specific point, Nova supports ownership transfer
 and automatic cleanup.
 
+Nova has two compilers. **Nova Oracle** is written in Rust and **Carina** in Nova.
+
 ## How to read the specification
 
 Start with [your first program](syntax.md#your-first-program). It prints
@@ -101,7 +103,7 @@ language explicitly optimized for the pair "LLM writes, human reviews".
     source inclusion only and does not select or invoke a C toolchain; `--target`
     is reserved for a separate C-toolchain integration. A condition is
    written from atoms `os.<name>` and `feature.<name>`; the `key = "value"`
-   notation is an error from 0.1.18. The feature set comes from an explicit
+   notation is invalid. The feature set comes from an explicit
    `--features`, then from `NOVA_FEATURES`, and is empty when neither is
    given; an explicit `--features` replaces the environment variable
    instead of adding to it. Every atom is checked before the condition is

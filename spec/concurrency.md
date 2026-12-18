@@ -11,11 +11,13 @@ point `main` has an implicit scope. [D92](decisions/06-concurrency.md#current-d9
 Use `detach` for a fiber that the enclosing scope does not join. [D50](decisions/06-concurrency.md#current-d50)
 
 `spawn` is a statement of type `()`. A binding such as
-`ro child = spawn { … }` is invalid. Oracle 0.1.15 can accept it during
-checking and fail during C compilation (plan 296, finding 28). A direct call may suspend the
+`ro child = spawn { … }` is invalid. A direct call may suspend the
 calling fiber.
 Suspension itself is ambient. See [effects](effects.md) for call restrictions.
 [D50](decisions/06-concurrency.md#current-d50) · [D62](decisions/04-effects.md#current-d62).
+
+> **Nova Oracle limitation.** Assigning the result of `spawn` can pass checking but
+> fail during C compilation.
 
 A function that uses `detach` requires `Detach` in its effect row unless
 a surrounding handler discharges it. A test body has a default handler.
@@ -51,15 +53,14 @@ Normal completion returns `Completed(value)`. If token cancellation determines
 the outcome, the scope returns `Cancelled` after its children and cleanup
 finish. [D75](decisions/06-concurrency.md#current-d75) → [D455](decisions/06-concurrency.md#current-d455)
 
-The [Oracle 0.1.19 prelude](../std/src/prelude/concurrency.nv#L149)
-uses `Finished(value)` and `Aborted` (D455). With the same pre-cancelled
-token bound twice in succession, Oracle 0.1.19 (`ccd406bf6`) skipped
-both bodies and returned `Aborted` twice. Oracle 0.1.18 ran both bodies
-in this probe (plan 296, findings 3 and 5).
+> **Nova Oracle limitation.** The [prelude](../std/src/prelude/concurrency.nv#L149)
+> uses `Finished(value)` for `Completed(value)` and `Aborted` for `Cancelled`
+> (D455). Reusing an already cancelled token skips the body each time and returns
+> `Aborted`.
 
-**Process signals (D92, 0.1.19).** By default Nova preserves OS dispositions for SIGINT and SIGTERM. On Linux with Boehm the first successful `AppEvents.shutdown_token()` activates delivery for the rest of the process, even when called by a library. Imports and queries do not activate it. Each signal switches separately during installation. Cancellation or collection of the last token never restores the old handlers. Set `shutdown = "managed"` in the root `[runtime]` section for delivery before main.
+**Process signals (D92).** By default Nova preserves OS dispositions for SIGINT and SIGTERM. On Linux with Boehm the first successful `AppEvents.shutdown_token()` activates delivery for the rest of the process, even when called by a library. Imports and queries do not activate it. Each signal switches separately during installation. Cancellation or collection of the last token never restores the old handlers. Set `shutdown = "managed"` in the root `[runtime]` section for delivery before main.
 
-**Shutdown tokens (D75/D92, 0.1.19).** Each
+**Shutdown tokens (D75/D92).** Each
 `AppEvents.shutdown_token()?` returns a fresh token on Linux with
 Boehm GC. Other configurations return Unsupported. `token.wait()` waits for
 a request without binding a scope. Local cancellation affects only this
@@ -137,11 +138,7 @@ cancellation interrupts an unmasked wait, the caller does not receive
 delivered, its ordinary return contract applies. The value
 `ErrorKind.Interrupted` alone does not imply structural cancellation.
 
-In Oracle 0.1.18, timeout interrupted `Child.wait()` and `Command.run()`. Token cancellation
-interrupted `Child.wait()`. Code after the interrupted wait did not run.
-On timeout the outer `Fail[TimeoutError]` handler ran. These probes follow D442.
-Plan 296, finding 69 (registry entry 2361), describes the deviation in 0.1.17.
-[D453](decisions/04-effects.md#current-d453) → [D492](decisions/04-effects.md#current-d492) ·
+If a timeout interrupts the wait, the outer `Fail[TimeoutError]` handler receives the timeout. [D453](decisions/04-effects.md#current-d453) → [D492](decisions/04-effects.md#current-d492) ·
 Wait interruption rule [D442](decisions/06-concurrency.md#current-d442)
 
 A deadline sets the time of the request. Cleanup and uninterruptible work
@@ -154,7 +151,7 @@ The operation and scope contracts determine the outcome.
 [D501](decisions/06-concurrency.md#current-d501),
 [D188](decisions/03-syntax.md#current-d188)
 
-From 0.1.15, if cancellation interrupts a `Barrier.wait_with_action` action, the
+If cancellation interrupts a `Barrier.wait_with_action` action, the
 round becomes broken. If cancellation interrupts the initializer of a
 `Once`, `OnceCell`, or `Lazy`, initialization fails. `Once` becomes
 `Poisoned`. `OnceCell` and `Lazy` leave the cell empty and rethrow
@@ -235,10 +232,9 @@ shared mutable state along every access path, including methods exposed
 through protocols. The following rules for lock-protected fields apply
 to `Mutex`.
 
-Oracle 0.1.15 checks explicitly lock-protected fields. For an ordinary
-mutable field, a user-defined `#share` annotation can let a mutable capture
-through without establishing synchronization.
-Plan 296, finding 27.
+> **Nova Oracle limitation.** The compiler checks fields protected by explicit
+> locks. For an ordinary mutable field, `#share` may allow a mutable capture without
+> synchronization.
 
 A protected field belongs to the lock of a particular object instance.
 The association is inferred only when the same receiver has exactly one
@@ -287,7 +283,7 @@ copies follow D32. A shallow wrapper copy can still hold the old mutable
 graph after a field is replaced in the original wrapper. A copied mutex
 handle gives no proof that the wrappers share one protected location.
 An independent clone follows D230 and its checked implementation contract.
-In 0.1.15, a `Chan[T]` send arm copies like `ChanTx.send` and can retain
+A `Chan[T]` send arm copies like `ChanTx.send` and can retain
 the argument's aliases after the call. The same checked retention effect
 applies on the ready and parked paths. A protected view that retention could
 carry past its guard is rejected. An independent copy made under the guard
@@ -352,7 +348,7 @@ Suspending a fiber lets the runtime run other fibers.
 `Channel[T].new(capacity)` returns a pair
 `(ChanWriter[T], ChanReader[T])`. `Chan[T].new(capacity)` from
 `std.concurrency.nvchan` returns a pair with fields `.tx` and `.rx`.
-Both constructors require positive capacity. In Oracle 0.1.15, built-in `ChanWriter[T].send`
+Both constructors require positive capacity. Built-in `ChanWriter[T].send`
 consumes its argument. `ChanTx[T].send` copies the value and may retain
 aliases reachable through it. The same ownership rules apply to send arms
 in `select`. Either send waits for space in a full buffer and returns
@@ -393,13 +389,10 @@ is exhausted, `select` panics with `select: all channels closed`. With no defaul
 `None` arm also panics on a closed channel with values left in its buffer.
 [D94](decisions/06-concurrency.md#current-d94) · [D414](decisions/06-concurrency.md#current-d414).
 
-In Oracle 0.1.15, a built-in channel's lone `Some` arm with a false
-guard can keep waiting on an open channel. When the channel closes,
-a lone `None` arm with a true guard that is already waiting can fire with a
-nonempty buffer, leaving the value in the channel. With
-`std.concurrency.nvchan`, the implementation panics with
-`select: no enabled arm` if all guards are false and there is no default.
-Plan 296, finding 29.
+> **Nova Oracle limitation.** For built-in channels a lone `Some` arm with a false
+> guard can keep waiting. A waiting `None` arm with a true guard can fire on close
+> before the buffer is empty. With `std.concurrency.nvchan`, if all guards are false
+> and there is no default, the runtime panics with `select: no enabled arm`.
 
 See the draft migration plan in [D510](decisions/06-concurrency.md#current-d510).
 
@@ -586,8 +579,10 @@ to `init` sets the limit. Later calls leave it unchanged and emit
 a diagnostic on standard error.
 
 D502 replaces the full startup allocation of D451 with growth on demand.
-With `NOVA_MAXPROCS=3` and automatic startup, Oracle 0.1.18 reported
-three workers before the first user `spawn` and ignored `runtime.init(4)`.
+
+> **Nova Oracle limitation.** With automatic startup and `NOVA_MAXPROCS=3`, all
+> three workers may already exist before the first `spawn`. A later
+> `runtime.init(4)` can have no effect.
 
 A positive argument to `runtime.init(n)` sets the worker limit.
 Otherwise the runtime uses `NOVA_MAXPROCS`, then the available processor
@@ -600,10 +595,8 @@ defaults to 64.
 The pools are required to add threads on demand up to their limits.
 A wait for capacity is cancellable and counts against the scope deadline.
 Preparing a thread leaves timers, cancellation and work on existing workers
-free to proceed. In Oracle 0.1.15, the M:N pool can already be materialized to
-the configured size on entry to user `main`.
-D136 · D502 ·
-Plan 296, finding 25.
+free to proceed.
+D136 · D502
 
 ## Parking and waking a fiber
 

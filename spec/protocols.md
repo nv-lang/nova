@@ -18,10 +18,7 @@ type (D66, D143, D209).
 A type satisfies a protocol structurally. Calls through a parameter
 `x Measured` dispatch at run time. Use a named protocol for an ordinary
 parameter. An anonymous contract is allowed in a type parameter bound,
-as in `[T protocol { @size() -> int }]`. Oracle 0.1.18 rejects an
-anonymous contract on an ordinary parameter with
-`E_ANON_PROTOCOL_PARAM` (plan 296, finding 20).
-[D53](decisions/02-types.md#current-d53) · [D72](decisions/02-types.md#current-d72) ·
+as in `[T protocol { @size() -> int }]`. An anonymous protocol on an ordinary parameter is an error (`E_ANON_PROTOCOL_PARAM`). [D53](decisions/02-types.md#current-d53) · [D72](decisions/02-types.md#current-d72) ·
 [D42](decisions/02-types.md#current-d42) · [D9](decisions/01-philosophy.md#current-d9) ·
 [D15](decisions/02-types.md#current-d15)
 
@@ -38,19 +35,17 @@ check after substitution of type parameters and `Self`. Parameter
 types and modes, the receiver mode and the result type including its
 qualifier (such as `-> ro T`) must match. Effect rows must be compatible.
 Bounds filter overloads without increasing a candidate's rank.
-In the probes, `nova check` missed both a result type mismatch and a
-receiver mode mismatch. Only the type mismatch stopped the build
-(plan 296, finding 21).
 D176 · [D464](decisions/10-overloading.md#current-d464)
+
+> **Nova Oracle limitation.** The checker can miss a mismatch in the result type or
+> receiver mode. A result type mismatch can still prevent a build.
 
 A method without a body requires an implementation. A body written as
 `=> expr` or `{ … }` provides a default. The type's own implementation
 takes precedence. A parameter `x Measured` or bound `[T Measured]` makes
 the default available without `#impl(Measured)`. A direct call on the
 concrete type needs `#impl(Measured)` to obtain the default from the
-protocol. Oracle 0.1.18 built the generic call to the default method
-without the attribute (plan 296, finding 70).
-[D183](decisions/02-types.md#current-d183)
+protocol. [D183](decisions/02-types.md#current-d183)
 
 To check conformance at the type declaration, put one nonempty list
 such as `#impl(Reader + Writer)` before the type. Before a method,
@@ -76,10 +71,9 @@ a function taking `Measured` and returning `int` fits a
 For results the direction reverses. The returned type must provide
 every required method of the slot's result.
 
-Oracle can accept a function returning `Measured` for a slot promising
-`Detailed` (plan 296, finding 71).
-Returning a concrete record as a protocol can also fail at link time
-or, for a `ro` result, during C compilation (plan 296, findings 72 and 73).
+> **Nova Oracle limitation.** The compiler may accept a function returning
+> `Measured` where `Detailed` is required. Returning a record as a protocol can
+> cause a link error or, for a `ro` result, a C compilation error.
 
 If the slot takes a protocol, the function cannot demand a particular
 nominal record or sum type in that position. In the reverse direction
@@ -103,11 +97,11 @@ If both require `one` but its parameter is `int` in one protocol and
 be compared, for example because of erasure, this check alone does
 not reject the substitution.
 
-Oracle accepts both directions of substitution for nested callbacks
-using `Measured` and `Detailed`, even though it rejects one direction
-for direct parameters. It also misses the method parameter mismatch
-in the nested `Alpha` and `Bravo` example (plan 296, finding 95).
 [D497](decisions/02-types.md#current-d497) · [D448](decisions/04-effects.md#current-d448)
+
+> **Nova Oracle limitation.** For nested functions the compiler can accept both
+> directions for `Measured` and `Detailed` and overlook mismatched method parameters
+> in `Alpha` and `Bravo`.
 
 ## Type parameters and bounds
 
@@ -125,7 +119,10 @@ allow the same dependency.
 
 After required parameters, supply default types with forms such as
 `[T = int]` or `[T Numeric = int]`. A default cannot refer to a later
-parameter. Oracle can accept such a declaration (plan 296, finding 75).
+parameter.
+
+> **Nova Oracle limitation.** The compiler may accept a reference to a later type
+> parameter in a default.
 
 Explicit type arguments, the binding annotation, the receiver, call
 arguments and uses of the value in the same function must agree.
@@ -155,13 +152,12 @@ an annotation such as `mut v Vec[int] = Vec.new()` or explicit type arguments
 as in `Vec[int].new()`.
 
 In an implementation without inference from use, the check for unresolved
-arguments uses explicit types, call arguments and defaults. In the probes, Oracle
-failed to infer the type of `Vec.new()` from later uses including `push`
-(registry entry 2055).
-It can also reject that constructor with an `[]int` annotation while
-accepting it with `Vec[int]` (plan 296, finding 96).
-[D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
+arguments uses explicit types, call arguments and defaults. [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
 [D27](decisions/03-syntax.md#current-d27).
+
+> **Nova Oracle limitation.** The compiler may not infer the type of `Vec.new()`
+> from a later `push` and can reject the annotation `[]int`. Specify `Vec[int]` or
+> call `Vec[int].new()`.
 
 A generic protocol in a value position is written in full, as `Src[int]`.
 The bare name `Src` and a literal with type arguments,
@@ -174,9 +170,10 @@ candidate, the diagnostic names the failed bound
 (`E_BOUND_NOT_SATISFIED` for a protocol). A sole survivor wins without
 a warning. For several survivors apply the result filter and D84
 specificity rules. A narrower bound gives no priority. Without a unique
-winner the call is ambiguous. Oracle can fail to build a call even with
-one applicable overload and report the same build error for zero
-candidates and for ambiguity (plan 296, finding 74).
+winner the call is ambiguous.
+
+> **Nova Oracle limitation.** A call with one applicable overload can fail to build.
+> The same error can also occur when no overload applies or the call is ambiguous.
 
 After mode selection, for otherwise identical forms an ordinary type
 prefers `[T]` and a must-consume type admits only `[T consume]`. A lone
@@ -203,10 +200,11 @@ An `#impl(P)` attribute on either form of a method applies to the method
 name. Calls through the protocol follow the same selection rules.
 A protocol with an ordinary `[T]` parameter excludes must-consume types.
 
-Oracle can accept a must-consume type for a lone `[T]` form (plan 296,
-finding 94). For `[T consume]` it can require consumption even for a
-borrowed parameter (registry entry 1344).
 [D84](decisions/10-overloading.md#current-d84) · [D464](decisions/10-overloading.md#current-d464).
+
+> **Nova Oracle limitation.** A lone `[T]` can accept a type that requires
+> consumption. With `[T consume]` the compiler can demand consumption even for a
+> borrowed parameter.
 
 ### Type sets
 
