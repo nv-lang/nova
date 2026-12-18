@@ -340,7 +340,15 @@ raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
 
 ### Matching in a condition
 
-The pattern unpacks `Some(7)`. The guard checks that the value is positive, so this program prints `7`. With `None`, the body would be skipped.
+A sensor can report zero degrees or send no reading at all. To distinguish
+these cases, use `Option[int]`. It holds an integer or indicates that the
+number is missing.
+
+- `Some` means a number is present. Write it in parentheses.
+  For example, `Some(7)` means seven degrees and `Some(0)` means zero degrees.
+- `None` means there is no number.
+
+Print the number only if it is present and greater than zero.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_if_some_example.nv -->
 
@@ -360,6 +368,15 @@ The program prints one line.
 ```text
 7
 ```
+
+In `if Some(value) = item`, `Some(value)` is a **pattern**.
+When `item` holds `Some(7)`, the pattern matches and the variable `value`
+gets the number `7`. The program then checks the condition after `&&`
+(“and”) to see whether `value` is greater than zero.
+
+With `Some(0)`, the number is present but `0 > 0` is `false`.
+With `None`, the pattern does not match, so the program skips the
+comparison. In both cases the program prints nothing.
 
 `if pattern = expr` and `while pattern = expr` run the body when the
 pattern matches. Names from the pattern are in scope in the body and in
