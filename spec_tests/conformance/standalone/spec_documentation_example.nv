@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 9
+
+module standalone.spec_documentation_example
+
+/// Return the square of the input.
+export fn square(n int) -> int => n * n
+
+fn main() Io -> () { println(square(3)) }

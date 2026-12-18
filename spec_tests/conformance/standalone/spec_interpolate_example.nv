@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT Ada: 42
+
+module standalone.spec_interpolate_example
+
+fn main() Io -> () {
+    ro name = "Ada"
+    ro score = 40
+    println("${name}: ${score + 2}")
+}

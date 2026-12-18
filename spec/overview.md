@@ -19,22 +19,26 @@ and automatic cleanup.
 
 ## How to read the specification
 
-If you are new to Nova, read the six chapters in order. Start with the
+If you are new to Nova, read the chapters in order. Start with the
 [first program](syntax.md#minimal-examples). Find the functions `main`
 and `double`. Why does the signature of `main` include `Io` while the
 signature of `double` omits it?
 
-1. [Syntax](syntax.md). Read the function declaration, identify the
-   result type and follow the call to `double(21)`.
-2. [Type conversions](conversions.md). Learn when you can pass a value
+1. [Language basics and syntax](syntax.md). Read the first program, then follow how expressions, names and control flow fit together.
+2. [Type system](types.md). Start with annotations and declarations, then construct values, arrays and collections.
+3. [Functions and closures](functions.md). Follow a call from its arguments to its result. For access to the caller’s data, see [Ownership and borrowing](ownership.md).
+4. [Ownership and borrowing](ownership.md). Choose how a function receives a value and whether it can change or keep it. See [Runtime semantics](runtime.md) for cleanup on scope exit.
+5. [Protocols and generics](protocols.md). Use a protocol to describe the operations a type provides. Use bounds to restrict the types a generic declaration accepts.
+6. [Contracts](contracts.md). Use preconditions and postconditions to state what the caller and the function each guarantee.
+7. [Type conversions](conversions.md). Learn when you can pass a value
    as it is and when you need an explicit conversion.
-3. [Modules](modules.md). Divide a program into modules and choose
+8. [Modules](modules.md). Divide a program into modules and choose
    which names other modules can import.
-4. [Effects](effects.md). Trace the operations a function performs
+9. [Effects](effects.md). Trace the operations a function performs
    and see how the caller selects a handler.
-5. [Runtime semantics](runtime.md). Identify who owns a resource and
+10. [Runtime semantics](runtime.md). Identify who owns a resource and
    the order in which cleanup actions run on scope exit.
-6. [Concurrency](concurrency.md). Learn how to start fibers, exchange
+11. [Concurrency](concurrency.md). Learn how to start fibers, exchange
    data over channels and cancel work in a group.
 
 ## Central idea

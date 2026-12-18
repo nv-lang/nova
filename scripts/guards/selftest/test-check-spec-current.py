@@ -77,6 +77,35 @@ A separate rule.
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(error, result.stderr)
 
+    def test_syntax_group_checks_each_citing_pair(self):
+        self.write(self.source, self.rule.replace("feature: concurrency", "feature: syntax"))
+        for lang, contents in guard.CONTENTS.items():
+            links = []
+            for name in sorted(guard.SYNTAX_PAGES):
+                path = guard.chapter_path(name, lang)
+                self.extra_paths.append(str(path))
+                self.write(path, self.citation if name == "types" else "# Title")
+                links.append(f"[{name}]({path.name})")
+            self.write(contents, "\n".join(links))
+        self.write(guard.REVIEWS, "{}")
+        self.check("--write-index")
+        for name in sorted(guard.SYNTAX_PAGES):
+            self.check("--record-review", name)
+        self.check()
+        self.commit("2020-01-02")
+        base = self.run_git("rev-parse", "HEAD").strip()
+        self.write("spec/types.ru.md", "# Missing sources")
+        self.check(error="source citations differ")
+        self.write("spec/types.md", "# Missing sources")
+        self.check(error="missing sources")
+        for lang in guard.CONTENTS:
+            self.write(guard.chapter_path("types", lang), self.citation + "\nUpdated.")
+        self.write(self.source, self.rule.replace("feature: concurrency", "feature: syntax")
+                   .replace("Revised rule.", "Updated rule."))
+        self.check("--record-review", "types")
+        self.commit("2020-01-03")
+        self.check("--base", base)
+
     def test_same_file_amendment_affects_review_hash(self):
         before = (self.root / guard.REVIEWS).read_text(encoding="utf-8")
         self.write(self.source, self.rule + "\n### D2 amendment\nAn additional rule.\n")
@@ -155,6 +184,14 @@ A separate rule.
             with self.subTest(hidden=hidden):
                 self.write(page, hidden + "\n")
                 self.check(error="missing link to concurrency.ru.md")
+
+    def test_example_must_belong_to_the_construct_it_illustrates(self):
+        marker = "<!-- nova-example: ../spec_tests/conformance/standalone/template.nv -->"
+        for level in ("##", "###"):
+            with self.assertRaisesRegex(ValueError, "missing example under Templates"):
+                guard.syntax_example_groups(f"{level} Templates\n\n## Bytes\n{marker}\n")
+        text = f"## Templates\n{marker}\n```nova\n## Inside code\n```\n## Topics moved to other chapters\n"
+        self.assertEqual(guard.syntax_example_groups(text), [[marker.split()[2]]])
 
     def test_tracked_example_requires_fixture(self):
         for chapter in self.chapters:

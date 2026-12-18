@@ -11,12 +11,17 @@
 
 ## Главы
 
-1. [Синтаксис](syntax.ru.md)
-2. [Преобразования типов](conversions.ru.md)
-3. [Модули](modules.ru.md)
-4. [Эффекты](effects.ru.md)
-5. [Семантика рантайма](runtime.ru.md)
-6. [Конкурентность](concurrency.ru.md)
+1. [Основы языка и синтаксис](syntax.ru.md)
+2. [Система типов](types.ru.md)
+3. [Функции и замыкания](functions.ru.md)
+4. [Владение и заимствование](ownership.ru.md)
+5. [Протоколы и обобщения](protocols.ru.md)
+6. [Контракты](contracts.ru.md)
+7. [Преобразования типов](conversions.ru.md)
+8. [Модули](modules.ru.md)
+9. [Эффекты](effects.ru.md)
+10. [Семантика рантайма](runtime.ru.md)
+11. [Конкурентность](concurrency.ru.md)
 
 ## Справочные материалы
 

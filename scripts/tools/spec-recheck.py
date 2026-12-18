@@ -198,6 +198,17 @@ def write_report(output, report):
         if not any(case.get("finding") == n for case in cases.values())}
     counts = Counter(case.get("status", "not_run") for case in cases.values())
     report["counts"] = dict(counts)
+    gaps = {}
+    for feature in report["chapters"]:
+        for lang in ("en", "ru"):
+            page = guard["chapter_path"](feature, lang)
+            body = (ROOT / page).read_text(encoding="utf-8")
+            missing = [title for title, examples in guard["example_sections"](body)
+                       if not examples and title not in
+                       {"Topics moved to other chapters", "Разделы в других главах"}]
+            if missing:
+                gaps[str(page)] = missing
+    report["headings_without_direct_example"] = gaps
     (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8")
     print(report["commit"], report["links"], dict(counts))
