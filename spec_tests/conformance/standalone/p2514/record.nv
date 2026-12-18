@@ -1,3 +1,4 @@
+// no-marker: Imported by both record and variant declaration order fixtures.
 module p2514.record
 
 export type Waiting { sent int, term int }
