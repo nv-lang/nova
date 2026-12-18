@@ -43,11 +43,9 @@ type Shield consume {
 fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
     // `ready` goes out under the mask: the cancel cannot land before it.
     self.ready.send(1)
-    ro got = self.m.lock_for(10.to_seconds())
-    if !got {
-        self.timed_out.store(true)
-    } else {
-        self.m.unlock()
+    match self.m.lock_for(10.to_seconds()) {
+        Some(consume acquired) => acquired.unlock()
+        None => self.timed_out.store(true)
     }
     if !self.released.load() {
         self.early.store(true)
@@ -169,11 +167,12 @@ fn main() {
         println("VIOLATION 2: ${mutex_waiter_count(m)} waiter(s) left in the queue")
         ok = false
     }
-    if !m.try_lock() {
-        println("VIOLATION 2: the mutex is still held with every fiber done")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION 2: the mutex is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("masked cancel mutex lock for ok")

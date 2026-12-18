@@ -20277,11 +20277,17 @@ impl<'a> TypeCheckCtx<'a> {
                 if already_refused_as_unknown_method(errors, span, method_name) {
                     return;
                 }
+                // D174: only diagnose retired methods after normal lookup failed.
+                let hint = match (type_name, method_name) {
+                    ("Mutex", "unlock") => " Use unlock() on the MutexGuard.",
+                    ("RwLock", "read_unlock") => " Use unlock() on the ReadGuard.",
+                    ("RwLock", "write_unlock") => " Use unlock() on the WriteGuard.",
+                    ("Semaphore", "release") => " Use Permit.release() or release_n(1) to signal a waiter.",
+                    ("Once", "run" | "done") => " Use call_once() or start() with OnceGuard.",
+                    _ => "",
+                };
                 errors.push(Diagnostic::new(
-                    format!(
-                        "[E7320] no field or method `{}` on type `{}`",
-                        method_name, type_name
-                    ),
+                    format!("[E7320] no field or method `{method_name}` on type `{type_name}`{hint}"),
                     span,
                 ));
             }

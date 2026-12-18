@@ -7,8 +7,8 @@ module neg.d172_realtime_via_fn_neg
 #parks
 fn parks_helper() {
     mut m = Mutex.new()
-    m.lock()
-    m.unlock()
+    consume guard = m.lock()
+    guard.unlock()
 }
 
 #realtime fn rt_calls_parks() {

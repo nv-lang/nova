@@ -88,7 +88,8 @@ fn park_once() Proc Detach Time -> () {
         match once.start() {
             Some(consume g) => {
                 supervised {
-                    spawn { ro r = once.run() }
+                    spawn { match once.start() { Some(consume g) => g.commit()
+                        None => () } }
                 }
                 g.commit()
             }

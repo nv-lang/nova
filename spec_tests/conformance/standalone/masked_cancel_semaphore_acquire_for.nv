@@ -43,16 +43,16 @@ type Shield consume {
 fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
     // `ready` goes out under the mask: the cancel cannot land before it.
     self.ready.send(1)
-    ro got = self.sem.acquire_for(10.to_seconds())
-    if !got {
-        self.timed_out.store(true)
-    } else {
-        ()
+    match self.sem.acquire_for(10.to_seconds()) {
+        Some(consume acquired) => {
+            if !self.released.load() { self.early.store(true) }
+            acquired.release()
+        }
+        None => {
+            self.timed_out.store(true)
+            if !self.released.load() { self.early.store(true) }
+        }
     }
-    if !self.released.load() {
-        self.early.store(true)
-    }
-    self.sem.release()
     self.done.store(true)
 }
 
@@ -78,7 +78,7 @@ fn holder(mut sem Semaphore, go ChanRx[int], released AtomicBoolCell, held ChanT
         None => ()
     }
     released.store(true)
-    sem.release()
+    sem.release_n(1)
 }
 
 fn main() {

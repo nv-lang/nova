@@ -12,7 +12,7 @@ module spec_tests.conformance
 
 // ── #realtime: только leaf-операции без scheduler-взаимодействия ──
 
-#realtime fn d172_rt_try_lock(mut d172_m Mutex) -> bool {
+#realtime fn d172_rt_try_lock(mut d172_m Mutex) -> Option[MutexGuard] {
     d172_m.try_lock()
 }
 
@@ -26,13 +26,18 @@ module spec_tests.conformance
 
 test "#realtime: Mutex.try_lock разрешён; семантика try (D172)" {
     mut d172_lm = Mutex.new()
-    ro d172_acq = d172_rt_try_lock(d172_lm)
-    assert(d172_acq == true)
-    d172_lm.unlock()
-    d172_lm.lock()
-    ro d172_second = d172_rt_try_lock(d172_lm)
-    assert(d172_second == false)
-    d172_lm.unlock()
+    match d172_rt_try_lock(d172_lm) {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
+    consume held2 = d172_lm.lock()
+    match d172_rt_try_lock(d172_lm) {
+        Some(consume unexpected) => { unexpected.unlock(); assert(false) }
+        None => ()
+    }
+    held2.unlock()
 }
 
 test "#realtime: атомики разрешены (D172)" {
@@ -55,8 +60,8 @@ test "#realtime: OnceCell.get разрешён (D172)" {
     d172_a.fetch_add(delta as i64) as int
 }
 
-#blocking fn d172_blk_unlock(mut d172_m Mutex) {
-    d172_m.unlock()
+#blocking fn d172_blk_unlock(consume d172_g MutexGuard) {
+    d172_g.unlock()
 }
 
 test "#blocking: атомики (leaf #realtime) разрешены; offload исполняется (D172)" {
@@ -66,13 +71,16 @@ test "#blocking: атомики (leaf #realtime) разрешены; offload и�
     assert(d172_la.load() == 3)
 }
 
-test "#blocking: Mutex.unlock (#wakes) разрешён (D172)" {
+test "#blocking: MutexGuard.unlock (#wakes) разрешён (D172)" {
     mut d172_lm = Mutex.new()
-    d172_lm.lock()
-    d172_blk_unlock(d172_lm)
-    ro d172_acq = d172_lm.try_lock()
-    assert(d172_acq == true)
-    d172_lm.unlock()
+    consume d172_guard = d172_lm.lock()
+    d172_blk_unlock(d172_guard)
+    match d172_lm.try_lock() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 // ── #realtime nogc: как #realtime, плюс запрет managed-heap-аллокаций ──

@@ -1426,6 +1426,8 @@ pub struct CEmitter {
     /// [M-172.1-U4-typedir-substrate]
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_callees: std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
+    // D172 also applies when the public sync method wraps a private raw extern.
+    sync_wrappers: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
     /// D500 direct arguments proven by the type checker.
     pub fixed_views: std::collections::HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
@@ -3194,6 +3196,7 @@ impl CEmitter {
             pattern_variant_types: std::collections::HashMap::new(),
             fixed_views: Default::default(),
             resolved_callees: std::collections::HashMap::new(),
+            sync_wrappers: HashMap::new(),
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
             resolved_variant_ctors: std::collections::HashMap::new(),
@@ -6093,6 +6096,17 @@ impl CEmitter {
         // [M-consume-rebind-nested-block-shadow] (Plan 172.13): copy the
         // alpha_rename-computed span set so `Stmt::Let` can look up its own
         // span below.
+        if let Some(file) = module.runtime_sync_file {
+            for item in &module.items {
+                if let Item::Fn(f) = item {
+                    if f.span.file_id == file && !f.is_external {
+                        if let (Some(receiver), Some(class)) = (&f.receiver, f.sync_class) {
+                            self.sync_wrappers.insert(f.span, (receiver.type_name.clone(), class));
+                        }
+                    }
+                }
+            }
+        }
         self.consume_reuse_spans = module.consume_reuse_spans.clone();
         self.std_vec_access = module.stdlib_files.iter().find_map(|(id, path)|
             (path == std::path::Path::new("collections/vec/access.nv")).then_some(*id));
@@ -44252,6 +44266,29 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
             ExprKind::Member { obj, name: method } => {
+                if self.in_realtime || self.in_blocking {
+                    use crate::ast::SyncClass;
+                    if let Some((ty, class)) = self.resolved_callees.get(&call_id)
+                        .and_then(|id| self.sync_wrappers.get(id))
+                    {
+                        if *class == SyncClass::Parks {
+                            let (code, context) = if self.in_realtime {
+                                ("E_REALTIME_SYNC_PARK", "#realtime")
+                            } else {
+                                ("E_BLOCKING_SYNC_PARK", "#blocking")
+                            };
+                            let (name, line, col) = self.loc_line_col_for_span_raw(func.span);
+                            let path = self.peer_paths_by_id.get(&func.span.file_id)
+                                .and_then(|p| p.to_str()).unwrap_or(&name);
+                            return Err(format!("D172 synchronization restriction\n{path}:{line}:{col}: error: [{code}] `{ty}.{method}()` may park the fiber inside `{context}`. Move the call outside this context."));
+                        }
+                        if self.in_realtime && ty == "Mutex" && method == "lock_for" {
+                            self.warnings.borrow_mut().push(
+                                "[W_REALTIME_TRY_LOCK_FOR_TIMER] `Mutex.lock_for()` uses a libuv timer. Use `try_lock()` or move outside `#realtime`.".to_string()
+                            );
+                        }
+                    }
+                }
                 // Plan 200 П19: `[N]T @len()`/`@ptr()` — compiler-synthesized FixedArray
                 // accessors, SAME structural recognition (`parse_mono_fixed_array_name` +
                 // `.data`/`->data`) as the existing D238 `arr[i]` FixedArray READ arm just
@@ -45845,39 +45882,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .to_string()
                                         );
                                     }
-                                    // Plan 103.5: deprecation warning for Once.run / Once.done.
-                                    // Placed here (external_registry dispatch) because run/done
-                                    // route through this path, not the method_receivers path.
-                                    if recv_ty == "Once" && (method == "run" || method == "done") {
-                                        self.warnings.borrow_mut().push(format!(
-                                            "[W_ONCE_RUN_DONE_DEPRECATED] \
-                                             `Once.{}()` is deprecated since 0.1; \
-                                             use `call_once(fn)` instead (panic-safe primary API). \
-                                             Suggestion: replace `if once.run() {{ ... once.done() }}` \
-                                             with `once.call_once {{ || ... }}`.",
-                                            method
-                                        ));
-                                    }
                                     // Plan 103.6: annotation-driven sync enforcement.
                                     // Replace hardcoded list with ExternalRegistry.sync_class lookup.
                                     // Conservative fallback: None annotation → treated as Parks.
                                     {
                                         use crate::ast::SyncClass;
                                         let sync_class = decl.sync_class;
-                                        // W_REALTIME_TRY_LOCK_FOR_TIMER: lock_for in realtime.
-                                        // Method renamed `try_lock_for` -> `lock_for` (W_TRY_WITHOUT_SIBLING
-                                        // AMEND, 2026-07-17, owner decision, std/src/runtime/sync.nv) — the
-                                        // diagnostic id is kept unchanged (spec-level rename needs its own
-                                        // D-amendment; scope of that change was the method name only).
-                                        if self.in_realtime && recv_ty == "Mutex" && method == "lock_for" {
-                                            self.warnings.borrow_mut().push(format!(
-                                                "[W_REALTIME_TRY_LOCK_FOR_TIMER] \
-                                                 `Mutex.lock_for()` uses a libuv timer (potential \
-                                                 suspend) and may block even with a short timeout. \
-                                                 Suggestion: use `try_lock()` for non-blocking attempt \
-                                                 or move outside the `#realtime` context."
-                                            ));
-                                        }
                                         // W_BLOCKING_NOTIFY_RISK: notify_* in blocking{}
                                         if self.in_blocking
                                             && (recv_ty == "Condvar")

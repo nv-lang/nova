@@ -389,7 +389,7 @@ static inline nova_int Nova_Semaphore_method_ptr_as_int(Nova_Semaphore* s) {
  *
  * timeout is Nova_Duration* — void* avoids include-order dependency;
  * first field is int64_t nanos. */
-static inline nova_bool Nova_Semaphore_method_acquire_for(Nova_Semaphore* s,
+static inline nova_bool Nova_Semaphore_method_acquire_for_raw(Nova_Semaphore* s,
                                                                void* timeout) {
     int64_t nanos = *(int64_t*)timeout;
     if (nanos <= 0) return Nova_Semaphore_method_try_acquire_raw(s);

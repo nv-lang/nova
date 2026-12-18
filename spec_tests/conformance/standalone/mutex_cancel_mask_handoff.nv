@@ -149,11 +149,12 @@ fn main() {
         println("VIOLATION 2: ${mutex_waiter_count(m)} waiter(s) left in the queue")
         ok = false
     }
-    if !m.try_lock() {
-        println("VIOLATION 2: the mutex is still held with every fiber done")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION 2: the mutex is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("mutex masked-cancel handoff ok")

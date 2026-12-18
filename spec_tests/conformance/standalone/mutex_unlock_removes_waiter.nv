@@ -84,11 +84,12 @@ fn main() {
         println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left in the queue")
         ok = false
     }
-    if !m.try_lock() {
-        println("VIOLATION: the mutex is still held with every fiber done")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION: the mutex is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("mutex unlock removes waiter ok")

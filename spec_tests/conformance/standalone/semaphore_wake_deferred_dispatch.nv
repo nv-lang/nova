@@ -92,7 +92,7 @@ fn main() {
         // The wake is won under s's lock; the door holds this thread
         // right after it, before the unlock.
         wake_hold_door_arm_semaphore(s)
-        s.release()
+        s.release_n(1)
     }
     if !held.load() {
         println("VIOLATION: the waker never stood in its critical section")

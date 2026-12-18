@@ -144,11 +144,12 @@ fn main() {
         println("VIOLATION 2: the lock is not free with every fiber done")
         ok = false
     }
-    if !rw.try_write() {
-        println("VIOLATION 2: the write lock is still held with every fiber done")
-        ok = false
-    } else {
-        rw.write_unlock()
+    match rw.try_write() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION 2: the write lock is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("masked cancel rwlock read ok")

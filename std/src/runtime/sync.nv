@@ -1561,9 +1561,9 @@ export extern "nova" fn OnceGuard consume @abort()
 ///
 /// ```nova
 /// mut mu = Mutex.new()
-/// mu.lock()
+/// consume guard = mu.lock()
 /// // critical section
-/// mu.unlock()
+/// guard.unlock()
 /// ```
 ///
 /// # See Also
@@ -1601,21 +1601,20 @@ export extern "nova" fn Mutex.new() -> Self
 #stable(since = "0.1")
 export extern "nova" fn Mutex @lock() -> MutexGuard
 
-/// (Deprecated) Release the mutex without a guard.
-///
-/// V2: Use `MutexGuard.unlock()` (returned by `lock()`) instead.
-/// Bare `unlock()` remains for V1 backward compat with `#deprecated` warning.
-#deprecated(since = "0.2", note = "use consume g = mu.lock(); defer g.unlock() instead (Plan 103.9 guard API)")
-#wakes
-#stable(since = "0.1")
-export extern "nova" fn Mutex @unlock()
-
-/// Try to acquire the mutex without blocking.
-///
-/// Returns `true` if the lock was acquired, `false` if it is held.
 #realtime
-#stable(since = "0.1")
-export extern "nova" fn Mutex @try_lock() -> bool
+extern "nova" fn Mutex @ptr_as_int() -> int
+
+#realtime
+extern "nova" fn Mutex @try_lock_raw() -> bool
+
+/// Attempt acquisition without waiting.
+/// Returns `Some(MutexGuard)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#realtime
+#stable(since = "0.1.19")
+export fn Mutex @try_lock() -> Option[MutexGuard] {
+    if @try_lock_raw() { Some(MutexGuard { ptr: @ptr_as_int() }) } else { None }
+}
 
 // ─── Mutex extensions ──────────────────────────────────────────
 
@@ -1630,38 +1629,17 @@ export extern "nova" fn Mutex @try_lock() -> bool
 #stable(since = "0.1")
 export extern "nova" fn Mutex.new_unfair() -> Self
 
-/// Try to acquire the mutex within a timeout.
-///
-/// Returns `true` if the lock was acquired, `false` if the timeout expired.
-/// timeout <= 0 — equivalent to `try_lock()`.
-///
-/// W_TRY_WITHOUT_SIBLING AMEND (2026-07-17, lint went red, owner):
-/// renamed from `try_lock_for` — a `try_`-prefix is legal only as the
-/// fallible half of a same-named infallible (`from`/`try_from`, D77);
-/// `lock_for` has no infallible sibling with this name (`lock()` — a different
-/// arity/semantics, not the timeout variant) — a solo operation without a Result
-/// takes the plain name (R3 D325, nv-coding-style §1). The `bool` return is unchanged.
-///
-/// # Examples
-///
-/// ```nova
-/// mut mu = Mutex.new()
-/// if mu.lock_for(100.to_millis()) {
-///     defer mu.unlock()
-///     // critical section
-/// }
-/// ```
-///
-/// # Note (realtime)
-///
-/// Inside `realtime { }` blocks the compiler emits W_REALTIME_TRY_LOCK_FOR_TIMER
-/// because lock_for uses a libuv timer that may park even for short timeouts.
-/// Annotated `#realtime` (not `#parks`) because failure path is non-parking;
-/// compiler enforces via dedicated warning, not an error. (Diagnostic ID kept
-/// as `W_REALTIME_TRY_LOCK_FOR_TIMER`; scope here is the method name only.)
 #realtime
-#stable(since = "0.1")
-export extern "nova" fn Mutex @lock_for(timeout Duration) -> bool
+extern "nova" fn Mutex @lock_for_raw(timeout Duration) -> bool
+
+/// Wait up to `timeout` for acquisition. A nonpositive timeout probes immediately.
+/// Returns `Some(MutexGuard)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#realtime
+#stable(since = "0.1.19")
+export fn Mutex @lock_for(timeout Duration) -> Option[MutexGuard] {
+    if @lock_for_raw(timeout) { Some(MutexGuard { ptr: @ptr_as_int() }) } else { None }
+}
 
 /// Best-effort state check. NOT for CAS patterns.
 ///
@@ -1924,28 +1902,32 @@ export extern "nova" fn RwLock.new_reader_priority() -> Self
 #stable(since = "0.1")
 export extern "nova" fn RwLock @read() -> ReadGuard
 
-/// (Deprecated) Release the read lock without a guard.
-///
-/// V2: use `ReadGuard.unlock()` (returned by `read()`) instead.
-#deprecated(since = "0.2", note = "use consume g = rw.read(); defer g.unlock() instead (Plan 103.9 guard API)")
-#wakes
-#stable(since = "0.1")
-export extern "nova" fn RwLock @read_unlock()
-
-/// Try to acquire the read lock without blocking.
 #realtime
-#stable(since = "0.1")
-export extern "nova" fn RwLock @try_read() -> bool
+extern "nova" fn RwLock @ptr_as_int() -> int
 
-/// Try to acquire the read lock within a timeout.
-///
-/// W_TRY_WITHOUT_SIBLING AMEND (2026-07-17, lint went red, owner):
-/// renamed from `try_read_for` — a `try_`-prefix is legal only as the
-/// fallible half of a same-named infallible (D77); `read_for` with no
-/// infallible sibling of this name — a plain name, without `try_` (R3 D325).
+#realtime
+extern "nova" fn RwLock @try_read_raw() -> bool
+
+/// Attempt acquisition without waiting.
+/// Returns `Some(ReadGuard)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#realtime
+#stable(since = "0.1.19")
+export fn RwLock @try_read() -> Option[ReadGuard] {
+    if @try_read_raw() { Some(ReadGuard { ptr: @ptr_as_int() }) } else { None }
+}
+
 #parks
-#stable(since = "0.1")
-export extern "nova" fn RwLock @read_for(timeout Duration) -> bool
+extern "nova" fn RwLock @read_for_raw(timeout Duration) -> bool
+
+/// Wait up to `timeout` for acquisition. A nonpositive timeout probes immediately.
+/// Returns `Some(ReadGuard)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#parks
+#stable(since = "0.1.19")
+export fn RwLock @read_for(timeout Duration) -> Option[ReadGuard] {
+    if @read_for_raw(timeout) { Some(ReadGuard { ptr: @ptr_as_int() }) } else { None }
+}
 
 /// Acquire the write lock. Waits for all readers and other writers to finish.
 ///
@@ -1956,26 +1938,29 @@ export extern "nova" fn RwLock @read_for(timeout Duration) -> bool
 #stable(since = "0.1")
 export extern "nova" fn RwLock @write() -> WriteGuard
 
-/// (Deprecated) Release the write lock without a guard.
-///
-/// V2: use `WriteGuard.unlock()` (returned by `write()`) instead.
-#deprecated(since = "0.2", note = "use consume g = rw.write(); defer g.unlock() instead (Plan 103.9 guard API)")
-#wakes
-#stable(since = "0.1")
-export extern "nova" fn RwLock @write_unlock()
-
-/// Try to acquire the write lock without blocking.
 #realtime
-#stable(since = "0.1")
-export extern "nova" fn RwLock @try_write() -> bool
+extern "nova" fn RwLock @try_write_raw() -> bool
 
-/// Try to acquire the write lock within a timeout.
-///
-/// W_TRY_WITHOUT_SIBLING AMEND (2026-07-17, lint went red, owner):
-/// renamed from `try_write_for` — the same retraction as `read_for` above.
+/// Attempt acquisition without waiting.
+/// Returns `Some(WriteGuard)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#realtime
+#stable(since = "0.1.19")
+export fn RwLock @try_write() -> Option[WriteGuard] {
+    if @try_write_raw() { Some(WriteGuard { ptr: @ptr_as_int() }) } else { None }
+}
+
 #parks
-#stable(since = "0.1")
-export extern "nova" fn RwLock @write_for(timeout Duration) -> bool
+extern "nova" fn RwLock @write_for_raw(timeout Duration) -> bool
+
+/// Wait up to `timeout` for acquisition. A nonpositive timeout probes immediately.
+/// Returns `Some(WriteGuard)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#parks
+#stable(since = "0.1.19")
+export fn RwLock @write_for(timeout Duration) -> Option[WriteGuard] {
+    if @write_for_raw(timeout) { Some(WriteGuard { ptr: @ptr_as_int() }) } else { None }
+}
 
 /// Current number of active readers. Best-effort.
 #realtime
@@ -2056,10 +2041,18 @@ export extern "nova" fn ReentrantMutex mut @lock()
 #stable(since = "0.1")
 export extern "nova" fn ReentrantMutex mut @unlock()
 
+#realtime
+extern "nova" fn ReentrantMutex mut @reentrant_try_lock() -> bool
+
 /// Try to acquire without blocking.
 #realtime
 #stable(since = "0.1")
-export extern "nova" fn ReentrantMutex mut @try_lock() -> bool
+export fn ReentrantMutex mut @try_lock() -> bool {
+    @reentrant_try_lock()
+}
+
+#parks
+extern "nova" fn ReentrantMutex mut @reentrant_lock_for(timeout Duration) -> bool
 
 /// Try to acquire within a timeout.
 ///
@@ -2067,7 +2060,9 @@ export extern "nova" fn ReentrantMutex mut @try_lock() -> bool
 /// renamed from `try_lock_for` — the same retraction as `Mutex.lock_for`.
 #parks
 #stable(since = "0.1")
-export extern "nova" fn ReentrantMutex mut @lock_for(timeout Duration) -> bool
+export fn ReentrantMutex mut @lock_for(timeout Duration) -> bool {
+    @reentrant_lock_for(timeout)
+}
 
 /// Recursion depth for the current fiber. 0 if not the owner.
 #realtime
@@ -2161,7 +2156,7 @@ export type OnceState enum
 /// transitions to `Poisoned` state; subsequent `call_once` calls also
 /// panic. Use `is_completed()` / `state()` for observability.
 ///
-/// Legacy `run()`/`done()` pair is deprecated — use `call_once` instead.
+/// Use `call_once` for scoped initialization or `start` for explicit ownership.
 ///
 /// # Examples
 ///
@@ -2203,24 +2198,6 @@ export extern "nova" fn Once @is_completed() -> bool
 #realtime
 #stable(since = "0.1")
 export extern "nova" fn Once @state() -> OnceState
-
-/// (Deprecated) Attempt to begin once execution.
-///
-/// Returns `true` if this fiber should execute the once-body.
-/// Deprecated: use `call_once(fn)` or `start()` instead (guard API).
-#deprecated(since = "0.1", note = "use call_once(fn) or start() instead (Plan 103.9 guard API)")
-#parks
-#stable(since = "0.1")
-export extern "nova" fn Once mut @run() -> bool
-
-/// (Deprecated) Mark once body as complete.
-///
-/// Must be called exactly once by the fiber whose `run()` returned `true`.
-/// Deprecated: use `OnceGuard.commit()` (via `start()` guard API) instead.
-#deprecated(since = "0.1", note = "use OnceGuard.commit() via start() instead (Plan 103.9 guard API)")
-#wakes
-#stable(since = "0.1")
-export extern "nova" fn Once mut @done()
 
 // ─── Once V2 guard API ──────────────────────────────────────────
 
@@ -2495,12 +2472,12 @@ export type WaitResult enum
 /// e.g., M:N scheduler rebalance). Always wrap in a predicate loop:
 ///
 /// ```nova
-/// m.lock()
+/// consume guard = m.lock()
 /// while !predicate() {
 ///     cv.wait(m)
 /// }
 /// // critical section
-/// m.unlock()
+/// guard.unlock()
 /// ```
 ///
 /// Or use the `wait_until` helper which handles this automatically.
@@ -2691,7 +2668,7 @@ export extern "nova" fn CountDownLatch @current_count() -> int
 /// - Resource pool (parallel workers, bounded)
 ///
 /// # Over-release
-/// `release()` without a prior `acquire()` increments permits past the
+/// `release_n(1)` without a prior `acquire()` increments permits past the
 /// initial count (Java-compatible semantics).
 ///
 /// # Batch API
@@ -2729,16 +2706,6 @@ export extern "nova" fn Semaphore.new(permits int) -> Self
 #stable(since = "0.1")
 export extern "nova" fn Semaphore mut @acquire() -> Permit
 
-/// (Deprecated) Release 1 permit without guard.
-///
-/// V2: use `Permit.release()` (returned by `acquire()`) instead.
-/// Over-release (release without prior acquire) increments permits past initial
-/// (Java semantics, V1).
-#deprecated(since = "0.2", note = "use consume p = sem.acquire(); defer p.release() instead (Plan 103.9 guard API)")
-#wakes
-#stable(since = "0.1")
-export extern "nova" fn Semaphore mut @release()
-
 /// Private bool bridge for `try_acquire` (Permit-guard form below is the
 /// ONLY public probe: `try_acquire` pairs with `acquire`).
 ///
@@ -2768,21 +2735,17 @@ export fn Semaphore mut @try_acquire() -> Option[Permit] {
     if @try_acquire_raw() { Some(Permit { ptr: @ptr_as_int() }) } else { None }
 }
 
-/// Try to acquire 1 permit within `timeout`. Returns `true` if acquired.
-///
-/// Returns `false` if the timeout expires before a permit becomes available.
-/// `timeout <= Duration.zero` behaves as the non-parking probe (`try_acquire`).
-///
-/// W_TRY_WITHOUT_SIBLING AMEND (2026-07-17, lint went red, owner):
-/// renamed from `try_acquire_for` — `acquire_for` has no infallible sibling
-/// with this name (`acquire()` — a different arity/semantics) — a plain name,
-/// without a `try_`-prefix (R3 D325).
-///
-/// # Realtime
-/// Forbidden inside `realtime { }` — may park the fiber.
 #parks
-#stable(since = "0.1")
-export extern "nova" fn Semaphore mut @acquire_for(timeout Duration) -> bool
+extern "nova" fn Semaphore mut @acquire_for_raw(timeout Duration) -> bool
+
+/// Wait up to `timeout` for acquisition. A nonpositive timeout probes immediately.
+/// Returns `Some(Permit)` on success and `None` on failure.
+/// Consume the guard in the successful arm or transfer ownership.
+#parks
+#stable(since = "0.1.19")
+export fn Semaphore mut @acquire_for(timeout Duration) -> Option[Permit] {
+    if @acquire_for_raw(timeout) { Some(Permit { ptr: @ptr_as_int() }) } else { None }
+}
 
 /// Best-effort query of available permit count. NOT for synchronization.
 ///

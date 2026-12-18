@@ -37,23 +37,22 @@ import std.concurrency.nvchan.{Chan}
 import std.time.duration
 
 fn head(mut sem Semaphore, ran_past AtomicBoolCell) -> () {
-    ro got = sem.acquire_for(300.to_millis())
-    // H is cancelled: nothing below this line may run.
-    if got {
-        sem.release()
+    match sem.acquire_for(300.to_millis()) {
+        Some(consume acquired) => acquired.release()
+        None => ()
     }
     ran_past.store(true)
 }
 
 fn tail(mut sem Semaphore, got_permit AtomicBoolCell, released AtomicBoolCell, answered ChanTx[int]) -> () {
-    sem.acquire()
+    consume tail_permit = sem.acquire()
     if !released.load() {
         answered.send(0)
     } else {
         answered.send(1)
     }
     got_permit.store(true)
-    sem.release()
+    tail_permit.release()
 }
 
 fn main() {
@@ -97,7 +96,7 @@ fn main() {
                 println("VIOLATION 2: T got a permit before the release")
             }
             released.store(true)
-            sem.release()
+            sem.release_n(1)
             probe.tx.send(1)
         }
     }
@@ -123,16 +122,18 @@ fn main() {
     }
 
     // The queue is empty and the semaphore is whole.
-    ro first = sem.acquire_for(50.to_millis())
-    ro second = if first {
-        ro stale = sem.acquire_for(50.to_millis())
-        sem.release()
-        if stale {
-            sem.release()
+    mut first = false
+    mut second = false
+    match sem.acquire_for(50.to_millis()) {
+        Some(consume one) => {
+            first = true
+            match sem.acquire_for(50.to_millis()) {
+                Some(consume two) => { second = true; two.release() }
+                None => ()
+            }
+            one.release()
         }
-        stale
-    } else {
-        false
+        None => ()
     }
     if !first {
         println("VIOLATION 4: acquire_for() found no permit after the cancel")

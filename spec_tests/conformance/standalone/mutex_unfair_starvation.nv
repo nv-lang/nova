@@ -119,11 +119,12 @@ fn main() {
     }
     // The mode is over with the queue: the lock is free and the next
     // taker gets it at once.
-    if !m.try_lock() {
-        println("VIOLATION: the mutex is still held with every fiber done")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION: the mutex is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("mutex unfair starvation ok")

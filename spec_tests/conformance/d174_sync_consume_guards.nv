@@ -16,9 +16,12 @@ test "MutexGuard: lock→guard, unlock потребляет; mutex свобод�
     mut d174_mu = Mutex.new()
     consume d174_g = d174_mu.lock()
     d174_g.unlock()
-    ro d174_acquired = d174_mu.try_lock()
-    assert(d174_acquired == true)
-    d174_mu.unlock()
+    match d174_mu.try_lock() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 test "MutexGuard: defer d174_g.unlock() закрывает обязательство (D174)" {
@@ -27,9 +30,12 @@ test "MutexGuard: defer d174_g.unlock() закрывает обязательс�
         consume d174_g = d174_mu.lock()
         defer d174_g.unlock()
     }
-    ro d174_acquired = d174_mu.try_lock()
-    assert(d174_acquired == true)
-    d174_mu.unlock()
+    match d174_mu.try_lock() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 test "Permit: acquire→release, счётчик семафора восстановлен (D174)" {
@@ -46,9 +52,12 @@ test "ReadGuard/WriteGuard: раздельные guard-типы RwLock (D174)" {
     d174_rg.unlock()
     consume d174_wg = d174_rw.write()
     d174_wg.unlock()
-    ro d174_can_read = d174_rw.try_read()
-    assert(d174_can_read == true)
-    d174_rw.read_unlock()
+    match d174_rw.try_read() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 test "OnceGuard: start_won у победителя, commit → DONE (D174)" {
@@ -84,7 +93,10 @@ test "with_lock — thin wrapper, method-level R из closure (D174, U.1.3b sync
     mut d174_wmu = Mutex.new()
     ro d174_wr = d174_wmu.with_lock(|| 41 + 1)
     assert(d174_wr == 42)
-    ro d174_wacq = d174_wmu.try_lock()
-    assert(d174_wacq == true)
-    d174_wmu.unlock()
+    match d174_wmu.try_lock() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }

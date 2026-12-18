@@ -5,6 +5,24 @@ on Linux. The default SIGINT policy changes in this alpha.
 
 ## Upgrading
 
+Import `std.runtime.sync` and match the result of a lock attempt. On success,
+consume the guard exactly once. On failure, there is nothing to release.
+
+| Operation | Result |
+|---|---|
+| `Mutex.try_lock()`, `Mutex.lock_for(d)` | `Option[MutexGuard]` |
+| `RwLock.try_read()`, `RwLock.read_for(d)` | `Option[ReadGuard]` |
+| `RwLock.try_write()`, `RwLock.write_for(d)` | `Option[WriteGuard]` |
+| `Semaphore.acquire_for(d)` | `Option[Permit]` |
+
+Call `unlock()` on the guard and `release()` on the permit. To add one
+permit independently, use `sem.release_n(1)`. Replace `Once.run()` and
+`Once.done()` with `call_once` or `start` and a consumed `OnceGuard`.
+The recursive locking API of `ReentrantMutex` is unchanged.
+
+For `nova test`, replace `--include-slow` with `--slow` and `--slow-only`
+with `--full` to preserve the previous test selection.
+
 For Oracle 0.1.19, update conditional compilation in your sources and dependencies. From the Nova checkout, replace `path/to/src` with your source directory. Preview the changes, apply them, then verify the result.
 
 | Previous syntax | Replacement |

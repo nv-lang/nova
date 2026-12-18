@@ -62,8 +62,8 @@ fn main() {
             handed.store(true)
             fiber_park_until(|| go.load(), None)
             attempted.store(true)
-            m.lock()
-            m.unlock()
+            consume waiter = m.lock()
+            waiter.unlock()
             done.store(true)
         }
         // Event: the waiter has handed out its token.
@@ -71,7 +71,7 @@ fn main() {
         while spins < 100000000 && handed.load() == false {
             spins += 1
         }
-        m.lock()
+        consume waker = m.lock()
         park_door_arm(6)
         // The waiter may still be between handing out its token and
         // parking: a wake that finds nobody is a no-op, so ask again
@@ -84,7 +84,7 @@ fn main() {
             asks += 1
         }
         if asks >= 500 {
-            m.unlock()
+            waker.unlock()
             park_door_release()
             println("VIOLATION: the waiter was never woken under the lock")
             return
@@ -98,7 +98,7 @@ fn main() {
         if attempted.load() {
             violated = true
         }
-        m.unlock()
+        waker.unlock()
         // The waker's step right after its unlock: the dispatch completes.
         park_door_release()
         mut waits = 0

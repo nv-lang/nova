@@ -77,23 +77,26 @@ fn site_mutex(seed_unused AtomicIntCell, bad AtomicIntCell, n_return AtomicIntCe
         supervised {
             spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
             spawn {
-                ro locked = m.lock_for(long())
-                sync.tx.send(1)
-                match go.rx.recv() {
-                    Some(_) => ()
-                    None => ()
+                match m.lock_for(long()) {
+                    Some(consume holder) => {
+                        sync.tx.send(1)
+                        match go.rx.recv() {
+                            Some(_) => ()
+                            None => ()
+                        }
+                        holder.unlock()
+                    }
+                    None => { bad.fetch_add(1); sync.tx.send(1) }
                 }
-                m.unlock()
             }
             spawn {
                 sync.tx.send(1)
                 supervised(cancel: tok) {
                     spawn {
                         sync.tx.send(1)
-                        ro got = m.lock_for(deadline())
-                        returned.store(true)
-                        if got {
-                            m.unlock()
+                        match m.lock_for(deadline()) {
+                            Some(consume acquired) => { returned.store(true); acquired.unlock() }
+                            None => returned.store(true)
                         }
                     }
                 }
@@ -105,10 +108,11 @@ fn site_mutex(seed_unused AtomicIntCell, bad AtomicIntCell, n_return AtomicIntCe
         } else {
             n_cancel.fetch_add(1)
         }
-        if !m.try_lock() {
-            bad.fetch_add(1)
-        } else {
-            m.unlock()
+        match m.try_lock() {
+            Some(consume probe) => probe.unlock()
+            None => {
+                bad.fetch_add(1)
+            }
         }
     }
 }
@@ -126,16 +130,30 @@ fn site_rwlock(kind int, bad AtomicIntCell, n_return AtomicIntCell, n_cancel Ato
             spawn { canceller(sync.rx, rr, tok, a_done.rx, go.tx) }
             spawn {
                 // kind 0: the holder writes and A reads; kind 1: the other way.
-                ro hd = if kind == 0 { rw.write_for(long()) } else { rw.read_for(long()) }
-                sync.tx.send(1)
-                match go.rx.recv() {
-                    Some(_) => ()
-                    None => ()
-                }
                 if kind == 0 {
-                    rw.write_unlock()
+                    match rw.write_for(long()) {
+                        Some(consume holder) => {
+                            sync.tx.send(1)
+                            match go.rx.recv() {
+                                Some(_) => ()
+                                None => ()
+                            }
+                            holder.unlock()
+                        }
+                        None => { bad.fetch_add(1); sync.tx.send(1) }
+                    }
                 } else {
-                    rw.read_unlock()
+                    match rw.read_for(long()) {
+                        Some(consume holder) => {
+                            sync.tx.send(1)
+                            match go.rx.recv() {
+                                Some(_) => ()
+                                None => ()
+                            }
+                            holder.unlock()
+                        }
+                        None => { bad.fetch_add(1); sync.tx.send(1) }
+                    }
                 }
             }
             spawn {
@@ -143,13 +161,15 @@ fn site_rwlock(kind int, bad AtomicIntCell, n_return AtomicIntCell, n_cancel Ato
                 supervised(cancel: tok) {
                     spawn {
                         sync.tx.send(1)
-                        ro got = if kind == 0 { rw.read_for(deadline()) } else { rw.write_for(deadline()) }
-                        returned.store(true)
-                        if got {
-                            if kind == 0 {
-                                rw.read_unlock()
-                            } else {
-                                rw.write_unlock()
+                        if kind == 0 {
+                            match rw.read_for(deadline()) {
+                                Some(consume acquired) => { returned.store(true); acquired.unlock() }
+                                None => returned.store(true)
+                            }
+                        } else {
+                            match rw.write_for(deadline()) {
+                                Some(consume acquired) => { returned.store(true); acquired.unlock() }
+                                None => returned.store(true)
                             }
                         }
                     }
@@ -162,10 +182,13 @@ fn site_rwlock(kind int, bad AtomicIntCell, n_return AtomicIntCell, n_cancel Ato
         } else {
             n_cancel.fetch_add(1)
         }
-        if rw.reader_count() != 0 || rw.is_write_locked() || !rw.try_write() {
+        if rw.reader_count() != 0 || rw.is_write_locked() {
             bad.fetch_add(1)
         } else {
-            rw.write_unlock()
+            match rw.try_write() {
+                Some(consume probe) => probe.unlock()
+                None => { bad.fetch_add(1) }
+            }
         }
     }
 }
@@ -237,7 +260,7 @@ fn site_semaphore(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntC
                 }
                 // The release is the handoff: it comes when the round has
                 // settled, so a permit is never handed to a cancelled waiter.
-                sem.release()
+                sem.release_n(1)
             }
             spawn {
                 sync.tx.send(1)
@@ -246,10 +269,9 @@ fn site_semaphore(bad AtomicIntCell, n_return AtomicIntCell, n_cancel AtomicIntC
                         sync.tx.send(1)
                         // Nothing to wait for: the permit is released only
                         // after the race. A's wait ends by its timer.
-                        ro got = sem.acquire_for(deadline())
-                        returned.store(true)
-                        if got {
-                            sem.release()
+                        match sem.acquire_for(deadline()) {
+                            Some(consume acquired) => { returned.store(true); acquired.release() }
+                            None => returned.store(true)
                         }
                     }
                 }

@@ -1804,7 +1804,11 @@ static inline Nova_Mutex* Nova_Mutex_static_new_unfair(void) {
     return m;
 }
 
-static inline nova_bool Nova_Mutex_method_try_lock(Nova_Mutex* m) {
+static inline nova_int Nova_Mutex_method_ptr_as_int(Nova_Mutex* obj) {
+    return (nova_int)(uintptr_t)obj;
+}
+
+static inline nova_bool Nova_Mutex_method_try_lock_raw(Nova_Mutex* m) {
     int32_t expected = 0;
     return __atomic_compare_exchange_n(&m->st, &expected, NOVA_MUTEX_LOCKED, false,
                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
@@ -1989,12 +1993,12 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
  * Timeout <= 0: behaves as try_lock() (non-blocking).
  * Fiber path: arms a libuv timer; parks until lock acquired or timer fires.
  * A caller that is not a fiber waits the same deadline on its own record. */
-static inline nova_bool Nova_Mutex_method_lock_for(Nova_Mutex* m,
+static inline nova_bool Nova_Mutex_method_lock_for_raw(Nova_Mutex* m,
                                                         void* timeout) {
     /* timeout is Nova_Duration* — void* avoids include-order dep;
      * first field is int64_t nanos. */
     int64_t nanos = *(int64_t*)timeout;
-    if (nanos <= 0) return Nova_Mutex_method_try_lock(m);
+    if (nanos <= 0) return Nova_Mutex_method_try_lock_raw(m);
 
     /* Fast path: one CAS on the word, before any timer work. */
     if (_nova_mutex_try_take(m)) return true;
@@ -2262,7 +2266,11 @@ static inline Nova_ReadGuard* Nova_RwLock_method_read(Nova_RwLock* rw) {
     return _g;
 }
 
-static inline nova_bool Nova_RwLock_method_try_read(Nova_RwLock* rw) {
+static inline nova_int Nova_RwLock_method_ptr_as_int(Nova_RwLock* obj) {
+    return (nova_int)(uintptr_t)obj;
+}
+
+static inline nova_bool Nova_RwLock_method_try_read_raw(Nova_RwLock* rw) {
     nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && (rw->reader_priority || !rw->write_waiting)) {
         rw->reader_count++;
@@ -2273,10 +2281,10 @@ static inline nova_bool Nova_RwLock_method_try_read(Nova_RwLock* rw) {
     return false;
 }
 
-static inline nova_bool Nova_RwLock_method_read_for(Nova_RwLock* rw, void* timeout) {
+static inline nova_bool Nova_RwLock_method_read_for_raw(Nova_RwLock* rw, void* timeout) {
     /* timeout is Nova_Duration* — void* avoids include-order dep. */
     int64_t tnanos = *(int64_t*)timeout;
-    if (tnanos <= 0) return Nova_RwLock_method_try_read(rw);
+    if (tnanos <= 0) return Nova_RwLock_method_try_read_raw(rw);
     nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && (rw->reader_priority || !rw->write_waiting)) {
         rw->reader_count++;
@@ -2351,7 +2359,7 @@ static inline Nova_WriteGuard* Nova_RwLock_method_write(Nova_RwLock* rw) {
     return _g;
 }
 
-static inline nova_bool Nova_RwLock_method_try_write(Nova_RwLock* rw) {
+static inline nova_bool Nova_RwLock_method_try_write_raw(Nova_RwLock* rw) {
     nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && rw->reader_count == 0) {
         rw->write_locked  = true;
@@ -2363,10 +2371,10 @@ static inline nova_bool Nova_RwLock_method_try_write(Nova_RwLock* rw) {
     return false;
 }
 
-static inline nova_bool Nova_RwLock_method_write_for(Nova_RwLock* rw, void* timeout) {
+static inline nova_bool Nova_RwLock_method_write_for_raw(Nova_RwLock* rw, void* timeout) {
     /* timeout is Nova_Duration* — void* avoids include-order dep. */
     int64_t tnanos = *(int64_t*)timeout;
-    if (tnanos <= 0) return Nova_RwLock_method_try_write(rw);
+    if (tnanos <= 0) return Nova_RwLock_method_try_write_raw(rw);
     nova_park_mutex_lock(&rw->mu);
     if (!rw->write_locked && rw->reader_count == 0) {
         rw->write_locked  = true;
@@ -2546,7 +2554,7 @@ static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)
     return NOVA_UNIT;
 }
 
-static inline nova_bool Nova_ReentrantMutex_method_try_lock(Nova_ReentrantMutex* rm) {
+static inline nova_bool Nova_ReentrantMutex_method_reentrant_try_lock(Nova_ReentrantMutex* rm) {
     nova_park_mutex_lock(&rm->mu);
     if (rm->locked && rm->owner_coro == mco_running()) {
         rm->lock_count++;
@@ -2564,11 +2572,11 @@ static inline nova_bool Nova_ReentrantMutex_method_try_lock(Nova_ReentrantMutex*
     return false;
 }
 
-static inline nova_bool Nova_ReentrantMutex_method_lock_for(
+static inline nova_bool Nova_ReentrantMutex_method_reentrant_lock_for(
         Nova_ReentrantMutex* rm, void* timeout) {
     /* timeout is Nova_Duration* — void* avoids include-order dep. */
     int64_t tnanos = *(int64_t*)timeout;
-    if (tnanos <= 0) return Nova_ReentrantMutex_method_try_lock(rm);
+    if (tnanos <= 0) return Nova_ReentrantMutex_method_reentrant_try_lock(rm);
     nova_park_mutex_lock(&rm->mu);
     /* Reentrant fast-path. */
     if (rm->locked && rm->owner_coro == mco_running()) {
@@ -3581,7 +3589,7 @@ static void* _nova_thread_probe_main(void* p) {
             break;
         }
         case NOVA_THREAD_PROBE_LOCK_FOR: {
-            c->acquired = Nova_Mutex_method_lock_for((Nova_Mutex*)c->res, &c->timeout_ns);
+            c->acquired = Nova_Mutex_method_lock_for_raw((Nova_Mutex*)c->res, &c->timeout_ns);
             if (c->acquired) Nova_Mutex_method_unlock((Nova_Mutex*)c->res);
             break;
         }
