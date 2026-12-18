@@ -4765,7 +4765,8 @@ impl<'a> Collector<'a> {
                 returns: Vec::new(),
             },
             sites: Vec::new(),
-            bd: None,
+            // D172 offloads the entire function body to the blocking pool.
+            bd: fd.filter(|f| f.blocking_attr).map(|_| "#blocking"),
             withs_stack: Vec::new(),
             forbids,
             fd,
@@ -6471,6 +6472,12 @@ fn returned_row(&self) -> RetVerdict {
             }
         }
         if let Some(fd) = self.cx.all[self.frame_index].fd {
+            if fd.blocking_attr && fd.effects.iter().any(|e| effect_name(e) == Some("SameThread")) {
+                self.errors.push(crate::diag::Diagnostic::new(
+                    "[E_FIBER_UNSAFE_CALL] a `#blocking` function cannot require `SameThread` (D441). The blocking pool does not guarantee its owner thread.",
+                    fd.span,
+                ));
+            }
             if let Some(ret) = &fd.return_type {
                 for value in &frame.returns {
                     if !is_branching(value) {
@@ -6531,6 +6538,11 @@ fn returned_row(&self) -> RetVerdict {
                             };
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
+                    }
+                    // Arguments cross into the pool even when the caller
+                    // itself runs on main. The body is judged at definition.
+                    let offload = self.cx.targets.get(&func.id).is_some_and(|fd| fd.blocking_attr);
+                    if let Some(bd) = bd.or(offload.then_some("#blocking")) {
                         // Plan 279 П29 (the old S1a field-sink check is gone,
                         // D493 amendment item 4): the row of a slot is judged
                         // where it is READ in the body of a boundary, whatever

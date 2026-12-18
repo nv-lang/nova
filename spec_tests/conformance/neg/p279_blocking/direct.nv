@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_blocking.direct
+
+fn bound() SameThread -> () {}
+#blocking fn offload() -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- a pool thread is not the owner
+    bound()
+}
+fn main() -> () { offload() }
