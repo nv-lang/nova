@@ -8828,7 +8828,7 @@ compiler принимает обе формы; canonical форма докуме
 
 ## D183. Canonical comparison protocols + default method bodies (Plan 91.8a)
 <a name="current-d183"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: D237; revises: - -->
 
 **Статус:** active (Plan 91.8a, 2026-05-29).
 
@@ -15446,31 +15446,29 @@ promise. То же codegen применяется к остальным auto-der
 ---
 
 ## D237. Protocol naming convention: method-name capitalized (Plan 137, 2026-06-09)
+<a name="current-d237"></a>
+<!-- feature: syntax; revised-by: D422; revises: D183 -->
 
-> **AMEND (Plan 208 Ф.0, 2026-07-15) — сигнатуры `@display`/`@debug` → `(mut f Fmt)`.**
-> Имена протоколов/методов (`Display`/`@display`, `Debug`/`@debug` — таблица переименований
-> ниже) остаются БЕЗ ИЗМЕНЕНИЙ; меняется только сигнатура параметра под
-> [D422](#d422-unified-formatter--единый-displaymut-f-fmt--debug-байтовый-write-zero-alloc-pad-plan-208-2026-07-15):
-> `(mut w Write)` → `(mut f Fmt)` (единый sink+спек-контекст вместо голого `Write`). Целевая
-> модель, **Ф.1-4 pending**.
->
 **Status:** ACTIVE
 
-Prelude-протоколы именуются по принципу **«имя протокола = заглавная форма имени метода»**.
-Принцип: `[T Hash]` означает ровно один метод `@hash()`; `[T Display]` — `@display()`.
+Имя протокола прелюдии образуется от имени метода с заглавной буквы.
 Conversion protocols (`From`/`Into`/`TryFrom`/`TryInto`) уже следовали принципу.
 Domain-specific protocols (`Consumable`, `WithExitTimeout`) — исключения.
 
 ### Таблица переименований
 
+В таблице указаны только имена методов. Поправка [D422](#current-d422)
+(Plan 208, 2026-07-15) заменила `mut w Write` на `mut f Fmt`, сохранив имена.
+Действующие сигнатуры методов форматирования — `@display(mut f Fmt)` и `@debug(mut f Fmt)`.
+
 | Старый протокол | Новый протокол | Старый метод | Новый метод |
 |---|---|---|---|
-| `Hash` | `Hash` | `@hash()` | `@hash()` (неизменён) |
-| `Compare` | `Compare` | `@compare()` | `@compare()` (неизменён) |
-| `Clone` | `Clone` | `@clone()` | `@clone()` (неизменён) |
-| `Equal` | `Equal` | `@equal()` | `@equal()` |
-| `Display` | `Display` | `@display()` | `@display()` |
-| `Debug` | `Debug` | `@debug()` | `@debug()` |
+| `Hashable` | `Hash` | `@hash` | `@hash` |
+| `Comparable` | `Compare` | `@compare` | `@compare` |
+| `Cloneable` | `Clone` | `@clone` | `@clone` |
+| `Equatable` | `Equal` | `@equals` | `@equal` |
+| `Printable` | `Display` | `@fmt` | `@display` |
+| `DebugPrintable` | `Debug` | `@debug_fmt` | `@debug` |
 
 ### Диагностика (E_PROTOCOL_RENAMED)
 
@@ -15478,18 +15476,12 @@ Domain-specific protocols (`Consumable`, `WithExitTimeout`) — исключен
 производит ошибку `E_PROTOCOL_RENAMED` с подсказкой использовать новое имя:
 
 ```
-error[E_PROTOCOL_RENAMED]: protocol `Hash` was renamed to `Hash`
-  --> file.nv:3:12
-   |
- 3 | #impl(Hash)
-   |       ^^^^^^^^ use `Hash` instead
+[E_PROTOCOL_RENAMED] protocol `Hashable` was renamed to `Hash` (D237). Use `#impl(Hash)` instead.
 ```
 
 ### D109 amend (Plan 137)
 
-Протоколы `Hash`, `Equal`, `Compare`, `Display`, `Debug`, `Clone`
-переименованы в `Hash`, `Equal`, `Compare`, `Display`, `Debug`, `Clone` соответственно.
-Методы `@equal` → `@equal`, `@display` → `@display`, `@debug` → `@debug`.
+Переименования встроенных протоколов и их методов приведены в таблице выше.
 
 ### AMEND (Plan 175 Ф.3(d), 2026-07-10)
 
@@ -15501,25 +15493,25 @@ byte-exact ASCII (нет байтов > 0x7F — фиксирует старую
 
 ### D183 amend (Plan 137)
 
-`Equal.@equal` → `Equal.@equal`; `Compare.@compare` unchanged.
-`Display.@display` → `Display.@display`; default-body synthesis обновлена.
+`Equatable.@equals` → `Equal.@equal`; `Comparable.@compare` → `Compare.@compare`.
+`Printable.@fmt` → `Display.@display`; default-body synthesis обновлена.
 
 ### D229 amend (Plan 137)
 
-`Debug.@debug` → `Debug.@debug`.
+`DebugPrintable.@debug_fmt` → `Debug.@debug`.
 `${expr:?}` по-прежнему маршрутизируется к `Debug.@debug`.
 
 ### D230 amend (Plan 137)
 
-`Clone` → `Clone`; метод `@clone` неизменён.
+`Cloneable` → `Clone`; метод `@clone` неизменён.
 Все auto-derive references обновлены в `auto_derive.rs` и stdlib.
 
 ### Cross-refs
 
-- [D109](../spec/decisions/08-runtime.md#d109) — built-in protocol family
-- [D183](#d183) — Display protocol (was Display)
-- [D229](#d229) — Debug protocol (was Debug)
-- [D230](#d230-new--Clone-protocol-plan-126-ф1) — Clone protocol (was Clone)
+- [D109](08-runtime.md#d109-встроенные-методы-примитивных-типов--hash-eq-ord) — built-in protocol family
+- [D183](#current-d183) — Display protocol (was Printable)
+- [D229](#d229--debug-protocol--format-spec-expr) — Debug protocol (was DebugPrintable)
+- [D230](#d230-new--clone-protocol-plan-126-ф1) — Clone protocol (was Cloneable)
 - Plan 137 — home plan
 
 ### D230 amend (Plan 138.3, 2026-06-10) — `Clone` = deep/recursive; collections element-wise
@@ -18784,7 +18776,7 @@ sink (Plan 175 Ф.3(d)); примитивы/fallback-путь (`nova_int_to_str`
 
 ## D422. Unified Formatter — единый `@display(mut f Fmt)` + `@debug`, байтовый `Write`, zero-alloc pad (Plan 208, 2026-07-15)
 <a name="current-d422"></a>
-<!-- feature: syntax; revised-by: -; revises: - -->
+<!-- feature: syntax; revised-by: -; revises: D237 -->
 
 **Keystone.** Решение владельца 2026-07-15 (все развилки закрыты, полная карта —
 [docs/plans/208-unified-formatter.md](../../docs/plans/208-unified-formatter.md)). Сворачивает

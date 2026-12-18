@@ -556,6 +556,8 @@ values. A custom formatter can read `f.precision()`.
 
 D374 · D419 → [D422](decisions/02-types.md#current-d422)
 
+For former and current protocol and method names, see [D237](decisions/02-types.md#current-d237).
+
 For a nongeneric record, sum, named tuple or newtype with no applicable
 formatting method, derivation or conversion, plain `${x}` raises
 `E_INTERP_NO_DISPLAY` and plain `${x:?}` raises

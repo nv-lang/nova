@@ -497,12 +497,20 @@ D109 provides `hash() -> u64` and `eq(other) -> bool` for `int`, `u8`, `char`, `
 Except on `bool`, use `lt`, `le`, `gt` and `ge` with an operand of the same type.
 For strings, use `hash()`, `equal(other)` and `compare(other)` (D254).
 
-For prelude protocols, D237 pairs the protocol name with the method
-name. Examples include `Hash` and `@hash`, `Equal` and `@equal`,
-`Compare` and `@compare`, and `Clone` and `@clone`. Use `@equal` to
-implement `Equal`, even though the integer test is spelled `eq`.
-`Display` and `Debug` take `mut f Fmt` in `@display` and `@debug`
-(D422). Domain-specific protocols such as `Consumable` can use other names.
+[D237](decisions/02-types.md#current-d237) capitalizes the method name to form the prelude protocol name.
+Domain-specific protocols such as `Consumable` can use other names.
+
+| Former protocol | Protocol | Former method | Method |
+|---|---|---|---|
+| `Hashable` | `Hash` | `@hash` | `@hash` |
+| `Comparable` | `Compare` | `@compare` | `@compare` |
+| `Cloneable` | `Clone` | `@clone` | `@clone` |
+| `Equatable` | `Equal` | `@equals` | `@equal` |
+| `Printable` | `Display` | `@fmt` | `@display` |
+| `DebugPrintable` | `Debug` | `@debug_fmt` | `@debug` |
+
+Use `@equal` to implement `Equal`. The methods `@display` and `@debug`
+take `mut f Fmt` ([D422](decisions/02-types.md#current-d422)).
 
 Oracle suggests `Hash` for the old name `Hashable` in both `#impl`
 and generic bounds. For `ro a = 5`, use `a.eq(5)`. The checker rejects
