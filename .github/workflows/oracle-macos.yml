@@ -121,6 +121,6 @@ jobs:
           for c in "${cases[@]}"; do
             files+=("spec_tests/conformance/standalone/$c.nv")
           done
-          "$CLI" test "${files[@]}" --full --include-slow -v --jobs 2 --mode release --toolchain clang --timeout 90 --color never 2>&1 | tee "$RUNNER_TEMP/results"
+          "$CLI" test "${files[@]}" --full -v --jobs 2 --mode release --toolchain clang --timeout 90 --color never 2>&1 | tee "$RUNNER_TEMP/results"
           if grep -Fq "nova: GC roots lost" "$RUNNER_TEMP/results"; then exit 1; fi
           grep -Eq "^PASS: ${#cases[@]} +FAIL: 0([[:space:]]|$)" "$RUNNER_TEMP/results"

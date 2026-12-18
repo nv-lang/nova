@@ -2833,7 +2833,7 @@ discovery) или integration-tests. Реализация — `is_fixture_dir(di
 | `_module.nv` | **peer-конфиг, НЕ тест** — module-config peer ([D100](07-modules.md#d100-_modulenv-peer--module-config-convention)): только module-level атрибуты, без items. **Whole-file skip** (никогда не standalone test). Plan 42.10. |
 | `_windows.nv` / `_linux.nv` / `_macos.nv` / `_unix.nv` / `_posix.nv` | **OS-гейт** — standalone test active **только** на матчащей платформе, на прочих skip'ается. Семейство нормировано в [D99](07-modules.md#d99-conditional-compilation-filename-suffix--cfg) (то же, что для peer-files folder-module). Plan 42.12. |
 | `_test` | **наименование** (не гейт) — обычный test; для OS-матча суффикс **отрезается** (см. порядок снятия), чтобы `foo_windows_test.nv` гейтился по `_windows`. |
-| `_slow.nv` | **большой/медленный тест** (Plan 156) — opt-in. Default `nova test` его **skip'ает** (файл-корпус **не читается** — нулевой per-file I/O); включается `--include-slow` (добавить к обычному прогону) / `--slow-only` (только slow-файлы). |
+| `_slow.nv` | **большой/медленный тест** (Plan 156) — opt-in. Default `nova test` его **skip'ает** (файл-корпус **не читается** — нулевой per-file I/O); включается `--slow` или `--full` (D304). |
 
 #### Канонический порядок снятия суффиксов
 
@@ -2856,9 +2856,7 @@ discovery) или integration-tests. Реализация — `is_fixture_dir(di
 
 - **default** (`nova test` без флагов): `*_slow.nv` **skip** (инверсия Go `-short`,
   аналог Rust `#[ignore]`) — дефолт-регресс быстрый.
-- `--include-slow`: обычные тесты **И** `*_slow.nv` (merge-gate / nightly).
-- `--slow-only`: **только** `*_slow.nv` (выделенная CI-job, доказательство G0
-  «без упрощений», out-of-band).
+- `--slow` добавляет медленные файлы выбранных категорий. `--full` включает все категории и медленные файлы.
 - Композиция с `--filter`/`--skip`/`--include-stdlib` ортогональна: lane решается
   на discovery, эти фильтры — после.
 
@@ -2868,9 +2866,9 @@ discovery) или integration-tests. Реализация — `is_fixture_dir(di
 normalization 19965 ≈ 5 MB, …) **НЕ коммитятся** в репозиторий — они **регенерируются
 on-demand** детерминированным генератором (`nova-codegen unicode --emit-conformance
 --conformance-full --ucd-dir <UCD>`) из pinned UCD в gitignored-кэш
-(`nova_tests/**/*_conformance_slow.nv`), затем гоняются `nova test --slow-only`. Коммитится
-**только** fast-сэмпл `*_conformance.nv` (~1500 case'ов). Пустой кэш → `--slow-only` находит
-0 тестов = **skip-never-fail** (не ошибка; offline/без-UCD прогон зелёный). Обоснование
+(`nova_tests/**/*_conformance_slow.nv`), затем запускаются по явным путям с `nova test --slow`. Коммитится
+только fast-сэмпл `*_conformance.nv` (~1500 случаев). Если кэш пуст, шаг запуска
+полного корпуса пропускается. Обоснование
 (модель Go `-long`/CPython `open_urlresource`; cross-eco research
 [docs/dev/research/10-unicode-test-data-storage.md](../../docs/dev/research/10-unicode-test-data-storage.md)):
 у Nova есть байт-идентичный генератор, поэтому коммит ~23 MB регенерируемого build-output
@@ -2919,7 +2917,7 @@ slow-gate-прогоном (CI merge/nightly), а не наличием файл
 | Прогон | Цель wall-clock | Параллельность |
 |---|---|---|
 | `nova test` (дефолт, без `--slow`) | ≤ 120s на CI | 8 воркеров (num_cpus) |
-| `nova test --include-slow` | без лимита (nightly / merge gate) | любая |
+| `nova test --slow` | без лимита (nightly / merge gate) | любая |
 
 Эмпирический baseline (2026-06-17, 260 тестов, clang, 8 jobs): медиана 36.7s,
 p90 47.5s на _тест_ (compile-dominated: 96% времени — компиляция через clang).
@@ -3481,8 +3479,8 @@ GitHub CI не запускал полный регресс (только contra
 | `--slow`       | включить `*_slow.nv` (любой тип) |
 | `--full`       | все типы + slow                    |
 
-`--include-slow` (D376) сохранён как backward-compat алиас для `--slow`.
-`--slow-only` deprecated (hidden), эквивалентен `--full` для legacy.
+С 0.1.19 `--include-slow` и `--slow-only` отклоняются. Подсказки указывают
+соответственно `--slow` и `--full`, сохраняя фактический выбор тестов прежней CLI.
 
 **Реализация.**
 - `TestType` enum (`Positive`/`CompileError`/`Panic`/`Timeout`/`Exit`) в `test_runner.rs`.

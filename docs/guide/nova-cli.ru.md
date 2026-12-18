@@ -513,7 +513,7 @@ nova test [PATH]... [--filter SUBSTR] [--jobs N] [--format text|json|tap|junit]
 | `--panic` | off | Выбрать тесты `EXPECT_RUNTIME_PANIC`. |
 | `--timeout-type` | off | Выбрать тесты `EXPECT_TIMEOUT`. |
 | `--exit` | off | Выбрать тесты `EXPECT_EXIT_CODE`. |
-| `--slow` | off | Дополнительно включить `*_slow.nv` (любого типа). Алиас: `--include-slow`. |
+| `--slow` | off | Включить медленные файлы выбранных категорий. |
 | `--full` | off | Все типы + slow (`--positive --compile-error --panic --timeout-type --exit --slow`). |
 
 **Флаги категорий** (Plan 169.1.1, D304) аддитивны — несколько флагов объединяют

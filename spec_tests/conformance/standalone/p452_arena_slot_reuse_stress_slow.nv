@@ -60,7 +60,7 @@
 // CI. A lane that reddens at random teaches its reader to rerun instead of to
 // read, so a stress shape does not belong in the always-run set. `*_slow.nv`
 // is the convention's own answer: kept in the repository, skipped by default,
-// run by `--include-slow` in the merge gate and nightly -- the class keeps its
+// run by `--slow` in the merge gate and nightly -- the class keeps its
 // judge without the daily lane paying for it.
 //
 // CORRECTION 2026-08-23, SAME DAY, BY MEASUREMENT: the paragraph above was

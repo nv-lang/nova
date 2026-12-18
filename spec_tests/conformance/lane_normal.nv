@@ -1,6 +1,6 @@
 // lane_normal.nv — Plan 156 slow-lane fixture: a NORMAL test.
-// No `_slow` suffix → runs by default and under --include-slow,
-// but is EXCLUDED under --slow-only.
+// No `_slow` suffix → runs by default and under --slow,
+// and under --full.
 
 module spec_tests.conformance
 test "normal test runs by default" {

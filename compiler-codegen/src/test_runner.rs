@@ -3842,9 +3842,9 @@ pub fn is_fixture_dir(dir: &Path) -> bool {
 pub enum SlowLane {
     /// Default `nova test`: skip `*_slow.nv` entirely (large/slow tests).
     Exclude,
-    /// `--include-slow`: run normal tests AND `*_slow.nv`.
+    /// `--slow`: run normal tests AND `*_slow.nv`.
     Include,
-    /// `--slow-only`: run ONLY `*_slow.nv`.
+    /// Internal discovery mode: run ONLY `*_slow.nv`.
     Only,
 }
 
@@ -3920,7 +3920,7 @@ pub enum LaneExclusion {
     /// visible SKIP per `test-conventions.md:670-680`). Distinct from
     /// `Type`/`Slow`: there is no `TestSelection` flag that unlocks this —
     /// the fix is adding a test to the module, not passing `--full` or
-    /// `--include-slow`.
+    /// `--slow`.
     NoLocalTests,
 }
 
@@ -3944,7 +3944,7 @@ impl LaneExclusion {
     /// sentence as the flag-shaped hints.
     pub fn hint(self) -> &'static str {
         match self {
-            LaneExclusion::Slow => "--include-slow/--slow-only",
+            LaneExclusion::Slow => "--slow",
             LaneExclusion::Type(_) => "--full",
             LaneExclusion::NoLocalTests => "a local `test \"...\"` block (nothing to run standalone)",
         }
@@ -3967,7 +3967,7 @@ impl LaneExclusion {
 /// is picked as that representative, only whether `_slow` peers are even
 /// eligible to join the group's candidate pool. So for a folder-module, the
 /// picked representative is (almost) never itself `_slow`, and a
-/// per-entry-filename check alone would mean `--slow`/`--include-slow` can
+/// per-entry-filename check alone would mean `--slow` can
 /// never actually pull a folder-module's `_slow` peers into its CU. This
 /// flag is the run-level signal that closes that gap: when the whole test
 /// run opted into slow tests, ANY folder-module's peer-merge — not just one
@@ -3994,7 +3994,7 @@ pub fn test_run_include_slow() -> bool {
 
 /// Plan 156: per-file slow-test suffix. A test file whose stem ends in
 /// `_slow` (e.g. `collation_conformance_slow.nv`) is a large/slow test,
-/// excluded from the default run, included only via --include-slow/--slow-only.
+/// excluded from the default run, included via --slow or --full.
 /// Peeled BEFORE `_test` and the OS-suffix (canonical `<core>[_<os>][_test][_slow]`)
 /// so it composes with them. Zero per-file I/O: matched on the dirent name in
 /// `walk_nv_filtered` — the file body is never read at default discovery.
@@ -4062,7 +4062,7 @@ pub fn walk_nv(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 
 /// Plan 156: slow-lane-aware variant of [`walk_nv`]. The default test run
 /// (`nova test`) passes [`SlowLane::Exclude`] to skip `*_slow.nv` files
-/// without ever reading their bodies; `--include-slow` / `--slow-only` route
+/// without ever reading their bodies; internal callers can select files
 /// through [`SlowLane::Include`] / [`SlowLane::Only`].
 pub fn walk_nv_filtered(root: &Path, out: &mut Vec<PathBuf>, lane: SlowLane) -> Result<()> {
     walk_nv_filtered_ex(root, out, lane, false)
@@ -4769,7 +4769,7 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
     let mut inputs: Vec<PathBuf> = Vec::new();
     // [M-trap-tests-silent-skip-default-lane]: files discovered but excluded
     // purely by lane (EXPECT_* type not in selection, or *_slow without
-    // --include-slow) — see `walk_nv_selected_ex` doc. Turned into visible
+    // --slow) — see `walk_nv_selected_ex` doc. Turned into visible
     // pre-computed SKIP jobs below instead of vanishing from `inputs`.
     let mut excluded_inputs: Vec<(PathBuf, LaneExclusion)> = Vec::new();
     for dir_or_file in effective_dirs {
@@ -6887,7 +6887,7 @@ mod plan156_slow_lane_tests {
         assert_eq!(LaneExclusion::Type(TestType::Panic).lane_name(), "runtime-panic");
         assert_eq!(LaneExclusion::Type(TestType::Panic).hint(), "--full");
         assert_eq!(LaneExclusion::Slow.lane_name(), "slow");
-        assert_eq!(LaneExclusion::Slow.hint(), "--include-slow/--slow-only");
+        assert_eq!(LaneExclusion::Slow.hint(), "--slow");
 
         // --full selects everything — nothing left excluded.
         let sel_full = TestSelection::full();

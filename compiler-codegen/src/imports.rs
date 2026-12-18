@@ -981,7 +981,7 @@ pub fn resolve_imports_inline_ex(
         // merge iff EITHER (a) the entry ITSELF is a `_slow` file (the shape
         // `nova check`'s SlowLane-based walker / internal tests use for a
         // dedicated slow-only group), OR (b) the whole `nova test` run
-        // opted into slow tests (`--slow`/`--include-slow`) — needed
+        // opted into slow tests (`--slow`) — needed
         // because `nova test`'s actual walker (`walk_nv_selected`) groups a
         // folder-module's peers under ONE alphabetically-first
         // representative regardless of slow/non-slow composition, so that
@@ -4614,8 +4614,8 @@ mod entry_folder_module_tests {
     }
 
     /// [M-d376-slow-suffix-folder-module-peer-merge]: when the compiled
-    /// entry is ITSELF a `_slow` file (the shape a `--include-slow` /
-    /// `--slow-only` run compiles), its own module peers — including OTHER
+    /// entry is ITSELF a `_slow` file (the shape a `--slow` /
+    /// `--full` run compiles), its own module peers — including OTHER
     /// `_slow` siblings — merge exactly as before this fix ("peers merge as
     /// usual"); the exclusion in the sibling test above applies only when a
     /// `_slow` file is a peer of SOMEONE ELSE'S (non-slow) entry.

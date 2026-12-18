@@ -508,7 +508,7 @@ nova test [PATH]... [--filter SUBSTR] [--jobs N] [--format text|json|tap|junit]
 | `--panic` | off | Select `EXPECT_RUNTIME_PANIC` tests. |
 | `--timeout-type` | off | Select `EXPECT_TIMEOUT` tests. |
 | `--exit` | off | Select `EXPECT_EXIT_CODE` tests. |
-| `--slow` | off | Also include `*_slow.nv` tests (any type). Alias: `--include-slow`. |
+| `--slow` | off | Include slow files in the selected categories. |
 | `--full` | off | All types + slow (`--positive --compile-error --panic --timeout-type --exit --slow`). |
 
 **Category flags** (Plan 169.1.1, D304) are additive — multiple flags union their

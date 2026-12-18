@@ -603,15 +603,9 @@ enum Cmd {
         /// via env var NOVA_MONO_DEPTH.
         #[arg(long = "mono-depth", value_name = "N")]
         mono_depth: Option<usize>,
-        /// Plan 156: include *_slow.nv tests in addition to normal tests. Backward-compat alias for --slow.
-        #[arg(long = "include-slow")]
-        include_slow: bool,
-        /// Include slow tests (*_slow.nv). Same as --include-slow.
+        /// Include slow tests (*_slow.nv) in the selected categories.
         #[arg(long)]
         slow: bool,
-        /// Deprecated: use default (no flags) for positive, --slow for slow. Kept for compat.
-        #[arg(long = "slow-only", hide = true)]
-        slow_only: bool,
         /// Select positive (no EXPECT_*) tests [default when no type flag given].
         #[arg(long)]
         positive: bool,
@@ -5914,9 +5908,7 @@ fn cmd_test(
     shuffle: Option<Option<u64>>,
     skip: &[String],
     mono_depth: Option<usize>,
-    include_slow: bool,
     slow: bool,
-    slow_only: bool,
     positive: bool,
     compile_error: bool,
     panic: bool,
@@ -6066,8 +6058,7 @@ fn cmd_test(
         // Plan 169.1.1: type + slow selection.
         selection: {
             use test_runner::{TestSelection, TestType};
-            if full || slow_only {
-                // --full or legacy --slow-only: all types + slow
+            if full {
                 let mut sel = TestSelection::full();
                 if exclude_slow {
                     sel.include_slow = false;
@@ -6083,7 +6074,7 @@ fn cmd_test(
                 if exit                  { types.insert(TestType::Exit); }
                 TestSelection {
                     types,
-                    include_slow: include_slow || slow,
+                    include_slow: slow,
                 }
             }
         },
@@ -7170,7 +7161,7 @@ fn run() -> ExitCode {
         if let Some(n) = cli.field_cache_ipa_iter { std::env::set_var("NOVA_FIELD_CACHE_IPA_ITER", n.to_string()); }
     }
 
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|err| test_flag_error(err).exit());
 
     // Plan 36 R10: apply --color setting before any output.
     match ColorMode::parse(&cli.color) {
@@ -7285,7 +7276,7 @@ fn run() -> ExitCode {
             verbose, quiet, results_file, rerun_failed, retries,
             keep_artifacts, gc,
             list, filter_from, shuffle, skip, mono_depth,
-            include_slow, slow, slow_only, positive, compile_error, panic, timeout_type, exit, full,
+            slow, positive, compile_error, panic, timeout_type, exit, full,
             exclude_slow,
             max_test_ms, report_cc_leaks,
         } => cmd_test(
@@ -7310,9 +7301,7 @@ fn run() -> ExitCode {
             shuffle,
             &skip,
             mono_depth,
-            include_slow,
             slow,
-            slow_only,
             positive,
             compile_error,
             panic,
@@ -7360,6 +7349,33 @@ fn run() -> ExitCode {
                 ExitCode::FAILURE  // = 1
             }
         }
+    }
+}
+
+// Only redirect flags rejected by clap. Never scan positional paths or values.
+fn test_flag_error(err: clap::Error) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if err.kind() == ErrorKind::UnknownArgument {
+        if let Some(ContextValue::String(flag)) = err.get(ContextKind::InvalidArg) {
+            let replacement = match flag.as_str() {
+                "--include-slow" => "--slow",
+                "--slow-only" => "--full",
+                _ => return err,
+            };
+            return clap::Error::raw(ErrorKind::UnknownArgument,
+                format!("removed test flag `{flag}`, use `{replacement}` instead\n"));
+        }
+    }
+    err
+}
+
+#[test]
+fn retired_test_flags() {
+    for (old, new) in [("--include-slow", "--slow"), ("--slow-only", "--full")] {
+        let err = Cli::try_parse_from(["nova", "test", "spec_tests", old]).err().unwrap();
+        assert!(test_flag_error(err).to_string().contains(&format!("use `{new}`")));
+        assert!(Cli::try_parse_from(["nova", "test", "spec_tests", new]).is_ok());
+        assert!(Cli::try_parse_from(["nova", "test", "--", old]).is_ok());
     }
 }
 

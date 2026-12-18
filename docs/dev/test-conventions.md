@@ -102,13 +102,13 @@ sentences 512, collation 227800). Размер коммит-фикстуры р�
 ### Развилка: коммитить большой набор или регенерить? (для авторов/агентов)
 
 Любой большой/медленный тест помечается суффиксом **`_slow.nv`** (default `nova test`
-его пропускает; прогон `--include-slow`/`--slow-only`; нормировано [D376](../../spec/decisions/09-tooling.md#d376-test-discovery-skiproute-конвенции--fixtures-os-суффикс-_slownv)).
+его пропускает; прогон `--slow`; нормировано [D376](../../spec/decisions/09-tooling.md#d376-test-discovery-skiproute-конвенции--fixtures-os-суффикс-_slownv)).
 А вот **хранить полный набор в git или нет** — зависит от того, регенерируем ли он:
 
 - **Регенерируемый** детерминированным генератором (напр. Unicode conformance из UCD):
   полный `*_conformance_slow.nv` **НЕ коммитить** — он `gitignored` (`nova_tests/**/*_conformance_slow.nv`)
   и **регенерируется on-demand** (`nova-codegen unicode --emit-conformance --conformance-full
-  --ucd-dir <UCD>` → `nova test --slow-only`; пустой кэш → 0 тестов = skip-never-fail). В git —
+  --ucd-dir <UCD>` → `nova test <пути к корпусам> --slow`; пустой кэш → 0 тестов = skip-never-fail). В git —
   только малый fast-сэмпл `*_conformance.nv`. Причина: коммит регенерируемого build-output зря
   раздувает историю навсегда (модель Go `-long`/CPython; обоснование —
   [docs/dev/research/10-unicode-test-data-storage.md](research/10-unicode-test-data-storage.md)).
@@ -125,17 +125,15 @@ sentences 512, collation 227800). Размер коммит-фикстуры р�
 > читается**, нулевой per-file I/O). **Дефолтный `nova test`
 > такие файлы пропускает.** Прогон — через флаги:
 >
-> - `--include-slow` — обычные тесты **И** `*_slow.nv` (merge-gate / nightly);
-> - `--slow-only` — **только** `*_slow.nv` (выделенная CI-job, доказательство G0).
+> - `--slow` — обычные тесты **И** `*_slow.nv` (merge-gate / nightly);
 >
 > Суффикс комбинируется с прочими (`foo_conformance_slow.nv`, `bar_windows_slow.nv`
 > гейтится и по OS, и по slow — `_slow` снимается ДО OS-проверки).
 >
 > **Хранение полных наборов (rev-3):** `*_conformance_slow.nv` **НЕ коммитятся** —
 > **регенерируются on-demand** из pinned UCD в gitignored-кэш (`nova-codegen unicode
-> --emit-conformance --conformance-full --ucd-dir <UCD>`), затем `nova test --slow-only`.
-> Коммитится только fast-сэмпл `*_conformance.nv`. Если кэш пуст — `--slow-only` находит 0
-> тестов (skip-never-fail). Модель Go/CPython; обоснование —
+> --emit-conformance --conformance-full --ucd-dir <UCD>`), затем `nova test <пути к корпусам> --slow`.
+> Коммитится только fast-сэмпл `*_conformance.nv`. Если кэш пуст, пропускаем запуск полного корпуса. Модель Go/CPython; обоснование —
 > [docs/dev/research/10-unicode-test-data-storage.md](research/10-unicode-test-data-storage.md).
 > Отложен (`[M-156-slow-subtree-dir]`) лишь каталог-вариант `slow/` + сентинел `_slow.toml`
 > для медленных folder-module — добавится аддитивно, когда появится первый такой тест.
@@ -745,10 +743,10 @@ stdlib» выше).
 
 **Лейн `EXPECT_RUNTIME_PANIC`/`EXPECT_COMPILE_ERROR`/`EXPECT_TIMEOUT`/
 `EXPECT_EXIT` — всегда `--full`:** дефолтный `nova test` (`TestSelection`
-default = `{Positive}` без `--include-slow`) эти файлы **не запускает** —
+default = `{Positive}` без `--slow`) эти файлы **не запускает** —
 это by-design (регресс должен быть быстрым), НО раннер обязан показать их
 как явный `SKIP <path> # <lane> lane — requires --full` (или
-`--include-slow`/`--slow-only` для `_slow.nv`) в общем `SKIP:`-счётчике, а
+`--slow` для `_slow.nv`) в общем `SKIP:`-счётчике, а
 не молчать. Директория, где ЕДИНСТВЕННЫЙ контент — trap-тесты (напр.
 `std/src/time/rt/`), под дефолтным `nova test <dir>` отчитывается видимыми
 SKIP-строками, а НЕ голым «PASS: 0 FAIL: 0» (неотличимым от пустой/опечатанной
@@ -1403,7 +1401,7 @@ nova test --full nova_tests                 # everything
 
 Filter by marker, not by folder: compile-error and panic tests outside `neg/` are caught.
 
-Backward-compat: `--include-slow` = `--slow`; `--slow-only` deprecated (use `--full` or combine flags).
+С 0.1.19 вместо `--include-slow` используйте `--slow`, вместо `--slow-only` используйте `--full`.
 
 ---
 
