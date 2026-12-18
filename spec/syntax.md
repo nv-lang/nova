@@ -268,10 +268,15 @@ record patterns are allowed. Use `..` for a partial record pattern.
 Each iteration creates new variables. They are read-only by default.
 Use `mut` to allow reassignment (D32, D33).
 
-An annotation on a name in a pattern checks the element type (D486).
-Oracle 0.1.17 accepted `for n int in …`. Oracle 0.1.18 rejected
-`for (a int, b) in pairs` during parsing and ran the loop
-`for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
+You can specify a type after a name (D486). For example, in
+`for n int in numbers` the compiler checks that the elements of `numbers`
+have type `int`. When iterating over pairs, you can specify the type of
+one component. In `for (a int, b) in pairs` the compiler checks the type
+of the first component of each pair.
+
+> **Oracle limitation.** The compiler does not yet accept `(a int, b)`
+> in a `for` header. Use `for (a, b) in pairs`. The compiler infers
+> the types of `a` and `b` from the elements of `pairs`.
 
 ### Getting a value from `loop`
 
@@ -284,8 +289,8 @@ Find the first positive integer whose square exceeds `50`. In
 `ro first = loop { … }`, we can exit with `break n`. Then `first`
 gets `8` because `7 * 7 = 49` and `8 * 8 = 64`.
 
-Oracle 0.1.19 still rejects `break n` with `E_STMT_SEP_MISSING`.
-In this version, keep the result in `n` and read it after a plain `break`.
+> **Oracle limitation.** The compiler does not yet support `break` with a value.
+> Use a plain `break` and read `n` after the loop.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
 
@@ -326,10 +331,7 @@ A `loop` with no `break` targeting it has type `never`. With only bare
 exits it has type `()`. With value exits it has the common type of
 their expressions, as for `match` arms. Mixing bare and value exits
 raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
-`E_LOOP_BREAK_TYPE_MISMATCH`. D485 specifies these diagnostics. In the
-tested examples Oracle reports `E_STMT_SEP_MISSING` at the first
-value after `break`, including in `for` and `while`. These examples
-do not establish exit typing or ownership transfer (plan 296, finding 16).
+`E_LOOP_BREAK_TYPE_MISMATCH`.
 
 ### Matching in a condition
 
