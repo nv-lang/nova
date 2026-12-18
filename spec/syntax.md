@@ -55,16 +55,21 @@ By reading `fn main() Io -> ()` you can tell that `main` may use the
 console even before you read its instructions. See [Effects](effects.md)
 for other effects and how to handle them.
 
-## Names, values and arithmetic
+<a id="names-values-and-arithmetic"></a>
 
-A binding gives a value a name. Choose how you will use that name.
+## Variables
 
-- `ro` (read-only) lets you read the value. You cannot assign a new value
-  through this name.
-- `mut` (mutable) also lets you change the value.
+A **variable** stores a value under a name. For example, `price` can store
+the price of one notebook and `count` the number of notebooks.
 
-An item costs 7. The price stays fixed, so use `ro` for `price`. The buyer
-adds one item to the original five, so use `mut` for `count`.
+When you declare a variable, choose whether you can assign it a new value.
+
+- `ro` (read-only) lets you read the value. You cannot assign the variable
+  another value.
+- `mut` (mutable) lets you read the value and assign a new one.
+
+A notebook costs 7 rubles. The price stays fixed, so declare `ro price`.
+The buyer starts with five notebooks and adds one, so declare `mut count`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_bindings_example.nv -->
 
@@ -79,14 +84,13 @@ fn main() Io -> () {
 }
 ```
 
-The `=` in a declaration sets the initial value. The statement `count += 1`
-adds one to `count`, just like `count = count + 1`. The program prints `42`
-because `7 * 6` is `42`.
+The `=` in a declaration sets the initial value. The statement
+`count += 1` means `count = count + 1`. Now `count` is `6` and `price`
+is still `7`. The program multiplies them and prints `42`.
 
-If you replace `mut count` with `ro count`, the compiler rejects
-`count += 1` with [`E_LOCAL_NOT_MUT`](../spec_tests/conformance/neg/spec_bindings_readonly_neg.nv).
-Use `ro` when you only need to read a value. Declaring the
-[same name again](#rebinding-a-name) creates a new binding.
+Use `ro` when you only need to read a variable. If you change `mut count`
+to `ro count`, the compiler rejects `count += 1` with
+[`E_LOCAL_NOT_MUT`](../spec_tests/conformance/neg/spec_bindings_readonly_neg.nv).
 
 ## Passing a number to a function
 
@@ -186,7 +190,7 @@ fn main() Io -> () {
 In `for pattern in expr`, the expression after `in` is evaluated once
 before iteration (D58). The pattern must match every element. Tuple and
 record patterns are allowed. Use `..` for a partial record pattern.
-Each iteration creates a new binding. Bindings are immutable by default.
+Each iteration creates new variables. They are read-only by default.
 Use `mut` to allow reassignment (D32, D33).
 
 An annotation on a name in a pattern checks the element type (D486).
@@ -206,7 +210,7 @@ Use a value-producing loop wherever an `if` expression can appear,
 including an initializer, an argument, an operand or a function’s
 final expression. The expected type applies to the values of the exits.
 For example, in `ro a u8 = loop { break 1 }` the literal has type `u8`.
-Transferring a value from a `consume` binding through `break` transfers
+Transferring a value from a variable declared with `consume` through `break` transfers
 ownership out of the loop under the same rules as returning it from a function.
 
 A `loop` with no `break` targeting it has type `never`. With only bare
@@ -319,11 +323,11 @@ elements. For `xs` of type `[]T`, `[head, ..rest]` binds the remaining
 elements as `rest` of type `[]T`. Oracle 0.1.18 also accepted the invalid
 pattern `[.., x, ..]` (plan 296, finding 109).
 
-A record binding evaluates its source once (D411).
+A declaration that unpacks a record evaluates its source once (D411).
 In `ro { x: rx, y, .. } = p`, the names are `rx` and `y`.
 Nest braces to destructure a field. At each level, include `..` if
 you omit fields. Value fields are copied and references remain shared.
-Use `mut` instead of `ro` for mutable bindings.
+Use `mut` instead of `ro` for mutable variables.
 
 Under [D486](decisions/03-syntax.md#current-d486), a variant pattern refers
 to the type being matched. A qualified pattern head `Type.Variant`
@@ -349,19 +353,19 @@ on `Swap(1, 2)` where `21` was expected (registry entry 1510).
 | `if` or `while` condition | A single name requires `ro` or `mut`. Literals, alternatives, and a standalone `_` are rejected. |
 
 Position restrictions apply at every depth. A condition can
-declare a single binder with `if ro name = expr`. For a binding
+declare a single variable with `if ro name = expr`. For a variable
 inside a pattern, put the mode on the name, as in
 `Some(mut value)` or `Some(consume value)`. An annotation on a
 name checks its type. Use `..` to skip fields or elements.
 
-In bindings and `for` headers, literals, variant constructors, array
+In variable declarations and `for` headers, literals, variant constructors, array
 patterns and alternatives are invalid even in nested positions
 (`E_REFUTABLE_BINDING`). Destructure records and named tuples by field
 name in braces and positional tuples in parentheses. Omitting elements
 requires `..` in records, tuples and arrays.
 
-The outer mode of a binding supplies the default. Override it on
-individual names, as in `ro (mut a, b) = pair`. In a condition, a mode
+The mode before a pattern applies to each name that has no mode of its
+own. In `ro (mut a, b) = pair`, you can change `a` but only read `b`. In a condition, a mode
 cannot precede a compound pattern. An unmarked inner name is read-only.
 A nested wildcard such as `Some(_)` is allowed subject to ownership rules.
 [D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486)
@@ -374,7 +378,7 @@ need a catch-all. Incomplete coverage is an error
 D65
 
 `match @field` borrows the field and leaves it available.
-`match consume @field` transfers ownership to the arm bindings and
+`match consume @field` transfers ownership to the variables in the selected arm and
 consumes the source. Mark an owned linear payload with `consume`.
 D157 permits omission for a single forced transfer in the arm tail,
 a `return`, a sum variant constructor or a record literal. An ordinary
@@ -383,7 +387,7 @@ does not qualify.
 
 Neither `_` nor a name such as `_x` may discard a linear value.
 A name starting with `_` cannot be read. The prefixes `_nv_`, `_nova_`,
-`_at_` and `__` are reserved even in rest bindings and field shorthand
+`_at_` and `__` are reserved even when naming the rest of a sequence or using field shorthand
 (`E_RESERVED_NAME`, D487).
 [D461](decisions/03-syntax.md#current-d461)
 
@@ -544,9 +548,48 @@ An integer literal cannot supply a pointer implicitly. Oracle 0.1.18
 rejects `ro p *() = 0` with `E7301` (D227 names `E_LIT_PTR_NO_COERCE`).
 Use `None` for an absent pointer of type `Option[*T]`.
 
-## Rebinding a name
+<a id="rebinding-a-name"></a>
 
-The second binding reads the previous value, `7`, then binds `value` to `8`. The third binds the same name to a string. The program prints `count=8`.
+## Assignment and redeclaration
+
+An assignment changes the value of an existing variable. A declaration
+creates a new variable, even if it uses the same name.
+
+In this example, `count = count + 1` changes the original variable.
+Inside the `if` block, `ro price = price + 1` declares a second variable
+named `price`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_assignment_example.nv -->
+
+```nova
+module standalone.spec_assignment_example
+
+fn main() Io -> () {
+    mut count = 7
+    count = count + 1
+    println(count)
+
+    ro price = 7
+    if count > 0 {
+        ro price = price + 1
+        println(price)
+    }
+    println(price)
+}
+```
+
+The program prints `8`, `8` and `7`, each on its own line. The first
+`8` is the updated count. To calculate the inner price, Nova reads the
+outer price, `7`, and adds one. Outside the block, `price` still means
+the original variable.
+
+The association between a name and what it refers to is a **binding**.
+The inner declaration creates a new binding for `price`. The assignment
+to `count` keeps the same binding.
+
+You can also declare a name again in the same block. Here the second
+declaration uses `7` to compute `8`. The third inserts `8` into a string
+using `${value}`. The program prints `count=8`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
@@ -561,10 +604,10 @@ fn main() Io -> () {
 }
 ```
 
-A `ro`, `mut`, or `consume` declaration with an existing name creates
-a new binding. Its initializer reads the previous binding. The new
-type and mode may differ. The assignment `x = value` updates an
-existing mutable binding.
+When you redeclare a name with `ro`, `mut` or `consume`, Nova evaluates
+the right-hand side first. The name still refers to the previous variable
+there. Nova then creates a new binding. The type and access mode can
+change. In the example above, `value` first names an integer and then a string.
 
 If the previous binding still owns a `consume` resource, rebinding
 its name in the same scope raises `E_REBIND_LIVE_CONSUME`.
