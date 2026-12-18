@@ -30,6 +30,13 @@ test "direct println and effectful output are different paths" {
 }
 ```
 
+The test prints these lines. The handler captures `captured`.
+
+```text
+direct-print
+io-capture-ok
+```
+
 An omitted `Io` effect in a called signature does not currently establish that the call cannot print. This example distinguishes the two paths; it does not claim that the declaration and effect-checking discrepancy has been resolved.
 
 ## TL;DR

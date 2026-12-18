@@ -105,6 +105,13 @@ fn main() Io -> () {
 }
 ```
 
+Программа выводит следующие строки.
+
+```text
+2
+20
+```
+
 `zero_elements(count)` обнуляет представление элементов. До чтения
 убедитесь, что оно задаёт допустимые значения. Для `*mut u8` метод
 `fill_bytes(value, count)` повторяет байт. Для `*u8` метод
@@ -178,6 +185,12 @@ fn main() Io -> () {
     ro value = read_ref(n)
     println(value)
 }
+```
+
+Программа выводит одну строку.
+
+```text
+7
 ```
 
 [Исполняемый пример](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
@@ -266,6 +279,12 @@ fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
     println(ticket.redeem())
 }
+```
+
+Программа выводит одну строку.
+
+```text
+42
 ```
 
 Тип определяет, можно ли скопировать значение и что нужно сделать с ним

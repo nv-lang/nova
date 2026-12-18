@@ -249,6 +249,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+5
+```
+
 - **Tuple with named fields.** Pass required fields by position and fields
   with defaults by name. Declare fields with defaults after required fields.
   D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
@@ -346,6 +352,15 @@ fn main() Io -> () {
     println(empty.len())
     println(items[0])
 }
+```
+
+The program prints these lines.
+
+```text
+boxes: 5
+4
+0
+4
 ```
 
 ### Dynamic and fixed-length arrays
@@ -482,6 +497,13 @@ fn main() Io -> () {
     println(counted.requested)
     println(counted.count)
 }
+```
+
+The program prints these lines.
+
+```text
+2
+2
 ```
 
 ## Extending a vector

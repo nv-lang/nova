@@ -545,6 +545,12 @@ unsafe {
 }
 ```
 
+Example output with the address shortened.
+
+```text
+pointer: 0x7f... -> Account
+```
+
 - `${p:?}` debug-format interpolation — canonical pointer rendering inside
   `unsafe { ... }` (Plan 91.14 D229).
 - `(*T).to_debug_str() -> str` — legacy built-in alias kept for

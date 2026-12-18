@@ -100,6 +100,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+2
+20
+```
+
 `zero_elements(count)` clears the representation of the elements.
 Ensure it represents valid values before reading them. On `*mut u8`,
 `fill_bytes(value, count)` repeats a byte. On `*u8`,
@@ -170,6 +177,12 @@ fn main() Io -> () {
     ro value = read_ref(n)
     println(value)
 }
+```
+
+The program prints one line.
+
+```text
+7
 ```
 
 [Executable example](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
@@ -255,6 +268,12 @@ fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
     println(ticket.redeem())
 }
+```
+
+The program prints one line.
+
+```text
+42
 ```
 
 - **Three levels of ownership strictness, two of them available on a type**

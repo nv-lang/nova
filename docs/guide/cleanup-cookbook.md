@@ -436,6 +436,12 @@ match process() {
 }
 ```
 
+If `process()` succeeds, the program prints one line.
+
+```text
+done
+```
+
 ### 6.2 OpenTelemetry tracing
 
 ```nova

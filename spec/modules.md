@@ -215,6 +215,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 ## Methods across modules
 
 A method declared in the module that defines its receiver type can be

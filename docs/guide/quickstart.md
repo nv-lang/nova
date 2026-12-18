@@ -90,6 +90,12 @@ fn main() {
 }
 ```
 
+The program prints one line.
+
+```text
+Hello, Nova!
+```
+
 The module name (`hello`) has to match the package name for a `.nv` file
 sitting directly at the project root — that's a Nova convention, not a
 typo.
@@ -99,7 +105,6 @@ Build and run:
 ```powershell
 nova build hello.nv
 .\hello.exe
-# Hello, Nova!
 ```
 
 `nova build` compiles `hello.nv` all the way to `hello.exe` in one step
@@ -172,6 +177,12 @@ fn main() Time {
 }
 ```
 
+Example output from one run. Timing varies.
+
+```text
+done=3 cancelled=3 wall=155ms
+```
+
 Build and run it from a checkout of the Nova repository (it lives in
 `examples/`, alongside a `nova.toml` that already declares the workspace):
 
@@ -179,7 +190,6 @@ Build and run it from a checkout of the Nova repository (it lives in
 cd examples
 nova build mini_aggregator.nv -o mini_agg
 .\mini_agg
-# done=3 cancelled=3 wall=155ms
 ```
 
 (Note: with an explicit `-o name`, the output file is exactly `name` — no

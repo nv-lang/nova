@@ -141,6 +141,15 @@ fn main() Io -> () {
 }
 ```
 
+Программа выводит следующие строки.
+
+```text
+44
+out of range
+32767
+0
+```
+
 [Исполняемый пример](../spec_tests/conformance/standalone/spec_numeric_cast_example.nv).
 
 ## Разбор чисел и логических значений
@@ -251,6 +260,14 @@ fn main() Io -> () {
 }
 ```
 
+Программа выводит следующие строки.
+
+```text
+42
+A
+invalid scalar
+```
+
 [Исполняемый пример](../spec_tests/conformance/standalone/spec_conversions_example.nv).
 
 ### `char` → `u8`
@@ -301,6 +318,16 @@ fn main() Io -> () {
     ro owned []u8 = [0xC3, 0xA9]
     println(unsafe { owned.into_str_unchecked() })
 }
+```
+
+Программа выводит следующие строки.
+
+```text
+é
+invalid UTF-8 at 1
+true
+é
+é
 ```
 
 ---
@@ -365,6 +392,16 @@ fn main() Io -> () {
 }
 ```
 
+Программа выводит следующие строки.
+
+```text
+1
+1
+1
+true
+true
+```
+
 ---
 
 ## Newtype и базовый тип
@@ -408,6 +445,13 @@ fn main() Io -> () {
 }
 ```
 
+Программа выводит следующие строки.
+
+```text
+100
+8
+```
+
 ## Числовые значения вариантов
 
 Объявите суммарный тип с ключевым словом `enum` по [D406](decisions/02-types.md#current-d406). Приведение `as int` извлекает числовое значение варианта в объявлении ниже. Для преобразования числа в вариант используйте `match` и обработайте числа вне диапазона объявленных вариантов.
@@ -420,6 +464,12 @@ module standalone.spec_discriminant_example
 type ErrorCode enum NotFound = 404 | InternalError = 500
 
 fn main() Io -> () => println(ErrorCode.NotFound as int)
+```
+
+Программа выводит одну строку.
+
+```text
+404
 ```
 
 ---

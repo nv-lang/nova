@@ -55,6 +55,12 @@ fn process() Fs -> () {
 }
 ```
 
+Если из `x.txt` прочитана строка `hello` без перевода строки, функция выведет одну строку.
+
+```text
+hello
+```
+
 ### `errdefer { rollback }` + explicit commit
 
 Когда хочется явный success-path:
@@ -131,6 +137,12 @@ match process() {
         }
     }
 }
+```
+
+При успешном завершении операция выводит одну строку.
+
+```text
+done
 ```
 
 ## Multi-defer LIFO + partial failure (D161)

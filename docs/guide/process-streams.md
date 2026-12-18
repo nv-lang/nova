@@ -49,6 +49,13 @@ fn main() Proc Io -> () {
 }
 ```
 
+After sorting, the program prints two lines.
+
+```text
+a
+b
+```
+
 The two small helpers unpack `Result` / `Option` for the `consume` bindings.
 
 (`consume child = …` makes leaving the scope clean up: a child still running is stopped and
@@ -152,6 +159,13 @@ fn main() Proc Io -> () {
 }
 ```
 
+For example, the first process exits with code 0 and the second is still running after 500 ms.
+
+```text
+exit 0
+still running
+```
+
 ## Cancellation
 
 * **A cancelled scope ends the wait itself.** When `supervised(timeout: …)` / `(cancel: …)` is
@@ -202,6 +216,13 @@ fn run() Proc Io -> Result[(), IoError] {
 fn main() Proc Io -> () {
     match run() { Ok(_) => (), Err(e) => println("${e}") }
 }
+```
+
+Example output for a read of 24 bytes and an exit code of 0.
+
+```text
+24 bytes of the screen
+exit 0
 ```
 
 | `PtyChild` | does |

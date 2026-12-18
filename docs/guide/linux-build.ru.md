@@ -46,6 +46,12 @@ echo 'fn main() Io -> () => println("hello")' > /tmp/hello.nv
 ./nova-cli/target/release/nova test std/src/checksums
 ```
 
+Программа из шага 5 выводит одну строку.
+
+```text
+hello
+```
+
 Всё вышеперечисленное проверено end-to-end (чекпоинт удалён при закрытии
 волны; см. git-историю для сырого лога сессии).
 

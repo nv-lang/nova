@@ -516,6 +516,12 @@ sb.append(s.bytes())
 println("direct ${Mem.alloc_count() - before}")   // завышено
 ```
 
+Например, если измеряемый вызов не выделил память, первый фрагмент выведет одну строку.
+
+```text
+direct 0
+```
+
 Интерполяция `"${...}"` строит свои `StringBuilder`'ы ДО вычисления
 аргумента с `alloc_count()`: оба билдера попадают в окно замера, и ноль
 превращается в 4–6 «аллокаций измеряемого вызова». На этом артефакте
@@ -1189,6 +1195,12 @@ module nova_tests.expected_runtime.stdout_hello
 fn main() Io -> () {
     println("hello world from Nova")
 }
+```
+
+Программа выводит одну строку.
+
+```text
+hello world from Nova
 ```
 
 **Поведение runner'а:**

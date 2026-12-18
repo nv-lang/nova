@@ -51,6 +51,14 @@ fn main() -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+10
+20
+30
+```
+
 ## Construction
 
 | Call | Result |
@@ -188,6 +196,12 @@ mut v = Vec[int].new()
 for i in 0..10 { v.push(i) }
 assert(v.len() == 10)
 for x in v { print("${x} ") }    // 0 1 2 3 ... 9
+```
+
+The loop prints a space after each number, including the last, with no final newline.
+
+```text
+0 1 2 3 4 5 6 7 8 9
 ```
 
 ### Insert and remove

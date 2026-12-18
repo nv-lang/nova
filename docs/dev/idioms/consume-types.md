@@ -81,6 +81,12 @@ fn process() -> () {
 }
 ```
 
+Если из `x.txt` прочитана строка `hello` без перевода строки, функция выведет одну строку.
+
+```text
+hello
+```
+
 Когда `close` — единственная cleanup-операция (no commit/rollback
 choice). `defer` covers все paths.
 
@@ -175,6 +181,12 @@ print_id(tx)                                    // ✅ view-передача
 tx.commit()                                     // ✅ tx Live после
 ```
 
+Если `tx.id` равен `42`, функция выводит одну строку.
+
+```text
+42
+```
+
 ## Deep peek в Option[ConsumeType] — `match view`
 
 ```nova
@@ -204,6 +216,13 @@ consume tx2 = begin()
 ro commit_it = || tx2.commit()
 commit_it()                                      // ✅ tx2 Consumed
 commit_it()                                      // ❌ use-after-consume
+```
+
+Если `tx.id` равен `42`, два вызова `logger()` выводят две строки.
+
+```text
+42
+42
 ```
 
 ## Generic с `[T consume]` bound

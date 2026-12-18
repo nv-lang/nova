@@ -53,6 +53,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 ### Verification
 
 Use `ghost ro` or `ghost mut` for proof state (D110). A binding can appear

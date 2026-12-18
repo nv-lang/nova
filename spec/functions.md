@@ -118,6 +118,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 ## Function arguments after call parentheses
 
 Under [D43](decisions/03-syntax.md#current-d43), a parameterless
@@ -164,6 +170,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+42
+22
+```
+
 ## Named arguments and default parameter values
 
 In functions, methods and named tuples, declare required parameters or
@@ -203,6 +216,13 @@ fn main() Io -> () {
     println(scale(6))
     println(scale(6, by: 3))
 }
+```
+
+The program prints these lines.
+
+```text
+12
+18
 ```
 
 [Executable example](../spec_tests/conformance/standalone/spec_default_argument_example.nv).
@@ -446,6 +466,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+105
+97
+100
+```
+
 ## Operator overloading
 
 Standard operators automatically call methods with fixed names:
@@ -470,6 +498,13 @@ fn main() Io -> () {
     println(total.units)
     println(left > right)
 }
+```
+
+The program prints these lines.
+
+```text
+12
+true
 ```
 
 | Operator | Method | | Operator | Method |

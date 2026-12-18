@@ -95,6 +95,12 @@ fn main() {
 }
 ```
 
+Программа выводит одну строку.
+
+```text
+Hello, Nova!
+```
+
 Имя модуля (`hello`) должно совпадать с именем пакета для `.nv`-файла, лежащего
 прямо в корне проекта — это конвенция Nova, а не опечатка.
 
@@ -103,7 +109,6 @@ fn main() {
 ```powershell
 nova build hello.nv
 .\hello.exe
-# Hello, Nova!
 ```
 
 `nova build` компилирует `hello.nv` до `hello.exe` за один шаг (Nova → C →
@@ -176,6 +181,12 @@ fn main() Time {
 }
 ```
 
+Пример вывода за один запуск. Время выполнения может отличаться.
+
+```text
+done=3 cancelled=3 wall=155ms
+```
+
 Соберите и запустите из клона репозитория Nova (файл лежит в `examples/`,
 рядом с `nova.toml`, который уже объявляет рабочее пространство):
 
@@ -183,7 +194,6 @@ fn main() Time {
 cd examples
 nova build mini_aggregator.nv -o mini_agg
 .\mini_agg
-# done=3 cancelled=3 wall=155ms
 ```
 
 (Примечание: с явным `-o name` выходной файл называется ровно `name` — `.exe`

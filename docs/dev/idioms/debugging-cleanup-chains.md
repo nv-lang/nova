@@ -42,6 +42,13 @@ match risky_op() {
 }
 ```
 
+Пример вывода при ошибке чтения и последующей ошибке закрытия файла.
+
+```text
+primary: read failed
+  suppressed: close failed
+```
+
 ### Recipe 2: Walk full chain LIFO
 
 ```nova
@@ -60,6 +67,14 @@ match outer_op() {
 }
 ```
 
+Для тех же двух ошибок цикл выведет три строки.
+
+```text
+error count: 2
+[PRIMARY] read failed
+[SUPPRESSED] close failed
+```
+
 ### Recipe 3: Bootstrap cancel discrimination
 
 Until [M-110-multierror-any] payload migration lands, distinguish cancel
@@ -75,6 +90,12 @@ if msg.starts_with("cancel: ") {
 } else {
     println("regular throw: ${msg}")
 }
+```
+
+Если `msg` содержит `cancel: timeout`, программа выведет причину отмены.
+
+```text
+cancel reason: timeout
 ```
 
 ### Recipe 4: OpenTelemetry tracing (D185)

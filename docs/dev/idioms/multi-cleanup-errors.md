@@ -59,6 +59,12 @@ match process() {
 }
 ```
 
+При успешном завершении операция выводит одну строку.
+
+```text
+done
+```
+
 Или через `fmt_chain()`:
 
 ```nova
@@ -66,6 +72,12 @@ match process() {
     Ok(_) => println("done")
     Err(e) => Log.error(e.fmt_chain())
 }
+```
+
+При успешном завершении операция выводит одну строку.
+
+```text
+done
 ```
 
 ## Panic в defer body — тоже composes (D161)
@@ -118,6 +130,12 @@ match process() {
 }
 ```
 
+При успешном завершении операция выводит одну строку.
+
+```text
+done
+```
+
 ## Best practices
 
 ✅ **Bounded cleanup через `Time.timeout`** — иначе infinite-hang
@@ -151,6 +169,12 @@ fn main() -> () {
         Err(e) => Log.error(e.fmt_chain())      // log полный chain
     }
 }
+```
+
+Если `process()` завершается успешно, программа выводит одну строку.
+
+```text
+ok
 ```
 
 ## Сравнение

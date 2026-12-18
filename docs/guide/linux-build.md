@@ -40,6 +40,12 @@ echo 'fn main() Io -> () => println("hello")' > /tmp/hello.nv
 ./nova-cli/target/release/nova test std/src/checksums
 ```
 
+The program in step 5 prints one line.
+
+```text
+hello
+```
+
 All of the above is verified working end-to-end (checkpoint deleted on wave closure; see git history for the raw session log).
 
 ## Packages

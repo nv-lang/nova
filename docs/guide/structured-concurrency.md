@@ -40,6 +40,12 @@ test "two fibers communicate on a single worker without await" {
 }
 ```
 
+The test prints one line on success.
+
+```text
+handoff-ok
+```
+
 The example checks channel handoff with assertions rather than relying on console ordering. Run the individual file with `nova test example.nv --jobs 1`.
 
 `runtime.yield()` explicitly gives up execution. [D103](../../spec/decisions/06-concurrency.md#d103-preemption--sysmon-thread--codegen-safepoints) separately defines safepoints for CPU-bound code. Neither mechanism promises to interrupt an arbitrary blocking C/FFI call.
@@ -93,6 +99,12 @@ supervised(timeout: 50.to_millis()) {
         spawn { 5000.to_millis().sleep() }
     }
 }
+```
+
+The program never reaches `println`. The runtime writes this diagnostic to standard error.
+
+```text
+nova: unhandled Fail: supervised-timeout: scope deadline exceeded
 ```
 
 Both snippets are verified against the real compiler; the second one exits

@@ -197,6 +197,15 @@ fn main() Io -> () {
 }
 ```
 
+Программа выводит следующие строки.
+
+```text
+body
+second cleanup
+first cleanup
+7
+```
+
 ## Паника и завершение процесса
 
 Обычный `assert(condition)` выполняется в обоих режимах контрактов.
@@ -309,6 +318,12 @@ fn main() Io -> () {
     deposit(account, 50)
     println(read_balance(account))
 }
+```
+
+Программа выводит одну строку.
+
+```text
+150
 ```
 
 ### Локальные алиасы

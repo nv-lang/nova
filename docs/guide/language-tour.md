@@ -34,7 +34,9 @@ fn main() {
 }
 ```
 
-```
+The program prints one line.
+
+```text
 Hello, Nova! count=1, add(2,3)=5
 ```
 
@@ -84,7 +86,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 p = (1, 2)
 area(circle)=12.56 area(rect)=12
 first(xs)=Some(10) first(empty)=None
@@ -143,7 +147,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 counter after two inc = 2
 after fluent set = 100
 sum_sizes = 5
@@ -193,7 +199,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 describe(0)=zero describe(5)=positive describe(-3)=negative
 area(Circle(2.0))=12.56
 total=4 missing=1
@@ -250,7 +258,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 sum = 7
 parse failed as expected
 done
@@ -303,7 +313,9 @@ fn main() {
 }
 ```
 
-```
+The program prints one line.
+
+```text
 total = 6
 ```
 
@@ -365,9 +377,9 @@ test "explicit consume + close still works (pre-D432 form)" {
 }
 ```
 
-`nova build` output (`main` only — `test` blocks run under `nova test`):
+Running the program executes only `main`. Use `nova test` to run the test blocks.
 
-```
+```text
 inside scope
 second defer registered, runs FIRST
 first defer registered, runs LAST
@@ -445,7 +457,9 @@ fn main() Time {
 }
 ```
 
-```
+The program prints one line.
+
+```text
 done=2 cancelled=1
 ```
 
@@ -492,7 +506,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 count=8 evens=4
 m.len()=3 m[b]=Some(2)
 port=1000 none_port=8080
@@ -529,7 +545,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 hello Nova, n=42
 display=hi debug="hi"
 debug(some)=Some(7) debug(none)=None
@@ -591,7 +609,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 Hello, Nova!
 HELLO, NOVA!
 ```
@@ -643,7 +663,9 @@ fn main() {
 }
 ```
 
-```
+The program prints these lines.
+
+```text
 raw == raw_back: true
 handle.value as int = 4096
 nothing as int = 0

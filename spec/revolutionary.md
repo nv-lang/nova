@@ -57,6 +57,12 @@ fn main() Io -> () =>
     }
 ```
 
+In this sketch the handler prints one line.
+
+```text
+[LOG] processing 42
+```
+
 `return value` (or a final expression) in a handler method — the resumption
 of the computation with the returned value. To complete the whole
 `with`-block early, `interrupt v` is used (that is how `Fail` works).

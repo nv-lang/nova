@@ -252,3 +252,11 @@ fn main() Io -> () {
     println(spec_twice(21))
 }
 ```
+
+The program prints these lines.
+
+```text
+7
+7
+42
+```

@@ -559,6 +559,13 @@ type Locale { s str }
 fn Locale @to_lower() -> str => "custom"
 ```
 
+Программа выводит следующие строки.
+
+```text
+opened
+100
+```
+
 ## 17. Universal generics на hot-path, экзистенциальные — для гетерогенности
 
 - **`fn f[T Hash](x T)` = универсальный параметр** → статический мономорфный диспетч,

@@ -425,6 +425,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+true
+7
+closed
+```
+
 ## Synchronization and memory ordering
 
 ### Acquiring and releasing locks
@@ -619,6 +627,12 @@ fn main() Io -> () {
         ParkOutcome.ParkWoken => { assert(false) }
     }
 }
+```
+
+The program prints one line.
+
+```text
+timed out
 ```
 
 Readiness returns `ParkWoken`, and a deadline returns `ParkTimedOut`.

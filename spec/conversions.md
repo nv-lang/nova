@@ -134,6 +134,15 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+44
+out of range
+32767
+0
+```
+
 [Executable example](../spec_tests/conformance/standalone/spec_numeric_cast_example.nv).
 
 ## Parsing numbers and booleans
@@ -241,6 +250,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+42
+A
+invalid scalar
+```
+
 [Executable example](../spec_tests/conformance/standalone/spec_conversions_example.nv).
 
 ### `char` → `u8`
@@ -291,6 +308,16 @@ fn main() Io -> () {
     ro owned []u8 = [0xC3, 0xA9]
     println(unsafe { owned.into_str_unchecked() })
 }
+```
+
+The program prints these lines.
+
+```text
+é
+invalid UTF-8 at 1
+true
+é
+é
 ```
 
 ---
@@ -352,6 +379,16 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+1
+1
+1
+true
+true
+```
+
 ---
 
 ## Newtype and underlying type
@@ -395,6 +432,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+100
+8
+```
+
 ## Numeric discriminants
 
 Declare a sum type with the `enum` keyword under [D406](decisions/02-types.md#current-d406). In the declaration below, `as int` extracts the variant’s discriminant. To map an integer to a variant, use `match` and handle numbers with no corresponding variant.
@@ -407,6 +451,12 @@ module standalone.spec_discriminant_example
 type ErrorCode enum NotFound = 404 | InternalError = 500
 
 fn main() Io -> () => println(ErrorCode.NotFound as int)
+```
+
+The program prints one line.
+
+```text
+404
 ```
 
 ---

@@ -42,6 +42,12 @@ print_id(tx)                               // ✅ view-передача
 tx.commit()                                     // ✅ tx Live после
 ```
 
+Если `tx.id` равен `42`, функция выводит одну строку.
+
+```text
+42
+```
+
 ## Deep peek в `Option[ConsumeType]` — `match view`
 
 ```nova
@@ -70,6 +76,13 @@ ro logger = || println(tx.id)                  // только view-операц
 logger()                                         // OK
 logger()                                         // OK, multi-invoke
 tx.commit()                                     // tx Live после
+```
+
+Если `tx.id` равен `42`, два вызова `logger()` выводят две строки.
+
+```text
+42
+42
 ```
 
 **Consume-closure (FnOnce analog) — single invoke:**

@@ -48,6 +48,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 [Executable example](../spec_tests/conformance/standalone/effects_handler_example.nv).
 
 Declare an effect with `type X effect { … }`. Create a handler with
@@ -96,6 +102,13 @@ fn main() Io -> () {
     }
     println(early)
 }
+```
+
+The program prints these lines.
+
+```text
+count: 42
+unavailable
 ```
 
 A handler literal contains only operation methods. To keep state, capture

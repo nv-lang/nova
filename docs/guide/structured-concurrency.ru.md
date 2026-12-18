@@ -46,6 +46,12 @@ test "two fibers communicate on a single worker without await" {
 }
 ```
 
+При успехе тест выводит одну строку.
+
+```text
+handoff-ok
+```
+
 Пример использует взаимное ожидание через каналы и проверяет результат утверждениями, без предположений о порядке печати. Запуск отдельного файла: `nova test example.nv --jobs 1`.
 
 `runtime.yield()` даёт явную уступку управления. [D103](../../spec/decisions/06-concurrency.md#d103-preemption--sysmon-thread--codegen-safepoints) отдельно описывает safepoints для CPU-bound кода. Эти механизмы не обещают прерывания произвольного блокирующего C/FFI-вызова.
@@ -98,6 +104,12 @@ supervised(timeout: 50.to_millis()) {
         spawn { 5000.to_millis().sleep() }
     }
 }
+```
+
+До вызова `println` программа не доходит. Среда выполнения пишет в поток ошибок следующее сообщение.
+
+```text
+nova: unhandled Fail: supervised-timeout: scope deadline exceeded
 ```
 
 Оба фрагмента проверены на реальном компиляторе; второй завершается кодом 127

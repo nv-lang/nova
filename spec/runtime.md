@@ -190,6 +190,15 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+body
+second cleanup
+first cleanup
+7
+```
+
 ## Panic and process exit
 
 An ordinary `assert(condition)` runs in both contract modes. For a
@@ -303,6 +312,12 @@ fn main() Io -> () {
     deposit(account, 50)
     println(read_balance(account))
 }
+```
+
+The program prints one line.
+
+```text
+150
 ```
 
 ### Local aliases

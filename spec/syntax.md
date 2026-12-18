@@ -84,6 +84,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 The `=` in a declaration sets the initial value. The statement
 `count += 1` means `count = count + 1`. Now `count` is `6` and `price`
 is still `7`. The program multiplies them and prints `42`.
@@ -114,13 +120,20 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+hello
+42
+```
+
 Read the declaration of `double` from left to right.
 
 - `x int` declares an integer parameter named `x`.
 - `-> int` says the function returns an integer.
 - `=> x * 2` gives the expression that computes the result.
 
-The program prints `hello` and then `42` on the next line. The function
+The function
 `double` only multiplies numbers, so it needs no `Io`. The function
 `main` prints the result, so it declares `Io`.
 
@@ -142,6 +155,12 @@ fn main() Io -> () {
         println("short")
     }
 }
+```
+
+The program prints one line.
+
+```text
+enough
 ```
 
 ## `for`, `while`, and `loop`
@@ -171,6 +190,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+6
+3
+2
+```
+
 `continue` skips the rest of the current iteration. `break` exits the loop. This program skips 2 and stops at 4, printing `1` and `3`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_steps_example.nv -->
@@ -185,6 +212,13 @@ fn main() Io -> () {
         println(n)
     }
 }
+```
+
+The program prints these lines.
+
+```text
+1
+3
 ```
 
 In `for pattern in expr`, the expression after `in` is evaluated once
@@ -239,6 +273,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+7
+```
+
 `if pattern = expr` and `while pattern = expr` run the body when the
 pattern matches. Names from the pattern are in scope in the body and in
 an additional Boolean condition after `&&`. Use `ro` or `mut` for
@@ -280,6 +320,15 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+3
+7
+0
+1
+```
+
 ## Pattern matching
 
 A `match` expression selects the first matching arm. The wildcard `_` accepts any remaining value. Here the second arm matches, so the result is `weekend`.
@@ -298,6 +347,12 @@ fn main() Io -> () {
     }
     println(kind)
 }
+```
+
+The program prints one line.
+
+```text
+weekend
 ```
 
 `match` tests arms from top to bottom. Write an arm as
@@ -411,6 +466,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+first=7
+second=9
+no positive value
+```
+
 ### Record literals and patterns
 
 When a field and its source variable share a name, write that name
@@ -441,6 +504,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+alice: 42
+```
+
 ## Separators
 
 A semicolon separates two statements on one line. The expression after `+` continues on the next line. Both forms of `match` select the arm for 3. The output is `three yes`.
@@ -461,6 +530,12 @@ fn main() Io -> () {
     ro marker = match sum { 3 => "yes", _ => "no" }
     println("${description} ${marker}")
 }
+```
+
+The program prints one line.
+
+```text
+three yes
 ```
 
 | Construct | Across lines | On one line |
@@ -506,6 +581,15 @@ fn main() Io -> () {
     println(exact as int)
     println(x.hypot(4.0))
 }
+```
+
+The program prints these lines.
+
+```text
+200
+true
+16777216
+5
 ```
 
 Write integers in decimal or with a `0x`, `0b`, or `0o` prefix.
@@ -578,7 +662,15 @@ fn main() Io -> () {
 }
 ```
 
-The program prints `8`, `8` and `7`, each on its own line. The first
+The program prints these lines.
+
+```text
+8
+8
+7
+```
+
+The first
 `8` is the updated count. To calculate the inner price, Nova reads the
 outer price, `7`, and adds one. Outside the block, `price` still means
 the original variable.
@@ -589,7 +681,7 @@ to `count` keeps the same binding.
 
 You can also declare a name again in the same block. Here the second
 declaration uses `7` to compute `8`. The third inserts `8` into a string
-using `${value}`. The program prints `count=8`.
+using `${value}`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
@@ -602,6 +694,12 @@ fn main() Io -> () {
     ro value = "count=${value}"
     println(value)
 }
+```
+
+The program prints one line.
+
+```text
+count=8
 ```
 
 When you redeclare a name with `ro`, `mut` or `consume`, Nova evaluates
@@ -625,7 +723,7 @@ Oracle 0.1.16 does not implement this warning (plan 181, R5).
 
 ## String interpolation — `"... ${expr} ..."`
 
-Inside double quotes, `${...}` inserts the value of an expression. The program prints `Ada: 42`.
+Inside double quotes, `${...}` inserts the value of an expression.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolate_example.nv -->
 
@@ -637,6 +735,12 @@ fn main() Io -> () {
     ro score = 40
     println("${name}: ${score + 2}")
 }
+```
+
+The program prints one line.
+
+```text
+Ada: 42
 ```
 
 In an ordinary string, `${expr}` uses `Display` and `${expr:?}` uses
@@ -663,6 +767,14 @@ fn main() Io -> () {
     println("literal: \${p}")
     println("\xE9")
 }
+```
+
+The program prints these lines.
+
+```text
+point: Point(1, 2)
+literal: ${p}
+é
 ```
 
 To customize output, implement `@display(mut f Fmt)` or
@@ -699,6 +811,13 @@ fn main() Io -> () {
     println("${number:04}")
     println("${price:.2}")
 }
+```
+
+The program prints these lines.
+
+```text
+0042
+2.50
 ```
 
 In `${expr:SPEC}`, write the options in this order.
@@ -754,6 +873,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+items: 3
+one
+two
+```
+
 Without a tag, interpolated values are formatted through `Display`.
 A backslash escapes a backtick, another backslash or a dollar sign.
 Other backslash sequences are preserved as text.
@@ -790,6 +917,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+count=[7].
+```
+
 ## Byte literals and embedded files
 
 Each pair of hexadecimal digits gives one byte. The program prints the length `4`, the first byte `222` (hexadecimal `DE`) and the empty length `0`.
@@ -806,6 +939,14 @@ fn main() Io -> () {
     println(bytes[0])
     println(empty.len())
 }
+```
+
+The program prints these lines.
+
+```text
+4
+222
+0
 ```
 
 The literal `x"deadbeef"` produces a four-byte `[]u8` in written order.
@@ -841,6 +982,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+count=[7].
+path: C:\new
+4
+```
+
 ## Embedding files and directories
 
 For these three examples, put [hello.txt](../spec_tests/conformance/standalone/spec_example_assets/hello.txt) and [other.dat](../spec_tests/conformance/standalone/spec_example_assets/other.dat) in a directory named `spec_example_assets` next to the source file. The first file contains `hello` with no trailing newline. The program prints `hello` and the byte count `5`.
@@ -856,6 +1005,13 @@ fn main() Io -> () {
     println(text)
     println(bytes.len())
 }
+```
+
+The program prints these lines.
+
+```text
+hello
+5
 ```
 
 The compiler resolves the free calls `embed`, `embed_str` and `embed_dir`
@@ -894,6 +1050,14 @@ fn main() Io -> () {
     println(files.has("hello.txt"))
     println(files.has("other.dat"))
 }
+```
+
+The program prints these lines.
+
+```text
+1
+true
+false
 ```
 
 `embed_dir` walks subdirectories recursively. It skips names beginning
@@ -942,6 +1106,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+2
+hello.txt
+true
+```
+
 An immutable `EmbeddedDir` provides `len()`, `has(path)`, sorted `paths()`
 and a read-only `entries()` view. Each `EmbeddedEntry` has a `path` and
 `data`. The call `get(path)` returns `Option[[]u8]`. Treat the embedded
@@ -973,6 +1145,12 @@ fn main() Io -> () {
     ro first_line = OrderLine { unit_price: 7 }
     println(line_total(first_line, 1))
 }
+```
+
+The program prints one line.
+
+```text
+7
 ```
 
 A reserved word cannot name a variable, parameter, field, method, type,
@@ -1074,6 +1252,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+true
+true
+```
+
 `Self` denotes the receiver type in a method or the type satisfying
 a protocol. `any` accepts any value. `never` is the result type of
 an expression that does not return control.
@@ -1095,7 +1280,7 @@ a supported escape sequence for a control character under
 
 ## Visibility and module declarations
 
-Another module can call `answer`. Its helper `twice` stays inside this module. The program prints `42`.
+Another module can call `answer`. Its helper `twice` stays inside this module.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_visibility_example.nv -->
 
@@ -1107,6 +1292,12 @@ fn twice(n int) -> int => n * 2
 export fn answer() -> int => twice(21)
 
 fn main() Io -> () { println(answer()) }
+```
+
+The program prints one line.
+
+```text
+42
 ```
 
 See [Modules](modules.md) for declaration visibility, `priv` scopes,
@@ -1136,6 +1327,12 @@ module standalone.spec_documentation_example
 export fn square(n int) -> int => n * n
 
 fn main() Io -> () { println(square(3)) }
+```
+
+The program prints one line.
+
+```text
+9
 ```
 
 Write an attribute as `#name` or `#name(…)` without square brackets
@@ -1207,6 +1404,12 @@ fn platform() -> str => "other"
 fn main() Io -> () { println(platform().byte_len() > 0) }
 ```
 
+The program prints one line.
+
+```text
+true
+```
+
 A filename suffix before `.nv` selects a target system for a peer file
 in a folder module or a standalone test. The suffixes are `_windows`,
 `_linux`, `_macos`, `_unix` and `_posix`.
@@ -1245,6 +1448,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+child
+joined
+```
+
 In `supervised { … }`, start a child fiber with the statement
 `spawn { … }`. The entry point `main` has an implicit scope. A `spawn`
 statement has type `()` and cannot bind a handle for joining the child.
@@ -1277,6 +1487,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+3
+14
+```
+
 Use `spawn consume a, b { … }` or `detach consume a, b { … }` to transfer
 bindings at launch. The list is checked and transferred as a unit.
 In `spawn consume x = expr { … }`, the child binds the result to `x`.
@@ -1298,6 +1515,12 @@ fn main() Io -> () {
         spawn consume result = input * 2 { println(result) }
     }
 }
+```
+
+The program prints one line.
+
+```text
+42
 ```
 
 Use a single channel family in `select { … }`. A
@@ -1323,6 +1546,12 @@ fn main() Io Detach -> () {
         None = rx => { println("closed") }
     }
 }
+```
+
+The program prints one line.
+
+```text
+7
 ```
 
 In parentheses after `supervised`, you can specify a token `cancel: tok`,
