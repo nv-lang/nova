@@ -208,6 +208,24 @@ def check_contents(root, features):
                 raise ValueError(f"{index}: missing link to {page.name}")
 
 
+def example_sections(body):
+    """Match fixtures to the nearest heading, without counting examples in a sibling."""
+    parts = re.split(r"^#{2,6} (.+)$", without_code_fences(body), flags=re.MULTILINE)
+    for title, text in zip(parts[1::2], parts[2::2]):
+        yield title, EXAMPLE_MARKER.findall(text)
+
+
+def syntax_example_groups(body):
+    groups = []
+    for title, examples in example_sections(body):
+        if title in {"Topics moved to other chapters", "Разделы в других главах"}:
+            continue
+        if not examples:
+            raise ValueError(f"syntax: missing example under {title}")
+        groups.append(examples)
+    return groups
+
+
 def check_examples(root, features):
     tracked = {chapter_path(feature, language): feature
                for feature in features for language in CONTENTS}
@@ -224,7 +242,8 @@ def check_examples(root, features):
                                     body, re.MULTILINE)
             if len(nova_blocks) != len(markers):
                 raise ValueError(f"{path.name}: every Nova code block must reference a fixture")
-            referenced = sorted(marker[1] for marker in markers)
+            referenced = (syntax_example_groups(body) if feature == "syntax"
+                          else sorted(marker[1] for marker in markers))
             if feature in reviewed_fixtures and reviewed_fixtures[feature] != referenced:
                 raise ValueError(f"{path.name}: example fixtures differ between languages")
             reviewed_fixtures[feature] = referenced

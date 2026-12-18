@@ -185,6 +185,14 @@ A separate rule.
                 self.write(page, hidden + "\n")
                 self.check(error="missing link to concurrency.ru.md")
 
+    def test_example_must_belong_to_the_construct_it_illustrates(self):
+        marker = "<!-- nova-example: ../spec_tests/conformance/standalone/template.nv -->"
+        for level in ("##", "###"):
+            with self.assertRaisesRegex(ValueError, "missing example under Templates"):
+                guard.syntax_example_groups(f"{level} Templates\n\n## Bytes\n{marker}\n")
+        text = f"## Templates\n{marker}\n```nova\n## Inside code\n```\n## Topics moved to other chapters\n"
+        self.assertEqual(guard.syntax_example_groups(text), [[marker.split()[2]]])
+
     def test_tracked_example_requires_fixture(self):
         for chapter in self.chapters:
             self.write(chapter, self.citation + "\n\n```nova\nfn main() => println(42)\n```\n")

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT items: 3
+// EXPECT_STDOUT one
+// EXPECT_STDOUT two
+
+module standalone.spec_template_example
+
+fn main() Io -> () {
+    ro count = 3
+    println(`items: ${count}`)
+    println(`
+        one
+        two`)
+}

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+
+module standalone.spec_bindings_example
+
+fn main() Io -> () {
+    ro price = 7
+    mut count = 5
+    count += 1
+    println(price * count)
+}

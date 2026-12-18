@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+module standalone.spec_benchmark_example
+
+fn twice(n int) -> int => n * 2
+
+bench "double an integer" {
+    ro input = 21
+    measure { bench.opaque(twice(input)) }
+}
+
+test "double the input" {
+    assert(twice(21) == 42)
+}

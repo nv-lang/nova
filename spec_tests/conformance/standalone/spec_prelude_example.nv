@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT true
+// EXPECT_STDOUT true
+
+module standalone.spec_prelude_example
+
+fn main() Io -> () {
+    ro item Option[int] = Some(7)
+    ro result Result[int, str] = Ok(7)
+    println(item.is_some())
+    println(result.is_ok())
+}

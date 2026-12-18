@@ -23,212 +23,363 @@ fn main() Io -> () {
 }
 ```
 
-## Template literals
+Execution starts in `main`. The first call to `println` prints `hello`. The second prints `42`, the result of `double(21)`. In `double`, `x int` declares an integer parameter, `-> int` gives the result type and `=>` introduces the expression that computes the result.
 
-A name before the opening backtick identifies the function to call.
-The first argument, `parts []str`, contains the text segments.
-The second, `args []T`, contains the evaluated `${expr}` values.
-There is one more segment than there are values. The function
-determines the result type. [D48](decisions/03-syntax.md#current-d48)
+## Names, values and arithmetic
 
-Without a tag, interpolated values are formatted through `Display`.
-A backslash escapes a backtick, another backslash or a dollar sign.
-Other backslash sequences are preserved as text.
+Use `ro` for a binding you only read and `mut` for a variable you intend to change. Here each item costs 7. Adding one to the initial count of 5 gives 6 items. The program prints `42`.
 
-A newline immediately after the opening backtick starts a block and
-is excluded from the text. In a block, the compiler converts CRLF to LF
-and removes the common indentation. The minimum indentation across
-nonblank lines and the closing backtick line determines how much to
-remove. A closing backtick on its own line preserves the final newline.
-To omit it, put the backtick immediately after the last character.
-[D467](decisions/03-syntax.md#current-d467)
-
-## Byte literals and embedded files
-
-The literal `x"deadbeef"` produces a four-byte `[]u8` in written order.
-Leading zeros count. The literal `x""` is empty. Underscores, spaces
-and line breaks are ignored. An odd number of hexadecimal digits raises
-`E_HEX_BLOB_ODD`. An invalid character raises `E_HEX_BLOB_CHAR`.
-
-The call `embed("path")` includes the file bytes at compile time.
-The build system tracks changes to the file. For both sources, a `ro` binding views static
-data without copying. Its length and capacity both equal the byte count.
-A mutable binding or a `consume` transfer for mutation creates a copy
-on the garbage-collected heap. Growing the copy leaves the static data intact.
-D412
-
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_tagged_template_example.nv -->
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_bindings_example.nv -->
 
 ```nova
-module standalone.spec_tagged_template_example
-
-fn describe(parts []str, args []int) -> str =>
-    "${parts[0]}[${args[0]}]${parts[1]}"
+module standalone.spec_bindings_example
 
 fn main() Io -> () {
-    ro count = 7
-    ro tagged = describe`count=${count}.`
-    ro raw = `path: C:\new`
-    ro bytes = x"deadbeef"
-    println(tagged)
-    println(raw)
-    println(bytes.len())
+    ro price = 7
+    mut count = 5
+    count += 1
+    println(price * count)
 }
 ```
 
-## Embedding files and directories
+## Choosing a branch with `if` and `else`
 
-The compiler resolves the free calls `embed`, `embed_str` and `embed_dir`
-before type checking. These names are reserved in that position. Method
-calls with the same names follow ordinary method resolution.
+An `if` condition has type `bool`. If it is true, the first block runs. Otherwise the optional `else` block runs. Here `12 >= 7` is true, so the program prints `enough`. Set `balance` to `5` to get `short`.
 
-Supply a string literal relative to the calling source file. Use `/` on
-every platform. A nonliteral path raises `E_EMBED_ARG_NOT_STR_LITERAL`,
-a backslash raises `E_EMBED_PATH_BACKSLASH`, and leaving the calling
-package tree raises `E_EMBED_OUTSIDE_PROJECT`. The boundary also applies
-to files visited during traversal.
-
-| Call | Result | Missing path | Wrong kind of path |
-| --- | --- | --- | --- |
-| `embed("file")` | `[]u8` | `E_EMBED_NOT_FOUND` | `E_EMBED_IS_A_DIR` |
-| `embed_str("file")` | `str` | `E_EMBED_NOT_FOUND` | `E_EMBED_IS_A_DIR` |
-| `embed_dir("dir")` | `EmbeddedDir` | `E_EMBED_DIR_NOT_FOUND` | `E_EMBED_NOT_A_DIR` |
-
-File contents retain their original bytes, including line endings.
-`embed_str` requires UTF-8. On failure, `E_EMBED_NOT_UTF8` reports the
-byte offset of the first invalid sequence. A valid result has
-type `str`, just like a string literal.
-
-### Selecting directory entries
-
-`embed_dir` walks subdirectories recursively. It skips names beginning
-with a dot unless `hidden: true` is set. This filter applies inside
-the directory, so an explicitly named root such as `".assets"` is valid.
-Symbolic links encountered during traversal are skipped with
-`W_EMBED_DIR_SYMLINK_SKIPPED` even when hidden entries are included.
-
-Keys are relative paths with `/` separators, normalized to Unicode NFC.
-A collision raises `E_EMBED_DIR_NFC_COLLISION`. Use the normalized key
-for lookup. The optional `glob` filter matches the resulting keys.
-`?` matches one character except `/`. The wildcard `*` matches zero or
-more characters except `/`, and `**` can also cross `/`. Other characters
-match literally. Thus `glob: "**/x"` selects `nested/x` but excludes
-a root-level `x` because the slash is required.
-
-Use a string literal for `glob` and a Boolean literal for `hidden`.
-A nonliteral pattern raises `E_EMBED_ARG_NOT_STR_LITERAL`. A nonliteral `hidden` value,
-unknown or duplicate options, extra positional arguments and a spread after the path
-raise `E_EMBED_DIR_BAD_ARG`.
-
-A pattern cannot restore files skipped during traversal. For example,
-matching `.note.example` with `"*.example"` requires `hidden: true`.
-The build system tracks additions, removals and changes to embedded files.
-
-An empty result is valid and produces `W_EMBED_DIR_EMPTY`. Non-ASCII names
-produce `W_EMBED_DIR_NON_ASCII_PATH`. More than 4096 files or more than
-16 MiB in total produce `W_EMBED_DIR_LARGE`.
-
-### Reading and combining directories
-
-An immutable `EmbeddedDir` provides `len()`, `has(path)`, sorted `paths()`
-and a read-only `entries()` view. Each `EmbeddedEntry` has a `path` and
-`data`. The call `get(path)` returns `Option[[]u8]`. Treat the embedded
-bytes as read-only. Copy them before mutation.
-
-Keys are case-sensitive and sorted by UTF-8 bytes. Lookup requires an
-exact match. `get` neither normalizes the query nor removes `./` or resolves
-`..`. It returns `None` if the key is absent.
-
-`EmbeddedDir.new(entries)` verifies that paths are sorted and unique,
-then makes a shallow copy. Invalid input causes a panic.
-`merge(other)` combines the two sorted sets and panics on a shared path.
-D412
-
-## String interpolation — `"... ${expr} ..."`
-
-In an ordinary string, `${expr}` uses `Display` and `${expr:?}` uses
-`Debug`. Primitives support both. To derive both for a record, use
-`#impl(Display + Debug)`. Specify at least one protocol in `#impl`
-and separate names with `+`. The derived display lists field values
-in declaration order, as in `Point(1, 2)`. Debug includes their names,
-as in `Point { x: 1, y: 2 }`. The alternate form `${p:#?}` requests
-multiline debug output. Oracle 0.1.16 can print it on one line
-for a derived record formatter (plan 296, finding 43).
-[D186](decisions/02-types.md#current-d186) · D229
-
-To customize output, implement `@display(mut f Fmt)` or
-`@debug(mut f Fmt)`. An explicit implementation overrides the derived
-method. The formatter combines byte output through `Write` with access
-to the format options. Use `f.kind()` to inspect the requested format,
-`f.alternate()` to test `#` and `f.pad(bytes)` to apply padding once.
-Once the formatter has applied padding, the caller must not pad again.
-For composite and user-defined values, Oracle still runs the outer padding
-step unconditionally. Precision does not automatically truncate these
-values. A custom formatter can read `f.precision()`.
-
-D374 · D419 → [D422](decisions/02-types.md#current-d422)
-
-For a nongeneric record, sum, named tuple or newtype with no applicable
-formatting method, derivation or conversion, plain `${x}` raises
-`E_INTERP_NO_DISPLAY` and plain `${x:?}` raises
-`E_DEBUG_PRINTABLE_NOT_IMPLEMENTED`.
-For a richer specification such as `${x:#?}`, a missing `Debug`
-implementation raises `E_BAD_FORMAT_SPEC` during the build.
-
-### Format options
-
-In `${expr:SPEC}`, write the options in this order.
-
-`[[fill]align][+][#][0][width][.precision][type]`
-
-| Option | Meaning |
-| --- | --- |
-| `align` | `<` left, `^` center, `>` right. An optional fill character precedes the alignment. Numbers default to right alignment, other values to left alignment. |
-| `+` | Always show a numeric sign. An explicit minus flag is invalid. |
-| `#` | Use alternate formatting. Integer prefixes are `0x`, `0o` and `0b`, even with uppercase hexadecimal digits. |
-| `0` | Insert zeros after the sign and prefix, before the digits. |
-| `width` | Minimum field width in Unicode scalar values. |
-| `.precision` | Fractional digits for `f64`, truncation limit for `str`. |
-| `type` | `x` or `X` for hexadecimal, `b` for binary, `o` for octal, `?` for debug output. Omit for display. |
-
-For `n = 255`, `${n:#08X}` yields `0x0000FF` and `${n:*^7}` yields
-`**255**`. Negative integers use two’s complement for hexadecimal output.
-
-An empty specification raises `E_FORMAT_SPEC_EMPTY`, an unknown type
-raises `E_FORMAT_SPEC_UNKNOWN` and extra characters after a type raise
-`E_FORMAT_SPEC_TRAILING`. A malformed option such as a decimal point
-without precision digits raises `E_BAD_FORMAT_SPEC`.
-D258
-
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolation_example.nv -->
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_branch_example.nv -->
 
 ```nova
-module standalone.spec_interpolation_example
-
-#impl(Display)
-type Point { x int, y int }
+module standalone.spec_branch_example
 
 fn main() Io -> () {
-    ro p = Point { x: 1, y: 2 }
-    println("point: ${p}")
-    println("literal: \${p}")
-    println("\xE9")
+    ro balance = 12
+    ro price = 7
+    if balance >= price {
+        println("enough")
+    } else {
+        println("short")
+    }
 }
 ```
 
-[D467](decisions/03-syntax.md#current-d467) defines the escape sequences
-`\n \t \r \\ \" \0 \$ \xNN \u{H…}`. A backslash before a newline continues the
-literal and skips leading spaces on the next line.
-The escape `\u{H…}` rejects surrogates and values above U+10FFFF.
-Other escape sequences are invalid. An unescaped newline raises
-`E_STR_RAW_NEWLINE`. The diagnostic suggests both a backslash for
-line continuation and backticks for multiline text.
-Use `\${` for a literal `${`.
-The form `\xNN` denotes the code point U+00NN.
-Use `[]u8` for a sequence of bytes under D367.
-[D44](decisions/03-syntax.md#current-d44).
+## `for`, `while`, and `loop`
+
+Use `for` to visit each element, `while` to repeat while a condition holds and `loop` to repeat until an explicit exit. Here `for` sums three numbers to get `6`. The next two loops reduce the total to `3` and then `2`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_loops_example.nv -->
+
+```nova
+module standalone.spec_loops_example
+
+fn main() Io -> () {
+    mut total = 0
+    for n in [1, 2, 3] {
+        total += n
+    }
+    println(total)
+    while total > 3 {
+        total -= 1
+    }
+    println(total)
+    loop {
+        total -= 1
+        if total == 2 { break }
+    }
+    println(total)
+}
+```
+
+`continue` skips the rest of the current iteration. `break` exits the loop. This program skips 2 and stops at 4, printing `1` and `3`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_steps_example.nv -->
+
+```nova
+module standalone.spec_steps_example
+
+fn main() Io -> () {
+    for n in [1, 2, 3, 4] {
+        if n == 2 { continue }
+        if n == 4 { break }
+        println(n)
+    }
+}
+```
+
+In `for pattern in expr`, the expression after `in` is evaluated once
+before iteration (D58). The pattern must match every element. Tuple and
+record patterns are allowed. Use `..` for a partial record pattern.
+Each iteration creates a new binding. Bindings are immutable by default.
+Use `mut` to allow reassignment (D32, D33).
+
+An annotation on a name in a pattern checks the element type (D486).
+Oracle 0.1.17 accepted `for n int in …`. Oracle 0.1.18 rejected
+`for (a int, b) in pairs` during parsing and ran the loop
+`for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
+
+`break` exits the loop and `continue` starts the next iteration.
+Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
+`break` targets the nearest loop. A line ending with `break` supplies
+no value. Only `loop` allows an expression on the same line after
+`break`. In `for` and `while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR`
+even inside an enclosing `loop`. A `while` loop has no `else`.
+The `continue` statement never takes a value.
+
+Use a value-producing loop wherever an `if` expression can appear,
+including an initializer, an argument, an operand or a function’s
+final expression. The expected type applies to the values of the exits.
+For example, in `ro a u8 = loop { break 1 }` the literal has type `u8`.
+Transferring a value from a `consume` binding through `break` transfers
+ownership out of the loop under the same rules as returning it from a function.
+
+A `loop` with no `break` targeting it has type `never`. With only bare
+exits it has type `()`. With value exits it has the common type of
+their expressions, as for `match` arms. Mixing bare and value exits
+raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
+`E_LOOP_BREAK_TYPE_MISMATCH`. D485 specifies these diagnostics. In the
+tested examples Oracle reports `E_STMT_SEP_MISSING` at the first
+value after `break`, including in `for` and `while`. These examples
+do not establish exit typing or ownership transfer (plan 296, finding 16).
+
+### Matching in a condition
+
+The pattern unpacks `Some(7)`. The guard checks that the value is positive, so this program prints `7`. With `None`, the body would be skipped.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_if_some_example.nv -->
+
+```nova
+module standalone.spec_if_some_example
+
+fn main() Io -> () {
+    ro item Option[int] = Some(7)
+    if Some(value) = item && value > 0 {
+        println(value)
+    }
+}
+```
+
+`if pattern = expr` and `while pattern = expr` run the body when the
+pattern matches. Names from the pattern are in scope in the body and in
+an additional Boolean condition after `&&`. Use `ro` or `mut` for
+a single-name pattern.
+[D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486).
+
+`while` evaluates its condition before each iteration. A mismatch or
+a false guard ends the loop. Each iteration binds fresh values.
+The loop has type `()`. The first top-level `&&` starts the guard.
+Parenthesize a Boolean combination in the matched expression, as in
+`if ro ok = (a || b)`. A top-level `||` there is invalid.
+Oracle 0.1.18 linked a function called only in such a guard
+(plan 296, finding 59).
+The Carina build tested in plan 296, finding 17, rejected a pattern
+name after `&&`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
+
+```nova
+module standalone.spec_control_flow_example
+
+fn next(n int) -> Option[int] {
+    if n < 3 { return Some(n) }
+    None
+}
+
+fn main() Io -> () {
+    ro pairs = [(1, 2), (3, 4)]
+    for (a, b) in pairs {
+        println(a + b)
+    }
+
+    mut n = 0
+    while Some(value) = next(n) && value < 2 {
+        n += 1
+        println(value)
+    }
+
+}
+```
+
+## Pattern matching
+
+A `match` expression selects the first matching arm. The wildcard `_` accepts any remaining value. Here the second arm matches, so the result is `weekend`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_match_example.nv -->
+
+```nova
+module standalone.spec_match_example
+
+fn main() Io -> () {
+    ro day = 7
+    ro kind = match day {
+        6 => "weekend"
+        7 => "weekend"
+        _ => "weekday"
+    }
+    println(kind)
+}
+```
+
+`match` tests arms from top to bottom. Write an arm as
+`pattern => result`. An optional `if condition` runs after the
+pattern matches. The first matching arm whose condition holds
+provides the result. Arm result types must be compatible.
+An arm may use a block, `pattern => { … }` (D40).
+[D19](decisions/03-syntax.md#current-d19)
+
+| Form | Example |
+|---|---|
+| Literal | `0`, `"hello"`, `'a'`, `true` |
+| Binding or wildcard | `value`, `_` |
+| Sum variant | `Some(value)`, `None` |
+| Record or tuple | `Entry { key, .. }`, `(x, y)` |
+| Array | `[head, .., last]` |
+| Alternatives | `Red \| Yellow` |
+
+An array pattern without `..` requires an exact length (D59). Each
+`_` skips one element. A single `..` at the start, middle or end
+matches zero or more elements. Thus `[a, .., z]` needs at least two
+elements. For `xs` of type `[]T`, `[head, ..rest]` binds the remaining
+elements as `rest` of type `[]T`. Oracle 0.1.18 also accepted the invalid
+pattern `[.., x, ..]` (plan 296, finding 109).
+
+A record binding evaluates its source once (D411).
+In `ro { x: rx, y, .. } = p`, the names are `rx` and `y`.
+Nest braces to destructure a field. At each level, include `..` if
+you omit fields. Value fields are copied and references remain shared.
+Use `mut` instead of `ro` for mutable bindings.
+
+Under [D486](decisions/03-syntax.md#current-d486), a variant pattern refers
+to the type being matched. A qualified pattern head `Type.Variant`
+names the sum explicitly.
+A literal is checked against the expected type of the matched
+value, including the distinction between integers and characters
+(D128). To compare against a named constant, use an arm condition
+such as `n if n == LIMIT`.
+A variant takes precedence over a constant of the same name.
+A constant used as a pattern raises `E_MATCH_CONST_PATTERN`.
+An integer literal can match `f32` or `f64` if exactly representable.
+Neither a character nor a fractional literal matches an integer type (D489).
+
+Alternatives separated by `|` bind the same names with the same
+types. Each name takes its value from the matching alternative.
+On Oracle 0.1.17, `Pair(a, b) | Swap(b, a)` gave `12` for `a * 10 + b`
+on `Swap(1, 2)` where `21` was expected (registry entry 1510).
+
+| Position | Restrictions |
+|---|---|
+| Binding or `for` header | The pattern must match every possible input value of the type. |
+| `match` arm | All forms in the table are available. |
+| `if` or `while` condition | A single name requires `ro` or `mut`. Literals, alternatives, and a standalone `_` are rejected. |
+
+Position restrictions apply at every depth. A condition can
+declare a single binder with `if ro name = expr`. For a binding
+inside a pattern, put the mode on the name, as in
+`Some(mut value)` or `Some(consume value)`. An annotation on a
+name checks its type. Use `..` to skip fields or elements.
+
+In bindings and `for` headers, literals, variant constructors, array
+patterns and alternatives are invalid even in nested positions
+(`E_REFUTABLE_BINDING`). Destructure records and named tuples by field
+name in braces and positional tuples in parentheses. Omitting elements
+requires `..` in records, tuples and arrays.
+
+The outer mode of a binding supplies the default. Override it on
+individual names, as in `ro (mut a, b) = pair`. In a condition, a mode
+cannot precede a compound pattern. An unmarked inner name is read-only.
+A nested wildcard such as `Some(_)` is allowed subject to ownership rules.
+[D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486)
+
+Cover every case of a closed set, including all sum variants, both
+`bool` values and every possible type in an `is T` match over a type
+set. An unguarded `_` covers the remaining values. Open types usually
+need a catch-all. Incomplete coverage is an error
+(`E_MATCH_NON_EXHAUSTIVE`). The diagnostic lists missing variants.
+D65
+
+`match @field` borrows the field and leaves it available.
+`match consume @field` transfers ownership to the arm bindings and
+consumes the source. Mark an owned linear payload with `consume`.
+D157 permits omission for a single forced transfer in the arm tail,
+a `return`, a sum variant constructor or a record literal. An ordinary
+function or method call, a capture, a borrow, a second use or `?`
+does not qualify.
+
+Neither `_` nor a name such as `_x` may discard a linear value.
+A name starting with `_` cannot be read. The prefixes `_nv_`, `_nova_`,
+`_at_` and `__` are reserved even in rest bindings and field shorthand
+(`E_RESERVED_NAME`, D487).
+[D461](decisions/03-syntax.md#current-d461)
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_matching_example.nv -->
+
+```nova
+module standalone.spec_matching_example
+
+type Payload enum First(int, str) | Second(str, int) | Empty
+
+fn describe(value Payload) -> str => match value {
+    First(n, label) if n > 0 => "${label}=${n}"
+    Second(label, n) if n > 0 => "${label}=${n}"
+    _ => "no positive value"
+}
+
+fn main() Io -> () {
+    println(describe(Payload.First(7, "first")))
+    println(describe(Payload.Second("second", 9)))
+    println(describe(Payload.Second("zero", 0)))
+}
+```
+
+### Record literals and patterns
+
+When a field and its source variable share a name, write that name
+once. Shorthand can appear alongside explicit fields, as in
+`Entry { key, value, source: "example" }` (D52).
+
+In a pattern, `key: name` binds the field `key` to the name `name`.
+Use `..` when omitting fields, as required by D486 §3. The condition
+after `if` is checked after the pattern matches.
+[D17](decisions/02-types.md#current-d17) · [D486](decisions/03-syntax.md#current-d486).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_record_pattern_example.nv -->
+
+```nova
+module standalone.spec_record_pattern_example
+
+type Entry { key str, value int, source str }
+
+fn describe(entry Entry) -> str => match entry {
+    Entry { key: name, value, .. } if value > 0 => "${name}: ${value}"
+    _ => "no positive value"
+}
+
+fn main() Io -> () {
+    ro key = "alice"
+    ro value = 42
+    println(describe(Entry { key, value, source: "example" }))
+}
+```
 
 ## Separators
+
+A semicolon separates two statements on one line. The expression after `+` continues on the next line. Both forms of `match` select the arm for 3. The output is `three yes`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_separator_example.nv -->
+
+```nova
+module standalone.spec_separator_example
+
+fn main() Io -> () {
+    ro a = 1; ro b = 2
+    ro sum = a +
+        b
+    ro description = match sum {
+        3 => "three"
+        _ => "other"
+    }
+    ro marker = match sum { 3 => "yes", _ => "no" }
+    println("${description} ${marker}")
+}
+```
 
 | Construct | Across lines | On one line |
 |---|---|---|
@@ -254,25 +405,26 @@ Oracle 0.1.16 rejects a leading `+` in a separate expression. Keep
 the addition sign after the first operand when continuing a sum.
 See plan 296, finding 45.
 
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_separator_example.nv -->
+## Numeric literals
+
+The hexadecimal integer `0xC8` represents `200`. Underscores group digits without changing the value. The four lines of output are `200`, `true`, `16777216` and `5`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_literal_example.nv -->
 
 ```nova
-module standalone.spec_separator_example
+module standalone.spec_numeric_literal_example
 
 fn main() Io -> () {
-    ro a = 1; ro b = 2
-    ro sum = a +
-        b
-    ro description = match sum {
-        3 => "three"
-        _ => "other"
-    }
-    ro marker = match sum { 3 => "yes", _ => "no" }
-    println("${description} ${marker}")
+    ro byte_value u8 = 0xC8
+    ro rounded f32 = 0.1
+    ro exact f32 = 16_777_216
+    ro x f64 = 3.0
+    println(byte_value)
+    println(rounded > 0.0)
+    println(exact as int)
+    println(x.hypot(4.0))
 }
 ```
-
-## Numeric literals
 
 Write integers in decimal or with a `0x`, `0b`, or `0o` prefix.
 Under [D44](decisions/03-syntax.md#current-d44), `_` separates adjacent digits.
@@ -314,24 +466,22 @@ An integer literal cannot supply a pointer implicitly. Oracle 0.1.18
 rejects `ro p *() = 0` with `E7301` (D227 names `E_LIT_PTR_NO_COERCE`).
 Use `None` for an absent pointer of type `Option[*T]`.
 
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_numeric_literal_example.nv -->
+## Rebinding a name
+
+The second binding reads the previous value, `7`, then binds `value` to `8`. The third binds the same name to a string. The program prints `count=8`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
 ```nova
-module standalone.spec_numeric_literal_example
+module standalone.spec_rebinding_example
 
 fn main() Io -> () {
-    ro byte_value u8 = 0xC8
-    ro rounded f32 = 0.1
-    ro exact f32 = 16_777_216
-    ro x f64 = 3.0
-    println(byte_value)
-    println(rounded > 0.0)
-    println(exact as int)
-    println(x.hypot(4.0))
+    ro value = 7
+    ro value = value + 1
+    ro value = "count=${value}"
+    println(value)
 }
 ```
-
-## Rebinding a name
 
 A `ro`, `mut`, or `consume` declaration with an existing name creates
 a new binding. Its initializer reads the previous binding. The new
@@ -352,20 +502,357 @@ If the previous binding is still live and the initializer ignores it,
 D347 specifies `W_SHADOW_UNRELATED`, suppressible with `#allow(shadow)`.
 Oracle 0.1.16 does not implement this warning (plan 181, R5).
 
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
+## String interpolation — `"... ${expr} ..."`
+
+Inside double quotes, `${...}` inserts the value of an expression. The program prints `Ada: 42`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolate_example.nv -->
 
 ```nova
-module standalone.spec_rebinding_example
+module standalone.spec_interpolate_example
 
 fn main() Io -> () {
-    ro value = 7
-    ro value = value + 1
-    ro value = "count=${value}"
-    println(value)
+    ro name = "Ada"
+    ro score = 40
+    println("${name}: ${score + 2}")
 }
 ```
 
+In an ordinary string, `${expr}` uses `Display` and `${expr:?}` uses
+`Debug`. Primitives support both. To derive both for a record, use
+`#impl(Display + Debug)`. Specify at least one protocol in `#impl`
+and separate names with `+`. The derived display lists field values
+in declaration order, as in `Point(1, 2)`. Debug includes their names,
+as in `Point { x: 1, y: 2 }`. The alternate form `${p:#?}` requests
+multiline debug output. Oracle 0.1.16 can print it on one line
+for a derived record formatter (plan 296, finding 43).
+[D186](decisions/02-types.md#current-d186) · D229
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolation_example.nv -->
+
+```nova
+module standalone.spec_interpolation_example
+
+#impl(Display)
+type Point { x int, y int }
+
+fn main() Io -> () {
+    ro p = Point { x: 1, y: 2 }
+    println("point: ${p}")
+    println("literal: \${p}")
+    println("\xE9")
+}
+```
+
+To customize output, implement `@display(mut f Fmt)` or
+`@debug(mut f Fmt)`. An explicit implementation overrides the derived
+method. The formatter combines byte output through `Write` with access
+to the format options. Use `f.kind()` to inspect the requested format,
+`f.alternate()` to test `#` and `f.pad(bytes)` to apply padding once.
+Once the formatter has applied padding, the caller must not pad again.
+For composite and user-defined values, Oracle still runs the outer padding
+step unconditionally. Precision does not automatically truncate these
+values. A custom formatter can read `f.precision()`.
+
+D374 · D419 → [D422](decisions/02-types.md#current-d422)
+
+For a nongeneric record, sum, named tuple or newtype with no applicable
+formatting method, derivation or conversion, plain `${x}` raises
+`E_INTERP_NO_DISPLAY` and plain `${x:?}` raises
+`E_DEBUG_PRINTABLE_NOT_IMPLEMENTED`.
+For a richer specification such as `${x:#?}`, a missing `Debug`
+implementation raises `E_BAD_FORMAT_SPEC` during the build.
+
+### Format options
+
+Put the format after a colon. Here `04` pads the integer to four digits with zeros. The precision `.2` gives two decimal places. The output is `0042` followed by `2.50`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_format_example.nv -->
+
+```nova
+module standalone.spec_format_example
+
+fn main() Io -> () {
+    ro number = 42
+    ro price = 2.5
+    println("${number:04}")
+    println("${price:.2}")
+}
+```
+
+In `${expr:SPEC}`, write the options in this order.
+
+`[[fill]align][+][#][0][width][.precision][type]`
+
+| Option | Meaning |
+| --- | --- |
+| `align` | `<` left, `^` center, `>` right. An optional fill character precedes the alignment. Numbers default to right alignment, other values to left alignment. |
+| `+` | Always show a numeric sign. An explicit minus flag is invalid. |
+| `#` | Use alternate formatting. Integer prefixes are `0x`, `0o` and `0b`, even with uppercase hexadecimal digits. |
+| `0` | Insert zeros after the sign and prefix, before the digits. |
+| `width` | Minimum field width in Unicode scalar values. |
+| `.precision` | Fractional digits for `f64`, truncation limit for `str`. |
+| `type` | `x` or `X` for hexadecimal, `b` for binary, `o` for octal, `?` for debug output. Omit for display. |
+
+For `n = 255`, `${n:#08X}` yields `0x0000FF` and `${n:*^7}` yields
+`**255**`. Negative integers use two’s complement for hexadecimal output.
+
+An empty specification raises `E_FORMAT_SPEC_EMPTY`, an unknown type
+raises `E_FORMAT_SPEC_UNKNOWN` and extra characters after a type raise
+`E_FORMAT_SPEC_TRAILING`. A malformed option such as a decimal point
+without precision digits raises `E_BAD_FORMAT_SPEC`.
+D258
+
+[D467](decisions/03-syntax.md#current-d467) defines the escape sequences
+`\n \t \r \\ \" \0 \$ \xNN \u{H…}`. A backslash before a newline continues the
+literal and skips leading spaces on the next line.
+The escape `\u{H…}` rejects surrogates and values above U+10FFFF.
+Other escape sequences are invalid. An unescaped newline raises
+`E_STR_RAW_NEWLINE`. The diagnostic suggests both a backslash for
+line continuation and backticks for multiline text.
+Use `\${` for a literal `${`.
+The form `\xNN` denotes the code point U+00NN.
+Use `[]u8` for a sequence of bytes under D367.
+[D44](decisions/03-syntax.md#current-d44).
+
+## Template literals
+
+Backticks delimit a template. The first call prints `items: 3`. The second prints `one` and `two` on separate lines, without the indentation used in the source.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_template_example.nv -->
+
+```nova
+module standalone.spec_template_example
+
+fn main() Io -> () {
+    ro count = 3
+    println(`items: ${count}`)
+    println(`
+        one
+        two`)
+}
+```
+
+Without a tag, interpolated values are formatted through `Display`.
+A backslash escapes a backtick, another backslash or a dollar sign.
+Other backslash sequences are preserved as text.
+
+A newline immediately after the opening backtick starts a block and
+is excluded from the text. In a block, the compiler converts CRLF to LF
+and removes the common indentation. The minimum indentation across
+nonblank lines and the closing backtick line determines how much to
+remove. A closing backtick on its own line preserves the final newline.
+To omit it, put the backtick immediately after the last character.
+[D467](decisions/03-syntax.md#current-d467)
+
+### Tagged templates
+
+A name before the opening backtick identifies the function to call.
+The first argument, `parts []str`, contains the text segments.
+The second, `args []T`, contains the evaluated `${expr}` values.
+There is one more segment than there are values. The function
+determines the result type. [D48](decisions/03-syntax.md#current-d48)
+
+Here `describe` receives the two strings `"count="` and `"."` in `parts` and the integer `7` in `args`. It puts brackets around the number and returns `count=[7].`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_tag_example.nv -->
+
+```nova
+module standalone.spec_tag_example
+
+fn describe(parts []str, args []int) -> str =>
+    "${parts[0]}[${args[0]}]${parts[1]}"
+
+fn main() Io -> () {
+    ro count = 7
+    println(describe`count=${count}.`)
+}
+```
+
+## Byte literals and embedded files
+
+Each pair of hexadecimal digits gives one byte. The program prints the length `4`, the first byte `222` (hexadecimal `DE`) and the empty length `0`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_bytes_example.nv -->
+
+```nova
+module standalone.spec_bytes_example
+
+fn main() Io -> () {
+    ro bytes = x"de ad_be ef"
+    ro empty = x""
+    println(bytes.len())
+    println(bytes[0])
+    println(empty.len())
+}
+```
+
+The literal `x"deadbeef"` produces a four-byte `[]u8` in written order.
+Leading zeros count. The literal `x""` is empty. Underscores, spaces
+and line breaks are ignored. An odd number of hexadecimal digits raises
+`E_HEX_BLOB_ODD`. An invalid character raises `E_HEX_BLOB_CHAR`.
+
+The call `embed("path")` includes the file bytes at compile time.
+The build system tracks changes to the file. For both sources, a `ro` binding views static
+data without copying. Its length and capacity both equal the byte count.
+A mutable binding or a `consume` transfer for mutation creates a copy
+on the garbage-collected heap. Growing the copy leaves the static data intact.
+D412
+
+Compare the three literals. The tag formats the number, the untagged template keeps the backslash in the path, and the byte literal holds four bytes.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_tagged_template_example.nv -->
+
+```nova
+module standalone.spec_tagged_template_example
+
+fn describe(parts []str, args []int) -> str =>
+    "${parts[0]}[${args[0]}]${parts[1]}"
+
+fn main() Io -> () {
+    ro count = 7
+    ro tagged = describe`count=${count}.`
+    ro raw = `path: C:\new`
+    ro bytes = x"deadbeef"
+    println(tagged)
+    println(raw)
+    println(bytes.len())
+}
+```
+
+## Embedding files and directories
+
+For these three examples, put [hello.txt](../spec_tests/conformance/standalone/spec_example_assets/hello.txt) and [other.dat](../spec_tests/conformance/standalone/spec_example_assets/other.dat) in a directory named `spec_example_assets` next to the source file. The first file contains `hello` with no trailing newline. The program prints `hello` and the byte count `5`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_embed_example.nv -->
+
+```nova
+module standalone.spec_embed_example
+
+fn main() Io -> () {
+    ro text = embed_str("spec_example_assets/hello.txt")
+    ro bytes = embed("spec_example_assets/hello.txt")
+    println(text)
+    println(bytes.len())
+}
+```
+
+The compiler resolves the free calls `embed`, `embed_str` and `embed_dir`
+before type checking. These names are reserved in that position. Method
+calls with the same names follow ordinary method resolution.
+
+Supply a string literal relative to the calling source file. Use `/` on
+every platform. A nonliteral path raises `E_EMBED_ARG_NOT_STR_LITERAL`,
+a backslash raises `E_EMBED_PATH_BACKSLASH`, and leaving the calling
+package tree raises `E_EMBED_OUTSIDE_PROJECT`. The boundary also applies
+to files visited during traversal.
+
+| Call | Result | Missing path | Wrong kind of path |
+| --- | --- | --- | --- |
+| `embed("file")` | `[]u8` | `E_EMBED_NOT_FOUND` | `E_EMBED_IS_A_DIR` |
+| `embed_str("file")` | `str` | `E_EMBED_NOT_FOUND` | `E_EMBED_IS_A_DIR` |
+| `embed_dir("dir")` | `EmbeddedDir` | `E_EMBED_DIR_NOT_FOUND` | `E_EMBED_NOT_A_DIR` |
+
+File contents retain their original bytes, including line endings.
+`embed_str` requires UTF-8. On failure, `E_EMBED_NOT_UTF8` reports the
+byte offset of the first invalid sequence. A valid result has
+type `str`, just like a string literal.
+
+### Selecting directory entries
+
+The pattern `*.txt` selects only `hello.txt`. The output is `1`, `true`, `false`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_glob_example.nv -->
+
+```nova
+module standalone.spec_glob_example
+
+fn main() Io -> () {
+    ro files = embed_dir("spec_example_assets", glob: "*.txt")
+    println(files.len())
+    println(files.has("hello.txt"))
+    println(files.has("other.dat"))
+}
+```
+
+`embed_dir` walks subdirectories recursively. It skips names beginning
+with a dot unless `hidden: true` is set. This filter applies inside
+the directory, so an explicitly named root such as `".assets"` is valid.
+Symbolic links encountered during traversal are skipped with
+`W_EMBED_DIR_SYMLINK_SKIPPED` even when hidden entries are included.
+
+Keys are relative paths with `/` separators, normalized to Unicode NFC.
+A collision raises `E_EMBED_DIR_NFC_COLLISION`. Use the normalized key
+for lookup. The optional `glob` filter matches the resulting keys.
+`?` matches one character except `/`. The wildcard `*` matches zero or
+more characters except `/`, and `**` can also cross `/`. Other characters
+match literally. Thus `glob: "**/x"` selects `nested/x` but excludes
+a root-level `x` because the slash is required.
+
+Use a string literal for `glob` and a Boolean literal for `hidden`.
+A nonliteral pattern raises `E_EMBED_ARG_NOT_STR_LITERAL`. A nonliteral `hidden` value,
+unknown or duplicate options, extra positional arguments and a spread after the path
+raise `E_EMBED_DIR_BAD_ARG`.
+
+A pattern cannot restore files skipped during traversal. For example,
+matching `.note.example` with `"*.example"` requires `hidden: true`.
+The build system tracks additions, removals and changes to embedded files.
+
+An empty result is valid and produces `W_EMBED_DIR_EMPTY`. Non-ASCII names
+produce `W_EMBED_DIR_NON_ASCII_PATH`. More than 4096 files or more than
+16 MiB in total produce `W_EMBED_DIR_LARGE`.
+
+### Reading and combining directories
+
+Merge two disjoint sets. The result contains `2` entries. The first path is `hello.txt`, and the lookup for `other.dat` succeeds.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_merge_example.nv -->
+
+```nova
+module standalone.spec_merge_example
+
+fn main() Io -> () {
+    ro texts = embed_dir("spec_example_assets", glob: "*.txt")
+    ro data = embed_dir("spec_example_assets", glob: "*.dat")
+    ro files = texts.merge(data)
+    println(files.len())
+    println(files.paths()[0])
+    println(files.get("other.dat").is_some())
+}
+```
+
+An immutable `EmbeddedDir` provides `len()`, `has(path)`, sorted `paths()`
+and a read-only `entries()` view. Each `EmbeddedEntry` has a `path` and
+`data`. The call `get(path)` returns `Option[[]u8]`. Treat the embedded
+bytes as read-only. Copy them before mutation.
+
+Keys are case-sensitive and sorted by UTF-8 bytes. Lookup requires an
+exact match. `get` neither normalizes the query nor removes `./` or resolves
+`..`. It returns `None` if the key is absent.
+
+`EmbeddedDir.new(entries)` verifies that paths are sorted and unique,
+then makes a shallow copy. Invalid input causes a panic.
+`merge(other)` combines the two sorted sets and panics on a shared path.
+D412
+
 ## Naming conventions
+
+Use `OrderLine` for a type and `line_total`, `first_line` and `unit_price` for a function, local name and field. One item costs `7`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_names_example.nv -->
+
+```nova
+module standalone.spec_names_example
+
+type OrderLine { unit_price int }
+
+fn line_total(line OrderLine, count int) -> int => line.unit_price * count
+
+fn main() Io -> () {
+    ro first_line = OrderLine { unit_price: 7 }
+    println(line_total(first_line, 1))
+}
+```
 
 A reserved word cannot name a variable, parameter, field, method, type,
 function or module path component. This restriction applies even where
@@ -524,6 +1011,21 @@ Do not use them for other purposes.
 
 ### Built-in names and types
 
+No import is needed for `Option` or `Result`. Both checks print `true`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_prelude_example.nv -->
+
+```nova
+module standalone.spec_prelude_example
+
+fn main() Io -> () {
+    ro item Option[int] = Some(7)
+    ro result Result[int, str] = Ok(7)
+    println(item.is_some())
+    println(result.is_ok())
+}
+```
+
 `Self` denotes the receiver type in a method or the type satisfying
 a protocol. `any` accepts any value. `never` is the result type of
 an expression that does not return control.
@@ -545,6 +1047,20 @@ a supported escape sequence for a control character under
 
 ## Visibility and module declarations
 
+Another module can call `answer`. Its helper `twice` stays inside this module. The program prints `42`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_visibility_example.nv -->
+
+```nova
+module standalone.spec_visibility_example
+
+fn twice(n int) -> int => n * 2
+
+export fn answer() -> int => twice(21)
+
+fn main() Io -> () { println(answer()) }
+```
+
 See [Modules](modules.md) for declaration visibility, `priv` scopes,
 and initialization of module values. [D184](decisions/03-syntax.md#current-d184)
 
@@ -560,6 +1076,19 @@ that are more specific in different positions are ambiguous.
 Argument validity follows the rules for the parameter mode, including D326.
 
 ### Documentation comments
+
+The `///` comment documents the exported function `square`. Calling it with 3 gives `9`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_documentation_example.nv -->
+
+```nova
+module standalone.spec_documentation_example
+
+/// Return the square of the input.
+export fn square(n int) -> int => n * n
+
+fn main() Io -> () { println(square(3)) }
+```
 
 Write an attribute as `#name` or `#name(…)` without square brackets
 (D96). For example, `#since("1.2")` records when an item appeared.
@@ -614,6 +1143,22 @@ module documentation can go without a warning (plan 296, findings 80–82).
 
 ### Conditional declarations
 
+Exactly one definition of `platform` is active. Both return a nonempty string, so the program prints `true` on either target.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_conditional_example.nv -->
+
+```nova
+module standalone.spec_conditional_example
+
+#cfg(os.linux)
+fn platform() -> str => "linux"
+
+#cfg(!os.linux)
+fn platform() -> str => "other"
+
+fn main() Io -> () { println(platform().byte_len() > 0) }
+```
+
 A filename suffix before `.nv` selects a target system for a peer file
 in a folder module or a standalone test. The suffixes are `_windows`,
 `_linux`, `_macos`, `_unix` and `_posix`.
@@ -635,230 +1180,22 @@ participate in name conflicts, shadowing or overload resolution.
 A matching condition gives no preference between active candidates.
 See [Modules](modules.md) and [D495](decisions/07-modules.md#current-d495).
 
-## Pattern matching
-
-`match` tests arms from top to bottom. Write an arm as
-`pattern => result`. An optional `if condition` runs after the
-pattern matches. The first matching arm whose condition holds
-provides the result. Arm result types must be compatible.
-An arm may use a block, `pattern => { … }` (D40).
-[D19](decisions/03-syntax.md#current-d19)
-
-| Form | Example |
-|---|---|
-| Literal | `0`, `"hello"`, `'a'`, `true` |
-| Binding or wildcard | `value`, `_` |
-| Sum variant | `Some(value)`, `None` |
-| Record or tuple | `Entry { key, .. }`, `(x, y)` |
-| Array | `[head, .., last]` |
-| Alternatives | `Red \| Yellow` |
-
-An array pattern without `..` requires an exact length (D59). Each
-`_` skips one element. A single `..` at the start, middle or end
-matches zero or more elements. Thus `[a, .., z]` needs at least two
-elements. For `xs` of type `[]T`, `[head, ..rest]` binds the remaining
-elements as `rest` of type `[]T`. Oracle 0.1.18 also accepted the invalid
-pattern `[.., x, ..]` (plan 296, finding 109).
-
-A record binding evaluates its source once (D411).
-In `ro { x: rx, y, .. } = p`, the names are `rx` and `y`.
-Nest braces to destructure a field. At each level, include `..` if
-you omit fields. Value fields are copied and references remain shared.
-Use `mut` instead of `ro` for mutable bindings.
-
-Under [D486](decisions/03-syntax.md#current-d486), a variant pattern refers
-to the type being matched. A qualified pattern head `Type.Variant`
-names the sum explicitly.
-A literal is checked against the expected type of the matched
-value, including the distinction between integers and characters
-(D128). To compare against a named constant, use an arm condition
-such as `n if n == LIMIT`.
-A variant takes precedence over a constant of the same name.
-A constant used as a pattern raises `E_MATCH_CONST_PATTERN`.
-An integer literal can match `f32` or `f64` if exactly representable.
-Neither a character nor a fractional literal matches an integer type (D489).
-
-Alternatives separated by `|` bind the same names with the same
-types. Each name takes its value from the matching alternative.
-On Oracle 0.1.17, `Pair(a, b) | Swap(b, a)` gave `12` for `a * 10 + b`
-on `Swap(1, 2)` where `21` was expected (registry entry 1510).
-
-| Position | Restrictions |
-|---|---|
-| Binding or `for` header | The pattern must match every possible input value of the type. |
-| `match` arm | All forms in the table are available. |
-| `if` or `while` condition | A single name requires `ro` or `mut`. Literals, alternatives, and a standalone `_` are rejected. |
-
-Position restrictions apply at every depth. A condition can
-declare a single binder with `if ro name = expr`. For a binding
-inside a pattern, put the mode on the name, as in
-`Some(mut value)` or `Some(consume value)`. An annotation on a
-name checks its type. Use `..` to skip fields or elements.
-
-In bindings and `for` headers, literals, variant constructors, array
-patterns and alternatives are invalid even in nested positions
-(`E_REFUTABLE_BINDING`). Destructure records and named tuples by field
-name in braces and positional tuples in parentheses. Omitting elements
-requires `..` in records, tuples and arrays.
-
-The outer mode of a binding supplies the default. Override it on
-individual names, as in `ro (mut a, b) = pair`. In a condition, a mode
-cannot precede a compound pattern. An unmarked inner name is read-only.
-A nested wildcard such as `Some(_)` is allowed subject to ownership rules.
-[D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486)
-
-Cover every case of a closed set, including all sum variants, both
-`bool` values and every possible type in an `is T` match over a type
-set. An unguarded `_` covers the remaining values. Open types usually
-need a catch-all. Incomplete coverage is an error
-(`E_MATCH_NON_EXHAUSTIVE`). The diagnostic lists missing variants.
-D65
-
-`match @field` borrows the field and leaves it available.
-`match consume @field` transfers ownership to the arm bindings and
-consumes the source. Mark an owned linear payload with `consume`.
-D157 permits omission for a single forced transfer in the arm tail,
-a `return`, a sum variant constructor or a record literal. An ordinary
-function or method call, a capture, a borrow, a second use or `?`
-does not qualify.
-
-Neither `_` nor a name such as `_x` may discard a linear value.
-A name starting with `_` cannot be read. The prefixes `_nv_`, `_nova_`,
-`_at_` and `__` are reserved even in rest bindings and field shorthand
-(`E_RESERVED_NAME`, D487).
-[D461](decisions/03-syntax.md#current-d461)
-
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_matching_example.nv -->
-
-```nova
-module standalone.spec_matching_example
-
-type Payload enum First(int, str) | Second(str, int) | Empty
-
-fn describe(value Payload) -> str => match value {
-    First(n, label) if n > 0 => "${label}=${n}"
-    Second(label, n) if n > 0 => "${label}=${n}"
-    _ => "no positive value"
-}
-
-fn main() Io -> () {
-    println(describe(Payload.First(7, "first")))
-    println(describe(Payload.Second("second", 9)))
-    println(describe(Payload.Second("zero", 0)))
-}
-```
-
-### Record literals and patterns
-
-When a field and its source variable share a name, write that name
-once. Shorthand can appear alongside explicit fields, as in
-`Entry { key, value, source: "example" }` (D52).
-
-In a pattern, `key: name` binds the field `key` to the name `name`.
-Use `..` when omitting fields, as required by D486 §3. The condition
-after `if` is checked after the pattern matches.
-[D17](decisions/02-types.md#current-d17) · [D486](decisions/03-syntax.md#current-d486).
-
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_record_pattern_example.nv -->
-
-```nova
-module standalone.spec_record_pattern_example
-
-type Entry { key str, value int, source str }
-
-fn describe(entry Entry) -> str => match entry {
-    Entry { key: name, value, .. } if value > 0 => "${name}: ${value}"
-    _ => "no positive value"
-}
-
-fn main() Io -> () {
-    ro key = "alice"
-    ro value = 42
-    println(describe(Entry { key, value, source: "example" }))
-}
-```
-
-### `for`, `while`, and `loop`
-
-In `for pattern in expr`, the expression after `in` is evaluated once
-before iteration (D58). The pattern must match every element. Tuple and
-record patterns are allowed. Use `..` for a partial record pattern.
-Each iteration creates a new binding. Bindings are immutable by default.
-Use `mut` to allow reassignment (D32, D33).
-
-An annotation on a name in a pattern checks the element type (D486).
-Oracle 0.1.17 accepted `for n int in …`. Oracle 0.1.18 rejected
-`for (a int, b) in pairs` during parsing and ran the loop
-`for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
-
-`break` exits the loop and `continue` starts the next iteration.
-Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
-`break` targets the nearest loop. A line ending with `break` supplies
-no value. Only `loop` allows an expression on the same line after
-`break`. In `for` and `while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR`
-even inside an enclosing `loop`. A `while` loop has no `else`.
-The `continue` statement never takes a value.
-
-Use a value-producing loop wherever an `if` expression can appear,
-including an initializer, an argument, an operand or a function’s
-final expression. The expected type applies to the values of the exits.
-For example, in `ro a u8 = loop { break 1 }` the literal has type `u8`.
-Transferring a value from a `consume` binding through `break` transfers
-ownership out of the loop under the same rules as returning it from a function.
-
-A `loop` with no `break` targeting it has type `never`. With only bare
-exits it has type `()`. With value exits it has the common type of
-their expressions, as for `match` arms. Mixing bare and value exits
-raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
-`E_LOOP_BREAK_TYPE_MISMATCH`. D485 specifies these diagnostics. In the
-tested examples Oracle reports `E_STMT_SEP_MISSING` at the first
-value after `break`, including in `for` and `while`. These examples
-do not establish exit typing or ownership transfer (plan 296, finding 16).
-
-### Matching in a condition
-
-`if pattern = expr` and `while pattern = expr` run the body when the
-pattern matches. Names from the pattern are in scope in the body and in
-an additional Boolean condition after `&&`. Use `ro` or `mut` for
-a single-name pattern.
-[D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486).
-
-`while` evaluates its condition before each iteration. A mismatch or
-a false guard ends the loop. Each iteration binds fresh values.
-The loop has type `()`. The first top-level `&&` starts the guard.
-Parenthesize a Boolean combination in the matched expression, as in
-`if ro ok = (a || b)`. A top-level `||` there is invalid.
-Oracle 0.1.18 linked a function called only in such a guard
-(plan 296, finding 59).
-The Carina build tested in plan 296, finding 17, rejected a pattern
-name after `&&`.
-
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
-
-```nova
-module standalone.spec_control_flow_example
-
-fn next(n int) -> Option[int] {
-    if n < 3 { return Some(n) }
-    None
-}
-
-fn main() Io -> () {
-    ro pairs = [(1, 2), (3, 4)]
-    for (a, b) in pairs {
-        println(a + b)
-    }
-
-    mut n = 0
-    while Some(value) = next(n) && value < 2 {
-        n += 1
-        println(value)
-    }
-
-}
-```
-
 ## Concurrency
+
+The child prints `child`. The `supervised` scope waits for it to finish before the parent prints `joined`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_spawn_example.nv -->
+
+```nova
+module standalone.spec_spawn_example
+
+fn main() Io -> () {
+    supervised {
+        spawn { println("child") }
+    }
+    println("joined")
+}
+```
 
 In `supervised { … }`, start a child fiber with the statement
 `spawn { … }`. The entry point `main` has an implicit scope. A `spawn`
@@ -876,6 +1213,22 @@ Capture restrictions apply to all three forms of launch.
 [D50](decisions/06-concurrency.md#current-d50) · [D92](decisions/06-concurrency.md#current-d92) ·
 [D71](decisions/06-concurrency.md#current-d71) → [D414](decisions/06-concurrency.md#current-d414)
 
+The range `1..4` yields 1, 2 and 3. The squares can arrive in any order. Their count and sum are always `3` and `14`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_parallel_example.nv -->
+
+```nova
+module standalone.spec_parallel_example
+
+fn main() Io -> () {
+    ro squares = parallel for n in 1..4 { n * n }
+    println(squares.len())
+    mut sum = 0
+    for square in squares { sum += square }
+    println(sum)
+}
+```
+
 Use `spawn consume a, b { … }` or `detach consume a, b { … }` to transfer
 bindings at launch. The list is checked and transferred as a unit.
 In `spawn consume x = expr { … }`, the child binds the result to `x`.
@@ -884,6 +1237,21 @@ changes owners. The form `a, b = expr` is invalid. The same rules apply
 to `detach`.
 [D415](decisions/06-concurrency.md#current-d415) → [D503](decisions/06-concurrency.md#current-d503)
 
+The child gets a binding called `result` at launch and prints `42`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_transfer_example.nv -->
+
+```nova
+module standalone.spec_transfer_example
+
+fn main() Io -> () {
+    ro input = 21
+    supervised {
+        spawn consume result = input * 2 { println(result) }
+    }
+}
+```
+
 Use a single channel family in `select { … }`. A
 `Some(value) = rx => { … }` arm receives a value, `None = rx => { … }`
 matches a closed and empty channel, and `_ = rx => { … }` accepts either
@@ -891,6 +1259,23 @@ result. A `tx.send(value) => { … }` arm sends a value. Place a guard
 before the arrow, as in `Some(v) = rx if ready => { … }`. A false guard
 disables its arm. If no operation is ready, a default arm `_ => { … }`
 runs without waiting.
+
+The detached fiber sends `7`. Here `select` waits for a channel operation, so the parent prints `7` before exiting.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_detached_example.nv -->
+
+```nova
+module standalone.spec_detached_example
+
+fn main() Io Detach -> () {
+    ro (tx, rx) = Channel[int].new(1)
+    detach { ro _ = tx.send(7) }
+    select {
+        Some(value) = rx => { println(value) }
+        None = rx => { println("closed") }
+    }
+}
+```
 
 In parentheses after `supervised`, you can specify a token `cancel: tok`,
 a relative timeout `timeout: duration` of type `Duration` or an absolute
@@ -910,31 +1295,7 @@ for choosing a scope outcome, see
 
 ## Test blocks
 
-A top-level `bench "name" { … }` contains exactly one `measure { … }`
-block (D121). Statements before and after it run once, outside the
-measurement. Only `nova bench` samples the measured block. Both names
-are contextual. A string after `bench` starts the declaration, and
-`measure` introduces a measurement block inside it.
-
-Declare a test at module level as `test "name" { … }`. Write the
-name in natural language under [D30](decisions/03-syntax.md#current-d30). The command `nova test` runs the
-body. An ordinary test passes on normal completion (D348).
-Check conditions with `assert` under [D26](decisions/08-runtime.md#current-d26).
-Install an effect handler with `with` as in a function.
-
-To expect a panic, write `test "name" panics "text" { … }`. Here
-`panics` is contextual. Elsewhere it remains available as a name.
-The string literal after `panics` is required. The test passes only if the body
-panics and the message contains that substring, matching case. An empty
-string accepts any panic. For example, `panics "eed"` matches
-`panic("Needle")`, whereas `panics "needle"` does not.
-
-Failed assertions, bounds panics and overflow panics belong to the same
-class ([D13](decisions/08-runtime.md#current-d13)). A `Fail` handler cannot catch a panic. Normal completion,
-an escaping `throw`, cancellation and `exit` cannot
-satisfy `panics`. The expectation applies to one test. Check compilation
-errors, timeouts, exit codes and program output separately (D348, D89). For process
-isolation, use a standalone program marked `EXPECT_RUNTIME_PANIC` (D304).
+Run the example with `nova test`. The test installs a handler that returns `7` and checks the value with `assert`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_test_block_example.nv -->
 
@@ -958,7 +1319,81 @@ test "the handler supplies a counter value" {
 }
 ```
 
+A top-level `bench "name" { … }` contains exactly one `measure { … }`
+block (D121). Statements before and after it run once, outside the
+measurement. Only `nova bench` samples the measured block. Both names
+are contextual. A string after `bench` starts the declaration, and
+`measure` introduces a measurement block inside it.
+
+Here `nova test` checks the result of `twice(21)`. Run `nova bench` to measure the call with the same input.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_benchmark_example.nv -->
+
+```nova
+module standalone.spec_benchmark_example
+
+fn twice(n int) -> int => n * 2
+
+bench "double an integer" {
+    ro input = 21
+    measure { bench.opaque(twice(input)) }
+}
+
+test "double the input" {
+    assert(twice(21) == 42)
+}
+```
+
+Declare a test at module level as `test "name" { … }`. Write the
+name in natural language under [D30](decisions/03-syntax.md#current-d30). The command `nova test` runs the
+body. An ordinary test passes on normal completion (D348).
+Check conditions with `assert` under [D26](decisions/08-runtime.md#current-d26).
+Install an effect handler with `with` as in a function.
+
+To expect a panic, write `test "name" panics "text" { … }`. Here
+`panics` is contextual. Elsewhere it remains available as a name.
+The string literal after `panics` is required. The test passes only if the body
+panics and the message contains that substring, matching case. An empty
+string accepts any panic. For example, `panics "eed"` matches
+`panic("Needle")`, whereas `panics "needle"` does not.
+
+Failed assertions, bounds panics and overflow panics belong to the same
+class ([D13](decisions/08-runtime.md#current-d13)). A `Fail` handler cannot catch a panic. Normal completion,
+an escaping `throw`, cancellation and `exit` cannot
+satisfy `panics`. The expectation applies to one test. Check compilation
+errors, timeouts, exit codes and program output separately (D348, D89). For process
+isolation, use a standalone program marked `EXPECT_RUNTIME_PANIC` (D304).
+
 ## Panic
+
+Run this example with `nova test`. The test passes because the panic message contains `empty name`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_panic_example.nv -->
+
+```nova
+module standalone.spec_panic_example
+
+test "reject an empty name" panics "empty name" {
+    ro name = ""
+    if name.is_empty() { panic("empty name") }
+}
+```
+
+The first assertion succeeds. The second test expects a panic, so the failed assertion also produces a passing test.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_assert_example.nv -->
+
+```nova
+module standalone.spec_assert_example
+
+test "a positive value passes" {
+    assert(7 > 0)
+}
+
+test "a failed assertion panics" panics "" {
+    assert(false)
+}
+```
 
 Calling `panic("message")` interrupts execution of the current fiber.
 A failed `assert(condition)` also triggers a panic. The assertion message

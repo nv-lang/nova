@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.spec_names_example
+
+type OrderLine { unit_price int }
+
+fn line_total(line OrderLine, count int) -> int => line.unit_price * count
+
+fn main() Io -> () {
+    ro first_line = OrderLine { unit_price: 7 }
+    println(line_total(first_line, 1))
+}

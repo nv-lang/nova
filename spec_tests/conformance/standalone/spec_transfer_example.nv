@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+
+module standalone.spec_transfer_example
+
+fn main() Io -> () {
+    ro input = 21
+    supervised {
+        spawn consume result = input * 2 { println(result) }
+    }
+}

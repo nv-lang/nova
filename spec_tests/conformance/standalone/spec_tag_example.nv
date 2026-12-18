@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT count=[7].
+
+module standalone.spec_tag_example
+
+fn describe(parts []str, args []int) -> str =>
+    "${parts[0]}[${args[0]}]${parts[1]}"
+
+fn main() Io -> () {
+    ro count = 7
+    println(describe`count=${count}.`)
+}
