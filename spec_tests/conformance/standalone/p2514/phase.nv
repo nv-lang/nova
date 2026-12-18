@@ -1,0 +1,5 @@
+module p2514.phase
+
+export type OwnershipPhase enum
+    | Idle
+    | Waiting

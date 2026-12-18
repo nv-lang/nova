@@ -1,0 +1,3 @@
+module p2514.record
+
+export type Waiting { sent int, term int }

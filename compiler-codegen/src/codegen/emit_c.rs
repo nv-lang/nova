@@ -67618,11 +67618,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             return self.a4_sum_c_type(&sum_base);
                         }
                     }
-                    // Check if this is a sum-type record variant.
-                    // Plan 62.A.bis Ф.2.2: registry-driven sum variant lookup.
-                    if let Some((sum_type_name, _)) = self.variant_sum_by_name(&struct_name) {
-                        self.a4_sum_c_type(&sum_type_name)
-                    } else if self.generic_template_for(&struct_name, type_by_role::TypeRole::RecordLiteral) {
+                    // #2514: match record literal emission. A known record takes
+                    // precedence over an unrelated variant with the same name.
+                    if self.generic_template_for(&struct_name, type_by_role::TypeRole::RecordLiteral) {
                         // #1545: by kind -- a generic SUM of this bare name is not a record literal's type.
                         // Generic type: compute concrete mono name from field values.
                         // Check BEFORE record_schemas because record_schemas has the erased form
@@ -67671,6 +67669,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         } else {
                             format!("Nova_{}*", struct_name)
                         }
+                    } else if let Some((sum_type_name, _)) = self.variant_sum_by_name(&struct_name) {
+                        self.a4_sum_c_type(&sum_type_name)
                     } else {
                         "void*".into()
                     }
