@@ -19,6 +19,10 @@ python scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
 python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
 ```
 
+- For projects using these packages, update the lockfile with `nova update`
+  and review the resolved commits. The examples use `compress` 0.2.4, `tls`
+  0.3.6, `http` 0.3.6 and `polaris` 0.2.14. Older locks can still select sources with the
+  previous conditional compilation syntax.
 - Replace the compiler, standard library and native runtime together. Rebuild
   native dependencies. Keep projects that still use the old effect contracts
   pinned to the complete 0.1.18 toolchain until their handlers are updated.
