@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// ENV NOVA_MAXPROCS=1
+module standalone.vela_runnext_child_progress
+
+import std.concurrency.nvchan.{Chan}
+
+fn exchange() Io -> () {
+    ro ping = Chan[bool].new(1)
+    ro pong = Chan[bool].new(1)
+    ro ready = Chan[bool].new(1)
+    supervised {
+        spawn {
+            for _ in 0..512 {
+                assert(ping.rx.recv() == Some(true))
+                assert(pong.tx.try_send(true))
+            }
+        }
+        spawn {
+            supervised {
+                // Same-worker handoffs keep refilling runnext. The new child
+                // must get a turn while both peers are still exchanging.
+                spawn { assert(ready.tx.try_send(true)) }
+                for _ in 0..512 {
+                    assert(ping.tx.try_send(true))
+                    assert(pong.rx.recv() == Some(true))
+                }
+                assert(ready.rx.try_recv() == Some(true))
+            }
+        }
+    }
+}
+
+fn main() Io -> () {
+    exchange()
+    // Repeat while the worker pumps a nested join.
+    supervised { spawn { exchange() } }
+    println("ok")
+}

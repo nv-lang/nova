@@ -1526,6 +1526,24 @@ static void _worker_after_resume(NovaWorker* w, mco_coro* co, NovaResumeOutcome 
     }
 }
 
+/* Two fibers can wake each other into runnext indefinitely. Give each
+ * FIFO a separate first pick in the existing 61-pass cycle, so even a
+ * continuously busy overflow queue cannot mask a new child or a timer
+ * wake in the local ring. Leave runnext intact on a successful poll. */
+static mco_coro* _worker_pick_priority(NovaWorker* w) {
+    mco_coro* co = NULL;
+    switch (++w->sched_tick % 61) {
+    case 0:  co = nova_globrunq_get_one(&_nova_global_runq); break;
+    case 20: co = nova_runq_get(&w->runq); break;
+    case 40: co = _worker_yielded_pop(w); break;
+    }
+    if (!co && w->runnext) {
+        co = w->runnext;
+        w->runnext = NULL;
+    }
+    return co;
+}
+
 static void _worker_main(void* arg) {
     NovaWorker* w = (NovaWorker*)arg;
     _current_worker_id = w->id;
@@ -1684,25 +1702,7 @@ static void _worker_main(void* arg) {
         w->wake_pending_count = 0;
         nova_mutex_unlock(&w->wake_mu);
 
-        mco_coro* co = NULL;
-
-        /* Plan 83-go-cmn Ф.4 (safe subset): 61-tick global-poll fairness. Every
-         * 61st find-work pass, drain ONE global-overflow fiber BEFORE the local
-         * slots, so global work is not starved behind a perpetually-busy local
-         * ring. 61 = Go's schedtick prime (coprime to common batch sizes).
-         * Owner-only counter; no routing change (home-affinity preserved). */
-        if (++w->sched_tick % 61 == 0) {
-            co = nova_globrunq_get_one(&_nova_global_runq);
-        }
-
-        /* Plan 83.7 (2026-05-25): (1.9) runnext priority slot — woken
-         * fiber from same-thread dispatch_ready (channel recv → handler
-         * spawn re-wake same-worker chain). Cache-warm vs going through
-         * the ring tail. Same-thread access — plain pointer. */
-        if (!co && w->runnext) {
-            co = w->runnext;
-            w->runnext = NULL;
-        }
+        mco_coro* co = _worker_pick_priority(w);
 
         /* (2) Plan 83-go-cmn Ф.1: local fixed ring — owner FIFO get (was
          * Chase-Lev LIFO pop; FIFO is correctness-preserving, timing only —
@@ -3397,19 +3397,15 @@ void nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope) {
     w->wake_pending_count = 0;
     nova_mutex_unlock(&w->wake_mu);
 
-    /* (3) Pop candidate: runnext priority, then ring, then global overflow. */
-    mco_coro* co = NULL;
-    if (w->runnext) {
-        co = w->runnext;
-        w->runnext = NULL;
-    }
     /* Rule V4 / V8: with nothing ready and the pool stopping, the pump does
      * not wait — it returns at once so the worker gets back to its own
      * loop, which is the one that observes `stop`. What a join does with
      * children that will never run again is the open norm of §16.1 (the
      * registry: the join loop outlives the stop); this only makes sure the
      * pump adds no wait of its own to that. */
-    if (!co && nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING) return;
+    if (!w->runnext && nova_aint_load(&_pool_state) >= NOVA_POOL_STOPPING) return;
+    /* A nested join can be the only scheduler on this worker. */
+    mco_coro* co = _worker_pick_priority(w);
     if (!co) co = nova_runq_get(&w->runq);
     /* Plan 83.4.5.12 (2026-07-15): also drain THIS worker's yielded-FIFO —
      * cooperatively-preempted fibers (Plan 44.7 sysmon preemption / runtime.
