@@ -4313,6 +4313,20 @@ struct LoopExits {
     values: Vec<(Span, ResolvedType, Option<i128>)>,
 }
 
+struct InferredReturn {
+    callee: String,
+    params: HashMap<String, TypeRef>,
+    span: Span,
+    implicit: bool,
+}
+
+#[derive(Default)]
+struct UnitBlockReturns {
+    diagnostics: Vec<Diagnostic>,
+    // The local Func type carries its initializer span through shadowing.
+    functions: HashMap<Span, String>,
+}
+
 struct TypeCheckCtx<'a> {
     /// Ф.2: имя типа → объявленная арность.
     arity: HashMap<String, ArityInfo>,
@@ -4563,6 +4577,10 @@ struct TypeCheckCtx<'a> {
     /// error type so a carrier-mismatched `?` gets a specific fix-it hint
     /// (`.ok_or(..)` / `.ok()` / `.map_err(..)`) instead of a generic error.
     current_fn_return_ty: std::cell::RefCell<Option<TypeRef>>,
+    /// #2507: explicit returns target a unit block function (D20/D45).
+    unit_block_returns: std::cell::RefCell<Option<UnitBlockReturns>>,
+    /// D485 records loop results during the body walk, possibly after the caller.
+    pending_returns: std::cell::RefCell<Vec<InferredReturn>>,
     /// `[M-202-ident-x-module-alias-collision]` follow-up fix (generic-match-
     /// scope-gap, 2026-07-21): the enclosing fn's OWN generic params (name +
     /// bounds), set in `f1_check_fn`, cleared on exit — mirrors
@@ -5835,6 +5853,8 @@ impl<'a> TypeCheckCtx<'a> {
             current_recv_type: std::cell::RefCell::new(None),
             current_recv_is_mut: std::cell::Cell::new(false),
             current_fn_return_ty: std::cell::RefCell::new(None),
+            unit_block_returns: std::cell::RefCell::new(None),
+            pending_returns: Default::default(),
             current_fn_generics: std::cell::RefCell::new(Vec::new()),
             current_fn_test_access: std::cell::RefCell::new(Vec::new()),
             derived_serde_protocol: std::cell::Cell::new(None),
@@ -6778,6 +6798,17 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => {}
             }
         }
+        // A forward call needs the callee's completed type information,
+        // including D485 loop results nested inside branches. Read the
+        // existing facts without running the body checker a second time.
+        for call in self.pending_returns.take() {
+            let Some([callee]) = self.sig.fn_decls.get(&call.callee).map(Vec::as_slice) else { continue };
+            let FnBody::Expr(body) = &callee.body else { continue };
+            let _file = self.enter_file(body.span.file_id);
+            if let Some(found) = self.non_unit_return_type(body, &call.params, None) {
+                errors.push(Self::unit_return_error(&found, call.span, call.implicit));
+            }
+        }
         // Plan 173.1 Ф.2 (D71): interim-guard `[E_PARFOR_RESULT_UNSUPPORTED]`
         // (Plan 173 Ф.1 #7, [M-parfor-record-result-miscompile]) УДАЛЁН вместе
         // со своим visitor-семейством (`check_parfor_result_*`/`parfor_elem_
@@ -6812,6 +6843,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             // peer_errors intentionally discarded (duplicate of module.items check).
+            self.pending_returns.borrow_mut().clear();
         }
 
         // Plan 110.1.2 (D188 / D196): Cleanup[E] protocol satisfaction check.
@@ -10403,7 +10435,12 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             FnBody::Block(b) => {
+                let unit = !fd.returns_receiver
+                    && matches!(fd.return_type, None | Some(TypeRef::Unit(_)));
+                let mark = self.pending_returns.borrow().len();
+                let prev = self.unit_block_returns.replace(unit.then(UnitBlockReturns::default));
                 self.f1_block(b, &gs, &mut scope, errors);
+                let mut returns = self.unit_block_returns.replace(prev).unwrap_or_default().diagnostics;
                 if let Some(ret) = &fd.return_type {
                     // implicit tail return (block trailing) coerces to the return type …
                     if let Some(trailing) = &b.trailing {
@@ -10479,8 +10516,16 @@ impl<'a> TypeCheckCtx<'a> {
                     // half (see `check_missing_return_annotation`'s own doc):
                     // a non-unit trailing here is a forgotten `-> T`, not a
                     // legitimate `()`.
+                    // Prefer the existing D45 diagnostic with its inferred
+                    // signature when all trailing branches return a value.
+                    let before = errors.len();
                     self.check_missing_return_annotation(fd, b, &scope, errors);
+                    if errors.len() != before {
+                        returns.clear();
+                        self.pending_returns.borrow_mut().truncate(mark);
+                    }
                 }
+                errors.append(&mut returns);
             }
             FnBody::External => {}
         }
@@ -11165,7 +11210,18 @@ impl<'a> TypeCheckCtx<'a> {
                         .or_else(|| self.closure_literal_fn_typeref(&d.value, scope))
                         .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
-                        Some(t) => { scope.insert(name, t); }
+                        Some(t) => {
+                            if let (TypeRef::Func { span, .. }, ExprKind::Ident(source)) = (&t, &d.value.kind) {
+                                if !d.mutable && d.ty.is_none() && *span == d.value.span
+                                    && !scope.contains_key(source) && !scope.contains_key(&local_shadow_key(source))
+                                {
+                                    if let Some(state) = self.unit_block_returns.borrow_mut().as_mut() {
+                                        state.functions.insert(*span, source.clone());
+                                    }
+                                }
+                            }
+                            scope.insert(name, t);
+                        }
                         // #1657: still a local -- it shadows every outer name.
                         None => {
                             scope.remove(&name);
@@ -11457,6 +11513,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if let Some(v) = value {
                     self.f1_expr(v, gs, scope, errors);
                     self.f4_check_value(v, scope, errors);
+                    self.check_unit_block_return(v, scope);
                     // №375 (window p375-ptr2): `return &ro_x` from a fn
                     // declared `-> *mut T`.
                     if let Some(ret_ty) = self.current_fn_return_ty.borrow().clone() {
@@ -11795,6 +11852,7 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(v) = ret_value {
                 self.f1_expr(v, gs, scope, errors);
                 self.f4_check_value(v, scope, errors);
+                self.check_unit_block_return(v, scope);
                 if let Some(rt) = self.current_fn_return_ty.borrow().clone() {
                     self.check_addrof_mut_from_ro_source(v, &rt, scope, errors);
                     self.record_bare_variant_ctor(v, &rt, scope);
@@ -12021,6 +12079,89 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    // Check here while nested bindings are still in scope. A discarded tail
+    // and an explicit return have different rules, even for the same call.
+    fn check_unit_block_return(
+        &self,
+        value: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) {
+        let mut pending = self.unit_block_returns.borrow_mut();
+        let Some(returns) = pending.as_mut() else { return };
+        let Some(found) = self.non_unit_return_type(value, scope, Some(&returns.functions)) else { return };
+        let implicit = self.current_fn_return_ty.borrow().is_none();
+        returns.diagnostics.push(Self::unit_return_error(&found, value.span, implicit));
+    }
+
+    fn unit_return_error(found: &str, span: Span, implicit: bool) -> Diagnostic {
+        let message = if implicit {
+            format!("[E_MISSING_RETURN_TYPE] returning `{found}` from a block function requires an explicit return type (D45)")
+        } else {
+            format!("[E7301] cannot return a value of type `{found}` from a function declared `-> ()`")
+        };
+        Diagnostic::new(message, span)
+    }
+
+    // D45: an unannotated expression body can itself produce the value
+    // being returned. Inspect only unambiguous calls, in the callee's scope.
+    // Keep this local to the diagnostic: do not change shared call inference.
+    fn non_unit_return_type(
+        &self,
+        value: &Expr,
+        scope: &HashMap<String, TypeRef>,
+        functions: Option<&HashMap<Span, String>>,
+    ) -> Option<String> {
+        let mut expr = value;
+        let mut params = HashMap::new();
+        let mut seen = HashSet::new();
+        loop {
+            let locals = if seen.is_empty() { scope } else { &params };
+            if is_closure_literal_expr(expr) {
+                return Some("fn".into());
+            }
+            if matches!(&expr.kind, ExprKind::TupleLit(items) if !items.is_empty()) {
+                return Some("tuple".into());
+            }
+            if let Some(ty) = self.infer_expr_type(expr, locals) {
+                if !matches!(ty, TypeRef::Unit(_)) && !type_ref_is_never(&ty) && !is_unknown_type(&ty) {
+                    return Some(render_type_ref(&ty));
+                }
+            }
+            let ExprKind::Call { func, args, .. } = &expr.kind else { return None };
+            let ExprKind::Ident(name) = &func.kind else { return None };
+            let name = match locals.get(name) {
+                Some(TypeRef::Func { span, .. }) => functions?.get(span)?,
+                None if !locals.contains_key(&local_shadow_key(name)) => name,
+                _ => return None,
+            };
+            if !seen.insert(name.as_str()) { return None; }
+            let [callee] = self.sig.fn_decls.get(name)?.as_slice() else { return None };
+            if callee.receiver.is_some() || callee.return_type.is_some() { return None; }
+            let FnBody::Expr(body) = &callee.body else { return None };
+            let mut subst = HashMap::new();
+            for generic in &callee.generics {
+                let concrete = callee.params.iter().zip(args).find_map(|(p, arg)| {
+                    let CallArg::Item(actual) = arg else { return None };
+                    let ty = self.infer_expr_type(actual, locals)?;
+                    bind_type_param(&p.ty, &ty, &generic.name)
+                })?;
+                subst.insert(generic.name.clone(), concrete);
+            }
+            params.clear();
+            params.extend(callee.params.iter().map(|p| (p.name.clone(), subst_typeref(&p.ty, &subst))));
+            if functions.is_some() {
+                self.pending_returns.borrow_mut().push(InferredReturn {
+                    callee: name.clone(),
+                    params,
+                    span: value.span,
+                    implicit: self.current_fn_return_ty.borrow().is_none(),
+                });
+                return None;
+            }
+            expr = body;
+        }
+    }
+
     fn f1_expr(
         &self,
         e: &Expr,
@@ -12043,9 +12184,12 @@ impl<'a> TypeCheckCtx<'a> {
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
             | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
             | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
-        let outer = boundary.then(|| self.f1_loop_breaks.take());
+        let outer = boundary.then(|| (self.f1_loop_breaks.take(), self.unit_block_returns.take()));
         self.f1_expr_inner(e, gs, scope, errors, expected);
-        if let Some(outer) = outer { self.f1_loop_breaks.replace(outer); }
+        if let Some((loops, returns)) = outer {
+            self.f1_loop_breaks.replace(loops);
+            self.unit_block_returns.replace(returns);
+        }
         // Plan 104.10 Ф.2 (D379): opt-in IDE per-expression type recording. ZERO overhead
         // when off (single predictable branch, no per-node inference). POST-ORDER — the inner
         // walk has finished, so the semantic `resolved_types_buf` channel this node depends on
@@ -13077,6 +13221,7 @@ impl<'a> TypeCheckCtx<'a> {
                     self.f4_check_value(a.expr(), scope, errors);
                 }
                 if let Some(t) = trailing {
+                    let prev = self.unit_block_returns.take();
                     match t {
                         Trailing::Block(b) => self.f1_block(b, gs, scope, errors),
                         Trailing::LegacyBlockWithParams(tb) => {
@@ -13086,6 +13231,7 @@ impl<'a> TypeCheckCtx<'a> {
                             self.f1_fn_sig_body(sb, gs, scope, errors)
                         }
                     }
+                    self.unit_block_returns.replace(prev);
                 }
                 // #1645: its payload against the fields every instance shares -- AFTER
                 // the arguments are walked (#1692: a call's type is known only then).
@@ -15657,7 +15803,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // 172.1.2 (for-var в scope, 2026-07-03): loop-переменная типизируется
                 // и БЕЗ явной аннотации — inferred elem_ty (тот же источник, что
                 // D221-проверка выше). Закрывает Index:i:<v> кластер (v[i] в теле).
+                let prev = self.unit_block_returns.take();
                 self.f1_loop_body(|| self.f1_for_body(&elem_ty, pattern, body, gs, scope, errors));
+                self.unit_block_returns.replace(prev);
             }
             ExprKind::For { pattern, iter, body, elem_type, iter_consume, .. } => {
                 self.f1_expr(iter, gs, scope, errors);

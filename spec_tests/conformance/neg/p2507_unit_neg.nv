@@ -1,0 +1,50 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2507_unit_neg
+
+fn direct() -> () {
+    // nova:expect E7301
+    return 7
+}
+
+fn nested(flag bool) -> () {
+    while flag {
+        if flag {
+            // nova:expect E7301
+            return "wrong"
+        }
+    }
+}
+
+fn fallback(x Option[int]) -> () {
+    // nova:expect E7301
+    ro n = x ?? return 9
+}
+
+fn p2507_inferred_int() => 42
+
+fn inferred_call() -> () {
+    // nova:expect E7301
+    return p2507_inferred_int()
+}
+
+fn inferred_callback() -> () {
+    ro task = || { 42 }
+    // nova:expect E7301
+    return task()
+}
+
+fn pair() -> () {
+    // nova:expect E7301
+    return (1, 2)
+}
+
+fn p2507_after_closure() -> () {
+    loop {
+        ro read = fn() -> int { return 42 }
+        if read() == 42 {
+            // nova:expect E7301
+            return loop { break 1 }
+        }
+        break
+    }
+}

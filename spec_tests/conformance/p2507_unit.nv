@@ -1,0 +1,42 @@
+module conformance.p2507_unit
+
+fn twice(n int) => n * 2
+fn empty() { return }
+fn explicit() -> () { return () }
+fn implicit() { return explicit() }
+
+fn apply(x int, f fn(int) -> int) -> int => f(x)
+fn outer() {
+    ro result = apply(21, fn(a int) -> int { return a * 2 })
+    assert(result == 42)
+}
+
+test "unit returns and expression inference" {
+    empty()
+    outer()
+    through_arrow()
+    through_callback()
+    both(true)
+    p2507_forward_unit()
+    implicit()
+    ro n int = twice(21)
+    assert(n == 42)
+}
+
+fn both(flag bool) {
+    if flag {
+        return ()
+    } else {
+        return ()
+    }
+}
+
+fn p2507_no_value() => ()
+fn through_arrow() { return p2507_no_value() }
+fn through_callback() -> () {
+    ro task = || { () }
+    return task()
+}
+
+fn p2507_forward_unit() -> () { return p2507_loop_unit() }
+fn p2507_loop_unit() => loop { break }

@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN_TYPE
+module neg.p2507_implicit_neg
+
+fn direct() {
+    // nova:expect E_MISSING_RETURN_TYPE
+    return 7
+}
+
+fn nested(flag bool) {
+    if flag {
+        ro n = 8
+        // nova:expect E_MISSING_RETURN_TYPE
+        return n
+    }
+    return
+}
+
+fn literal() {
+    // nova:expect E_MISSING_RETURN_TYPE
+    return || { 42 }
+}

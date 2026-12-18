@@ -13852,7 +13852,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // (a) Block обычно имеет side-effect semantics в stdlib (Channel.close, mut.insert, и т.п.).
                 let expr_opt: Option<&Expr> = match &f.body {
                     FnBody::Expr(e) => Some(e),
-                    // field_cache coercion: empty stmts + trailing = was originally FnBody::Expr.
+                    // #2507: a real block whose branches all exit has no
+                    // tail value to infer. In particular, the C placeholder
+                    // for a divergent if is not the function result. A
+                    // field_cache wrapper shares its expression's span.
+                    FnBody::Block(b) if b.stmts.is_empty() && b.trailing.as_ref().is_some_and(|e| {
+                        b.span.start < e.span.start
+                            && matches!(e.kind, ExprKind::If { .. } | ExprKind::IfLet { .. }
+                                | ExprKind::Match { .. } | ExprKind::Block(_))
+                            && self.expr_diverges_125(e)
+                    }) => None,
+                    // Preserve inference for expression bodies wrapped by field_cache.
                     FnBody::Block(b) if b.stmts.is_empty() => b.trailing.as_deref(),
                     _ => None,
                 };
