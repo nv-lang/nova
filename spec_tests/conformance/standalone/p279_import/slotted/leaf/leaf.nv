@@ -1,2 +1,3 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
 module slotted.leaf
 export fn relay() SameThread -> () {}
