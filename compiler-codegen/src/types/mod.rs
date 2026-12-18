@@ -2243,6 +2243,7 @@ fn check_module_impl(
     // requirement `fiber_safety`/`check_unsafe_context_in_module` already
     // have). See `fail_reach.rs`'s own module doc for the full design.
     check_thread_affinity(module, &type_check_ctx.resolved_callees.borrow(), affine_boundaries, &mut errors);
+    crate::callnorm::check_default_cycles(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
     fail_reach::run(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
     perf.mark("fail_reach::run (№428)");
 

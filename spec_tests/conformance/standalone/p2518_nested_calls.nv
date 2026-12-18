@@ -1,0 +1,25 @@
+// EXPECT_STDOUT BAzcd42|BAzcd42
+module standalone.p2518_nested_calls
+
+fn trace2518(tag str, value int) Io -> int {
+    print(tag)
+    return value
+}
+
+fn outer2518(x int, a int = 0, b int = 0, c int = trace2518("c", middle2518(x)), d int = trace2518("d", c)) Io -> int =>
+    a + b + c + d
+
+fn middle2518(x int, extra int = seed2518()) Io -> int => x + extra
+fn seed2518(x int = trace2518("z", 2)) Io -> int => x
+
+fn run2518() Io -> () => print(outer2518(18, b: trace2518("B", 1), a: trace2518("A", 1)))
+
+fn main() Io -> () {
+    assert(finite2518() == 7)
+    for i in 0..2 {
+        if i > 0 { print("|") }
+        run2518()
+    }
+}
+
+fn finite2518(x int = finite2518(x: 7)) -> int => x

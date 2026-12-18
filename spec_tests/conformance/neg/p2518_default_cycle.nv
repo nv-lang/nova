@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_DEFAULT_ARG_CYCLE
+module neg.p2518_default_cycle
+
+// nova:expect E_DEFAULT_ARG_CYCLE
+fn direct2518(x int = direct2518()) -> int => x
+
+fn first2518(x int = second2518()) -> int => x
+// nova:expect E_DEFAULT_ARG_CYCLE
+fn second2518(y int = first2518()) -> int => y
+
+fn main() Io -> () => println(direct2518() + first2518())
