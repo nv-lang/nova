@@ -338,17 +338,34 @@ raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
 A sensor can report zero degrees or send no reading at all.
 How can we tell zero apart from a missing reading?
 
-Use `Option` when a value might be missing. Write the **type of the
-expected value** in square brackets after `Option`. The sensor reports
-whole numbers (`int`), so we use `Option[int]` for the reading.
+The standard library provides a type called `Option` for this purpose.
+It is written in Nova and available without an import.
+Here is [its declaration](../std/src/prelude/core.nv#L32).
 
-Recall the loop `for n in [1, 2, 3]`. There the brackets list the numbers.
-In `Option[int]` they specify only the type. If a reading is present,
-write it in parentheses after `Some`.
+> `export type Option[T consume] enum Some(T) | None`
+
+Read the declaration one part at a time.
+
+- `export type Option` declares a type named `Option` and makes it available
+  to other modules.
+- `T` in square brackets stands for a type we choose. It can be an integer,
+  a string or another type.
+- `enum` lists the possible variants. Read `|` as “or”. `Option` has two
+  variants. `Some(T)` holds one value of type `T`, and `None` means there
+  is no value.
+
+The sensor reports integers. We choose `int` for `T` and write
+`Option[int]`. Now `Some(T)` tells us that `Some` holds an integer.
+The square brackets specify the **type**. The parentheses after `Some`
+enclose the **actual value**.
 
 - `Some(7)` means the sensor reported seven degrees.
 - `Some(0)` means the sensor reported zero degrees.
 - `None` means there is no reading.
+
+The word `consume` in `[T consume]` also allows types whose values must
+be used exactly once. This requirement does not apply to `int`.
+See [Ownership and borrowing](ownership.md).
 
 In `ro item Option[int] = Some(7)`, the variable is named `item`,
 its type is `Option[int]`, and its initial value is `Some(7)`.
