@@ -6,7 +6,7 @@ fn main() Io {
     mut once = Once.new()
     mut count = 0
     match once.start() {
-        Some(consume guard) => { count = count + 1; guard.commit() }
+        Some(consume guard) => { count += 1; guard.commit() }
         None => assert(false)
     }
     assert(once.is_completed())
