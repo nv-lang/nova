@@ -58,6 +58,7 @@ A separate rule.
 
     def commit(self, day):
         paths = [self.source, *self.chapters, *self.extra_paths, *map(str, guard.CONTENTS.values()), str(guard.INDEX), str(guard.REVIEWS)]
+        paths = [Path(name).as_posix() for name in paths]
         self.run_git("add", "--", *paths)
         env = dict(os.environ, GIT_AUTHOR_DATE=f"{day}T12:00:00+00:00",
                    GIT_COMMITTER_DATE=f"{day}T12:00:00+00:00",

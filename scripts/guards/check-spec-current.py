@@ -385,7 +385,7 @@ def check_commit_discipline(root, base):
                      and path.suffix == ".md" and path != INDEX}
         if not decisions and REVIEWS not in changes:
             continue
-        review_refs = (f"{commit}^:{REVIEWS}", f"{commit}:{REVIEWS}")
+        review_refs = (f"{commit}^:{REVIEWS.as_posix()}", f"{commit}:{REVIEWS.as_posix()}")
         objects.update(review_refs)
         objects.update(oid for path in decisions for oid in changes[path])
         relevant.append((commit, changes, decisions, review_refs))
