@@ -51,9 +51,8 @@ A typed pointer is non-null. Use `Option[*T]` for a nullable C pointer.
 pointer binding cannot grant write access to the target. An explicit
 `*ro T` raises `E_REDUNDANT_POINTER_RO`.
 
-When reading through a field of type `*int`, Oracle can incorrectly
-require a `mut` receiver or parameter, as in `@p.read()` or `v.p.read()`
-(plan 296, finding 68).
+> **Nova Oracle limitation.** Reading a `*int` field through `@p.read()` or
+> `v.p.read()` can incorrectly require a `mut` receiver or parameter.
 
 Use `p.read()` for a pointer operation and `p*.read()` for a method
 of the target. Access fields as `p*.x`. Write one star per level,
@@ -62,9 +61,7 @@ as in `pp**.x`, with the stars and dot together. Neither `p*` nor
 on the target requires a writable pointer.
 [D483](decisions/02-types.md#current-d483)
 
-Oracle 0.1.17 reported “unexpected `.` in expression” for both
-`p*.x` and `p*.read()`. For the tested value record, `p.x` and
-`p.read().x` passed checking (plan 296, finding 10).
+Use `p.x` and `p.read().x`. The forms `p*.x` and `p*.read()` are invalid.
 
 For initialized storage, `p.read()` and `p.write(v)` follow the pointer
 mode. Use `unsafe` for operations on `*uninit T` and for pointer
@@ -98,6 +95,13 @@ fn main() Io -> () {
     }
     println(values[0])
 }
+```
+
+The program prints these lines.
+
+```text
+2
+20
 ```
 
 `zero_elements(count)` clears the representation of the elements.
@@ -153,10 +157,9 @@ sum payload, collection element, parameter or type argument.
 At an `extern` boundary, use `*T` or `*mut T` for addresses.
 Reference types are invalid there.
 
-Oracle 0.1.18 accepted named local references. The example returning
-a reference to a local passed checking and compilation without a run.
-The checker accepted `ref ro T` and reported `E_REF_TYPE_POSITION`
-for `ro ref T` (plan 296, findings 51–53).
+> **Nova Oracle limitation.** The compiler can accept a reference to a local
+> variable as a return value. It can also accept `ref ro T` and report
+> `E_REF_TYPE_POSITION` for `ro ref T`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_reference_return_example.nv -->
 
@@ -170,6 +173,12 @@ fn main() Io -> () {
     ro value = read_ref(n)
     println(value)
 }
+```
+
+The program prints one line.
+
+```text
+7
 ```
 
 [Executable example](../spec_tests/conformance/standalone/spec_reference_return_example.nv).
@@ -189,8 +198,8 @@ to its target. A frozen pointer field can still point to writable
 storage through `*mut T` (D175, D246).
 [Field rules](runtime.md).
 
-Oracle 0.1.18 allowed `o.inner.n = 4` through an `inner ro Inner` field
-despite the read-only view (registry entry 1495, plan 296, finding 63).
+> **Nova Oracle limitation.** The compiler may allow `o.inner.n = 4` even when
+> `inner ro Inner` forbids that write.
 
 ## Value placement and passing
 
@@ -234,3 +243,91 @@ other `#realtime` functions. The `#realtime nogc` form also forbids
 allocation on the managed heap. For cleanup and placement, see
 [Runtime semantics](runtime.md).
 [D172](decisions/06-concurrency.md#current-d172)
+
+## Copying and transferring ownership
+
+A ticket can be redeemed once. The declaration `consume ticket` makes
+`ticket` the owner. The call to `redeem` takes the ticket and returns
+its number. The program prints `42`. A second call would use a ticket
+that the caller no longer owns.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_ticket_example.nv -->
+
+```nova
+module standalone.spec_ticket_example
+
+type Ticket consume { number int }
+
+fn Ticket consume @redeem() -> int => @number
+
+fn main() Io -> () {
+    consume ticket = Ticket { number: 42 }
+    println(ticket.redeem())
+}
+```
+
+The program prints one line.
+
+```text
+42
+```
+
+- **Three levels of ownership strictness, two of them available on a type**
+  ([D447](decisions/02-types.md#current-d447)): an ordinary type copies
+  freely; `type X consume` — must-consume, has to be used up on every exit path
+  ([D133](decisions/02-types.md#current-d133)); `#no_copy type X` — **affine: cannot be
+  bound to a second name, but may be forgotten**. The third form covers the case
+  where an obligation to consume is meaningless — a value holding a counter
+  allocates nothing and has nothing to close, yet must not be copied, because
+  every copy would become a separate counter. The trait is **declared, not
+  inferred**: a structural check would see a plain number inside and conclude
+  "safe to copy" — the semantics contradict the field layout.
+- **Linearity is inherited by the container** ([D156](decisions/02-types.md#current-d156)): if the element is a must-consume
+  type, the collection is must-consume too. A `Vec[T consume]` must be
+  consumed — by a taking traversal (`for consume`), by passing it on, or by
+  returning it; there is no "is the container empty" check, because emptiness
+  is only known at run time. The form `Vec[T consume Cleanup[E]]` declares its
+  own cleanup that walks the elements and, per
+  [D432](decisions/02-types.md#current-d432), becomes affine — you may forget it, the
+  compiler inserts the call. A newtype over a must-consume type (`type Tx2 Tx`)
+  is the same one-value wrapper and must-consume too.
+- **An empty `Vec` and an empty slice allocate nothing** ([D232](decisions/02-types.md#current-d232)): `Vec[T].new()`
+  and a zero-length `[]T` have a null data pointer and `cap == len == 0`; memory is allocated only
+  on the first `push` / `reserve` / `cap(n)`. At `len == 0` the pointer carries no data contract:
+  it is never dereferenced or handed to `memcpy` as a source; across FFI emptiness is the pair
+  `(NULL, 0)`. An empty `str`'s pointer is unspecified (the `""` literal is interned); judge it by
+  `byte_len()`.
+- **A plain `[T]` admits only ordinary types** ([D156](decisions/02-types.md#current-d156)): a must-consume type is substituted only into a
+  `[T consume]` parameter, whose body the compiler checks strictly. A container is declared
+  `type Vec[T consume]`; its methods that drop or duplicate elements are written with a plain
+  `[T]` and are simply unavailable for a must-consume element. In such a type a plain-`[T]`
+  method may not take `consume x T`: the consuming form is written once, with `[T consume]`
+  (`E_CONSUME_PARAM_UNBOUNDED`). A method may have a pair of
+  forms that differ only by the marker -- a general `[T consume]` and a fast plain `[T]`: an
+  ordinary `T` takes `[T]`, a must-consume one `[T consume]`, and the results must agree (point 7,
+  [D464](decisions/10-overloading.md#current-d464)).
+  Order (point 8): `for consume x in v` goes from the first element to the last, while a
+  `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
+- **Automatic cleanup.** A single-name `consume x = expr` binding can
+  be cleaned up automatically. A `consume` parameter and the result
+  binding `consume out = consume s { … }` follow the
+  [runtime cleanup conditions](runtime.md#memory-and-resource-ownership).
+  D432 lists typed handler operations among the cleanup cases.
+  The effect operation declaration determines ownership. For example,
+  given `fn take(consume t Ticket) -> int`, both `take(t Ticket)` and
+  `take(t)` receive ownership. Omit `consume` in the handler parameter
+  list. A handler cannot consume a borrowed argument.
+  [D133](decisions/02-types.md#current-d133) →
+  [D432](decisions/02-types.md#current-d432)
+- **Read-only access through an alias.** If a local binding refers to
+  a value through a `ro` name, access through the binding remains `ro`.
+  This applies to `ro al = v`, `ro f = v.field`, and `ro e = v[i]`.
+  The compiler rejects returning such an alias as mutable, including
+  from an `if` or `match` arm. A fresh value, such as the result of
+  `.clone()`, keeps its own access mode.
+- **Tuple elements.** If you return an alias in a tuple, the compiler
+  checks access against the declared type of that element.
+  For `fn wrap(v []int) -> ([]int, int) => (v, v.len())`, the compiler
+  reports `E_READONLY_COERCE`. Use `(ro []int, int)` as the result type.
+  The check accepts a `ro` element, a fresh value, or a wholly stack
+  value. [D246](decisions/02-types.md#current-d246)

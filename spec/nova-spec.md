@@ -9,6 +9,12 @@
 Start with the [language overview](overview.md). If you already know Nova,
 you can go straight to the chapter you need.
 
+Use **Nova Oracle** to compile Nova programs. The chapters describe
+the language rules. Notes flag known limitations of Nova Oracle.
+
+**Carina** is an experimental compiler written in Nova.
+It currently supports only part of the language.
+
 ## Chapters
 
 1. [Language basics and syntax](syntax.md)

@@ -6,28 +6,70 @@
 
 Read the first program, then follow how expressions, names and control flow fit together.
 
-## Minimal examples
+<a id="minimal-examples"></a>
 
-In an executable program, `main` is the entry point. Its `Io` effect allows output.
+## Your first program
 
-<!-- nova-example: ../spec_tests/conformance/standalone/spec_hello_example.nv -->
+Let’s print a greeting in the console. You can use the console to enter
+text and read the program’s responses.
+
+A **function** is a part of a program you can call. Nova starts by running
+the function called `main`. To print a line, `main` calls `println`.
+The name `Io` in the declaration of `main` tells you that the function
+can read from or write to the console.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/greeting.nv -->
 
 ```nova
-module standalone.spec_hello_example
-
-fn double(x int) -> int => x * 2
+module standalone.greeting
 
 fn main() Io -> () {
-    println("hello")
-    println(double(21))
+    println("Привет, мир!")
 }
 ```
 
-Execution starts in `main`. The first call to `println` prints `hello`. The second prints `42`, the result of `double(21)`. In `double`, `x int` declares an integer parameter, `-> int` gives the result type and `=>` introduces the expression that computes the result.
+The program prints one line. The Russian greeting means “Hello, world!”
 
-## Names, values and arithmetic
+```text
+Привет, мир!
+```
 
-Use `ro` for a binding you only read and `mut` for a variable you intend to change. Here each item costs 7. Adding one to the initial count of 5 gives 6 items. The program prints `42`.
+| Notation | Meaning |
+| --- | --- |
+| `module standalone.greeting` | A module groups related declarations. This example belongs to the module named `standalone.greeting`. |
+| `fn main` | The keyword `fn` declares a function. Its name is `main`. |
+| `()` after `main` | The parentheses enclose the function’s parameters. In this example, `main` has no parameters. |
+| `Io` | The function can use console input and output. |
+| `-> ()` | The function returns no data to its caller. |
+| `{ }` | The braces enclose the instructions that run when the function is called. |
+| `println("Привет, мир!")` | Print the text between the quotes and start a new line. |
+
+**Why declare `Io`?**
+
+Printing a line changes what you see in the console. Nova groups
+operations such as reading and printing text under a name. Such a group
+is called an **effect**. The effect for console input and output is
+`Io`, short for *input/output*.
+
+By reading `fn main() Io -> ()` you can tell that `main` may use the
+console even before you read its instructions. See [Effects](effects.md)
+for other effects and how to handle them.
+
+<a id="names-values-and-arithmetic"></a>
+
+## Variables
+
+A **variable** stores a value under a name. For example, `price` can store
+the price of one notebook and `count` the number of notebooks.
+
+When you declare a variable, choose whether you can assign it a new value.
+
+- `ro` (read-only) lets you read the value. You cannot assign the variable
+  another value.
+- `mut` (mutable) lets you read the value and assign a new one.
+
+A notebook costs 7 rubles. The price stays fixed, so declare `ro price`.
+The buyer starts with five notebooks and adds one, so declare `mut count`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_bindings_example.nv -->
 
@@ -42,9 +84,62 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
+The `=` in a declaration sets the initial value. The statement
+`count += 1` means `count = count + 1`. Now `count` is `6` and `price`
+is still `7`. The program multiplies them and prints `42`.
+
+Use `ro` when you only need to read a variable. If you change `mut count`
+to `ro count`, the compiler rejects `count += 1` with
+[`E_LOCAL_NOT_MUT`](../spec_tests/conformance/neg/spec_bindings_readonly_neg.nv).
+
+## Passing a number to a function
+
+Let’s write a function called `double` that takes an integer and returns
+twice its value. An integer is a whole number, such as `21`. In Nova
+the type `int` tells you that a value is an integer.
+
+In `double(21)`, the value `21` is the **argument** you pass to the
+function. Inside the function, the **parameter** `x` names that value.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_hello_example.nv -->
+
+```nova
+module standalone.spec_hello_example
+
+fn double(x int) -> int => x * 2
+
+fn main() Io -> () {
+    println("hello")
+    println(double(21))
+}
+```
+
+The program prints these lines.
+
+```text
+hello
+42
+```
+
+Read the declaration of `double` from left to right.
+
+- `x int` declares an integer parameter named `x`.
+- `-> int` says the function returns an integer.
+- `=> x * 2` gives the expression that computes the result.
+
+The function
+`double` only multiplies numbers, so it needs no `Io`. The function
+`main` prints the result, so it declares `Io`.
+
 ## Choosing a branch with `if` and `else`
 
-An `if` condition has type `bool`. If it is true, the first block runs. Otherwise the optional `else` block runs. Here `12 >= 7` is true, so the program prints `enough`. Set `balance` to `5` to get `short`.
+An `if` condition has type `bool`. Its two possible values are `true` and `false`. If it is true, the first block runs. Otherwise the optional `else` block runs. Here `12 >= 7` is true, so the program prints `enough`. Set `balance` to `5` to get `short`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_branch_example.nv -->
 
@@ -60,6 +155,53 @@ fn main() Io -> () {
         println("short")
     }
 }
+```
+
+The program prints one line.
+
+```text
+enough
+```
+
+### Checking several conditions with `else if`
+
+If the first condition is false, use `else if` to check another one.
+You can repeat `else if`. The program checks conditions in order and runs
+only the first block whose condition is true. If all conditions are false,
+the final `else` block runs if present.
+
+The price is `7`. We call `pay` three times. With `5` we are short (`short`),
+with `7` we have the exact amount (`exact`), and with `12` we get change (`change`).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_else_if_example.nv -->
+
+```nova
+module standalone.spec_else_if_example
+
+fn pay(balance int) Io -> () {
+    ro price = 7
+    if balance < price {
+        println("short")
+    } else if balance == price {
+        println("exact")
+    } else {
+        println("change")
+    }
+}
+
+fn main() Io -> () {
+    pay(5)
+    pay(7)
+    pay(12)
+}
+```
+
+The program prints three lines.
+
+```text
+short
+exact
+change
 ```
 
 ## `for`, `while`, and `loop`
@@ -89,6 +231,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+6
+3
+2
+```
+
 `continue` skips the rest of the current iteration. `break` exits the loop. This program skips 2 and stops at 4, printing `1` and `3`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_steps_example.nv -->
@@ -105,44 +255,113 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+1
+3
+```
+
 In `for pattern in expr`, the expression after `in` is evaluated once
 before iteration (D58). The pattern must match every element. Tuple and
 record patterns are allowed. Use `..` for a partial record pattern.
-Each iteration creates a new binding. Bindings are immutable by default.
+Each iteration creates new variables. They are read-only by default.
 Use `mut` to allow reassignment (D32, D33).
 
-An annotation on a name in a pattern checks the element type (D486).
-Oracle 0.1.17 accepted `for n int in …`. Oracle 0.1.18 rejected
-`for (a int, b) in pairs` during parsing and ran the loop
-`for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
+You can specify a type after a name (D486). For example, in
+`for n int in numbers` the compiler checks that the elements of `numbers`
+have type `int`. When iterating over pairs, you can specify the type of
+one component. In `for (a int, b) in pairs` the compiler checks the type
+of the first component of each pair.
 
-`break` exits the loop and `continue` starts the next iteration.
-Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
-`break` targets the nearest loop. A line ending with `break` supplies
-no value. Only `loop` allows an expression on the same line after
-`break`. In `for` and `while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR`
-even inside an enclosing `loop`. A `while` loop has no `else`.
-The `continue` statement never takes a value.
+> **Nova Oracle limitation.** The compiler does not yet accept `(a int, b)` in a
+> `for` header. Use `for (a, b) in pairs`. The compiler infers the types of `a` and
+> `b` from the elements of `pairs`.
+
+### Getting a value from `loop`
+
+Under [D485](decisions/03-syntax.md#current-d485), `break expression`
+exits the nearest loop and makes the expression's result the value of
+the entire `loop`. For example, `ro answer = loop { break 6 * 7 }`
+sets `answer` to `42`.
+
+Find the first positive integer whose square exceeds `50`. In
+`ro first = loop { … }`, we can exit with `break n`. Then `first`
+gets `8` because `7 * 7 = 49` and `8 * 8 = 64`.
+
+> **Nova Oracle limitation.** The compiler does not yet support `break` with
+> a value. Use a plain `break` and read `n` after the loop.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
+
+```nova
+module standalone.spec_loop_result_example
+
+fn main() Io -> () {
+    mut n = 0
+    loop {
+        n += 1
+        if n * n > 50 { break }
+    }
+    println(n)
+}
+```
+
+The program prints one line.
+
+```text
+8
+```
+
+Write the expression on the same line as `break`. A line ending with
+`break` supplies no value. Only `loop` allows a value. In `for` and
+`while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR` even inside
+an enclosing `loop`. A `while` loop has no `else`. The `continue`
+statement never takes a value. Both `break` and `continue` themselves
+have type `never` (D25).
 
 Use a value-producing loop wherever an `if` expression can appear,
 including an initializer, an argument, an operand or a function’s
 final expression. The expected type applies to the values of the exits.
 For example, in `ro a u8 = loop { break 1 }` the literal has type `u8`.
-Transferring a value from a `consume` binding through `break` transfers
+Transferring a value from a variable declared with `consume` through `break` transfers
 ownership out of the loop under the same rules as returning it from a function.
 
 A `loop` with no `break` targeting it has type `never`. With only bare
 exits it has type `()`. With value exits it has the common type of
 their expressions, as for `match` arms. Mixing bare and value exits
 raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
-`E_LOOP_BREAK_TYPE_MISMATCH`. D485 specifies these diagnostics. In the
-tested examples Oracle reports `E_STMT_SEP_MISSING` at the first
-value after `break`, including in `for` and `while`. These examples
-do not establish exit typing or ownership transfer (plan 296, finding 16).
+`E_LOOP_BREAK_TYPE_MISMATCH`.
 
 ### Matching in a condition
 
-The pattern unpacks `Some(7)`. The guard checks that the value is positive, so this program prints `7`. With `None`, the body would be skipped.
+A sensor can report zero degrees or send no reading at all.
+How can we tell zero apart from a missing reading?
+
+The Nova standard library provides `Option` without an import.
+Here is a simplified version of [its declaration](../std/src/prelude/core.nv#L32).
+
+> `type Option[T] enum Some(T) | None`
+
+- `type Option` declares a type named `Option`.
+- `T` in square brackets stands for a type we choose. It can be an integer,
+  a string or another type.
+- `enum` lists the possible variants. Read `|` as “or”. `Option` has two
+  variants. `Some(T)` holds one value of type `T`, and `None` means there
+  is no value.
+
+The sensor reports integers. We choose `int` for `T` and write
+`Option[int]`. Now `Some(T)` tells us that `Some` holds an integer.
+The square brackets specify the **type**. The parentheses after `Some`
+enclose the **actual value**.
+
+- `Some(7)` means the sensor reported seven degrees.
+- `Some(0)` means the sensor reported zero degrees.
+- `None` means there is no reading.
+
+In `ro item Option[int] = Some(7)`, the variable is named `item`,
+its type is `Option[int]`, and its initial value is `Some(7)`.
+Print the number only if it is present and greater than zero.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_if_some_example.nv -->
 
@@ -157,6 +376,21 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+7
+```
+
+In `if Some(value) = item`, `Some(value)` is a **pattern**.
+When `item` holds `Some(7)`, the pattern matches and the variable `value`
+gets the number `7`. The program then checks the condition after `&&`
+(“and”) to see whether `value` is greater than zero.
+
+With `Some(0)`, the number is present but `0 > 0` is `false`.
+With `None`, the pattern does not match, so the program skips the
+comparison. In both cases the program prints nothing.
+
 `if pattern = expr` and `while pattern = expr` run the body when the
 pattern matches. Names from the pattern are in scope in the body and in
 an additional Boolean condition after `&&`. Use `ro` or `mut` for
@@ -168,10 +402,6 @@ a false guard ends the loop. Each iteration binds fresh values.
 The loop has type `()`. The first top-level `&&` starts the guard.
 Parenthesize a Boolean combination in the matched expression, as in
 `if ro ok = (a || b)`. A top-level `||` there is invalid.
-Oracle 0.1.18 linked a function called only in such a guard
-(plan 296, finding 59).
-The Carina build tested in plan 296, finding 17, rejected a pattern
-name after `&&`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_control_flow_example.nv -->
 
@@ -198,6 +428,15 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+3
+7
+0
+1
+```
+
 ## Pattern matching
 
 A `match` expression selects the first matching arm. The wildcard `_` accepts any remaining value. Here the second arm matches, so the result is `weekend`.
@@ -216,6 +455,12 @@ fn main() Io -> () {
     }
     println(kind)
 }
+```
+
+The program prints one line.
+
+```text
+weekend
 ```
 
 `match` tests arms from top to bottom. Write an arm as
@@ -238,14 +483,16 @@ An array pattern without `..` requires an exact length (D59). Each
 `_` skips one element. A single `..` at the start, middle or end
 matches zero or more elements. Thus `[a, .., z]` needs at least two
 elements. For `xs` of type `[]T`, `[head, ..rest]` binds the remaining
-elements as `rest` of type `[]T`. Oracle 0.1.18 also accepted the invalid
-pattern `[.., x, ..]` (plan 296, finding 109).
+elements as `rest` of type `[]T`.
 
-A record binding evaluates its source once (D411).
+> **Nova Oracle limitation.** The compiler can accept `[.., x, ..]`. Use only one
+> `..`.
+
+A declaration that unpacks a record evaluates its source once (D411).
 In `ro { x: rx, y, .. } = p`, the names are `rx` and `y`.
 Nest braces to destructure a field. At each level, include `..` if
 you omit fields. Value fields are copied and references remain shared.
-Use `mut` instead of `ro` for mutable bindings.
+Use `mut` instead of `ro` for mutable variables.
 
 Under [D486](decisions/03-syntax.md#current-d486), a variant pattern refers
 to the type being matched. A qualified pattern head `Type.Variant`
@@ -261,8 +508,9 @@ Neither a character nor a fractional literal matches an integer type (D489).
 
 Alternatives separated by `|` bind the same names with the same
 types. Each name takes its value from the matching alternative.
-On Oracle 0.1.17, `Pair(a, b) | Swap(b, a)` gave `12` for `a * 10 + b`
-on `Swap(1, 2)` where `21` was expected (registry entry 1510).
+
+> **Nova Oracle limitation.** For `Pair(a, b) | Swap(b, a)`, matching `Swap(1, 2)`
+> can give `12` instead of `21` for `a * 10 + b`. Use separate arms.
 
 | Position | Restrictions |
 |---|---|
@@ -271,19 +519,19 @@ on `Swap(1, 2)` where `21` was expected (registry entry 1510).
 | `if` or `while` condition | A single name requires `ro` or `mut`. Literals, alternatives, and a standalone `_` are rejected. |
 
 Position restrictions apply at every depth. A condition can
-declare a single binder with `if ro name = expr`. For a binding
+declare a single variable with `if ro name = expr`. For a variable
 inside a pattern, put the mode on the name, as in
 `Some(mut value)` or `Some(consume value)`. An annotation on a
 name checks its type. Use `..` to skip fields or elements.
 
-In bindings and `for` headers, literals, variant constructors, array
+In variable declarations and `for` headers, literals, variant constructors, array
 patterns and alternatives are invalid even in nested positions
 (`E_REFUTABLE_BINDING`). Destructure records and named tuples by field
 name in braces and positional tuples in parentheses. Omitting elements
 requires `..` in records, tuples and arrays.
 
-The outer mode of a binding supplies the default. Override it on
-individual names, as in `ro (mut a, b) = pair`. In a condition, a mode
+The mode before a pattern applies to each name that has no mode of its
+own. In `ro (mut a, b) = pair`, you can change `a` but only read `b`. In a condition, a mode
 cannot precede a compound pattern. An unmarked inner name is read-only.
 A nested wildcard such as `Some(_)` is allowed subject to ownership rules.
 [D34](decisions/03-syntax.md#current-d34) · [D486](decisions/03-syntax.md#current-d486)
@@ -296,7 +544,7 @@ need a catch-all. Incomplete coverage is an error
 D65
 
 `match @field` borrows the field and leaves it available.
-`match consume @field` transfers ownership to the arm bindings and
+`match consume @field` transfers ownership to the variables in the selected arm and
 consumes the source. Mark an owned linear payload with `consume`.
 D157 permits omission for a single forced transfer in the arm tail,
 a `return`, a sum variant constructor or a record literal. An ordinary
@@ -305,7 +553,7 @@ does not qualify.
 
 Neither `_` nor a name such as `_x` may discard a linear value.
 A name starting with `_` cannot be read. The prefixes `_nv_`, `_nova_`,
-`_at_` and `__` are reserved even in rest bindings and field shorthand
+`_at_` and `__` are reserved even when naming the rest of a sequence or using field shorthand
 (`E_RESERVED_NAME`, D487).
 [D461](decisions/03-syntax.md#current-d461)
 
@@ -327,6 +575,14 @@ fn main() Io -> () {
     println(describe(Payload.Second("second", 9)))
     println(describe(Payload.Second("zero", 0)))
 }
+```
+
+The program prints these lines.
+
+```text
+first=7
+second=9
+no positive value
 ```
 
 ### Record literals and patterns
@@ -359,6 +615,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+alice: 42
+```
+
 ## Separators
 
 A semicolon separates two statements on one line. The expression after `+` continues on the next line. Both forms of `match` select the arm for 3. The output is `three yes`.
@@ -381,6 +643,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+three yes
+```
+
 | Construct | Across lines | On one line |
 |---|---|---|
 | Statements | Newline | `;` |
@@ -401,9 +669,8 @@ A leading `+` is unary. A newline before a method call starting with
 preceding expression.
 [D49](decisions/03-syntax.md#current-d49)
 
-Oracle 0.1.16 rejects a leading `+` in a separate expression. Keep
-the addition sign after the first operand when continuing a sum.
-See plan 296, finding 45.
+> **Nova Oracle limitation.** The compiler rejects a leading `+` in a separate
+> expression. When splitting a sum across lines, keep `+` after the first operand.
 
 ## Numeric literals
 
@@ -424,6 +691,15 @@ fn main() Io -> () {
     println(exact as int)
     println(x.hypot(4.0))
 }
+```
+
+The program prints these lines.
+
+```text
+200
+true
+16777216
+5
 ```
 
 Write integers in decimal or with a `0x`, `0b`, or `0o` prefix.
@@ -459,16 +735,65 @@ integers are out of range for every unsigned type, including `uint`.
 
 When inferring a type argument from use, `42` contributes `int` (D499).
 If the element type is already `u8`, the same literal is checked against
-`u8`. Oracle 0.1.18 requires a type at `Vec.new()` even if `v.push(42)`
-follows. Use `Vec[int].new()` or `Vec[u8].new()` to specify the type.
+`u8`.
 
-An integer literal cannot supply a pointer implicitly. Oracle 0.1.18
-rejects `ro p *() = 0` with `E7301` (D227 names `E_LIT_PTR_NO_COERCE`).
-Use `None` for an absent pointer of type `Option[*T]`.
+> **Nova Oracle limitation.** The compiler may need the element type at `Vec.new()`
+> even if `v.push(42)` follows. Write `Vec[int].new()`.
 
-## Rebinding a name
+An integer literal cannot supply a pointer implicitly. D227 specifies `E_LIT_PTR_NO_COERCE` for `ro p *() = 0`. Use `None` for an absent pointer of type `Option[*T]`.
 
-The second binding reads the previous value, `7`, then binds `value` to `8`. The third binds the same name to a string. The program prints `count=8`.
+> **Nova Oracle limitation.** The compiler may report `E7301` instead.
+
+<a id="rebinding-a-name"></a>
+
+## Assignment and redeclaration
+
+An assignment changes the value of an existing variable. A declaration
+creates a new variable, even if it uses the same name.
+
+In this example, `count = count + 1` changes the original variable.
+Inside the `if` block, `ro price = price + 1` declares a second variable
+named `price`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_assignment_example.nv -->
+
+```nova
+module standalone.spec_assignment_example
+
+fn main() Io -> () {
+    mut count = 7
+    count = count + 1
+    println(count)
+
+    ro price = 7
+    if count > 0 {
+        ro price = price + 1
+        println(price)
+    }
+    println(price)
+}
+```
+
+The program prints these lines.
+
+```text
+8
+8
+7
+```
+
+The first
+`8` is the updated count. To calculate the inner price, Nova reads the
+outer price, `7`, and adds one. Outside the block, `price` still means
+the original variable.
+
+The association between a name and what it refers to is a **binding**.
+The inner declaration creates a new binding for `price`. The assignment
+to `count` keeps the same binding.
+
+You can also declare a name again in the same block. Here the second
+declaration uses `7` to compute `8`. The third inserts `8` into a string
+using `${value}`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_rebinding_example.nv -->
 
@@ -483,10 +808,16 @@ fn main() Io -> () {
 }
 ```
 
-A `ro`, `mut`, or `consume` declaration with an existing name creates
-a new binding. Its initializer reads the previous binding. The new
-type and mode may differ. The assignment `x = value` updates an
-existing mutable binding.
+The program prints one line.
+
+```text
+count=8
+```
+
+When you redeclare a name with `ro`, `mut` or `consume`, Nova evaluates
+the right-hand side first. The name still refers to the previous variable
+there. Nova then creates a new binding. The type and access mode can
+change. In the example above, `value` first names an integer and then a string.
 
 If the previous binding still owns a `consume` resource, rebinding
 its name in the same scope raises `E_REBIND_LIVE_CONSUME`.
@@ -500,11 +831,12 @@ can shadow an outer name. Leaving the block restores the outer name.
 
 If the previous binding is still live and the initializer ignores it,
 D347 specifies `W_SHADOW_UNRELATED`, suppressible with `#allow(shadow)`.
-Oracle 0.1.16 does not implement this warning (plan 181, R5).
+
+> **Nova Oracle limitation.** This warning may be missing.
 
 ## String interpolation — `"... ${expr} ..."`
 
-Inside double quotes, `${...}` inserts the value of an expression. The program prints `Ada: 42`.
+Inside double quotes, `${...}` inserts the value of an expression.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolate_example.nv -->
 
@@ -518,15 +850,22 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+Ada: 42
+```
+
 In an ordinary string, `${expr}` uses `Display` and `${expr:?}` uses
 `Debug`. Primitives support both. To derive both for a record, use
 `#impl(Display + Debug)`. Specify at least one protocol in `#impl`
 and separate names with `+`. The derived display lists field values
 in declaration order, as in `Point(1, 2)`. Debug includes their names,
 as in `Point { x: 1, y: 2 }`. The alternate form `${p:#?}` requests
-multiline debug output. Oracle 0.1.16 can print it on one line
-for a derived record formatter (plan 296, finding 43).
-[D186](decisions/02-types.md#current-d186) · D229
+multiline debug output. [D186](decisions/02-types.md#current-d186) · D229
+
+> **Nova Oracle limitation.** A derived formatter for a record may print a single
+> line even in multiline mode.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_interpolation_example.nv -->
 
@@ -544,15 +883,25 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+point: Point(1, 2)
+literal: ${p}
+é
+```
+
 To customize output, implement `@display(mut f Fmt)` or
 `@debug(mut f Fmt)`. An explicit implementation overrides the derived
 method. The formatter combines byte output through `Write` with access
 to the format options. Use `f.kind()` to inspect the requested format,
 `f.alternate()` to test `#` and `f.pad(bytes)` to apply padding once.
 Once the formatter has applied padding, the caller must not pad again.
-For composite and user-defined values, Oracle still runs the outer padding
-step unconditionally. Precision does not automatically truncate these
+Precision does not automatically truncate these
 values. A custom formatter can read `f.precision()`.
+
+> **Nova Oracle limitation.** The compiler always applies outer padding to composite
+> and user-defined values.
 
 D374 · D419 → [D422](decisions/02-types.md#current-d422)
 
@@ -580,6 +929,13 @@ fn main() Io -> () {
     println("${number:04}")
     println("${price:.2}")
 }
+```
+
+The program prints these lines.
+
+```text
+0042
+2.50
 ```
 
 In `${expr:SPEC}`, write the options in this order.
@@ -635,6 +991,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+items: 3
+one
+two
+```
+
 Without a tag, interpolated values are formatted through `Display`.
 A backslash escapes a backtick, another backslash or a dollar sign.
 Other backslash sequences are preserved as text.
@@ -649,7 +1013,7 @@ To omit it, put the backtick immediately after the last character.
 
 ### Tagged templates
 
-A name before the opening backtick identifies the function to call.
+The function name before the opening backtick is the tag. The compiler calls this function with two arguments.
 The first argument, `parts []str`, contains the text segments.
 The second, `args []T`, contains the evaluated `${expr}` values.
 There is one more segment than there are values. The function
@@ -671,6 +1035,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+count=[7].
+```
+
 ## Byte literals and embedded files
 
 Each pair of hexadecimal digits gives one byte. The program prints the length `4`, the first byte `222` (hexadecimal `DE`) and the empty length `0`.
@@ -687,6 +1057,14 @@ fn main() Io -> () {
     println(bytes[0])
     println(empty.len())
 }
+```
+
+The program prints these lines.
+
+```text
+4
+222
+0
 ```
 
 The literal `x"deadbeef"` produces a four-byte `[]u8` in written order.
@@ -722,6 +1100,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+count=[7].
+path: C:\new
+4
+```
+
 ## Embedding files and directories
 
 For these three examples, put [hello.txt](../spec_tests/conformance/standalone/spec_example_assets/hello.txt) and [other.dat](../spec_tests/conformance/standalone/spec_example_assets/other.dat) in a directory named `spec_example_assets` next to the source file. The first file contains `hello` with no trailing newline. The program prints `hello` and the byte count `5`.
@@ -737,6 +1123,13 @@ fn main() Io -> () {
     println(text)
     println(bytes.len())
 }
+```
+
+The program prints these lines.
+
+```text
+hello
+5
 ```
 
 The compiler resolves the free calls `embed`, `embed_str` and `embed_dir`
@@ -775,6 +1168,14 @@ fn main() Io -> () {
     println(files.has("hello.txt"))
     println(files.has("other.dat"))
 }
+```
+
+The program prints these lines.
+
+```text
+1
+true
+false
 ```
 
 `embed_dir` walks subdirectories recursively. It skips names beginning
@@ -823,6 +1224,14 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+2
+hello.txt
+true
+```
+
 An immutable `EmbeddedDir` provides `len()`, `has(path)`, sorted `paths()`
 and a read-only `entries()` view. Each `EmbeddedEntry` has a `path` and
 `data`. The call `get(path)` returns `Option[[]u8]`. Treat the embedded
@@ -856,6 +1265,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+7
+```
+
 A reserved word cannot name a variable, parameter, field, method, type,
 function or module path component. This restriction applies even where
 the grammar expects a name. There is no escape syntax. Use `input`
@@ -871,8 +1286,9 @@ an ordinary name, including a module path component (D443).
 
 A prelude name such as `int` can be shadowed locally. D83 calls for a
 warning in this case. The specific lint `W_PRELUDE_SHADOW` applies
-to top-level declarations (D125). Oracle issued no warning in a probe
-using the local name `int`.
+to top-level declarations (D125).
+
+> **Nova Oracle limitation.** A local name such as `int` may trigger no warning.
 
 A declared type name must have at least two characters
 (`E_TYPE_NAME_TOO_SHORT`). Reserve single letters for type parameters.
@@ -913,83 +1329,6 @@ Do not use them for other purposes.
   (`into_str()`, `into_raw()`, D131). A universal `v.into()`
   (Rust-style, target type from context) does **not** exist in Nova — only
   concrete named methods.
-- **Linearity is inherited by the container** ([D156](decisions/02-types.md#current-d156)): if the element is a must-consume
-  type, the collection is must-consume too. A `Vec[T consume]` must be
-  consumed — by a taking traversal (`for consume`), by passing it on, or by
-  returning it; there is no "is the container empty" check, because emptiness
-  is only known at run time. The form `Vec[T consume Cleanup[E]]` declares its
-  own cleanup that walks the elements and, per
-  [D432](decisions/02-types.md#current-d432), becomes affine — you may forget it, the
-  compiler inserts the call. A newtype over a must-consume type (`type Tx2 Tx`)
-  is the same one-value wrapper and must-consume too.
-- **An empty `Vec` and an empty slice allocate nothing** ([D232](decisions/02-types.md#current-d232)): `Vec[T].new()`
-  and a zero-length `[]T` have a null data pointer and `cap == len == 0`; memory is allocated only
-  on the first `push` / `reserve` / `cap(n)`. At `len == 0` the pointer carries no data contract:
-  it is never dereferenced or handed to `memcpy` as a source; across FFI emptiness is the pair
-  `(NULL, 0)`. An empty `str`'s pointer is unspecified (the `""` literal is interned); judge it by
-  `byte_len()`.
-- **A plain `[T]` admits only ordinary types** ([D156](decisions/02-types.md#current-d156)): a must-consume type is substituted only into a
-  `[T consume]` parameter, whose body the compiler checks strictly. A container is declared
-  `type Vec[T consume]`; its methods that drop or duplicate elements are written with a plain
-  `[T]` and are simply unavailable for a must-consume element. In such a type a plain-`[T]`
-  method may not take `consume x T`: the consuming form is written once, with `[T consume]`
-  (`E_CONSUME_PARAM_UNBOUNDED`). A method may have a pair of
-  forms that differ only by the marker -- a general `[T consume]` and a fast plain `[T]`: an
-  ordinary `T` takes `[T]`, a must-consume one `[T consume]`, and the results must agree (point 7,
-  [D464](decisions/10-overloading.md#current-d464)).
-  Order (point 8): `for consume x in v` goes from the first element to the last, while a
-  `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
-- **Automatic cleanup.** A single-name `consume x = expr` binding can
-  be cleaned up automatically. A `consume` parameter and the result
-  binding `consume out = consume s { … }` follow the
-  [runtime cleanup conditions](runtime.md#memory-and-resource-ownership).
-  D432 lists typed handler operations among the cleanup cases.
-  The effect operation declaration determines ownership. For example,
-  given `fn take(consume t Ticket) -> int`, both `take(t Ticket)` and
-  `take(t)` receive ownership. Omit `consume` in the handler parameter
-  list. A handler cannot consume a borrowed argument.
-  [D133](decisions/02-types.md#current-d133) →
-  [D432](decisions/02-types.md#current-d432)
-- **Read-only access through an alias.** If a local binding refers to
-  a value through a `ro` name, access through the binding remains `ro`.
-  This applies to `ro al = v`, `ro f = v.field`, and `ro e = v[i]`.
-  The compiler rejects returning such an alias as mutable, including
-  from an `if` or `match` arm. A fresh value, such as the result of
-  `.clone()`, keeps its own access mode.
-- **Tuple elements.** If you return an alias in a tuple, the compiler
-  checks access against the declared type of that element.
-  For `fn wrap(v []int) -> ([]int, int) => (v, v.len())`, the compiler
-  reports `E_READONLY_COERCE`. Use `(ro []int, int)` as the result type.
-  The check accepts a `ro` element, a fresh value, or a wholly stack
-  value. [D246](decisions/02-types.md#current-d246)
-- **Tuple with named fields.** Pass required fields by position and fields
-  with defaults by name. Declare fields with defaults after required fields.
-  D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
-  `fn g(x int = 0, y int)`. Oracle accepts the former (registry entry 1096).
-  Destructure by field name with `{ x, y }`.
-  Use `(x, y)` for a tuple with positional fields.
-  [D102](decisions/03-syntax.md#current-d102) ·
-  [D215](decisions/02-types.md#current-d215) →
-  [D482](decisions/02-types.md#current-d482)
-- **Anonymous tuple with named components.** The result of
-  `fn loc() -> (file str, line int)` is a stack value. Do not apply
-  `value`. Structural identity includes names, so replacing `file` with
-  `path` changes the type. Supply required components by position, as in
-  `("main.nv", 42)`. Only components with defaults accept named arguments.
-  Use `l.file` and `ro { file, line } = l`. Neither `.0` nor positional
-  destructuring is valid. Oracle rejects the signature before checking
-  its uses (plan 296, finding 97).
-  [D469](decisions/02-types.md#current-d469)
-- **Three levels of ownership strictness, two of them available on a type**
-  ([D447](decisions/02-types.md#current-d447)): an ordinary type copies
-  freely; `type X consume` — must-consume, has to be used up on every exit path
-  ([D133](decisions/02-types.md#current-d133)); `#no_copy type X` — **affine: cannot be
-  bound to a second name, but may be forgotten**. The third form covers the case
-  where an obligation to consume is meaningless — a value holding a counter
-  allocates nothing and has nothing to close, yet must not be copied, because
-  every copy would become a separate counter. The trait is **declared, not
-  inferred**: a structural check would see a plain number inside and conclude
-  "safe to copy" — the semantics contradict the field layout.
 - `Display`/`@display(mut f Fmt)` — string representation for
   `${expr}` interpolation. Use `#impl(Display)` for a derived implementation
   ([D422](decisions/02-types.md#current-d422), [D186](decisions/02-types.md#current-d186)).
@@ -1011,6 +1350,10 @@ Do not use them for other purposes.
 - Test names — natural-language strings: `test "insert and get"`,
   not `"test_insert_and_get"`.
 
+See [Ownership and borrowing](ownership.md#copying-and-transferring-ownership)
+for rules on copying and consuming values and [Type system](types.md#named-tuples)
+for tuples with named fields.
+
 ### Built-in names and types
 
 No import is needed for `Option` or `Result`. Both checks print `true`.
@@ -1026,6 +1369,13 @@ fn main() Io -> () {
     println(item.is_some())
     println(result.is_ok())
 }
+```
+
+The program prints these lines.
+
+```text
+true
+true
 ```
 
 `Self` denotes the receiver type in a method or the type satisfying
@@ -1049,7 +1399,7 @@ a supported escape sequence for a control character under
 
 ## Visibility and module declarations
 
-Another module can call `answer`. Its helper `twice` stays inside this module. The program prints `42`.
+Another module can call `answer`. Its helper `twice` stays inside this module.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_visibility_example.nv -->
 
@@ -1061,6 +1411,12 @@ fn twice(n int) -> int => n * 2
 export fn answer() -> int => twice(21)
 
 fn main() Io -> () { println(answer()) }
+```
+
+The program prints one line.
+
+```text
+42
 ```
 
 See [Modules](modules.md) for declaration visibility, `priv` scopes,
@@ -1090,6 +1446,12 @@ module standalone.spec_documentation_example
 export fn square(n int) -> int => n * n
 
 fn main() Io -> () { println(square(3)) }
+```
+
+The program prints one line.
+
+```text
+9
 ```
 
 Write an attribute as `#name` or `#name(…)` without square brackets
@@ -1138,10 +1500,10 @@ warrants a warning. A comment just before a record's closing brace has
 no field to document. A separate `///` line after the last variant of a
 multiline sum documents the next declaration.
 
-Oracle can reject adjacent `//!` and `///` lines or attach the next
-declaration’s description to the last sum variant. At the end of a file
-an error can replace a warning. An empty block, a late `//!` or repeated
-module documentation can go without a warning (plan 296, findings 80–82).
+> **Nova Oracle limitation.** Adjacent `//!` and `///` lines can cause an error. The
+> last variant can receive the next declaration’s description. At end of file an
+> error can replace a warning. Warnings can be missing for an empty block, a late
+> `//!` or repeated module documentation.
 
 ### Conditional declarations
 
@@ -1161,6 +1523,12 @@ fn platform() -> str => "other"
 fn main() Io -> () { println(!platform().is_empty()) }
 ```
 
+The program prints one line.
+
+```text
+true
+```
+
 A filename suffix before `.nv` selects a target system for a peer file
 in a folder module or a standalone test. The suffixes are `_windows`,
 `_linux`, `_macos`, `_unix` and `_posix`.
@@ -1174,7 +1542,9 @@ decreasing precedence. Parentheses group tests. For example,
 `#cfg((os.linux || os.macos) && !feature.legacy)`
 requires either system and the absence of the feature. All attributes
 must match when several apply (D99).
-Oracle can reject a second attribute before a function (plan 296, finding 79).
+
+> **Nova Oracle limitation.** The compiler can reject a second `#cfg` before a
+> function.
 
 The compiler checks declaration syntax even for an inactive function,
 but skips semantic checks of its body. Inactive functions do not
@@ -1197,6 +1567,13 @@ fn main() Io -> () {
     }
     println("joined")
 }
+```
+
+The program prints these lines.
+
+```text
+child
+joined
 ```
 
 In `supervised { … }`, start a child fiber with the statement
@@ -1231,6 +1608,13 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+3
+14
+```
+
 Use `spawn consume a, b { … }` or `detach consume a, b { … }` to transfer
 bindings at launch. The list is checked and transferred as a unit.
 In `spawn consume x = expr { … }`, the child binds the result to `x`.
@@ -1252,6 +1636,12 @@ fn main() Io -> () {
         spawn consume result = input * 2 { println(result) }
     }
 }
+```
+
+The program prints one line.
+
+```text
+42
 ```
 
 Use a single channel family in `select { … }`. A
@@ -1279,6 +1669,12 @@ fn main() Io Detach -> () {
         None = rx => { println("closed") }
     }
 }
+```
+
+The program prints one line.
+
+```text
+7
 ```
 
 In parentheses after `supervised`, you can specify a token `cancel: tok`,
@@ -1425,19 +1821,19 @@ With `NOVA_PANIC_FORMAT=json`, the report is one JSON line starting with
 the field `"nova_failure":1`. The `site` field identifies the panic or throw site,
 `trace` lists propagation sites and `trace_dropped` counts omitted sites.
 When `!!` turns an `Err` into a failure, the throw site is the `!!`
-expression. The `Err` value may have been created earlier. Oracle can
-label this site `(?)` in text output.
+expression. The `Err` value may have been created earlier.
 
-For a failed `assert`, Oracle can include the location only in the
-message and omit the `at` line or the `site` field
-(plan 296, finding 77, registry entry 2369).
+> **Nova Oracle limitation.** A text report can label `!!` as `(?)`. For a failed
+> `assert` the location may appear only in the message, without an `at` line or a
+> `site` field.
 
 The `kind` field distinguishes `fail`, `typed`, `panic` and `cancel`.
 For a typed failure, `payload_type` identifies the payload type.
 The `suppressed` field lists suppressed cleanup failures. The format controls output only. Access from a handler through `report()` is
-specified separately. Oracle support is limited (plan 296, finding 9).
-[Report fields and programmatic access](effects.md#failure-reports).
+specified separately. [Report fields and programmatic access](effects.md#failure-reports).
 [D462](decisions/08-runtime.md#current-d462) · [D463](decisions/08-runtime.md#current-d463)
+
+> **Nova Oracle limitation.** Access to the report from code is limited.
 
 ## Topics moved to other chapters
 

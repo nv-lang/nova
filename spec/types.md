@@ -14,12 +14,13 @@ a colon separates a field name from its value, as in `id: 1`.
 [D184](decisions/03-syntax.md#current-d184)
 
 Local `ro` and `mut` declarations require `=` and an initializer
-(`E_BINDING_REQUIRES_INIT`). Omit the type to infer it. If both type
-and initializer are absent, Oracle 0.1.16 reports an expected type
-without this code (plan 296, finding 48). In destructuring,
+(`E_BINDING_REQUIRES_INIT`). Omit the type to infer it. In destructuring,
 the leading mode applies to names without their own modifier. In
 `ro (mut a, b) = pair`, only `a` can be reassigned.
 [D486](decisions/03-syntax.md#current-d486)
+
+> **Nova Oracle limitation.** If both type and initializer are missing, the compiler
+> may ask for a type without reporting `E_BINDING_REQUIRES_INIT`.
 
 The mode before a local name controls assignment to that name. A mode
 before its type controls access to the contents.
@@ -36,9 +37,11 @@ writes through the pointer.
 D176 · [D246](decisions/02-types.md#current-d246)
 
 Permission to write directly through `ro a mut T` does not by itself
-authorize transfer to a second mutable binding. Oracle 0.1.16 rejects
-`mut b = a` for a heap record with `E_READONLY_COERCE` but accepts
-the tested value record. See plan 296, finding 47.
+authorize transfer to a second mutable binding.
+
+> **Nova Oracle limitation.** The compiler can accept `mut b = a` for a value record
+> even when it rejects the same assignment for a heap record with
+> `E_READONLY_COERCE`.
 
 For a parameter, write `a T` for read-only access, `mut a T` for mutable
 access or `consume a T` for ownership transfer. Both `ro a T` and `a ro T`
@@ -47,7 +50,7 @@ valid for a parameter (`E_PARAM_TYPE_POS_MUT_RETRACTED`), including
 slices and fixed arrays.
 D445
 
-For results, use `-> T` or `-> ro T` for a read-only view. Oracle rejects
+For results, use `-> T` or `-> ro T` for a read-only view. Nova Oracle rejects
 `-> mut T` as redundant (`E_REDUNDANT_RETURN_MUT`). This does not affect
 `-> *mut T`, which controls writes through a pointer. A consume type
 carries its own ownership obligation. Both `-> consume T` and `-> T consume`
@@ -92,8 +95,8 @@ parentheses, or named fields in braces. On one
 line, put `|` only between variants. In a multiline declaration, start each variant
 with `|`. See [Type conversions](conversions.md) for discriminants.
 
-Oracle 0.1.17 also accepts `type Color | Red | Green` without the required
-`enum` marker (plan 296, finding 56).
+> **Nova Oracle limitation.** The compiler can accept `type Color | Red | Green`
+> without the required `enum`.
 
 Named tuple fields are always public (D222, amended). Both `priv` and
 `pub` on a field raise `E_TUPLE_NO_PRIV`. A type-level `priv` cannot
@@ -138,10 +141,9 @@ explicitly (D432) or the compiler reports `D133-not-consumed`.
 Temporary borrowing does not allow `ro ticket = make_ticket()`.
 Diagnostics point to the source expression.
 
-In Oracle 0.1.17 the existing-binding probe printed `released 7` before
-`7`. The compiler rejected the initializer form in expression position.
-The call `make_ticket().number()` printed only `7` without cleanup
-(plan 296, finding 18, registry entry 1107 for the temporary).
+> **Nova Oracle limitation.** The compiler can reject a block with an initializer in
+> expression position. A temporary in `make_ticket().number()` may go without
+> cleanup.
 
 ### Recursive types and `indirect`
 
@@ -229,6 +231,52 @@ uses the serialized field names and omits skipped fields. A sum description
 includes its tagging scheme. Recursive references use `Ref`.
 The consuming library chooses how to interpret the description.
 
+## Named tuples
+
+A tuple groups several values. Here the fields of `Point` have names.
+The declaration `ro { x, y } = point` binds each field by name.
+The program prints `5`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_named_tuple_example.nv -->
+
+```nova
+module standalone.spec_named_tuple_example
+
+type Point(x int, y int)
+
+fn main() Io -> () {
+    ro point = Point(2, 3)
+    ro { x, y } = point
+    println(x + y)
+}
+```
+
+The program prints one line.
+
+```text
+5
+```
+
+- **Tuple with named fields.** Pass required fields by position and fields
+  with defaults by name. Declare fields with defaults after required fields.
+  D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
+  `fn g(x int = 0, y int)`. Destructure by field name with `{ x, y }`.
+  Use `(x, y)` for a tuple with positional fields.
+  [D102](decisions/03-syntax.md#current-d102) ·
+  [D215](decisions/02-types.md#current-d215) →
+  [D482](decisions/02-types.md#current-d482)
+- **Anonymous tuple with named components.** The result of
+  `fn loc() -> (file str, line int)` is a stack value. Do not apply
+  `value`. Structural identity includes names, so replacing `file` with
+  `path` changes the type. Supply required components by position, as in
+  `("main.nv", 42)`. Only components with defaults accept named arguments.
+  Use `l.file` and `ro { file, line } = l`. Neither `.0` nor positional
+  destructuring is valid. [D469](decisions/02-types.md#current-d469)
+
+> **Nova Oracle limitation.** The compiler can accept
+> `type BadOrder(a int = 7, b int)`. It does not yet support the anonymous result
+> `(file str, line int)`.
+
 ## Constructing values
 
 Write record fields in braces. State the type once in a binding, as in
@@ -244,15 +292,17 @@ same type as the result (D60, rule 5). Matching field names alone do not suffice
 The literal creates a new record. Explicit fields after the spread
 replace the copied values. For a variable with the field's name, use
 the shorthand `{ ...p, y }`. Supply all required fields.
-Oracle 0.1.18 accepts `{ x: 9, ...c }` and rejects a second spread with `E_RECORD_SPREAD_DUPLICATE`.
-A valid update of a `value` record can fail to build (plan 296, findings 90–91).
+
+> **Nova Oracle limitation.** The compiler can accept `{ x: 9, ...c }`. A second
+> spread triggers `E_RECORD_SPREAD_DUPLICATE`. A valid update of a `value` record
+> can fail to build.
 
 For the tuple `type Point(int, int)`, call `Point(2, 3)`. Positional
 fields start at zero, as in `p.0`. On records and named tuples use
-the field name, as in `p.x`. In Oracle 0.1.17 the positional form
-passed checking but failed during C compilation. The named form
-built and ran (plan 296, finding 23).
-[D37](decisions/03-syntax.md#current-d37)
+the field name, as in `p.x`. [D37](decisions/03-syntax.md#current-d37)
+
+> **Nova Oracle limitation.** Positional access can pass checking but fail during C
+> compilation.
 
 Write a fieldless variant without parentheses. If only one visible
 sum declares the name, the variant name alone suffices. If several
@@ -263,9 +313,7 @@ position. Inference from a neighboring expression does not supply it.
 
 Without an expected type, qualify the variant, as in `Color.Red`.
 An ambiguity diagnostic must name both sums and request `Type.Variant`.
-Oracle 0.1.18 reports `E_AMBIGUOUS_VARIANT` for `ro c = Red` when
-both `Color.Red` and `Signal.Red` are in scope (plan 296, finding 57).
-[D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
+For example, `ro c = Red` is ambiguous when both `Color.Red` and `Signal.Red` are visible (`E_AMBIGUOUS_VARIANT`). [D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
 
 An annotation `[]T` can supply the type of an empty array.
 Use `[]T.new(cap: …)` to reserve capacity. In
@@ -307,6 +355,15 @@ fn main() Io -> () {
     println(empty.len())
     println(items[0])
 }
+```
+
+The program prints these lines.
+
+```text
+boxes: 5
+4
+0
+4
 ```
 
 ### Dynamic and fixed-length arrays
@@ -357,10 +414,10 @@ parameter are visible to the caller. For the temporary view passed
 directly to a read-only `[]T` parameter, see [type conversions](#type-conversions)
 (D500). An exact overload match takes precedence. There is no implicit
 conversion from `[]T` to `[N]T`.
-Oracle rejects the repetition form in the example. Its initial check
-can miss a wrong element count or spread in a fixed array literal.
-The code generator rejects both. An incompatible
-array assignment can pass checking and fail in Clang (plan 296, findings 89 and 92).
+
+> **Nova Oracle limitation.** Repetition is not yet supported. An incorrect element
+> count or spread in a fixed array literal can fail only during code generation. An
+> incompatible array assignment can fail only during C compilation.
 
 The method `a.len()` returns the `int` constant `N`. The method `a.ptr()`
 returns the address of the first element as `*T` for a `ro` binding or
@@ -370,10 +427,7 @@ The caller must ensure
 that the pointer is used only while the array is alive. The compiler does not
 check this pointer lifetime.
 
-For a read-only array `a` of type `[2]int`, Oracle 0.1.18 rejects
-the binding `ro p *mut int = a.ptr()` with
-`E_POINTER_MUT_FROM_RO_SOURCE`. The type annotation cannot grant
-write access (plan 296, finding 93).
+For a read-only array `a` of type `[2]int`, `ro p *mut int = a.ptr()` is invalid (`E_POINTER_MUT_FROM_RO_SOURCE`). A type annotation cannot grant write access.
 
 ## Collection literals
 
@@ -389,7 +443,9 @@ In a dynamic array literal, interleave elements and spreads, as in
 the same element type. Elements appear in source order. In an array literal,
 `[...xs]` copies the array. Construction takes linear time in the total
 length of the result.
-An invalid spread can pass Oracle checking and fail in Clang (plan 296, finding 92).
+
+> **Nova Oracle limitation.** An invalid spread can pass checking and fail during C
+> compilation.
 
 A key inside square brackets is an expression. The default result type
 is `HashMap[K, V]`. Keys must share a type `K` and values a type `V`.
@@ -416,9 +472,10 @@ The type must support insertion via `insert`. For a new entry before the first
 spread it uses `insert_new` if available. This method may be private.
 Otherwise it uses `insert`. During and after a spread it uses `insert`
 because the key may already exist.
-When a function returns a map literal, Oracle can fail during code
-generation with `E_CODEGEN_TYPE_UNKNOWN` (plan 296, finding 78, registry entry 2370).
 [D108](decisions/03-syntax.md#current-d108) · [D450](decisions/02-types.md#current-d450)
+
+> **Nova Oracle limitation.** Returning a map literal from a function can cause
+> `E_CODEGEN_TYPE_UNKNOWN` during code generation.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 
@@ -443,6 +500,13 @@ fn main() Io -> () {
     println(counted.requested)
     println(counted.count)
 }
+```
+
+The program prints these lines.
+
+```text
+2
+2
 ```
 
 ## Extending a vector
@@ -526,10 +590,7 @@ step is allowed per position. If a method result needs wrapping in a
 sum, make one step explicit.
 [D429](decisions/02-types.md#current-d429)
 
-Oracle 0.1.18 wraps the `ro int` result of `b.read()` in the returned
-sum `ro Boxed` by calling the constructor for `Boxed.Number`. The same
-implicit conversion could cause a crash in Oracle 0.1.17
-(see plan 296, finding 76).
+For example, when a function returns `ro Boxed`, the `ro int` result of `b.read()` is wrapped in `Boxed.Number`.
 
 A direct argument to a read-only `[]T` parameter can be a fixed array
 `[N]T` with the same element type, including a record field or a call
@@ -545,7 +606,9 @@ this proof create an owned `[]T` explicitly. For local bindings, fields,
 returns, and `mut` or `consume` positions, always create an owned `[]T`
 explicitly. An exact overload match takes precedence. This rule neither
 converts elements nor applies in reverse. Use the bound `[S Contiguous[T]]`
-when any contiguous storage will do. Oracle rejected arrays passed from a local
-binding, a field and a call result with `E7301` (registry entry 1983).
+when any contiguous storage will do.
+
+> **Nova Oracle limitation.** The compiler can reject a fixed array passed from a
+> local variable, a field or a function result with `E7301`.
 
 [Conversion rules and executable examples](conversions.md).

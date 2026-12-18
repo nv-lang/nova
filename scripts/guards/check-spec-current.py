@@ -58,6 +58,7 @@ def chapter_path(feature, language):
     return SPEC / f"{feature}{suffix}"
 
 EXAMPLE_MARKER = re.compile(r"^<!-- nova-example: ([^\s]+) -->$", re.MULTILINE)
+EXAMPLE_OUTPUT = re.compile(r"\n\n(?:[^\n]+\n\n)?```text\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 EXAMPLE_CODE = re.compile(r"\n\n```nova\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 FIXTURE_ROOT = Path("spec_tests/conformance")
 
@@ -258,6 +259,13 @@ def check_examples(root, features):
             code = re.sub(r"\A(?:[ \t]*(?://[^\n]*)?\n)*", "", source)
             if code.rstrip("\n") != block[1].rstrip("\n"):
                 raise ValueError(f"{path.name}: example differs from {marker[1]}")
+            expected = re.findall(r"^// EXPECT_STDOUT(?: (.*))?$", source, re.MULTILINE)
+            if not expected and re.search(r"(?m)^[ \t]*(?:[^/\n]*=>[ \t]*)?print(?:ln)?\s*\(", code):
+                raise ValueError(f"{path.name}: declare EXPECT_STDOUT in {marker[1]}")
+            if expected:
+                output = EXAMPLE_OUTPUT.match(body, block.end())
+                if not output or output[1] != "\n".join(expected) + "\n":
+                    raise ValueError(f"{path.name}: show exact output immediately after {marker[1]}")
 
 
 def assert_pair(paths, label, pairs):

@@ -10,9 +10,9 @@ Nova — компилируемый язык системного програм
 
 ## Как читать спецификацию
 
-Для первого знакомства пройдите главы по порядку. Начните с
-[первой программы](syntax.ru.md#минимальные-примеры). Найдите в ней функции
-`main` и `double`. Почему в сигнатуре `main` есть `Io`, а у `double` его нет?
+Начните с [первой программы](syntax.ru.md#первая-программа).
+Она выводит приветствие в консоль. Затем вы узнаете, как дать значению
+имя и [передать число функции](syntax.ru.md#как-передать-число-функции).
 
 1. [Основы языка и синтаксис](syntax.ru.md). Начните с первой программы. Затем разберите выражения, имена и управление потоком выполнения.
 2. [Система типов](types.ru.md). Начните с аннотаций и объявлений типов. Затем перейдите к созданию значений, массивов и коллекций.
@@ -33,10 +33,13 @@ Nova — компилируемый язык системного програм
 
 ## Центральная идея
 
-Вызов `double(21)` вычисляет `42`. Функция `main` дважды вызывает `println`
-и выводит сначала `hello`, затем `42`. Для вывода она использует эффект
-`Io`, указанный в её сигнатуре. Эффект описывает
-набор операций. Обработчик определяет, как их выполнить.
+В первой программе функция `main` выводит приветствие. В её объявлении
+указан `Io` — так в Nova называют операции ввода и вывода в консоли.
+Набор таких операций называют **эффектом**. Способ их выполнения
+определяет **обработчик**.
+
+В примере с двумя функциями `double(21)` вычисляет `42` без обращения
+к консоли. Результат выводит `main`, поэтому только ей нужен `Io`.
 
 Если экспортируемая функция напрямую вызывает операцию эффекта, укажите
 эффект в сигнатуре. Для закрытой функции компилятор может вывести прямые
@@ -89,13 +92,13 @@ Nova — компилируемый язык системного програм
     отбирает исходники, но сам по себе не выбирает C toolchain: `--target`
     зарезервирован для отдельной интеграции кросс-компилятора. Условие
    записывается из атомов `os.<имя>` и `feature.<имя>`; запись
-   `key = "value"` с 0.1.18 — ошибка. Набор возможностей берётся из явного
+   `key = "value"` ошибочна. Набор возможностей берётся из явного
    `--features`, затем из `NOVA_FEATURES` и пуст, если не задано ни то, ни
    другое; явный `--features` заменяет переменную окружения, а не дополняет
    её. Каждый атом проверяется до вычисления условия, поэтому неизвестное
    имя ОС — ошибка и под `!`.
     Для функций applicability target предшествует duplicate checks и resolve
-    ([D495](decisions/07-modules.md#d495)): неактивные функции сохраняют AST
+    ([D495](decisions/07-modules.md#current-d495)): неактивные функции сохраняют AST
     identity, но их тела не проходят semantic checking. Это не новая ось
     перегрузки и не меняет правила для `Type`/`Const` или module/peer.
 2. **Память: managed по умолчанию (current: Boehm conservative GC; v1.0+:
@@ -113,13 +116,13 @@ Nova — компилируемый язык системного програм
    меньше. Hi-res measurement (uv_hrtime) — отдельная задача после bootstrap.
 
    **Дизайн-цель v1.0+:** concurrent GC, p99 < 1ms на типичных workloads
-   ([decisions/05-memory.md#d6](decisions/05-memory.md#d6),
+   ([D6](decisions/05-memory.md#current-d6),
    [Plan 25 G3b](../docs/plans/25-production-readiness-roadmap.md#g3-memory-management--главное-упрощение-runtimeа)).
 
    Escape analysis оставляет на стеке всё, что не утекает (без GC overhead).
    Для real-time зон (звук, торговля, embedded) — атрибут `#realtime nogc fn`
-   ([D172 §7](decisions/06-concurrency.md#d172-realtimeblocking-sync-class-annotation-system-plan-1036);
-   исторически блок `realtime nogc { }`, [D64](decisions/04-effects.md#d64),
+   ([D172 §7](decisions/06-concurrency.md#current-d172);
+   исторически блок `realtime nogc { }`, [D64](decisions/04-effects.md#L4155),
    retracted Plan 113), сочетаемый с `region { }` для arena-allocations
    (⚠ `region` в текущем компиляторе не реализован).
 
@@ -127,34 +130,34 @@ Nova — компилируемый язык системного програм
    `gc.heap_size()`, `gc.collect()`, `gc.live_count()` доступны без import.
 3. **Структурная типизация + вывод типов везде.**
 4. **Protocols + data вместо классов.** Никакого наследования. Структурные
-   контракты через `protocol` (см. [decisions/01-philosophy.md#d1](decisions/01-philosophy.md#d1), [decisions/02-types.md#d42](decisions/02-types.md#d42)).
+   контракты через `protocol` (см. [D1](decisions/01-philosophy.md#d1-парадигма-protocols--data-без-классов), [D42](decisions/02-types.md#current-d42)).
    На fn-типовой протокол-границе expected-слот предоставляет каждый метод,
    требуемый found-callee; типы параметров и возврата методов и receiver
    mutability/consume совпадают точно, а эффект-строки проверяются включением
-   ([D497](decisions/02-types.md#d497)). Присваивания обычных значений и нерешённые
+   ([D497](decisions/02-types.md#current-d497)). Присваивания обычных значений и нерешённые
    generic/Any-случаи не входят в это ужесточение.
 5. **Контракты в сигнатуре.** `requires`/`ensures`/`invariant` —
    опциональны, но проверяются статически где можно.
 6. **Структурированная конкурентность поверх M:N-планировщика (кодовое имя рантайма —
    Vela).** `spawn`/`supervised`/`detach`/cancel-token'ы — те же fiber'ы
    (mco-coroutines), что несут async/await-инфраструктуру из раздела выше.
-   **`main()` сам исполняется как файбер** ([D92](decisions/06-concurrency.md#d92),
+   **`main()` сам исполняется как файбер** ([D92](decisions/06-concurrency.md#current-d92),
    ретракция Правила 6, 2026-07-25) — блокирующие park/wake-операции
    (`Time.sleep`, `TcpListener.accept()`, `Channel.recv()`) легальны
    **прямо в `main()`**, без обёртки в `supervised { spawn { … } }`.
    То же самое верно и **прямо в теле `supervised { … }`** без
-   промежуточного `spawn` ([D439](decisions/06-concurrency.md#d439),
+   промежуточного `spawn` ([D439](decisions/06-concurrency.md#current-d439),
    2026-07-30) — но такая прямая блокирующая операция НЕ защищена
    `timeout:`/`cancel:` этого scope (enforcement живёт только в join-цикле,
    который стартует после statement'ов тела); для защиты дедлайном/токеном
    нужен `spawn { … }`.
    Выбор канала и ожидание асинхронной файловой операции перепроверяют
-   готовность при парковке ([D93](decisions/06-concurrency.md#d93)).
+   готовность при парковке ([D93](decisions/06-concurrency.md#d93-parkwake--нормативный-runtime-primitive-для-блокирующих-операций)).
    Владелец области передаёт основную пользовательскую ошибку ребёнка
    внешнему обработчику `Fail` один раз после ожидания детей, выбора
    основной ошибки и очистки. [D414](decisions/06-concurrency.md#current-d414)
    Супервизия падений — обычный эффект `Supervisor`
-   ([D416](decisions/06-concurrency.md#d416)): готовые политики
+   ([D416](decisions/06-concurrency.md#current-d416)): готовые политики
    `escalate()`/`stop()`, пользовательские — handler-литерал
    `on_child_fail(idx, err) -> Decision`. Внимание: документированная в D416§2
    сериализация `on_child_fail` на drive-файбере рантаймом пока НЕ
@@ -163,7 +166,7 @@ Nova — компилируемый язык системного програм
    другого, исключения нет. Naming-конвенции для этого слоя —
    [`docs/dev/mn-coding-conventions.md`](../docs/dev/mn-coding-conventions.md).
    **Модель памяти между файберами** ([D415](decisions/06-concurrency.md#d415-data-race-freedom--share-атрибут-capture-check-consume-в-spawn-plan-1733),
-   [D441](decisions/06-concurrency.md#d441), 2026-07-31): `mut`-захват — линейный ресурс одного файбера, пересекать
+   [D441](decisions/06-concurrency.md#current-d441), 2026-07-31): `mut`-захват — линейный ресурс одного файбера, пересекать
    границу (`spawn`/`detach`/`parallel for`/канал/`with`-обработчик вокруг
    fiber-содержащего тела) может только явным move (`consume`), `ro`-видом
    или значением из белого списка синхронизированных типов (`Atomic*`,
@@ -177,10 +180,10 @@ Nova — компилируемый язык системного програм
    ребёнка — а если тело потребило биндинг ЯВНО (`a.close()`, передача в
    `consume`-параметр), не срабатывает вовсе (амендмент №456, 2026-08-08: те
    же дизарм-точки и рантайм drop-флаг, что у
-   [D432](decisions/02-types.md#d432) §4/§5; повторная очистка потреблённого
+   [D432](decisions/02-types.md#current-d432) §4/§5; повторная очистка потреблённого
    значения нарушала бы exactly-once D131/D133).
    **Возврат КОРТЕЖЕМ — тоже потребление** (амендмент
-   [D133](decisions/02-types.md#d133) от 2026-09-14, реестр 221.1 №1092):
+   [D133](decisions/02-types.md#current-d133) от 2026-09-14, реестр 221.1 №1092):
    `fn f(consume a T, consume b T) -> (T, T) => (a, b)` отдаёт caller'у оба
    владения, как `return a` отдаёт одно. До амендмента перечень мест
    потребления кортежа не упоминал, и такая функция отвергалась как «не
@@ -289,7 +292,7 @@ Nova — компилируемый язык системного програм
 - **Null** — только `Option[T]`
 - **Исключения как невидимое control flow** — только эффект `Fail[E]`
 - **`async`/`await` ключевые слова** — suspension это ambient runtime
-  ([D62](decisions/04-effects.md#d62)), эффекты в типах: `Net`, `Io`, `Db`
+  ([D62](decisions/04-effects.md#current-d62)), эффекты в типах: `Net`, `Io`, `Db`
 - **Перегрузка операторов на произвольные типы**
 - **Макросы как препроцессор** — только typed comptime (как Zig)
 - **Глобальное изменяемое состояние** — `mut` поля/параметры
@@ -308,18 +311,18 @@ Nova — компилируемый язык системного програм
 
 | Identifier | Категория | Где валиден | См. |
 |---|---|---|---|
-| `Self` | referential type | в любом type-контексте — refers к receiver-типу метода / типу удовлетворяющему protocol'у | [D66](decisions/02-types.md#d66) |
-| `any` | top-type | везде; runtime type-tag для downcast'а | [D54](decisions/03-syntax.md#d54) |
-| `never` | bottom-type | return type не-возвращающих функций (`throw`, `panic`, `loop`) | [D26](decisions/08-runtime.md#d26) |
-| `Option[T]`, `Some`, `None` | sum-тип в prelude | везде | [D26](decisions/08-runtime.md#d26) |
-| `Result[T, E]`, `Ok`, `Err` | sum-тип в prelude | везде | [D26](decisions/08-runtime.md#d26) |
-| `Error` | record-тип в prelude | для `throw err` | [D26](decisions/08-runtime.md#d26) |
-| `RuntimeError` | sum-тип в prelude | bottom-уровневые runtime-ошибки | [D26](decisions/08-runtime.md#d26) |
-| `RuntimeNoneError` | unit-тип в prelude | бросается через `expr!!` на `Option` | [D85](decisions/04-effects.md#d85) |
-| `Effect[E, IRT]` | first-class тип handler'а эффекта `E` с типом interrupt-VAL `IRT` (default `never` через D88); sugar `Effect[E]` ≡ `Effect[E, never]` | везде | [D61](decisions/04-effects.md#d61), [D87](decisions/04-effects.md#d87), [D88](decisions/03-syntax.md#d88) |
-| `Fail[E]`, `Fail` | стандартный эффект | в effect-row сигнатуры | [D25](decisions/04-effects.md#d25), [D65](decisions/04-effects.md#d65) |
-| `Io`, `Net`, `Db`, `Fs`, `Time`, `Random`, `Log`, `Trace`, `Ask[T]`, `Alloc[R]`, `Detach`, `Blocking` | стандартные эффекты | в effect-row сигнатуры | [D2 (REVISED)](decisions/04-effects.md#d2), [D50](decisions/06-concurrency.md#d50) |
-| `int`, `i8`-`i64`, `u8`-`u64`, `f32`, `f64`, `str`, `bool`, `byte` | примитивные типы | везде | [D44](decisions/03-syntax.md#d44), [D27](decisions/03-syntax.md#d27) |
+| `Self` | referential type | в любом type-контексте — refers к receiver-типу метода / типу удовлетворяющему protocol'у | [D66](decisions/02-types.md#current-d66) |
+| `any` | top-type | везде; runtime type-tag для downcast'а | [D54](decisions/03-syntax.md#current-d54) |
+| `never` | bottom-type | return type не-возвращающих функций (`throw`, `panic`, `loop`) | [D26](decisions/08-runtime.md#current-d26) |
+| `Option[T]`, `Some`, `None` | sum-тип в prelude | везде | [D26](decisions/08-runtime.md#current-d26) |
+| `Result[T, E]`, `Ok`, `Err` | sum-тип в prelude | везде | [D26](decisions/08-runtime.md#current-d26) |
+| `Error` | record-тип в prelude | для `throw err` | [D26](decisions/08-runtime.md#current-d26) |
+| `RuntimeError` | sum-тип в prelude | bottom-уровневые runtime-ошибки | [D26](decisions/08-runtime.md#current-d26) |
+| `RuntimeNoneError` | unit-тип в prelude | бросается через `expr!!` на `Option` | [D85](decisions/04-effects.md#current-d85) |
+| `Effect[E, IRT]` | first-class тип handler'а эффекта `E` с типом interrupt-VAL `IRT` (default `never` через D88); sugar `Effect[E]` ≡ `Effect[E, never]` | везде | [D61](decisions/04-effects.md#current-d61), [D87](decisions/04-effects.md#d87-effecte-irt--параметризация-handler-типом-interruptа), [D88](decisions/03-syntax.md#d88-default-значения-generic-параметров) |
+| `Fail[E]`, `Fail` | стандартный эффект | в effect-row сигнатуры | [D25](decisions/04-effects.md#d25-throw-и-параметризация-faile), [D65](decisions/04-effects.md#d65-полная-семантика-fail-гибрид-faile--fail-lookup-prelude-runtimeerror-и-error) |
+| `Io`, `Net`, `Db`, `Fs`, `Time`, `Random`, `Log`, `Trace`, `Ask[T]`, `Alloc[R]`, `Detach`, `Blocking` | стандартные эффекты | в effect-row сигнатуры | [D2 (REVISED)](decisions/04-effects.md#d2-эффекты-вместо-ключевых-слов-asyncthrowsunsafe), [D50](decisions/06-concurrency.md#current-d50) |
+| `int`, `i8`-`i64`, `u8`-`u64`, `f32`, `f64`, `str`, `bool`, `byte` | примитивные типы | везде | [D44](decisions/03-syntax.md#current-d44), [D27](decisions/03-syntax.md#current-d27) |
 
 Эти identifier'ы можно **переопределить локально** (например, тип
 `Net` пользовательской библиотеки), но это — анти-паттерн. Линтер
@@ -328,7 +331,7 @@ Nova — компилируемый язык системного програм
 ## Что замораживает выпуск
 
 Тег замораживает ровно то, что несёт `#stable(since = "...")`, — и ничего
-сверх ([D460](decisions/01-philosophy.md#d460)).
+сверх ([D460](decisions/01-philosophy.md#d460-тег-замораживает-только-помеченное-stable)).
 
 | интерфейс | обещание |
 |---|---|

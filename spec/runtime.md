@@ -73,8 +73,9 @@ primary. If the body threw, its failure stays primary. After catching the
 primary failure, call `suppressed()` to read the other failures in the order
 they occurred. With only one failure the list is empty. A panic during
 cleanup takes precedence over a thrown body failure (D314).
-In the two-error probe, Oracle 0.1.17 and 0.1.18 printed the suppressed failures
-in reverse order in both text and JSON reports (plan 296, finding 102).
+
+> **Nova Oracle limitation.** Text and JSON reports can list two suppressed failures
+> in reverse order.
 
 D189 removed `okdefer`, `errdefer` and `defer |result|`. Use
 `defer(o ScopeOutcome) { … }` and match `Success`, `Failure(_)` and
@@ -107,13 +108,13 @@ once on stderr and continues cleanup. The
 [exit event](effects.md#observing-cleanup) reports the duration and
 whether cleanup exceeded the threshold.
 
-In Oracle 0.1.17 and 0.1.18 the resource method is `exit_timeout_ms()` and the
-application operation is `default_exit_timeout_ms()`. The innermost
+The resource method is `exit_timeout_ms()` and the application operation is `default_exit_timeout_ms()`. The innermost
 active handler supplies the application setting. Exceeding the threshold
 does not throw `CleanupTimeoutError` or stop cleanup. D188 R4 retains
 the threshold selection from D192 and removes forced interruption.
-In Oracle 0.1.17 and 0.1.18 an implicit call to the resource method can fail to
-link when there is no explicit call (plan 296, finding 103).
+
+> **Nova Oracle limitation.** An implicit call to `exit_timeout_ms()` can fail to
+> link if there is no explicit call.
 
 In `#realtime` the runtime skips threshold selection. The cleanup
 method must be `#realtime` and cannot suspend.
@@ -131,10 +132,10 @@ ends. The action runs on every exit that unwinds the scope (D162, D314).
 | Structural cancellation | `Failure` |
 | Panic | `Panic` carrying the message |
 
-A process exit through `exit` skips these actions. The Oracle prelude
+A process exit through `exit` skips these actions. The Nova Oracle prelude
 describes typed cancellation. In `Failure(err)`, test for that payload
 with `if err is CancelError`. The payload representation remains under
-review (plan 296, finding 100). The exit that started
+review. The exit that started
 unwinding determines the outcome. A cleanup failure after a successful
 body becomes the primary failure. If both throw, the body failure is
 primary and the cleanup failure is suppressed. A panic takes precedence
@@ -150,7 +151,9 @@ matching `Fail` effect. On a `Panic` outcome the resource must not throw
 A `cleanup` method may also suspend, except under `#realtime`. It cannot
 launch children, run parallel work or open a `supervised` scope
 (D159, D191). D191 specifies `E_CLEANUP_FORBIDDEN_OPERATION`.
-Oracle 0.1.17 and 0.1.18 accepted `supervised` inside `@cleanup` (plan 296, finding 101).
+
+> **Nova Oracle limitation.** The compiler can accept `supervised` inside
+> `@cleanup`.
 
 A `Cleanup[Never]` binding adds no `Fail` requirement to the caller
 (D194). Other operations in the caller keep their own effects.
@@ -167,8 +170,9 @@ time without external cancellation, tolerates repeated cleanup and makes
 no assumptions about Nova's failure frames (D201). The attribute records
 the author's guarantee. Calling an unmarked foreign function from cleanup
 warrants `W_FFI_CANCEL_UNSAFE`. Ordinary Nova helpers need no such mark.
-Oracle checks direct calls by simple name in the current module.
-Imported foreign functions are outside this lint check.
+
+> **Nova Oracle limitation.** The warning covers direct calls by simple name in the
+> current module. It does not cover imported foreign functions.
 
 ### Cleanup order
 
@@ -190,6 +194,15 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+body
+second cleanup
+first cleanup
+7
+```
+
 ## Panic and process exit
 
 An ordinary `assert(condition)` runs in both contract modes. For a
@@ -206,7 +219,7 @@ assertion raises a panic. Scope cleanup runs while panic unwinds.
 the process with the supplied code without unwinding the stack.
 Perform required cleanup before calling it. The treatment of
 `Application` finalizers remains
-open (plan 296, finding 31).
+open.
 [D13](decisions/08-runtime.md#current-d13) · D195
 
 [Panic message preservation with `defer`](../spec_tests/conformance/standalone/p679_assert_message_survives_cleanup.nv).
@@ -218,21 +231,17 @@ body returns, the runtime drains the root scope. Calling `exit(code, msg)`
 bypasses this wait.
 [D92](decisions/06-concurrency.md#current-d92)
 
-In Oracle 0.1.15 the worker pool shuts down on return from `main`
-after the root scope finishes. Calling `runtime.shutdown()` returns
-immediately without stopping or restarting the pool. It reports
-`has no effect` on stderr from the main flow or `refused` from a
-fiber on a worker.
+> **Nova Oracle.** The worker pool stops when `main` returns after the root scope
+> finishes. `runtime.shutdown()` neither stops nor restarts it. It reports
+> `has no effect` from the main flow and `refused` from a worker fiber.
 
 Detached fibers can keep working during the `NOVA_EXIT_GRACE_MS`
-interval. The release requests cancellation of remaining fibers
+interval. The runtime requests cancellation of remaining fibers
 when the interval expires and reports them on stderr. The default is
 1000 ms. Zero disables waiting. After requesting cancellation, the
 runtime waits up to the configured interval again, capped at 1000 ms.
 The process can exit with the code from `main` while fibers remain.
-The specification leaves the
-cancellation order (plan 296, finding 24)
-unresolved.
+The specification leaves the cancellation order unresolved.
 [D50](decisions/06-concurrency.md#current-d50) · [D92](decisions/06-concurrency.md#current-d92) · D136
 
 ## Parameter modes and fields
@@ -305,6 +314,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+150
+```
+
 ### Local aliases
 
 A named local cannot have reference type `ref T` or `ref mut T` for
@@ -363,10 +378,10 @@ a C-compatible signature, no captures and an empty effect row.
 All effects, including `Fail`, are forbidden.
 [D282](decisions/08-runtime.md#current-d282) · D353
 
-For a C interface that accepts a pointer and a byte count, Oracle 0.1.18
-provides `s.ptr()` and `s.byte_len()`. D294 calls the read-only pointer
-method `as_ptr()`. A string or slice need not end in a zero byte.
+For a C interface that accepts a pointer and a byte count, D294 specifies `s.as_ptr()` and `s.byte_len()`. A string or slice need not end in a zero byte.
 Do not read past its length to look for one (D418).
+
+> **Nova Oracle limitation.** Use `s.ptr()` and `s.byte_len()`.
 
 For a C string, `s.to_cstr()` allocates a copy, appends a zero byte and
 panics on an embedded zero. With a writable buffer and positive size,
@@ -397,12 +412,10 @@ address and integer from a runtime test function. Match the field order,
 alignment and padding on the C side. The target ABI determines how
 the struct is returned.
 
-In Oracle 0.1.18, passing `Region[str](raw)` directly or through an
-unannotated binding to a parameter of type `Region[int]` succeeded.
-With the binding explicitly typed as `Region[str]`, the call failed
-with `E7301`. Extracting `.0` from a wrapper around `*int` passed checking
-but failed to compile in C. The same access worked with `*()`
-(plan 296, wave 56).
+> **Nova Oracle limitation.** The compiler can accept `Region[str](raw)` as
+> `Region[int]` directly or through an untyped variable. An explicit `Region[str]`
+> annotation exposes the mismatch (`E7301`). Reading `.0` from a wrapper around
+> `*int` can fail during C compilation even if it works for `*()`.
 
 ## Value placement and passing
 
@@ -439,16 +452,18 @@ an argument or used in an intermediate expression.
 
 A `#realtime` function cannot suspend and can call only `#realtime`
 functions and primitives. Ordinary functions can call it. Adding
-`nogc` also forbids managed heap allocation. Oracle 0.1.15 does
-not support a `region` block as an exception to this restriction.
-[D172](decisions/06-concurrency.md#current-d172) · [D6](decisions/05-memory.md#current-d6)
+`nogc` also forbids managed heap allocation. [D172](decisions/06-concurrency.md#current-d172) · [D6](decisions/05-memory.md#current-d6)
+
+> **Nova Oracle limitation.** A `region` block does not yet provide an exception to
+> the allocation restriction.
 
 When a `consume` value is boxed as a protocol value, the box takes
 ownership. The original is consumed and the box carries the cleanup
 obligation. D465 requires rejection of a borrowed box that could escape
-(`E_CONSUME_PROTOCOL_BORROW`). Do not rely on Oracle 0.1.18 to enforce
-this restriction (registry entry 572). A generic bound such as
+(`E_CONSUME_PROTOCOL_BORROW`). A generic bound such as
 `[T Write]` does not create a protocol box.
+
+> **Nova Oracle limitation.** The compiler can miss this borrowing violation.
 
 ## Caller location
 
@@ -468,10 +483,10 @@ The compiler creates one static record per file and line pair.
 There is no runtime call to `caller_loc()`.
 
 A message with a supplied location reports the call site first and
-the actual check site last. Oracle 0.1.15
-omitted the second location (plan 296, finding 34)
-in probes with `requires` and `assert`.
-[D468](decisions/08-runtime.md#current-d468)
+the actual check site last. [D468](decisions/08-runtime.md#current-d468)
+
+> **Nova Oracle limitation.** Reports for `requires` and `assert` can omit the
+> second location.
 
 [Caller location test](../spec_tests/conformance/standalone/m280_e1_caller_loc_here.nv).
 

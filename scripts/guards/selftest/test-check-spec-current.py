@@ -203,17 +203,26 @@ A separate rule.
         code = "module standalone.example\nfn main() => println(42)\n"
         for index, chapter in enumerate(self.chapters):
             target = f"spec_tests/conformance/standalone/example_{index}.nv"
-            self.write(target, code)
+            self.write(target, "// EXPECT_STDOUT 42\n" + code)
             markup = f"<!-- nova-example: ../{target} -->\n\n```nova\n{code}```\n"
-            self.write(chapter, self.citation + "\n\n" + markup)
+            self.write(chapter, self.citation + "\n\n" + markup + "\n```text\n42\n```\n")
         self.check(error="example fixtures differ between languages")
 
     def test_example_must_match_fixture(self):
         target = "../spec_tests/conformance/standalone/example.nv"
         fixture = "spec_tests/conformance/standalone/example.nv"
         source = "module standalone.example\nfn main() => println(42)\n"
-        self.write(fixture, "// EXPECT_STDOUT 42\n\n" + source)
         markup = f"<!-- nova-example: {target} -->\n\n```nova\n{source}```\n"
+        self.write(fixture, source)
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\n\n" + markup)
+        self.check(error="declare EXPECT_STDOUT")
+        self.write(fixture, "// EXPECT_STDOUT 42\n\n" + source)
+        for suffix in ("", "\n```text\n43\n```\n", "\nExplanation.\n\nLater.\n\n```text\n42\n```\n"):
+            for chapter in self.chapters:
+                self.write(chapter, self.citation + "\n\n" + markup + suffix)
+            self.check(error="show exact output immediately")
+        markup += "\nOutput follows.\n\n```text\n42\n```\n"
         for chapter in self.chapters:
             self.write(chapter, self.citation + "\n\n" + markup)
         self.check()

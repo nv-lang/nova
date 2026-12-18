@@ -19,10 +19,9 @@ and automatic cleanup.
 
 ## How to read the specification
 
-If you are new to Nova, read the chapters in order. Start with the
-[first program](syntax.md#minimal-examples). Find the functions `main`
-and `double`. Why does the signature of `main` include `Io` while the
-signature of `double` omits it?
+Start with [your first program](syntax.md#your-first-program). It prints
+a greeting in the console. Then learn how to name values and
+[pass a number to a function](syntax.md#passing-a-number-to-a-function).
 
 1. [Language basics and syntax](syntax.md). Read the first program, then follow how expressions, names and control flow fit together.
 2. [Type system](types.md). Start with annotations and declarations, then construct values, arrays and collections.
@@ -43,11 +42,13 @@ signature of `double` omits it?
 
 ## Central idea
 
-The call `double(21)` computes `42`. The function `main` calls `println`
-twice to print `hello` and then `42`. It uses the `Io` effect declared
-in its signature for this output.
-An effect describes a set of operations. A handler determines how to
-perform them.
+In the first program, `main` prints a greeting. Its declaration includes
+`Io`, the name for console input and output. Nova calls a group of
+operations like these an **effect**. A **handler** determines how to
+perform the operations.
+
+In the later example, `double(21)` computes `42` without using the
+console. Only `main` prints the result, so only `main` needs `Io`.
 
 If an exported function calls an effect operation directly, declare
 the effect in its signature. For a private function, the compiler can
@@ -100,13 +101,13 @@ language explicitly optimized for the pair "LLM writes, human reviews".
     source inclusion only and does not select or invoke a C toolchain; `--target`
     is reserved for a separate C-toolchain integration. A condition is
    written from atoms `os.<name>` and `feature.<name>`; the `key = "value"`
-   notation is an error from 0.1.18. The feature set comes from an explicit
+   notation is invalid. The feature set comes from an explicit
    `--features`, then from `NOVA_FEATURES`, and is empty when neither is
    given; an explicit `--features` replaces the environment variable
    instead of adding to it. Every atom is checked before the condition is
    evaluated, so an unknown OS name is an error under `!` as well.
     For function items, target applicability precedes duplicate checks and
-    resolution ([D495](decisions/07-modules.md#d495)): inactive functions retain
+    resolution ([D495](decisions/07-modules.md#current-d495)): inactive functions retain
     their AST identity but their bodies are not semantically checked. This is not
     a new overload axis and does not change the `Type`/`Const` or module/peer rules.
 2. **Memory: managed by default (current: Boehm conservative GC; v1.0+:
@@ -125,14 +126,14 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    bootstrap.
 
    **Design goal for v1.0+:** concurrent GC, p99 < 1ms on typical workloads
-   ([decisions/05-memory.md#d6](decisions/05-memory.md#d6),
+   ([D6](decisions/05-memory.md#current-d6),
    [Plan 25 G3b](../docs/plans/25-production-readiness-roadmap.md#g3-memory-management--главное-упрощение-runtimeа)).
 
    Escape analysis keeps everything that does not escape on the stack
    (no GC overhead). For real-time zones (audio, trading, embedded) there is
    the `#realtime nogc fn` attribute
-   ([D172 §7](decisions/06-concurrency.md#d172-realtimeblocking-sync-class-annotation-system-plan-1036);
-   historically the `realtime nogc { }` block, [D64](decisions/04-effects.md#d64),
+   ([D172 §7](decisions/06-concurrency.md#current-d172);
+   historically the `realtime nogc { }` block, [D64](decisions/04-effects.md#L4155),
    retracted in Plan 113), combinable with `region { }` for arena allocations
    (⚠ `region` is not implemented in the current compiler).
 
@@ -140,34 +141,34 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    `gc.heap_size()`, `gc.collect()`, `gc.live_count()` available without import.
 3. **Structural typing + type inference everywhere.**
 4. **Protocols + data instead of classes.** No inheritance. Structural
-   contracts via `protocol` (see [decisions/01-philosophy.md#d1](decisions/01-philosophy.md#d1), [decisions/02-types.md#d42](decisions/02-types.md#d42)).
+   contracts via `protocol` (see [D1](decisions/01-philosophy.md#d1-парадигма-protocols--data-без-классов), [D42](decisions/02-types.md#current-d42)).
    At fn-type protocol boundaries, the expected slot must provide every method
    required by the found callee; method parameter/return types and receiver
    mutability/consume match exactly, while effect rows use inclusion
-   ([D497](decisions/02-types.md#d497)). Plain value assignments and unresolved
+   ([D497](decisions/02-types.md#current-d497)). Plain value assignments and unresolved
    generic/Any cases are outside this tightening.
 5. **Contracts in the signature.** `requires`/`ensures`/`invariant` —
    optional, but statically checked where possible.
 6. **Structured concurrency on top of an M:N scheduler (runtime codename —
    Vela).** `spawn`/`supervised`/`detach`/cancel tokens — the same fibers
    (mco-coroutines) that carry the async/await infrastructure from the
-   section above. **`main()` itself runs as a fiber** ([D92](decisions/06-concurrency.md#d92),
+   section above. **`main()` itself runs as a fiber** ([D92](decisions/06-concurrency.md#current-d92),
    retraction of Rule 6, 2026-07-25) — blocking park/wake operations
    (`Time.sleep`, `TcpListener.accept()`, `Channel.recv()`) are legal
    **directly in `main()`**, without wrapping them in `supervised { spawn { … } }`.
    The same holds **directly in the body of `supervised { … }`** without an
-   intermediate `spawn` ([D439](decisions/06-concurrency.md#d439),
+   intermediate `spawn` ([D439](decisions/06-concurrency.md#current-d439),
    2026-07-30) — but such a direct blocking operation is NOT protected by the
    `timeout:`/`cancel:` of that scope (enforcement lives only in the join
    loop, which starts after the body's statements); to be protected by a
    deadline/token you need `spawn { … }`.
    Channel selection and asynchronous filesystem waits recheck readiness
-   when committing to park ([D93](decisions/06-concurrency.md#d93)).
+   when committing to park ([D93](decisions/06-concurrency.md#d93-parkwake--нормативный-runtime-primitive-для-блокирующих-операций)).
    The scope owner delivers an escalated child error to the outer `Fail`
    handler once, after joining the children, selecting the primary error
    and completing cleanup. [D414](decisions/06-concurrency.md#current-d414)
    Failure supervision is an ordinary `Supervisor` effect
-   ([D416](decisions/06-concurrency.md#d416)): ready-made policies
+   ([D416](decisions/06-concurrency.md#current-d416)): ready-made policies
    `escalate()`/`stop()`, custom ones — a handler literal
    `on_child_fail(idx, err) -> Decision`. Note: the `on_child_fail`
    serialization documented in D416§2 on the runtime's drive fiber is NOT yet
@@ -176,7 +177,7 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    any other, no exception. Naming conventions for this layer —
    [`docs/dev/mn-coding-conventions.md`](../docs/dev/mn-coding-conventions.md).
    **Memory model between fibers** ([D415](decisions/06-concurrency.md#d415-data-race-freedom--share-атрибут-capture-check-consume-в-spawn-plan-1733),
-   [D441](decisions/06-concurrency.md#d441), 2026-07-31): a `mut`-capture is a
+   [D441](decisions/06-concurrency.md#current-d441), 2026-07-31): a `mut`-capture is a
    linear resource of a single fiber; it can cross the boundary
    (`spawn`/`detach`/`parallel for`/channel/`with`-handler around a
    fiber-containing body) only via an explicit move (`consume`), a `ro`-view,
@@ -191,10 +192,10 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    from the child's body — and if the body consumed the binding EXPLICITLY
    (`a.close()`, passing into a `consume` parameter) it does not fire at all
    (amendment #456, 2026-08-08: the same disarm points and runtime drop flag as
-   [D432](decisions/02-types.md#d432) §4/§5; a second cleanup of a consumed value
+   [D432](decisions/02-types.md#current-d432) §4/§5; a second cleanup of a consumed value
    would break exactly-once D131/D133). A
    **Returning a TUPLE consumes too** (amendment to
-   [D133](decisions/02-types.md#d133) of 2026-09-14, registry 221.1 #1092):
+   [D133](decisions/02-types.md#current-d133) of 2026-09-14, registry 221.1 #1092):
    `fn f(consume a T, consume b T) -> (T, T) => (a, b)` hands the caller both
    obligations, the way `return a` hands over one. Before the amendment the list
    of consume sites did not mention tuples, so such a function was rejected as
@@ -303,7 +304,7 @@ layers live as separate packages/repositories on top of it:
 - **Null** — only `Option[T]`
 - **Exceptions as invisible control flow** — only the `Fail[E]` effect
 - **`async`/`await` keywords** — suspension is ambient runtime
-  ([D62](decisions/04-effects.md#d62)), effects in types: `Net`, `Io`, `Db`
+  ([D62](decisions/04-effects.md#current-d62)), effects in types: `Net`, `Io`, `Db`
 - **Operator overloading on arbitrary types**
 - **Macros as a preprocessor** — only typed comptime (like Zig)
 - **Global mutable state** — `mut` fields/parameters
@@ -321,18 +322,18 @@ but the compiler knows their special meaning in certain contexts.
 
 | Identifier | Category | Where valid | See |
 |---|---|---|---|
-| `Self` | referential type | in any type context — refers to the receiver type of a method / the type satisfying a protocol | [D66](decisions/02-types.md#d66) |
-| `any` | top type | everywhere; runtime type-tag for downcasts | [D54](decisions/03-syntax.md#d54) |
-| `never` | bottom type | return type of non-returning functions (`throw`, `panic`, `loop`) | [D26](decisions/08-runtime.md#d26) |
-| `Option[T]`, `Some`, `None` | sum type in the prelude | everywhere | [D26](decisions/08-runtime.md#d26) |
-| `Result[T, E]`, `Ok`, `Err` | sum type in the prelude | everywhere | [D26](decisions/08-runtime.md#d26) |
-| `Error` | record type in the prelude | for `throw err` | [D26](decisions/08-runtime.md#d26) |
-| `RuntimeError` | sum type in the prelude | bottom-level runtime errors | [D26](decisions/08-runtime.md#d26) |
-| `RuntimeNoneError` | unit type in the prelude | thrown via `expr!!` on `Option` | [D85](decisions/04-effects.md#d85) |
-| `Effect[E, IRT]` | first-class type of a handler for effect `E` with interrupt-VAL type `IRT` (default `never` via D88); sugar `Effect[E]` ≡ `Effect[E, never]` | everywhere | [D61](decisions/04-effects.md#d61), [D87](decisions/04-effects.md#d87), [D88](decisions/03-syntax.md#d88) |
-| `Fail[E]`, `Fail` | standard effect | in effect-row signatures | [D25](decisions/04-effects.md#d25), [D65](decisions/04-effects.md#d65) |
-| `Io`, `Net`, `Db`, `Fs`, `Time`, `Random`, `Log`, `Trace`, `Ask[T]`, `Alloc[R]`, `Detach`, `Blocking` | standard effects | in effect-row signatures | [D2 (REVISED)](decisions/04-effects.md#d2), [D50](decisions/06-concurrency.md#d50) |
-| `int`, `i8`-`i64`, `u8`-`u64`, `f32`, `f64`, `str`, `bool`, `byte` | primitive types | everywhere | [D44](decisions/03-syntax.md#d44), [D27](decisions/03-syntax.md#d27) |
+| `Self` | referential type | in any type context — refers to the receiver type of a method / the type satisfying a protocol | [D66](decisions/02-types.md#current-d66) |
+| `any` | top type | everywhere; runtime type-tag for downcasts | [D54](decisions/03-syntax.md#current-d54) |
+| `never` | bottom type | return type of non-returning functions (`throw`, `panic`, `loop`) | [D26](decisions/08-runtime.md#current-d26) |
+| `Option[T]`, `Some`, `None` | sum type in the prelude | everywhere | [D26](decisions/08-runtime.md#current-d26) |
+| `Result[T, E]`, `Ok`, `Err` | sum type in the prelude | everywhere | [D26](decisions/08-runtime.md#current-d26) |
+| `Error` | record type in the prelude | for `throw err` | [D26](decisions/08-runtime.md#current-d26) |
+| `RuntimeError` | sum type in the prelude | bottom-level runtime errors | [D26](decisions/08-runtime.md#current-d26) |
+| `RuntimeNoneError` | unit type in the prelude | thrown via `expr!!` on `Option` | [D85](decisions/04-effects.md#current-d85) |
+| `Effect[E, IRT]` | first-class type of a handler for effect `E` with interrupt-VAL type `IRT` (default `never` via D88); sugar `Effect[E]` ≡ `Effect[E, never]` | everywhere | [D61](decisions/04-effects.md#current-d61), [D87](decisions/04-effects.md#d87-effecte-irt--параметризация-handler-типом-interruptа), [D88](decisions/03-syntax.md#d88-default-значения-generic-параметров) |
+| `Fail[E]`, `Fail` | standard effect | in effect-row signatures | [D25](decisions/04-effects.md#d25-throw-и-параметризация-faile), [D65](decisions/04-effects.md#d65-полная-семантика-fail-гибрид-faile--fail-lookup-prelude-runtimeerror-и-error) |
+| `Io`, `Net`, `Db`, `Fs`, `Time`, `Random`, `Log`, `Trace`, `Ask[T]`, `Alloc[R]`, `Detach`, `Blocking` | standard effects | in effect-row signatures | [D2 (REVISED)](decisions/04-effects.md#d2-эффекты-вместо-ключевых-слов-asyncthrowsunsafe), [D50](decisions/06-concurrency.md#current-d50) |
+| `int`, `i8`-`i64`, `u8`-`u64`, `f32`, `f64`, `str`, `bool`, `byte` | primitive types | everywhere | [D44](decisions/03-syntax.md#current-d44), [D27](decisions/03-syntax.md#current-d27) |
 
 These identifiers can be **locally overridden** (for example, a `Net` type
 from a user library), but that is an anti-pattern. The linter will emit
@@ -341,7 +342,7 @@ a warning.
 ## What a release freezes
 
 A tag freezes exactly what carries `#stable(since = "...")` — nothing
-more ([D460](decisions/01-philosophy.md#d460)).
+more ([D460](decisions/01-philosophy.md#d460-тег-замораживает-только-помеченное-stable)).
 
 | the interface | the promise |
 |---|---|

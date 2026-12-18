@@ -16,9 +16,7 @@ clause of either kind. All conditions must hold. In the example below,
 before the body runs.
 
 In a postcondition, `result` denotes the returned value and `old(expr)`
-denotes the value of the expression on entry. For a parameter declared as `mut n int`,
-Oracle 0.1.18 verified `result == old(n) + 1` after incrementing `n`
-(plan 296, finding 65). In a method contract or type invariant, use
+denotes the value of the expression on entry. If a function increments `mut n int` by one, `result == old(n) + 1` compares the result with the original value plus one. In a method contract or type invariant, use
 `@field` to read a receiver field. The built-in zero-argument size
 queries `@len()`, `@cap()`, `@byte_len()` and `@is_empty()` are also
 available (D256).
@@ -53,6 +51,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 ### Verification
 
 Use `ghost ro` or `ghost mut` for proof state (D110). A binding can appear
@@ -77,8 +81,7 @@ D113 proposes `#must_verify_module` to apply `#must_verify` to every
 function in a module. Under this proposal an unproved contract fails
 compilation and `#unverified` exempts an individual function.
 
-Oracle 0.1.18 reports `assert-static-unverified` for `assert_static`.
-A successful runtime check provides no static proof.
+If the compiler cannot prove `assert_static`, it can report `assert-static-unverified`. A successful runtime check provides no static proof.
 
-Oracle 0.1.18 accepted both quantifiers in `requires`. In `assert_static`
-both passed `nova check` but failed during C generation.
+> **Nova Oracle limitation.** Both quantifiers work in `requires`. In
+> `assert_static` they may pass checking but fail during code generation.

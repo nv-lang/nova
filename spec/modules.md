@@ -17,9 +17,11 @@ standalone test. `#doc` contributes module documentation. Files inherit
 the prelude choice unless they override it locally.
 
 A module-level `#forbid` covers all peers and transitive imports.
-A false `#cfg` excludes the entire directory. On Linux, Oracle 0.1.18
-still imported a directory restricted to Windows. It also accepted a
-different module name in `_module.nv` (plan 296, findings 112 and 113).
+A false `#cfg` excludes the entire directory.
+
+> **Nova Oracle limitation.** On Linux the compiler can import a directory
+> restricted to Windows. It can also accept a mismatched module name in
+> `_module.nv`.
 
 Module import cycles are allowed. The resolver collects declarations
 before resolving uses in bodies. [D29](decisions/07-modules.md#current-d29) → [D291](decisions/07-modules.md#current-d291)
@@ -55,9 +57,9 @@ A selective import `import path.mod.{Item as Local}` introduces
 as `import path.mod.*` are forbidden.
 [D29](decisions/07-modules.md#current-d29) → [D289](decisions/07-modules.md#current-d289)
 
-With `NOVA_MULTI_TU=1`, Oracle 0.1.18 can lose a call using the default qualifier inside `println`
-during C generation. An explicit alias and a selective import both
-worked in the probe. See plan 296, finding 41.
+> **Nova Oracle limitation.** With `NOVA_MULTI_TU=1` a call inside `println` using
+> the default qualifier can disappear during C generation. Use an explicit alias or
+> a selective import.
 
 Relative paths beginning with `./` or `../` start from the importing
 file's directory and stay within the package.
@@ -78,9 +80,8 @@ and failure text. The diagnostic names the first unresolved segment
 and omits all subsequent segments.
 [D479](decisions/07-modules.md#current-d479)
 
-Oracle can accept both spellings of an unresolved name during type checking
-and report different errors during C compilation.
-Oracle 0.1.18, plan 296, finding 38.
+> **Nova Oracle limitation.** Both spellings of an unresolved name can pass checking
+> and produce different errors during C compilation.
 
 When selecting a function, the compiler first filters declarations by
 the target OS. An inactive local function leaves active imported
@@ -145,14 +146,14 @@ Exported functions, methods, constants and protocols, as well as public
 fields of exported records, cannot expose a type the module does not export. This
 includes parameter, result and field types and generic arguments.
 To resolve `E_PRIVATE_TYPE_IN_PUBLIC`, export the type or narrow the
-declaration’s visibility. Oracle can miss this error in a function
-parameter. See plan 296, finding 42.
-[D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
+declaration’s visibility. [D5](decisions/07-modules.md#current-d5) → [D47](decisions/07-modules.md#current-d47) ·
 [D307](decisions/02-types.md#current-d307) · [D457](decisions/02-types.md#current-d457)
 
-The Oracle parser rejects `priv(package)` and bare `priv` on top-level
+> **Nova Oracle limitation.** The compiler may miss a visibility violation in a
+> parameter type.
+
+The Nova Oracle parser rejects `priv(package)` and bare `priv` on top-level
 functions with `E_PRIV_QUALIFIER`. Omit the modifier for module visibility.
-Oracle 0.1.18, plan 296, finding 37.
 
 If neither the type nor the field sets field visibility, a field of
 a public record is public. To restrict access, set visibility on the
@@ -215,6 +216,12 @@ fn main() Io -> () {
 }
 ```
 
+The program prints one line.
+
+```text
+42
+```
+
 ## Methods across modules
 
 A method declared in the module that defines its receiver type can be
@@ -223,9 +230,10 @@ method declared elsewhere, explicitly import the declaring module.
 Conflicting imported extension methods are ambiguous.
 [D286](decisions/07-modules.md#current-d286) · [D287](decisions/07-modules.md#current-d287)
 
-A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`. Oracle
-can accept a `str` extension imported only indirectly.
-Oracle 0.1.18, plan 296, finding 39.
+A missing required import calls for `E_EXTENSION_METHOD_NEEDS_IMPORT`.
+
+> **Nova Oracle limitation.** The compiler can accept a `str` extension imported
+> only indirectly.
 
 You can add a method with a new name or a distinct overload. Repeating
 a method from another module with the same receiver type and mode,
@@ -288,9 +296,8 @@ to the root package. A missing active replacement path stops the build
 with `E_REPLACE_PATH_MISSING`. Replacements declared by dependencies
 are ignored with `W_REPLACE_IN_DEPENDENCY`.
 
-Oracle can issue `W_REPLACE_UNKNOWN_DEP` even when it applies a
-replacement to a transitive dependency.
-Oracle 0.1.18, plan 296, finding 40.
+> **Nova Oracle limitation.** The compiler can issue `W_REPLACE_UNKNOWN_DEP` even
+> when it applies a replacement to a transitive dependency.
 
 If a locked version no longer satisfies constraints from the root or
 an already selected package, the build selects the highest compatible
@@ -299,7 +306,7 @@ If no version satisfies the constraints, the diagnostic shows the
 constraint chain.
 [D78](decisions/07-modules.md#current-d78) → [D420](decisions/09-tooling.md#current-d420)
 
-If the consumer and the target do not share a Git repository, Oracle
+If the consumer and the target do not share a Git repository, Nova Oracle
 rejects a direct `path` with `E_DEP_PATH_OUTSIDE_REPO`. For a local
 substitution outside the repository, use the root package's
 `nova.override.toml`. [D420](decisions/09-tooling.md#current-d420)
@@ -387,12 +394,9 @@ features of the compiler and to the `[features]` section of `nova.toml`.
 The configuration selects source code only; it does not select or run a C
 toolchain. [D99](decisions/07-modules.md#current-d99)
 
-The `category.name` notation replaced `key = "value"` in 0.1.18 at the same
-time as the source migrator was released; the old notation is an error from
-that release on. [D99](decisions/07-modules.md#current-d99)
+Write `category.name`. The old form `key = "value"` is an error. [D99](decisions/07-modules.md#current-d99)
 
-Oracle 0.1.19 rejects the old spelling and suggests a replacement for
-the first obsolete condition. For example, use
+Nova Oracle suggests a replacement for the first obsolete condition. For example, use
 `#cfg((os.linux || os.macos) && !feature.legacy)`.
 The [migration tool](../scripts/tools/migrate-cfg-dotted.py) can update all
 three conditions in one pass.
