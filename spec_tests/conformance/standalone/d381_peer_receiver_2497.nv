@@ -1,0 +1,10 @@
+// EXPECT_STDOUT local
+module standalone.d381_peer_receiver_2497
+// The std.io helpers use IoError declared in a sibling file. The local
+// declaration must not replace that receiver during method lookup.
+type IoError { ro reason str }
+
+fn main() Io -> () {
+    ro e = IoError { reason: "local" }
+    println(e.reason)
+}

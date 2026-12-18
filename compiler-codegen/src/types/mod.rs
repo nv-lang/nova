@@ -6192,6 +6192,24 @@ impl<'a> TypeCheckCtx<'a> {
         // Цена для обычного пути НОЛЬ: ветка входит только для имён,
         // объявленных больше чем в одном файле (их шесть на весь корпус).
         if self.colliding_type_names.contains(name) {
+            // D381: a sibling file of the same folder module can declare
+            // the receiver. Its declaration precedes imports and the flat table.
+            if let Some(path) = self.file_paths.get(&use_file_id) {
+                let modules = self.file_modules.borrow();
+                if let Some(owner) = modules.get(&use_file_id).filter(|m| !m.is_empty()) {
+                    let mut peers = self.file_local_types.iter().filter_map(|(id, types)| {
+                        let td = types.get(name)?;
+                        (modules.get(id) == Some(owner)
+                            && self.file_paths.get(id)?.parent() == path.parent())
+                            .then_some(*td)
+                    });
+                    if let Some(td) = peers.next() {
+                        if peers.next().is_none() {
+                            return Some(td);
+                        }
+                    }
+                }
+            }
             if let Some(imports) = self.file_imports.get(&use_file_id) {
                 for imp_path in imports {
                     for (fid, per_file) in &self.file_local_types {
