@@ -6413,9 +6413,21 @@ is for advanced control (cross-scope unlock, conditional release, etc.).
 `Mutex.try_lock()` retains `bool` return type in this iteration. Guard-returning
 `try_lock_guard() -> Option[MutexGuard consume]` is a future follow-up (Plan 103.9 V2.1).
 
-**M-D174-5. Bare unlock deprecated, not removed.** Edition 0.2: `#deprecated` warning.
-Edition V3 (future): removal candidate. Giving users migration runway via `with_lock`
-wrappers which continue to work without modification.
+**M-D174-5. 0.1.19, №2501 — обязательная передача охраны.** Эта поправка
+заменяет прежние сигнатуры попыток захвата и правила совместимости D169–D174.
+Для Mutex методы try_lock и lock_for возвращают `Option[MutexGuard]`.
+Для RwLock методы try_read и read_for возвращают `Option[ReadGuard]`,
+try_write и write_for возвращают `Option[WriteGuard]`. Для Semaphore
+метод acquire_for возвращает `Option[Permit]` наравне с try_acquire.
+Успех передаёт ровно одну охрану в Some. При отказе или истечении срока
+возвращается None без обязательства освобождения. Ветка Some(consume g)
+обязана потребить охрану по D432. Правила отмены, очередей, атрибуты
+парковки и ReentrantMutex сохраняются.
+Сняты публичные Mutex.unlock, RwLock.read_unlock, RwLock.write_unlock,
+Semaphore.release и Once.run/done. Используйте unlock у охраны, release
+у Permit, call_once или start с OnceGuard. Для выдачи разрешений без
+предшествующего захвата остаётся release_n. Примеры прежнего API ниже
+описывают миграцию с предыдущих версий.
 
 **M-D174-6. Atomics NOT migrated.** M16 from Plan 103 master: AtomicX types are
 shared-state primitives (multiple concurrent readers/writers), not resources. consume

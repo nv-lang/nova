@@ -435,28 +435,27 @@ or one writer and prioritizes writers. Use `new_reader_priority()` to
 prefer readers. Both lock types accept a `ro` receiver. A blocking
 acquisition suspends the fiber on contention.
 
-| Operation | Owned result | Immediate attempt | Timed attempt | Release after a successful boolean attempt |
-| --- | --- | --- | --- | --- |
-| `Mutex.lock` | `MutexGuard` | `try_lock` | `lock_for` | `unlock` |
-| `RwLock.read` | `ReadGuard` | `try_read` | `read_for` | `read_unlock` |
-| `RwLock.write` | `WriteGuard` | `try_write` | `write_for` | `write_unlock` |
+| Acquisition | Guard | Immediate attempt | Timed attempt |
+| --- | --- | --- | --- |
+| `Mutex.lock` | `MutexGuard` | `try_lock` | `lock_for` |
+| `RwLock.read` | `ReadGuard` | `try_read` | `read_for` |
+| `RwLock.write` | `WriteGuard` | `try_write` | `write_for` |
 
-Each attempt in the table returns `bool`. Timed attempts take a
-`Duration`. On success, release the lock using the last column. When
-you own a guard, consume it with its own `unlock()` or let cleanup release
-it. Never release the same acquisition twice. The helpers `with_lock`,
-`with_read` and `with_write` hold the corresponding lock during a call.
+The last two columns return an `Option` containing the guard in the second
+column. Failure or timeout gives `None`. Timed attempts take a `Duration`.
+In the `Some(consume g)` arm, call `g.unlock()` exactly once or transfer
+ownership. Pattern bindings receive no automatic cleanup. The helpers
+`with_lock`, `with_read` and `with_write` hold the lock during a call.
 
 `ReentrantMutex` takes a mutable receiver for acquisition and release.
 The same fiber can acquire it repeatedly. Each successful `lock()`,
 `try_lock()` or `lock_for(d)` adds one level. Balance each level with
 `unlock()`. Use `lock_count()` to inspect the depth.
 
-A plain mutex is nonreentrant. Releasing an unlocked mutex, releasing
-a write lock with `read_unlock()` or releasing another fiber's
-`ReentrantMutex` panics. The release methods in the last column and
-`Semaphore.release()` carry a deprecation annotation for edition 0.2.
-Boolean attempts return no guard. Prefer scoped helpers when possible.
+A plain mutex is nonreentrant. Releasing another fiber's `ReentrantMutex`
+panics. From 0.1.19, release `Mutex` and `RwLock` through their guards.
+Replace `Once.run()` and `Once.done()` with `call_once` or `start` with
+an `OnceGuard`.
 D169 · D174.
 
 ### Permits and coordination
@@ -466,7 +465,7 @@ queue in FIFO order. `acquire()` returns a `Permit` and `try_acquire()`
 returns `Option[Permit]` without waiting. Consume a permit with
 `release()` or transfer it into a binding eligible for automatic cleanup.
 A name bound by `Some(consume p)` gets no automatic cleanup.
-For `acquire_for(d)`, release on the semaphore only after `true`.
+`acquire_for(d)` returns `Option[Permit]`. Release the permit on success.
 Pair `acquire_n(n)` with `release_n(n)`. The available count is a snapshot.
 
 A negative initial count panics. Releasing extra permits can raise the
