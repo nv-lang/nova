@@ -1799,7 +1799,6 @@ fn check_module_impl(
     // forbid-блока — error.
     let cap_ctx = CapabilityCtx::build(module, &sig);
     cap_ctx.check_module(module, &mut errors);
-    let affine_boundaries = cap_ctx.affine_boundaries.into_inner();
 
     // D90 Plan 20 Ф.3: defer/errdefer body constraints.
     //
@@ -2242,7 +2241,6 @@ fn check_module_impl(
     // above; moved HERE because it needs the FINAL `resolved_callees`, same
     // requirement `fiber_safety`/`check_unsafe_context_in_module` already
     // have). See `fail_reach.rs`'s own module doc for the full design.
-    check_thread_affinity(module, &type_check_ctx.resolved_callees.borrow(), affine_boundaries, &mut errors);
     crate::callnorm::check_default_cycles(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
     fail_reach::run(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
     perf.mark("fail_reach::run (№428)");
@@ -40395,8 +40393,6 @@ struct CapabilityCtx<'a> {
     /// builtin-модули типа sync.nv — иначе `Mutex`/`RwLock`/etc, у которых
     /// TypeDecl приходит ТОЛЬКО через `builtin_sig_modules()`, не резолвятся).
     type_decls: HashMap<String, &'a TypeDecl>,
-    /// D441 needs final overload resolution, available only after type checking.
-    affine_boundaries: std::cell::RefCell<Vec<(Span, Vec<ExprId>)>>,
 }
 
 /// Plan 173.3 (D415 §2): adapter — `CapabilityCtx.type_decls` as a
@@ -40605,7 +40601,7 @@ impl<'a> CapabilityCtx<'a> {
             }
         }
         CapabilityCtx {
-            sig, effect_decls, type_decls, affine_boundaries: Default::default(),
+            sig, effect_decls, type_decls,
         }
     }
 
@@ -41327,10 +41323,6 @@ impl<'a> CapabilityCtx<'a> {
                 // with, or migrate across threads from, the orphan) and was a
                 // silent gap. Same capture-check boundary as `spawn`.
                 self.check_capture_boundary(body, state, errors);
-                // A-V10 (D441 §5 №167 closure): thread-affine boundary
-                // check — same class as `spawn`, `detach` is just as much
-                // a fresh, possibly-different-OS-thread fiber.
-                self.record_affine_boundary(body);
                 self.walk_block(body, state, errors);
             }
             ExprKind::Blocking(body) => {
@@ -41383,10 +41375,6 @@ impl<'a> CapabilityCtx<'a> {
                 }
                 state.scopes.push(frame);
                 self.check_capture_boundary(body, state, errors);
-                // A-V10 (D441 §5 №167 closure): thread-affine boundary
-                // check — `parallel for`'s per-element body is the same
-                // fan-out fiber-per-element concurrency as `spawn`.
-                self.record_affine_boundary(body);
                 for s in &body.stmts { self.walk_stmt(s, state, errors); }
                 if let Some(t) = &body.trailing { self.walk_expr(t, state, errors); }
                 state.scopes.pop();
@@ -42100,9 +42088,6 @@ impl<'a> CapabilityCtx<'a> {
     fn check_spawn_capture(&self, body: &Expr, state: &CapState, errors: &mut Vec<Diagnostic>) {
         if let ExprKind::Block(b) = &body.kind {
             self.check_capture_boundary(b, state, errors);
-            // A-V10 (D441 §5 №167 closure): same unwrap, thread-affine
-            // boundary check alongside the capture-check.
-            self.record_affine_boundary(b);
         }
     }
 
@@ -42144,12 +42129,6 @@ impl<'a> CapabilityCtx<'a> {
             "E_CONCURRENT_MUT_CAPTURE",
             errors,
         );
-    }
-
-    fn record_affine_boundary(&self, body: &Block) {
-        let mut calls = Vec::new();
-        own_fiber_calls_block(body, &mut |e| calls.push(e.id));
-        self.affine_boundaries.borrow_mut().push((body.span, calls));
     }
 
     /// Plan 238 Ф.1/Ф.3 (D441): shared core — resolve every name in `free`
@@ -43150,131 +43129,9 @@ fn else_branch_contains_fiber_boundary(else_: &Option<ElseBranch>) -> bool {
     }
 }
 
-/// D441. Follow resolved declaration identities across modules and overloads.
-/// Reverse breadth-first traversal records one shortest witness per caller.
-/// Source order breaks ties between leaves and between callers.
-fn check_thread_affinity(
-    module: &Module,
-    resolved: &HashMap<ExprId, Span>,
-    boundaries: Vec<(Span, Vec<ExprId>)>,
-    errors: &mut Vec<Diagnostic>,
-) {
-    if boundaries.is_empty() { return; }
-    let mut names = HashMap::new();
-    let mut queue = std::collections::VecDeque::new();
-    let mut paths = HashMap::new();
-    for item in &module.items {
-        if let Item::Fn(fd) = item {
-            names.insert(fd.span, fd.name.as_str());
-            if fd.thread_affine_attr {
-                queue.push_back(fd.span);
-                paths.insert(fd.span, (fd.span, fd.span));
-            }
-        }
-    }
-    if queue.is_empty() { return; }
-    let mut callers = HashMap::<Span, Vec<Span>>::new();
-    for item in &module.items {
-        if let Item::Fn(fd) = item {
-            own_fiber_calls(fd, &mut |e| {
-                if let Some(&callee) = resolved.get(&e.id) {
-                    callers.entry(callee).or_default().push(fd.span);
-                }
-            });
-        }
-    }
-    while let Some(hop) = queue.pop_front() {
-        let leaf = paths[&hop].0;
-        for &caller in callers.get(&hop).into_iter().flatten() {
-            paths.entry(caller).or_insert_with(|| {
-                queue.push_back(caller);
-                (leaf, hop)
-            });
-        }
-    }
-    for (boundary, calls) in boundaries {
-        let mut seen = HashSet::new();
-        for call in calls {
-            let Some(&id) = resolved.get(&call) else { continue };
-            if !seen.insert(id) { continue; }
-            let Some(&(target, hop)) = paths.get(&id) else { continue };
-            let name = names[&id];
-            if target == id {
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_THREAD_AFFINE_IN_FIBER] call to `{name}` — declared \
-                         `#thread_affine` (D441 §5 №167: an M:N-unsafe leaf, \
-                         bound to the OS thread that first calls it — \
-                         thread-local state / a non-reentrant C-side handle) \
-                         — directly inside a `spawn`/`detach`/`parallel for` \
-                         body: under M:N scheduling this fiber may run on ANY \
-                         worker thread, not the one `{name}` requires. Fix: \
-                         call `{name}` from the main fiber BEFORE `spawn` \
-                         (its result, if any, can then be captured `ro` into \
-                         the fiber), or route it through a dedicated \
-                         blocking channel served by the ONE thread `{name}` \
-                         is affine to.",
-                        name = name,
-                    ),
-                    boundary,
-                ));
-            } else {
-                let leaf = names[&target];
-                let first_hop = names[&hop];
-                // One recorded intermediate frame (`first_hop`) is enough
-                // per D441 §5 №167 wording ("хотя бы один промежуточный
-                // фрейм") — render it plainly when `first_hop == leaf`
-                // (one-hop chain, `name` calls `leaf` directly) instead of
-                // a redundant `a → b → … → b`.
-                let chain = if hop == target {
-                    format!("`{name}` → `{leaf}`", name = name, leaf = leaf)
-                } else {
-                    format!(
-                        "`{name}` → `{first_hop}` → … → `{leaf}`",
-                        name = name, first_hop = first_hop, leaf = leaf,
-                    )
-                };
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_THREAD_AFFINE_IN_FIBER] call to `{name}` — \
-                         transitively reaches the `#thread_affine` leaf \
-                         `{leaf}` (chain: {chain}; D441 §5 №167: an \
-                         M:N-unsafe leaf, bound to the OS thread that first \
-                         calls it — thread-local state / a non-reentrant \
-                         C-side handle) — inside a `spawn`/`detach`/`parallel \
-                         for` body: under M:N scheduling this fiber may run \
-                         on ANY worker thread, not the one `{leaf}` requires. \
-                         Fix: call `{name}` from the main fiber BEFORE \
-                         `spawn` (its result, if any, can then be captured \
-                         `ro` into the fiber), or route it through a \
-                         dedicated blocking channel served by the ONE thread \
-                         `{leaf}` is affine to.",
-                        name = name, leaf = leaf, chain = chain,
-                    ),
-                    boundary,
-                ));
-            }
-        }
-    }
-
-}
-
-/// A-V10 (D441 §5 №167 closure): named free-fn calls made in `fd`'s OWN
-/// FIBER — i.e. anywhere in its body EXCEPT inside a nested `spawn`/
-/// `detach`/`parallel for`/`blocking` sub-body (those start a FRESH,
-/// independent fiber, decoupled from whichever fiber called `fd` — a
-/// wrapper that only ever invokes its `#thread_affine` leaf INSIDE its own
-/// `spawn` does NOT inherit the leaf's unsafety, since the leaf then runs
-/// on a brand-new child fiber, not the caller's) and except inside a
-/// nested closure/handler-literal body (own scope boundary, same
-/// convention as `collect_raw_effect_ops_in_fn`). Deliberately the SAME
-/// traversal shape as `expr_contains_fiber_boundary`'s coverage, reused for
-/// BOTH purposes this wave needs: (1) building the free-fn call graph here,
-/// and (2) `record_affine_boundary` scans a spawn/detach/parallel-for
-/// BODY with the identical function — since it also stops at any FURTHER
-/// nested boundary, a call two levels deep is not double-reported (the
-/// inner boundary gets its own independent check when `walk_expr` reaches
-/// it).
+/// Calls on the current fiber only. Nested launches and closures have
+/// separate execution contexts. D493 computes the transitive requirement
+/// by declaration identity using the same traversal as the effect checker.
 fn own_fiber_call_names_of_fn(fd: &FnDecl) -> HashSet<String> {
     let mut out = HashSet::new();
     own_fiber_calls(fd, &mut |e| {

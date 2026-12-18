@@ -18,7 +18,7 @@
 // The graph is built over `resolved_callees` (`ExprId` → callee `FnDecl`
 // declaration `Span`) — the SAME channel §0/196 already threads through the
 // checker for method mangling. This is deliberately NOT
-// `own_fiber_call_names_of_fn` (the `#thread_affine` closure's adjacency
+// `own_fiber_call_names_of_fn` (the legacy name-based adjacency
 // builder, `types/mod.rs`): that walker matches bare `ExprKind::Ident` call
 // targets ONLY and never reads `resolved_callees`, so a method call
 // (`table.bump()`) is invisible to it (D446 П.4, measured in
@@ -251,8 +251,7 @@ fn signature_undecided_reason(fd: &FnDecl) -> Option<&'static str> {
 //
 // Per fn, which of ITS OWN function-typed parameters (by index) are
 // invoked, directly by name, while one of its OWN consume-guards is live.
-// Purely intra-procedural — computed once for every fn BEFORE Pass B
-// (mirrors `thread_affine_closure`'s "pre-pass, computed once" timing).
+// Purely intra-procedural — computed once for every fn BEFORE Pass B.
 //
 // Documented coverage limit: only the literal single-hop shape — `consume
 // g = <expr>.<method>(); ...; <param>()` (a bare `Ident` call of the exact
@@ -1560,7 +1559,7 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
         }
     }
 
-    // Standard iterative dataflow (mirrors `thread_affine_closure`): a
+    // Standard iterative dataflow: a
     // candidate settles once every LOCAL callee has settled; Fixed fns
     // settle immediately above and never wait on anything (Unsafe/
     // Undecided cannot become "better" by inspecting callees).
@@ -1600,7 +1599,7 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
     // recursion where neither side reaches a settled base case). Resolve
     // using ONLY their own intra-procedural reason — same "cycle with no
     // path to unsafe never gets marked unsafe" reasoning
-    // `thread_affine_closure` already relies on.
+    // used for transitive SameThread.
     for (&span, &reason) in &candidates {
         final_tag.entry(span).or_insert(FnSafety { tag: Tag::Safe, reason, detail_span: None });
     }
@@ -6526,10 +6525,9 @@ fn returned_row(&self) -> RetVerdict {
                             .map(|fd| Row::Exact { marked: self.decl_marked(fd) })
                             .or_else(|| self.row_of_expr(func, 0));
                         if let Some(row) = row {
-                            let callee = match &func.kind {
-                                ExprKind::Ident(n) => n.clone(),
-                                _ => "a fn value".to_string(),
-                            };
+                            let callee = self.cx.targets.get(&func.id)
+                                .map(|fd| fd.name.clone())
+                                .unwrap_or_else(|| Self::render_value(func));
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
                     }

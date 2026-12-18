@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_THREAD_AFFINE_REMOVED
+module neg.thread_affine_removed
+
+// nova:expect E_THREAD_AFFINE_REMOVED -- replace the attribute with the reviewed effect row
+#thread_affine
+export extern "C" fn abs(x i32) -> i32

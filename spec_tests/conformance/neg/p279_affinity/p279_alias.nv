@@ -1,4 +1,4 @@
-// EXPECT_COMPILE_ERROR [E_THREAD_AFFINE_IN_FIBER] call to `wrapped`
+// EXPECT_COMPILE_ERROR [E_FIBER_UNSAFE_CALL] call to `wrapped`
 module p279_affinity.p279_alias
 
 import ./leaf.{wrapped as other}
@@ -7,6 +7,7 @@ fn probe() {
     supervised {
         // nova:expect E_THREAD_AFFINE_IN_FIBER -- this fiber boundary reaches the thread-affine leaf
         spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the boundary has no owner guarantee
             ro _r = other(-1)
         }
     }
