@@ -16,7 +16,7 @@ module neg.exclusive_boundary_neg_channel
 
 fn main() {
     mut excl_acc = Vec[int].new()
-    ro excl_push = || { excl_acc.push(1) }
+    ro excl_push = || { excl_acc.push(1); () }
 
     ro { tx, rx } = Channel[fn() -> ()].new(4)
     // nova:expect E_FIBER_UNSAFE_CALL -- the channel's element row does not forbid `Exclusive`

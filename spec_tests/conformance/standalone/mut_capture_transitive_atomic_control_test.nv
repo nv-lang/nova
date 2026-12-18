@@ -35,7 +35,7 @@ test "closure passed by value into a spawn-invoking parameter, closing over Atom
     ro n = 8
     ro m = 1000
     mut counter = AtomicInt.new(0)
-    ro add = || { counter.fetch_add(1) }
+    ro add = || { counter.fetch_add(1); () }
     parallel_spawn(add, n, m)
     assert(counter.load() == n * m)
 }

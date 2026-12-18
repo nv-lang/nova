@@ -32,7 +32,7 @@ fn parallel_spawn(f fn() -> (), n int, m int) {
 
 fn main() {
     mut v = Vec[int].new()
-    ro push = || { v.push(1) }
+    ro push = || { v.push(1); () }
 // nova:expect E_FIBER_UNSAFE_ARG -- D446 Ф.3: the closure passed into a parameter that is called inside a boundary
     parallel_spawn(push, 8, 10000)
     println("len=", v.len())
