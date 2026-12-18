@@ -517,8 +517,22 @@ fn main() {
             Write-Host "--- ./hello.exe ---"
             $out = & $HelloExe
             Write-Host $out
-            if ($out -notmatch "Hello, Nova!") {
+            if ($LASTEXITCODE -ne 0 -or "$out" -cne "Hello, Nova!") {
                 throw "SmokeTest FAIL: неожиданный вывод hello.exe: $out"
+            }
+
+            # D92: unsupported targets must stop before main prints anything.
+            Add-Content nova.toml -Encoding ascii -Value '
+[runtime]
+shutdown = "managed"'
+            & (Join-Path $InstallDir "nova.exe") build hello.nv -o managed.exe
+            if ($LASTEXITCODE -ne 0) { throw "SmokeTest FAIL: managed build" }
+            $managed = Start-Process -FilePath (Join-Path $ProjectDir "managed.exe") `
+                -RedirectStandardOutput managed.out -RedirectStandardError managed.err `
+                -NoNewWindow -Wait -PassThru
+            if ($managed.ExitCode -ne 1 -or (Get-Item managed.out).Length -ne 0 -or
+                (Get-Content managed.err -Raw).Trim() -cne "nova: Unsupported: managed shutdown requires Linux") {
+                throw "SmokeTest FAIL: expected managed shutdown rejection before main"
             }
 
             Write-Host ""

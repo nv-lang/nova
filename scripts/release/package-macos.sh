@@ -54,6 +54,7 @@ mkdir -p "$package/gc/lib" "$package/gc/include" "$output"
 
 install "$binary" "$package/nova"
 cp -R "$root/std" "$package/std"
+cp -R "$root"/LICENSE "$root"/LICENSE-APACHE "$root"/LICENSE-MIT "$root"/THIRD_PARTY "$package/"
 cp -R "$root/compiler-codegen/nova_rt" "$package/nova_rt"
 # The runtime directory carries its pinned third-party sources (libuv is
 # compiled into every program; the collector source is not needed at run
