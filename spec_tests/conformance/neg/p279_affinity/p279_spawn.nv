@@ -5,6 +5,7 @@ import ./leaf
 
 fn probe() {
     supervised {
+        // nova:expect E_THREAD_AFFINE_IN_FIBER -- this fiber boundary reaches the thread-affine leaf
         spawn {
             ro _r = leaf.wrapped(-1)
         }
