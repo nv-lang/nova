@@ -273,13 +273,47 @@ Oracle 0.1.17 accepted `for n int in …`. Oracle 0.1.18 rejected
 `for (a int, b) in pairs` during parsing and ran the loop
 `for (a, b) in [(1, 2), (3, 4)]` (plan 296, findings 15 and 58).
 
-`break` exits the loop and `continue` starts the next iteration.
-Both have type `never` (D25). Under [D485](decisions/03-syntax.md#current-d485),
-`break` targets the nearest loop. A line ending with `break` supplies
-no value. Only `loop` allows an expression on the same line after
-`break`. In `for` and `while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR`
-even inside an enclosing `loop`. A `while` loop has no `else`.
-The `continue` statement never takes a value.
+### Getting a value from `loop`
+
+Under [D485](decisions/03-syntax.md#current-d485), `break expression`
+exits the nearest loop and makes the expression's result the value of
+the entire `loop`. For example, `ro answer = loop { break 6 * 7 }`
+sets `answer` to `42`.
+
+Find the first positive integer whose square exceeds `50`. In
+`ro first = loop { … }`, we can exit with `break n`. Then `first`
+gets `8` because `7 * 7 = 49` and `8 * 8 = 64`.
+
+Oracle 0.1.19 still rejects `break n` with `E_STMT_SEP_MISSING`.
+In this version, keep the result in `n` and read it after a plain `break`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_loop_result_example.nv -->
+
+```nova
+module standalone.spec_loop_result_example
+
+fn main() Io -> () {
+    mut n = 0
+    loop {
+        n += 1
+        if n * n > 50 { break }
+    }
+    println(n)
+}
+```
+
+The program prints one line.
+
+```text
+8
+```
+
+Write the expression on the same line as `break`. A line ending with
+`break` supplies no value. Only `loop` allows a value. In `for` and
+`while` a value raises `E_BREAK_VALUE_OUTSIDE_LOOP_EXPR` even inside
+an enclosing `loop`. A `while` loop has no `else`. The `continue`
+statement never takes a value. Both `break` and `continue` themselves
+have type `never` (D25).
 
 Use a value-producing loop wherever an `if` expression can appear,
 including an initializer, an argument, an operand or a function’s
