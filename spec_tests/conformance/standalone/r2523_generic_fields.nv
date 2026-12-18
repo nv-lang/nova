@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.r2523_generic_fields
+
+type Box[T] { item T }
+fn inc(x int) -> int => x + 1
+
+fn main() Io -> () {
+    ro a = Box { item: inc }
+    ro { item: apply } = a
+    ro { item: direct } = Box { item: inc }
+    assert(direct(41) == 42)
+    print(apply(41))
+}

@@ -9,9 +9,9 @@ fn make() -> Pair {
 fn main() Io -> () {
     ro a = make()
     ro b = make()
-    ro read_same = a.read
-    ro read_other = b.read
-    print("${a.inc()}")
-    print("${read_same()}")
-    print("${read_other()}")
+    ro { inc, read } = a
+    ro other = b.read
+    print("${inc()}")
+    print("${read()}")
+    print("${other()}")
 }

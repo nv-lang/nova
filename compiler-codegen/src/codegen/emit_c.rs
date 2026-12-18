@@ -44077,7 +44077,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // put the free fn `depth` of ANOTHER (`enum_tree_result.nv`,
             // folder CU) in reach of this arm — measured: the whole
             // `spec_tests/conformance` CU CC-FAILed.
-            if self.var_types.contains_key(name) && !self.name_is_declared_free_fn(name) {
+            // #2523: an explicitly bound field can shadow a free function.
+            // Keep the free-function guard for names left by another body.
+            if self.var_types.contains_key(name)
+                && (!self.name_is_declared_free_fn(name)
+                    || (!self.resolved_callees.contains_key(&call_id)
+                        && self.local_frames.iter().any(|(bound, _)| bound.contains(name))))
+            {
                 if let Some((param_tys, ret_ty)) = self.local_fn_value_sig(func.id) {
                     let callee_expr = self.spawn_capture_access(name);
                     let callee_str = callee_expr.as_deref().unwrap_or(name.as_str());

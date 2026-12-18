@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 ok
+module standalone.r2523_callable_fields
+
+type Actions value { next fn(int) -> int, label fn() -> str, flag bool }
+fn plus_one(x int) -> int => x + 1
+fn text() -> str => "ok"
+fn make_actions() -> Actions => { next: plus_one, label: text, flag: true }
+
+fn main() Io -> () {
+    ro { next, label: describe, .. } = make_actions()
+    ro answer = next(41)
+    ro name = describe()
+    print("${answer} ${name}")
+}

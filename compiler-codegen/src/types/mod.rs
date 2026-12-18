@@ -10592,6 +10592,19 @@ impl<'a> TypeCheckCtx<'a> {
         s
     }
 
+    /// #2505, #2509, #2523: both a local and a destructuring pattern
+    /// need the instantiated type before projecting callable payloads.
+    fn callable_container_type(&self, value: &Expr) -> Option<TypeRef> {
+        if !value.id.is_set() { return None; }
+        let buf = self.resolved_types_buf.borrow();
+        let rt = buf.get(&value.id)?;
+        let ResolvedType::Named { args, .. } = rt else { return None };
+        if !args.iter().any(|a| matches!(a, ResolvedType::Func { .. })) {
+            return None;
+        }
+        Self::callable_payload_type(rt, value.span)
+    }
+
     /// Rebuild callable generic arguments without dropping parameter contracts
     /// or effect rows. Leave ordinary scope inference on its existing path.
     fn callable_payload_type(rt: &ResolvedType, span: Span) -> Option<TypeRef> {
@@ -11138,16 +11151,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // #2505, #2509: inline inference can erase the arguments of
                         // a record literal or constructor before a field or pattern
                         // projects its callable payload.
-                        .or_else(|| {
-                            let buf = self.resolved_types_buf.borrow();
-                            if !d.value.id.is_set() { return None; }
-                            let rt = buf.get(&d.value.id)?;
-                            let ResolvedType::Named { args, .. } = rt else { return None };
-                            if !args.iter().any(|a| matches!(a, ResolvedType::Func { .. })) {
-                                return None;
-                            }
-                            Self::callable_payload_type(rt, d.value.span)
-                        })
+                        .or_else(|| self.callable_container_type(&d.value))
                         .or_else(|| self.infer_expr_type(&d.value, scope))
                         .or_else(|| {
                             if !d.value.id.is_set() { return None; }
@@ -11263,6 +11267,17 @@ impl<'a> TypeCheckCtx<'a> {
                                     generics: generics.clone(),
                                     span: d.value.span,
                                 });
+                            }
+                        }
+                    } else {
+                        // #2523: D411 binds the same callable fields as a match arm.
+                        // Preserve the signature on the local so calls use the
+                        // resolved callee type even after renaming a field.
+                        let instantiated = self.callable_container_type(&d.value);
+                        let record = d.ty.as_ref().or(instantiated.as_ref()).or(scrut_ty.as_ref());
+                        for (name, ty) in self.match_arm_bindings(&d.pattern, record) {
+                            if self.resolve_fn_newtype_typeref(&ty).is_some() {
+                                scope.insert(name, ty);
                             }
                         }
                     }
@@ -17927,7 +17942,6 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                         _ => None,
                     };
-                    let Some(declared) = declared else { return out };
                     let subst: HashMap<String, TypeRef> = if generics.is_empty() {
                         HashMap::new()
                     } else {
@@ -17938,18 +17952,24 @@ impl<'a> TypeCheckCtx<'a> {
                             .collect()
                     };
                     for f in fields {
-                        let bind = match &f.pattern {
-                            None => &f.name,
-                            Some(Pattern::Ident { name: pn, .. }) => pn,
-                            _ => continue,
+                        let field_ty = match &td.kind {
+                            TypeDeclKind::NamedTuple(fs) => fs.iter().find(|df| df.name == f.name).map(|df| &df.ty),
+                            _ => declared.and_then(|fs| fs.iter().find(|df| df.name == f.name)).map(|df| &df.ty),
                         };
-                        if let Some(df) = declared.iter().find(|df| df.name == f.name) {
+                        if let Some(field_ty) = field_ty {
                             let ty = if subst.is_empty() {
-                                df.ty.clone()
+                                field_ty.clone()
                             } else {
-                                subst_typeref(&df.ty, &subst)
+                                subst_typeref(field_ty, &subst)
                             };
-                            out.push((bind.clone(), ty));
+                            match &f.pattern {
+                                None => out.push((f.name.clone(), ty)),
+                                Some(Pattern::Ident { name, .. }) => out.push((name.clone(), ty)),
+                                Some(nested @ Pattern::Record { .. }) => {
+                                    out.extend(self.match_arm_bindings(nested, Some(&ty)));
+                                }
+                                _ => {}
+                            }
                         }
                     }
                 }
