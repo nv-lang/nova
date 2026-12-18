@@ -81,7 +81,7 @@ fn collision() Fs -> Result[(), IoError] {
         File.open(path)?
     }
     consume ports = Ports.new()
-    consume returned File = match ports.stdin(virtual) {
+    consume returned = match ports.stdin(virtual) {
         Ok(_) => panic("accepted virtual fd")
         Err(consume rejected) => rejected.into_file()
     }
