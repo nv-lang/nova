@@ -171,6 +171,48 @@ fn main() Io -> () {
 enough
 ```
 
+### Несколько условий с `else if`
+
+Если первое условие ложно, программа переходит к проверке после `else if`.
+Можно добавить несколько ветвей `else if`. Программа проверяет условия
+по порядку и останавливается на первом истинном условии. Она выполняет
+его блок и пропускает остальные ветви. Когда все условия ложны,
+выполняется заключительный блок `else`. Его можно опустить.
+
+Покупка стоит `7`. Вызовем `pay` три раза. При `5` денег не хватает
+(`short`), при `7` хватает ровно (`exact`), а при `12` остаётся сдача (`change`).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_else_if_example.nv -->
+
+```nova
+module standalone.spec_else_if_example
+
+fn pay(balance int) Io -> () {
+    ro price = 7
+    if balance < price {
+        println("short")
+    } else if balance == price {
+        println("exact")
+    } else {
+        println("change")
+    }
+}
+
+fn main() Io -> () {
+    pay(5)
+    pay(7)
+    pay(12)
+}
+```
+
+Программа выводит три строки.
+
+```text
+short
+exact
+change
+```
+
 ## Циклы `for`, `while` и `loop`
 
 Цикл `for` перебирает элементы. Цикл `while` повторяет действия, пока

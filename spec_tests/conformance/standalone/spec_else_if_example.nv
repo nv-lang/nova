@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT short
+// EXPECT_STDOUT exact
+// EXPECT_STDOUT change
+
+module standalone.spec_else_if_example
+
+fn pay(balance int) Io -> () {
+    ro price = 7
+    if balance < price {
+        println("short")
+    } else if balance == price {
+        println("exact")
+    } else {
+        println("change")
+    }
+}
+
+fn main() Io -> () {
+    pay(5)
+    pay(7)
+    pay(12)
+}

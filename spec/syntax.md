@@ -163,6 +163,47 @@ The program prints one line.
 enough
 ```
 
+### Checking several conditions with `else if`
+
+If the first condition is false, use `else if` to check another one.
+You can repeat `else if`. The program checks conditions in order and runs
+only the first block whose condition is true. If all conditions are false,
+the final `else` block runs if present.
+
+The price is `7`. We call `pay` three times. With `5` we are short (`short`),
+with `7` we have the exact amount (`exact`), and with `12` we get change (`change`).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_else_if_example.nv -->
+
+```nova
+module standalone.spec_else_if_example
+
+fn pay(balance int) Io -> () {
+    ro price = 7
+    if balance < price {
+        println("short")
+    } else if balance == price {
+        println("exact")
+    } else {
+        println("change")
+    }
+}
+
+fn main() Io -> () {
+    pay(5)
+    pay(7)
+    pay(12)
+}
+```
+
+The program prints three lines.
+
+```text
+short
+exact
+change
+```
+
 ## `for`, `while`, and `loop`
 
 Use `for` to visit each element, `while` to repeat while a condition holds and `loop` to repeat until an explicit exit. Here `for` sums three numbers to get `6`. The next two loops reduce the total to `3` and then `2`.
