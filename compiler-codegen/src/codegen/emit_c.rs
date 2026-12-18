@@ -2782,6 +2782,7 @@ mod c_fn_header_tests {
 }
 
 
+#[derive(Clone)]
 struct DeferEntry {
     /// C variable name of the `int` activation flag. Initialized to 0
     /// at block start; set to 1 inline at the defer's textual position
@@ -2911,6 +2912,9 @@ enum DeferOutcome<'a> {
 #[allow(dead_code)]
 #[derive(Default)]
 struct DeferScope {
+    /// A defer being emitted can consume owners from the cleanup walk.
+    /// This view carries their flags but owns no C frames to unwind (#2526).
+    lookup_only: bool,
     /// #1402: `Some` = not a defer block but an open `with` body; every exit
     /// path leaves it through `emit_with_leave` (no entries, no frames here).
     with_leave: Option<WithLeave>,
@@ -33648,7 +33652,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", df));
             self.indent += 1;
             // Plan 173 Ф.2.B2: throw/panic/cancel-path — outcome из scope fail-frame.
-            self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::FromFrame(&failframe_var));
+            self.emit_defer_body_or_record_error(&[], &entries, i, DeferOutcome::FromFrame(&failframe_var));
             self.line("nova_fail_pop();");
             self.indent -= 1;
             self.line("} else {");
@@ -33734,7 +33738,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", idf));
             self.indent += 1;
             // Plan 173 Ф.2.B2: interrupt-path → Failure (core.nv:130).
-            self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::Interrupt);
+            self.emit_defer_body_or_record_error(&[], &entries, i, DeferOutcome::Interrupt);
             self.line("nova_fail_pop();");
             // Clean cleanup: restore the pocket (an inner throw+catch inside the
             // body may have reset it) — the accumulated chain must survive.
@@ -33785,6 +33789,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.defer_scopes.push(DeferScope {
+            lookup_only: false,
             block_id,
             entries,
             next_idx: 0,
@@ -33879,7 +33884,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if (setjmp({}.jmp) == 0) {{", df));
             self.indent += 1;
             // Plan 173 Ф.2.B2: normal-exit path → Success.
-            self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::Success);
+            self.emit_defer_body_or_record_error(&[], &scope.entries, i, DeferOutcome::Success);
             self.line("nova_fail_pop();");
             self.indent -= 1;
             self.line("} else {");
@@ -33977,7 +33982,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn emit_early_exit_cleanup(&mut self, floor: usize, sup_min_depth: Option<usize>) {
         // Taken out of self so &mut-methods can run inside the loop.
         let scopes = std::mem::take(&mut self.defer_scopes);
-        for scope in scopes[floor..].iter().rev() {
+        for depth in (floor..scopes.len()).rev() {
+            let scope = &scopes[depth];
+            if scope.lookup_only { continue; }
             if let Some(w) = &scope.with_leave {
                 self.emit_with_leave(w);
                 self.emit_forbid_restore(scope.forbid_prev.as_deref());
@@ -34008,7 +34015,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("if ({}) {{", entry.active_var));
                 self.indent += 1;
                 // Plan 173 Ф.2.B2: early-exit (return/break/continue) → Success.
-                self.emit_defer_body_or_record_error(&entry.outcome_binding, &entry.body, DeferOutcome::Success);
+                self.emit_defer_body_or_record_error(&scopes[..depth], &scope.entries, i, DeferOutcome::Success);
                 self.line(&format!("{} = 0;", entry.active_var));
                 self.indent -= 1;
                 self.line("}");
@@ -34420,13 +34427,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     fn emit_defer_body_or_record_error(
         &mut self,
-        binding: &Option<String>,
-        body: &Expr,
+        detached_outer: &[DeferScope],
+        entries: &[DeferEntry],
+        index: usize,
         outcome: DeferOutcome,
     ) {
-        // Scope teardown also writes the surrounding C landing pads. Keep its
-        // first emission error so the module never publishes a partial cleanup.
-        if let Err(error) = self.emit_defer_body_with_outcome(binding, body, outcome) {
+        // #2526: landing pads precede the scope push, fallthrough follows
+        // its pop, and early exits detach the entire stack. Expose the
+        // owners visible at this defer's declaration in lexical order.
+        // Ordinary call emission then disarms exactly the executed moves,
+        // including conditional calls and consume arguments.
+        let owners = detached_outer.iter().flat_map(|scope| scope.entries.iter())
+            .chain(&entries[..index])
+            .filter(|e| e.consume_policy.is_some())
+            .cloned().collect::<Vec<_>>();
+        let depth = self.defer_scopes.len();
+        if !owners.is_empty() {
+            self.defer_scopes.push(DeferScope {
+                lookup_only: true, entries: owners, ..Default::default()
+            });
+        }
+        let entry = &entries[index];
+        let result = self.emit_defer_body_with_outcome(&entry.outcome_binding, &entry.body, outcome);
+        self.defer_scopes.truncate(depth);
+        if let Err(error) = result {
             self.defer_emission_error.get_or_insert_with(|| format!("failed to emit defer body: {error:#}"));
         }
     }
@@ -34735,6 +34759,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("}");
         self.defer_scopes.push(DeferScope {
+            lookup_only: false,
             block_id,
             entries: vec![DeferEntry {
                 active_var: active.clone(),
