@@ -19852,7 +19852,16 @@ impl<'a> TypeCheckCtx<'a> {
         // source), so the miss is authoritative.
         if let Some(d) = self.current_recv_decl.get() {
             if let Some((ty_name, own)) = self.methods_by_decl.get(&d) {
-                if !own.contains_key(method_name)
+                // A member call can invoke a callable field. Consult this
+                // declaration, since another module can own the same type name.
+                let has_field = self.file_local_types.get(&d.file_id)
+                    .and_then(|types| types.get(ty_name))
+                    .is_some_and(|td| match &td.kind {
+                        TypeDeclKind::Record(fs) => fs.iter().any(|f| f.name == method_name),
+                        TypeDeclKind::NamedTuple(fs) => fs.iter().any(|f| f.name == method_name),
+                        _ => false,
+                    });
+                if !own.contains_key(method_name) && !has_field
                     && self.synth_methods.get(ty_name).is_none_or(|m| !m.contains_key(method_name))
                 {
                     if already_refused_as_unknown_method(errors, span, method_name) {
