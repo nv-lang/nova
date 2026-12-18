@@ -36417,9 +36417,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 19, C5: closure-light в let-биндинге. Параметры
                 // untyped, типы выводятся из контекста. Bootstrap — без
                 // глубокого inference: если есть `let f fn(...) -> R = |x|...`
-                // аннотация, берём типы оттуда; иначе все params/ret
-                // дефолтятся в nova_int. Это позволяет `let zero = || 0;
-                // zero()` корректно резолвиться через NOVA_CLOS_CALL_*.
+                // аннотация, берём типы оттуда. Без параметров результат
+                // известен уже при объявлении замыкания.
                 //
                 // [M-closure-param-fn-newtype-field-access-int-miscompile]
                 // (реестр 221.1 №104): this arm's OWN `decl.ty.as_ref()`
@@ -36462,9 +36461,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         };
                         (ptys, rty)
                     } else {
-                        // Без annotation: дефолт nova_int для arity и
-                        // ret. Bidirectional inference из first-use —
-                        // C6 фаза Plan 19; здесь — bootstrap fallback.
                         // Plan 172.1 D402: also store param names + body for call-site
                         // re-derivation when actual arg types are more specific than nova_int.
                         let param_names: Vec<String> = params.iter()
@@ -36477,9 +36473,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 b.span,
                             ),
                         };
+                        // A zero-argument call has no actual argument types to trigger
+                        // D402 re-inference. Use the same result ABI as emit_lambda_nested.
+                        let ret = if arity == 0 {
+                            self.closure_channel_ret_c(decl.value.id).unwrap_or_else(|| {
+                                self.infer_lambda_return_type_with_params(&body_expr, &[], &[])
+                            })
+                        } else {
+                            "nova_int".to_string()
+                        };
                         self.unanno_light_clos.insert(binding.clone(), (param_names, body_expr));
                         let ptys: Vec<String> = (0..arity).map(|_| "nova_int".to_string()).collect();
-                        (ptys, "nova_int".to_string())
+                        (ptys, ret)
                     };
                     self.fn_param_sigs.insert(binding.clone(), (param_c_tys, ret_c));
                 }
