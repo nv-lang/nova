@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_AFFINE_IN_FIBER] call to `abs`
+module p279_affinity.p279_direct
+
+import ./leaf
+
+fn probe() Detach -> () {
+    detach {
+        ro _r = leaf.abs(-1)
+    }
+}

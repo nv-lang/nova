@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_AFFINE_IN_FIBER] call to `wrapped`
+module p279_affinity.p279_alias
+
+import ./leaf.{wrapped as other}
+
+fn probe() {
+    supervised {
+        spawn {
+            ro _r = other(-1)
+        }
+    }
+}

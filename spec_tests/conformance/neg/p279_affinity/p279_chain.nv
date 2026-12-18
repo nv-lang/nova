@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_AFFINE_IN_FIBER] call to `relay`
+module p279_affinity.p279_chain
+
+import ./leaf
+
+fn relay(x i32) -> i32 => leaf.wrapped(x)
+
+fn probe() {
+    parallel for _i in 0..2 {
+        ro _r = relay(-1)
+    }
+}

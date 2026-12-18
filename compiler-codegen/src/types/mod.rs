@@ -1799,6 +1799,7 @@ fn check_module_impl(
     // forbid-блока — error.
     let cap_ctx = CapabilityCtx::build(module, &sig);
     cap_ctx.check_module(module, &mut errors);
+    let affine_boundaries = cap_ctx.affine_boundaries.into_inner();
 
     // D90 Plan 20 Ф.3: defer/errdefer body constraints.
     //
@@ -2241,6 +2242,7 @@ fn check_module_impl(
     // above; moved HERE because it needs the FINAL `resolved_callees`, same
     // requirement `fiber_safety`/`check_unsafe_context_in_module` already
     // have). See `fail_reach.rs`'s own module doc for the full design.
+    check_thread_affinity(module, &type_check_ctx.resolved_callees.borrow(), affine_boundaries, &mut errors);
     fail_reach::run(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
     perf.mark("fail_reach::run (№428)");
 
@@ -40198,27 +40200,8 @@ struct CapabilityCtx<'a> {
     /// builtin-модули типа sync.nv — иначе `Mutex`/`RwLock`/etc, у которых
     /// TypeDecl приходит ТОЛЬКО через `builtin_sig_modules()`, не резолвятся).
     type_decls: HashMap<String, &'a TypeDecl>,
-    /// A-V10 (D441 §5 №167 closure): names of free fns declared
-    /// `#thread_affine` directly (`extern` leaves — checker enforces
-    /// `is_external`, see `E_THREAD_AFFINE_NOT_EXTERN`). Base case for the
-    /// `E_THREAD_AFFINE_IN_FIBER` boundary check: calling one of these
-    /// names inside a `spawn`/`detach`/`parallel for` body is a direct
-    /// violation, zero intermediate frames.
-    thread_affine_leaves: HashSet<String>,
-    /// A-V10 (D441 §5 №167 closure): per free-fn name, `Some((leaf,
-    /// first_hop))` when the fn is NOT itself `#thread_affine` but
-    /// transitively (directly or through further named calls) reaches one,
-    /// computed once by `thread_affine_closure` (fixed-point over the
-    /// NAMED free-fn call graph — `own_fiber_call_names`, which is scoped
-    /// to calls made IN THE CALLER'S OWN FIBER: it deliberately stops at
-    /// any nested `spawn`/`detach`/`parallel for`/`blocking` sub-body,
-    /// since those start a fresh, independent fiber decoupled from
-    /// whichever fiber invoked the wrapper — a fn that only ever calls its
-    /// `#thread_affine` leaf INSIDE its own `spawn` does NOT inherit the
-    /// leaf's unsafety). `first_hop` is this fn's own direct callee that
-    /// starts the chain to `leaf` — at least one intermediate frame for the
-    /// diagnostic (D441 §5 №167 wording).
-    thread_affine_transitive: HashMap<String, (String, String)>,
+    /// D441 needs final overload resolution, available only after type checking.
+    affine_boundaries: std::cell::RefCell<Vec<(Span, Vec<ExprId>)>>,
 }
 
 /// Plan 173.3 (D415 §2): adapter — `CapabilityCtx.type_decls` as a
@@ -40426,12 +40409,8 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
         }
-        // A-V10 (D441 §5 №167 closure): thread-affine leaf/transitive
-        // pre-pass, computed once over module.items before any call-site
-        // is checked.
-        let (thread_affine_leaves, thread_affine_transitive) = thread_affine_closure(module);
         CapabilityCtx {
-            sig, effect_decls, type_decls, thread_affine_leaves, thread_affine_transitive,
+            sig, effect_decls, type_decls, affine_boundaries: Default::default(),
         }
     }
 
@@ -41156,7 +41135,7 @@ impl<'a> CapabilityCtx<'a> {
                 // A-V10 (D441 §5 №167 closure): thread-affine boundary
                 // check — same class as `spawn`, `detach` is just as much
                 // a fresh, possibly-different-OS-thread fiber.
-                self.check_thread_affine_boundary(body, errors);
+                self.record_affine_boundary(body);
                 self.walk_block(body, state, errors);
             }
             ExprKind::Blocking(body) => {
@@ -41212,7 +41191,7 @@ impl<'a> CapabilityCtx<'a> {
                 // A-V10 (D441 §5 №167 closure): thread-affine boundary
                 // check — `parallel for`'s per-element body is the same
                 // fan-out fiber-per-element concurrency as `spawn`.
-                self.check_thread_affine_boundary(body, errors);
+                self.record_affine_boundary(body);
                 for s in &body.stmts { self.walk_stmt(s, state, errors); }
                 if let Some(t) = &body.trailing { self.walk_expr(t, state, errors); }
                 state.scopes.pop();
@@ -41928,7 +41907,7 @@ impl<'a> CapabilityCtx<'a> {
             self.check_capture_boundary(b, state, errors);
             // A-V10 (D441 §5 №167 closure): same unwrap, thread-affine
             // boundary check alongside the capture-check.
-            self.check_thread_affine_boundary(b, errors);
+            self.record_affine_boundary(b);
         }
     }
 
@@ -41972,74 +41951,10 @@ impl<'a> CapabilityCtx<'a> {
         );
     }
 
-    /// A-V10 (D441 §5 №167 closure): does `body` (a `spawn`/`detach`/
-    /// `parallel for` body — the SAME boundary class as
-    /// `check_capture_boundary`, called alongside it at every call site)
-    /// directly name-call a `#thread_affine` leaf, or a fn that
-    /// transitively reaches one (`own_fiber_call_names_of_fn` /
-    /// `thread_affine_closure`, computed once in `build`)? No `state`
-    /// dependency — pure name lookup against the whole-module pre-pass, no
-    /// lexical-scope resolution needed (unlike the mut-capture checks).
-    fn check_thread_affine_boundary(&self, body: &Block, errors: &mut Vec<Diagnostic>) {
-        let mut called: HashSet<String> = HashSet::new();
-        own_fiber_call_names_block(body, &mut called);
-        let mut names: Vec<&String> = called.iter().collect();
-        names.sort(); // deterministic diagnostic order (HashSet iteration)
-        for name in names {
-            if self.thread_affine_leaves.contains(name) {
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_THREAD_AFFINE_IN_FIBER] call to `{name}` — declared \
-                         `#thread_affine` (D441 §5 №167: an M:N-unsafe leaf, \
-                         bound to the OS thread that first calls it — \
-                         thread-local state / a non-reentrant C-side handle) \
-                         — directly inside a `spawn`/`detach`/`parallel for` \
-                         body: under M:N scheduling this fiber may run on ANY \
-                         worker thread, not the one `{name}` requires. Fix: \
-                         call `{name}` from the main fiber BEFORE `spawn` \
-                         (its result, if any, can then be captured `ro` into \
-                         the fiber), or route it through a dedicated \
-                         blocking channel served by the ONE thread `{name}` \
-                         is affine to.",
-                        name = name,
-                    ),
-                    body.span,
-                ));
-            } else if let Some((leaf, first_hop)) = self.thread_affine_transitive.get(name) {
-                // One recorded intermediate frame (`first_hop`) is enough
-                // per D441 §5 №167 wording ("хотя бы один промежуточный
-                // фрейм") — render it plainly when `first_hop == leaf`
-                // (one-hop chain, `name` calls `leaf` directly) instead of
-                // a redundant `a → b → … → b`.
-                let chain = if first_hop == leaf {
-                    format!("`{name}` → `{leaf}`", name = name, leaf = leaf)
-                } else {
-                    format!(
-                        "`{name}` → `{first_hop}` → … → `{leaf}`",
-                        name = name, first_hop = first_hop, leaf = leaf,
-                    )
-                };
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_THREAD_AFFINE_IN_FIBER] call to `{name}` — \
-                         transitively reaches the `#thread_affine` leaf \
-                         `{leaf}` (chain: {chain}; D441 §5 №167: an \
-                         M:N-unsafe leaf, bound to the OS thread that first \
-                         calls it — thread-local state / a non-reentrant \
-                         C-side handle) — inside a `spawn`/`detach`/`parallel \
-                         for` body: under M:N scheduling this fiber may run \
-                         on ANY worker thread, not the one `{leaf}` requires. \
-                         Fix: call `{name}` from the main fiber BEFORE \
-                         `spawn` (its result, if any, can then be captured \
-                         `ro` into the fiber), or route it through a \
-                         dedicated blocking channel served by the ONE thread \
-                         `{leaf}` is affine to.",
-                        name = name, leaf = leaf, chain = chain,
-                    ),
-                    body.span,
-                ));
-            }
-        }
+    fn record_affine_boundary(&self, body: &Block) {
+        let mut calls = Vec::new();
+        own_fiber_calls_block(body, &mut |e| calls.push(e.id));
+        self.affine_boundaries.borrow_mut().push((body.span, calls));
     }
 
     /// Plan 238 Ф.1/Ф.3 (D441): shared core — resolve every name in `free`
@@ -43040,69 +42955,113 @@ fn else_branch_contains_fiber_boundary(else_: &Option<ElseBranch>) -> bool {
     }
 }
 
-/// A-V10 (D441 §5 №167 closure): whole-module pre-pass — which free fns are
-/// `#thread_affine` LEAVES, and which free fns TRANSITIVELY (directly or
-/// through further named calls, in their OWN fiber — see
-/// `own_fiber_call_names`) reach one? Fixed-point worklist over the named
-/// free-fn call graph — "computed once in `build`, keyed by fn name"
-/// (neither `infer_effects`
-/// (№131, per-fn direct-effect detection, explicitly NOT transitive across
-/// callers per its own doc comment) nor `#pure` (a manually-declared
-/// attribute, never inferred) is a literal call-graph closure; this is a
-/// new, small, honestly-documented fixed point built for exactly this
-/// D441 §5 point-4 gap).
-///
-/// Returns `(leaves, transitive)`: `leaves` = names declared
-/// `#thread_affine` directly; `transitive[name] = (leaf, first_hop)` for
-/// every OTHER free fn whose OWN-fiber call graph reaches a leaf, with
-/// `first_hop` = `name`'s own direct callee that starts the chain (at
-/// least one intermediate frame, D441 §5 №167 wording — "цепочка подъёма
-/// (хотя бы один промежуточный фрейм)").
-fn thread_affine_closure(module: &Module) -> (HashSet<String>, HashMap<String, (String, String)>) {
-    let mut leaves: HashSet<String> = HashSet::new();
-    let mut adjacency: HashMap<String, HashSet<String>> = HashMap::new();
+/// D441. Follow resolved declaration identities across modules and overloads.
+/// Reverse breadth-first traversal records one shortest witness per caller.
+/// Source order breaks ties between leaves and between callers.
+fn check_thread_affinity(
+    module: &Module,
+    resolved: &HashMap<ExprId, Span>,
+    boundaries: Vec<(Span, Vec<ExprId>)>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    if boundaries.is_empty() { return; }
+    let mut names = HashMap::new();
+    let mut queue = std::collections::VecDeque::new();
+    let mut paths = HashMap::new();
     for item in &module.items {
         if let Item::Fn(fd) = item {
+            names.insert(fd.span, fd.name.as_str());
             if fd.thread_affine_attr {
-                leaves.insert(fd.name.clone());
+                queue.push_back(fd.span);
+                paths.insert(fd.span, (fd.span, fd.span));
             }
-            adjacency.insert(fd.name.clone(), own_fiber_call_names_of_fn(fd));
         }
     }
-    let mut transitive: HashMap<String, (String, String)> = HashMap::new();
-    if leaves.is_empty() {
-        return (leaves, transitive);
-    }
-    // Standard iterative dataflow: each fn is marked AT MOST once, call
-    // graph is finite ⇒ guaranteed termination, no cycle special-casing
-    // needed (a cycle with no path to a leaf simply never gets marked).
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (caller, callees) in &adjacency {
-            if leaves.contains(caller) || transitive.contains_key(caller) {
-                continue;
-            }
-            // Deterministic pick among multiple qualifying callees —
-            // sort names first so the chosen `first_hop` doesn't depend on
-            // HashSet iteration order (diagnostic-text determinism).
-            let mut sorted_callees: Vec<&String> = callees.iter().collect();
-            sorted_callees.sort();
-            for callee in sorted_callees {
-                if leaves.contains(callee) {
-                    transitive.insert(caller.clone(), (callee.clone(), callee.clone()));
-                    changed = true;
-                    break;
-                } else if let Some((leaf, _)) = transitive.get(callee) {
-                    let leaf = leaf.clone();
-                    transitive.insert(caller.clone(), (leaf, callee.clone()));
-                    changed = true;
-                    break;
+    if queue.is_empty() { return; }
+    let mut callers = HashMap::<Span, Vec<Span>>::new();
+    for item in &module.items {
+        if let Item::Fn(fd) = item {
+            own_fiber_calls(fd, &mut |e| {
+                if let Some(&callee) = resolved.get(&e.id) {
+                    callers.entry(callee).or_default().push(fd.span);
                 }
+            });
+        }
+    }
+    while let Some(hop) = queue.pop_front() {
+        let leaf = paths[&hop].0;
+        for &caller in callers.get(&hop).into_iter().flatten() {
+            paths.entry(caller).or_insert_with(|| {
+                queue.push_back(caller);
+                (leaf, hop)
+            });
+        }
+    }
+    for (boundary, calls) in boundaries {
+        let mut seen = HashSet::new();
+        for call in calls {
+            let Some(&id) = resolved.get(&call) else { continue };
+            if !seen.insert(id) { continue; }
+            let Some(&(target, hop)) = paths.get(&id) else { continue };
+            let name = names[&id];
+            if target == id {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_THREAD_AFFINE_IN_FIBER] call to `{name}` — declared \
+                         `#thread_affine` (D441 §5 №167: an M:N-unsafe leaf, \
+                         bound to the OS thread that first calls it — \
+                         thread-local state / a non-reentrant C-side handle) \
+                         — directly inside a `spawn`/`detach`/`parallel for` \
+                         body: under M:N scheduling this fiber may run on ANY \
+                         worker thread, not the one `{name}` requires. Fix: \
+                         call `{name}` from the main fiber BEFORE `spawn` \
+                         (its result, if any, can then be captured `ro` into \
+                         the fiber), or route it through a dedicated \
+                         blocking channel served by the ONE thread `{name}` \
+                         is affine to.",
+                        name = name,
+                    ),
+                    boundary,
+                ));
+            } else {
+                let leaf = names[&target];
+                let first_hop = names[&hop];
+                // One recorded intermediate frame (`first_hop`) is enough
+                // per D441 §5 №167 wording ("хотя бы один промежуточный
+                // фрейм") — render it plainly when `first_hop == leaf`
+                // (one-hop chain, `name` calls `leaf` directly) instead of
+                // a redundant `a → b → … → b`.
+                let chain = if hop == target {
+                    format!("`{name}` → `{leaf}`", name = name, leaf = leaf)
+                } else {
+                    format!(
+                        "`{name}` → `{first_hop}` → … → `{leaf}`",
+                        name = name, first_hop = first_hop, leaf = leaf,
+                    )
+                };
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_THREAD_AFFINE_IN_FIBER] call to `{name}` — \
+                         transitively reaches the `#thread_affine` leaf \
+                         `{leaf}` (chain: {chain}; D441 §5 №167: an \
+                         M:N-unsafe leaf, bound to the OS thread that first \
+                         calls it — thread-local state / a non-reentrant \
+                         C-side handle) — inside a `spawn`/`detach`/`parallel \
+                         for` body: under M:N scheduling this fiber may run \
+                         on ANY worker thread, not the one `{leaf}` requires. \
+                         Fix: call `{name}` from the main fiber BEFORE \
+                         `spawn` (its result, if any, can then be captured \
+                         `ro` into the fiber), or route it through a \
+                         dedicated blocking channel served by the ONE thread \
+                         `{leaf}` is affine to.",
+                        name = name, leaf = leaf, chain = chain,
+                    ),
+                    boundary,
+                ));
             }
         }
     }
-    (leaves, transitive)
+
 }
 
 /// A-V10 (D441 §5 №167 closure): named free-fn calls made in `fd`'s OWN
@@ -43116,68 +43075,77 @@ fn thread_affine_closure(module: &Module) -> (HashSet<String>, HashMap<String, (
 /// convention as `collect_raw_effect_ops_in_fn`). Deliberately the SAME
 /// traversal shape as `expr_contains_fiber_boundary`'s coverage, reused for
 /// BOTH purposes this wave needs: (1) building the free-fn call graph here,
-/// and (2) `check_thread_affine_boundary` scans a spawn/detach/parallel-for
+/// and (2) `record_affine_boundary` scans a spawn/detach/parallel-for
 /// BODY with the identical function — since it also stops at any FURTHER
 /// nested boundary, a call two levels deep is not double-reported (the
 /// inner boundary gets its own independent check when `walk_expr` reaches
 /// it).
 fn own_fiber_call_names_of_fn(fd: &FnDecl) -> HashSet<String> {
     let mut out = HashSet::new();
-    match &fd.body {
-        FnBody::Block(b) => own_fiber_call_names_block(b, &mut out),
-        FnBody::Expr(e) => own_fiber_call_names_expr(e, &mut out),
-        FnBody::External => {}
-    }
+    own_fiber_calls(fd, &mut |e| {
+        if let ExprKind::Call { func, .. } = &e.kind {
+            if let ExprKind::Ident(name) = &func.kind {
+                out.insert(name.clone());
+            }
+        }
+    });
     out
 }
 
-fn own_fiber_call_names_block(b: &Block, out: &mut HashSet<String>) {
-    for s in &b.stmts {
-        own_fiber_call_names_stmt(s, out);
-    }
-    if let Some(t) = &b.trailing {
-        own_fiber_call_names_expr(t, out);
+fn own_fiber_calls(fd: &FnDecl, out: &mut dyn FnMut(&Expr)) {
+    match &fd.body {
+        FnBody::Block(b) => own_fiber_calls_block(b, out),
+        FnBody::Expr(e) => own_fiber_calls_expr(e, out),
+        FnBody::External => {}
     }
 }
 
-fn own_fiber_call_names_stmt(s: &Stmt, out: &mut HashSet<String>) {
+fn own_fiber_calls_block(b: &Block, out: &mut dyn FnMut(&Expr)) {
+    for s in &b.stmts {
+        own_fiber_calls_stmt(s, out);
+    }
+    if let Some(t) = &b.trailing {
+        own_fiber_calls_expr(t, out);
+    }
+}
+
+fn own_fiber_calls_stmt(s: &Stmt, out: &mut dyn FnMut(&Expr)) {
     match s {
-        Stmt::Expr(e) => own_fiber_call_names_expr(e, out),
-        Stmt::Let(d) => own_fiber_call_names_expr(&d.value, out),
+        Stmt::Expr(e) => own_fiber_calls_expr(e, out),
+        Stmt::Let(d) => own_fiber_calls_expr(&d.value, out),
         Stmt::Assign { target, value, .. } => {
-            own_fiber_call_names_expr(target, out);
-            own_fiber_call_names_expr(value, out);
+            own_fiber_calls_expr(target, out);
+            own_fiber_calls_expr(value, out);
         }
         Stmt::Return { value, .. } => {
-            if let Some(v) = value { own_fiber_call_names_expr(v, out); }
+            if let Some(v) = value { own_fiber_calls_expr(v, out); }
         }
-        Stmt::Throw { value, .. } => own_fiber_call_names_expr(value, out),
-        Stmt::Defer { body, .. } => own_fiber_call_names_expr(body, out),
+        Stmt::Throw { value, .. } => own_fiber_calls_expr(value, out),
+        Stmt::Defer { body, .. } => own_fiber_calls_expr(body, out),
         Stmt::ConsumeScope { init, body, .. } => {
-            own_fiber_call_names_expr(init, out);
-            own_fiber_call_names_block(body, out);
+            own_fiber_calls_expr(init, out);
+            own_fiber_calls_block(body, out);
         }
         Stmt::TupleAssign { lhs, rhs, .. } => {
-            for e in lhs { own_fiber_call_names_expr(e, out); }
-            for e in rhs { own_fiber_call_names_expr(e, out); }
+            for e in lhs { own_fiber_calls_expr(e, out); }
+            for e in rhs { own_fiber_calls_expr(e, out); }
         }
         Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
     }
 }
 
-fn own_fiber_call_names_expr(e: &Expr, out: &mut HashSet<String>) {
+fn own_fiber_calls_expr(e: &Expr, out: &mut dyn FnMut(&Expr)) {
     match &e.kind {
         ExprKind::Call { func, args, trailing } => {
-            if let ExprKind::Ident(name) = &func.kind {
-                out.insert(name.clone());
-            }
-            for a in args { own_fiber_call_names_expr(a.expr(), out); }
+            out(e);
+            own_fiber_calls_expr(func, out);
+            for a in args { own_fiber_calls_expr(a.expr(), out); }
             if let Some(t) = trailing {
                 match t {
-                    crate::ast::Trailing::Block(b) => own_fiber_call_names_block(b, out),
+                    crate::ast::Trailing::Block(b) => own_fiber_calls_block(b, out),
                     crate::ast::Trailing::LegacyBlockWithParams(tb) => {
-                        own_fiber_call_names_block(&tb.body, out)
+                        own_fiber_calls_block(&tb.body, out)
                     }
                     // Trailing closure-sugar — own scope, skip (mirrors
                     // `collect_raw_effect_ops`'s `Lambda => {}` stance).
@@ -43190,80 +43158,131 @@ fn own_fiber_call_names_expr(e: &Expr, out: &mut HashSet<String>) {
         // the CALLER's fiber (evaluated once, before fan-out), so it IS
         // scanned; only `body` (the per-element fiber) is skipped.
         ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_) => {}
-        ExprKind::ParallelFor { iter, .. } => own_fiber_call_names_expr(iter, out),
-        ExprKind::Block(b) => own_fiber_call_names_block(b, out),
+        ExprKind::ParallelFor { iter, .. } => own_fiber_calls_expr(iter, out),
+        ExprKind::Block(b) => own_fiber_calls_block(b, out),
         ExprKind::If { cond, then, else_ } => {
-            own_fiber_call_names_expr(cond, out);
-            own_fiber_call_names_block(then, out);
+            own_fiber_calls_expr(cond, out);
+            own_fiber_calls_block(then, out);
             match else_ {
-                Some(ElseBranch::Block(b)) => own_fiber_call_names_block(b, out),
-                Some(ElseBranch::If(e2)) => own_fiber_call_names_expr(e2, out),
+                Some(ElseBranch::Block(b)) => own_fiber_calls_block(b, out),
+                Some(ElseBranch::If(e2)) => own_fiber_calls_expr(e2, out),
                 None => {}
             }
         }
         ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
-            own_fiber_call_names_expr(scrutinee, out);
-            if let Some(g) = guard { own_fiber_call_names_expr(g, out); }
-            own_fiber_call_names_block(then, out);
+            own_fiber_calls_expr(scrutinee, out);
+            if let Some(g) = guard { own_fiber_calls_expr(g, out); }
+            own_fiber_calls_block(then, out);
             match else_ {
-                Some(ElseBranch::Block(b)) => own_fiber_call_names_block(b, out),
-                Some(ElseBranch::If(e2)) => own_fiber_call_names_expr(e2, out),
+                Some(ElseBranch::Block(b)) => own_fiber_calls_block(b, out),
+                Some(ElseBranch::If(e2)) => own_fiber_calls_expr(e2, out),
                 None => {}
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            own_fiber_call_names_expr(scrutinee, out);
+            own_fiber_calls_expr(scrutinee, out);
             for a in arms {
-                if let Some(g) = &a.guard { own_fiber_call_names_expr(g, out); }
+                if let Some(g) = &a.guard { own_fiber_calls_expr(g, out); }
                 match &a.body {
-                    MatchArmBody::Expr(be) => own_fiber_call_names_expr(be, out),
-                    MatchArmBody::Block(bb) => own_fiber_call_names_block(bb, out),
+                    MatchArmBody::Expr(be) => own_fiber_calls_expr(be, out),
+                    MatchArmBody::Block(bb) => own_fiber_calls_block(bb, out),
                 }
             }
         }
         ExprKind::For { iter, body, .. } => {
-            own_fiber_call_names_expr(iter, out);
-            own_fiber_call_names_block(body, out);
+            own_fiber_calls_expr(iter, out);
+            own_fiber_calls_block(body, out);
         }
         ExprKind::While { cond, body, .. } => {
-            own_fiber_call_names_expr(cond, out);
-            own_fiber_call_names_block(body, out);
+            own_fiber_calls_expr(cond, out);
+            own_fiber_calls_block(body, out);
         }
         ExprKind::WhileLet { scrutinee, guard, body, .. } => {
-            own_fiber_call_names_expr(scrutinee, out);
-            if let Some(g) = guard { own_fiber_call_names_expr(g, out); }
-            own_fiber_call_names_block(body, out);
+            own_fiber_calls_expr(scrutinee, out);
+            if let Some(g) = guard { own_fiber_calls_expr(g, out); }
+            own_fiber_calls_block(body, out);
         }
-        ExprKind::Loop { body, .. } => own_fiber_call_names_block(body, out),
+        ExprKind::Loop { body, .. } => own_fiber_calls_block(body, out),
         ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-            if let Some(c) = cancel { own_fiber_call_names_expr(c, out); }
-            if let Some(dl) = deadline { own_fiber_call_names_expr(&dl.expr, out); }
-            if let Some(oh) = on_timeout { own_fiber_call_names_expr(oh, out); }
-            own_fiber_call_names_block(body, out);
+            if let Some(c) = cancel { own_fiber_calls_expr(c, out); }
+            if let Some(dl) = deadline { own_fiber_calls_expr(&dl.expr, out); }
+            if let Some(oh) = on_timeout { own_fiber_calls_expr(oh, out); }
+            own_fiber_calls_block(body, out);
         }
         // Same stance as `expr_contains_fiber_boundary`'s `With` arm — only
         // `body` is scanned, not the handler expression (handler invocation
         // timing is a separate, already-covered concern — D441 §3/§5 №168).
-        ExprKind::With { body, .. } => own_fiber_call_names_block(body, out),
+        ExprKind::With { body, .. } => own_fiber_calls_block(body, out),
         ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
-            own_fiber_call_names_block(body, out)
+            own_fiber_calls_block(body, out)
         }
         ExprKind::Try(inner) | ExprKind::Bang(inner) | ExprKind::RefArg(inner) => {
-            own_fiber_call_names_expr(inner, out)
+            own_fiber_calls_expr(inner, out)
         }
         ExprKind::Coalesce(a, b) => {
-            own_fiber_call_names_expr(a, out);
-            own_fiber_call_names_expr(b, out);
+            own_fiber_calls_expr(a, out);
+            own_fiber_calls_expr(b, out);
         }
         ExprKind::Binary { left, right, .. } => {
-            own_fiber_call_names_expr(left, out);
-            own_fiber_call_names_expr(right, out);
+            own_fiber_calls_expr(left, out);
+            own_fiber_calls_expr(right, out);
         }
-        ExprKind::Unary { operand, .. } => own_fiber_call_names_expr(operand, out),
-        ExprKind::Member { obj, .. } => own_fiber_call_names_expr(obj, out),
+        ExprKind::Unary { operand, .. } => own_fiber_calls_expr(operand, out),
+        ExprKind::Member { obj, .. } => own_fiber_calls_expr(obj, out),
         ExprKind::Index { obj, index } => {
-            own_fiber_call_names_expr(obj, out);
-            own_fiber_call_names_expr(index, out);
+            own_fiber_calls_expr(obj, out);
+            own_fiber_calls_expr(index, out);
+        }
+        ExprKind::ArrayLit(elems) => {
+            for el in elems {
+                match el {
+                    ArrayElem::Item(e) | ArrayElem::Spread(e) => own_fiber_calls_expr(e, out),
+                }
+            }
+        }
+        ExprKind::MapLit { elems, .. } => {
+            for elem in elems {
+                match elem {
+                    MapElem::Pair(k, v) => {
+                        own_fiber_calls_expr(k, out);
+                        own_fiber_calls_expr(v, out);
+                    }
+                    MapElem::Spread(v) => own_fiber_calls_expr(v, out),
+                }
+            }
+        }
+        ExprKind::TupleLit(elems) => { for e in elems { own_fiber_calls_expr(e, out); } }
+        ExprKind::RecordLit { fields, .. } => {
+            for f in fields { if let Some(v) = &f.value { own_fiber_calls_expr(v, out); } }
+        }
+        ExprKind::InterpolatedStr { parts } => {
+            for p in parts {
+                if let InterpStrPart::Expr { expr, .. } = p { own_fiber_calls_expr(expr, out); }
+            }
+        }
+        ExprKind::Select { arms } => {
+            for arm in arms {
+                match &arm.op {
+                    SelectOp::Recv { chan, .. } => own_fiber_calls_expr(chan, out),
+                    SelectOp::Send { chan, value } => {
+                        own_fiber_calls_expr(chan, out);
+                        own_fiber_calls_expr(value, out);
+                    }
+                    SelectOp::Default => {}
+                }
+                if let Some(g) = &arm.guard { own_fiber_calls_expr(g, out); }
+                own_fiber_calls_block(&arm.body, out);
+            }
+        }
+        ExprKind::Range { start, end, .. } => {
+            if let Some(s) = start { own_fiber_calls_expr(s, out); }
+            if let Some(e) = end { own_fiber_calls_expr(e, out); }
+        }
+        ExprKind::As(inner, _) | ExprKind::Is(inner, _) | ExprKind::Throw(inner)
+        | ExprKind::TurboFish { base: inner, .. } => own_fiber_calls_expr(inner, out),
+        ExprKind::TaggedTemplate { tag, args, .. } => {
+            own_fiber_calls_expr(tag, out);
+            for arg in args { own_fiber_calls_expr(arg, out); }
         }
         _ => {}
     }
@@ -61952,9 +61971,7 @@ pub(crate) fn check_default_handlers(module: &crate::ast::Module, errors: &mut V
     if registry.is_empty() { return; }
 
     // №246 (D431 amend, [M-default-handler-factory-yield-point-ban]):
-    // CU-wide suspend-call closure over `all_fns` (mirrors
-    // `thread_affine_closure`'s fixed-point exactly — same algorithm,
-    // seeded from a different leaf predicate — see its doc comment).
+    // CU-wide suspend-call closure over named free functions.
     // Computed once, consulted below for every registered factory.
     let (suspend_leaves, suspend_transitive) = suspend_call_closure(&all_fns);
 
@@ -62198,19 +62215,9 @@ pub(crate) fn check_default_handlers(module: &crate::ast::Module, errors: &mut V
 // E_DEFAULT_HANDLER_SUSPEND scan mechanics.
 // ============================================================================
 //
-// Reuses the SAME two-part shape as the D64/A-V10 `#thread_affine` closure
-// (`thread_affine_closure`/`own_fiber_call_names_of_fn` above): (1) a
-// leaf predicate detecting a DIRECT hit inside one fn's own body, (2) a
-// fixed-point closure over the CU's named free-fn call graph
-// (`own_fiber_call_names_of_fn`, REUSED verbatim, zero changes) marking
-// every fn that transitively reaches a leaf. Part (2) is 100% reuse; part
-// (1) needs a NEW leaf-predicate because `own_fiber_call_names_expr` only
-// ever collects bare-`Ident` call names (by design, for the thread-affine
-// closure's purposes) — a raw `Time.sleep(...)`/`Net.foo(...)` call is a
-// `Path`/`Member` callee shape, invisible to that collector. The path-
-// extraction below is copied from `check_capabilities_at`'s (D63/D64,
-// ~line 26851) proven shape rather than reinvented, and the traversal
-// below mirrors `own_fiber_call_names_expr`'s exact node coverage and
+// This pass still uses bare names for adjacency. D441 shares the traversal
+// but uses resolved calls. Direct suspend operations need path extraction.
+// The walker below follows the same
 // fiber-boundary-skip conventions (`Spawn`/`Detach`/`Blocking` — a spawned
 // child is a fresh, independent fiber, decoupled from the factory's own
 // construction-time execution) — this is the disciplined "reuse the D64-
@@ -62326,13 +62333,13 @@ fn direct_suspend_call_in_expr(e: &Expr) -> Option<(String, Span)> {
                     direct_suspend_call_in_block(&tb.body)
                 }
                 // Trailing closure-sugar — own scope, skip (mirrors
-                // `own_fiber_call_names_expr`'s identical stance).
+                // `own_fiber_calls_expr`'s identical stance).
                 Some(crate::ast::Trailing::Fn(_)) | None => None,
             }
         }
         // Fresh, independent fiber — construction-time code doesn't
         // suspend just because a spawned/detached child eventually does
-        // (mirrors `own_fiber_call_names_expr`'s identical stance —
+        // (mirrors `own_fiber_calls_expr`'s identical stance —
         // same fn-level doc comment rationale applies here verbatim).
         ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_) => None,
         // CRITICAL (D431 amend): a `HandlerLit`'s (`effect X { op => ... }`)
@@ -62417,20 +62424,12 @@ fn direct_suspend_call_in_expr(e: &Expr) -> Option<(String, Span)> {
 }
 
 /// CU-wide suspend-leaf/transitive closure over `all_fns`'s NAMED free-fn
-/// call graph. Mirrors `thread_affine_closure`'s fixed-point algorithm
-/// EXACTLY (same iterative dataflow, same termination argument — finite
-/// call graph, each fn marked at most once), seeded from
-/// `direct_suspend_call_in_fn` leaves instead of `#thread_affine`-tagged
-/// ones. `own_fiber_call_names_of_fn` (the adjacency-graph builder) is
-/// REUSED verbatim, zero changes — see the module-doc banner above this
-/// section for why that's genuine reuse and this is the minimal necessary
-/// new surface (a leaf-predicate over raw suspend-op calls, which
-/// `own_fiber_call_names_of_fn` cannot itself detect).
+/// call graph. Each pass marks previously unmarked callers until stable.
 ///
 /// Returns `(leaves, transitive)`: `leaves[name] = (op, span)` for a fn
 /// whose OWN body directly calls a suspend-op; `transitive[name] = (leaf,
 /// first_hop)` for every OTHER fn whose own-fiber call graph reaches a
-/// leaf (same shape as `thread_affine_closure`'s second return value).
+/// leaf.
 fn suspend_call_closure(
     all_fns: &[&crate::ast::FnDecl],
 ) -> (HashMap<String, (String, Span)>, HashMap<String, (String, String)>) {

@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 1
+module p279_affinity.p279_control
+
+import ./leaf
+import ./plain
+
+fn main() Io -> () {
+    ro result = leaf.wrapped(-1)
+    supervised {
+        spawn {
+            ro _r = plain.wrapped(-1)
+        }
+    }
+    print("${result}")
+}
