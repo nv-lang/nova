@@ -35,6 +35,8 @@ def inventory():
             match = re.match(r"p296_?(\d+)", path.stem)
             if match:
                 cases.setdefault(str(path.relative_to(ROOT)), {})["finding"] = int(match[1])
+            elif folder == "neg" and path.stem.startswith("spec_"):
+                cases.setdefault(str(path.relative_to(ROOT)), {})["negative_example"] = True
             elif path.stem.startswith("cfg4218_"):
                 cases.setdefault(str(path.relative_to(ROOT)), {})["decision"] = "D99"
     for path, case in cases.items():

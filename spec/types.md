@@ -229,6 +229,45 @@ uses the serialized field names and omits skipped fields. A sum description
 includes its tagging scheme. Recursive references use `Ref`.
 The consuming library chooses how to interpret the description.
 
+## Named tuples
+
+A tuple groups several values. Here the fields of `Point` have names.
+The declaration `ro { x, y } = point` binds each field by name.
+The program prints `5`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_named_tuple_example.nv -->
+
+```nova
+module standalone.spec_named_tuple_example
+
+type Point(x int, y int)
+
+fn main() Io -> () {
+    ro point = Point(2, 3)
+    ro { x, y } = point
+    println(x + y)
+}
+```
+
+- **Tuple with named fields.** Pass required fields by position and fields
+  with defaults by name. Declare fields with defaults after required fields.
+  D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
+  `fn g(x int = 0, y int)`. Oracle accepts the former (registry entry 1096).
+  Destructure by field name with `{ x, y }`.
+  Use `(x, y)` for a tuple with positional fields.
+  [D102](decisions/03-syntax.md#current-d102) ·
+  [D215](decisions/02-types.md#current-d215) →
+  [D482](decisions/02-types.md#current-d482)
+- **Anonymous tuple with named components.** The result of
+  `fn loc() -> (file str, line int)` is a stack value. Do not apply
+  `value`. Structural identity includes names, so replacing `file` with
+  `path` changes the type. Supply required components by position, as in
+  `("main.nv", 42)`. Only components with defaults accept named arguments.
+  Use `l.file` and `ro { file, line } = l`. Neither `.0` nor positional
+  destructuring is valid. Oracle rejects the signature before checking
+  its uses (plan 296, finding 97).
+  [D469](decisions/02-types.md#current-d469)
+
 ## Constructing values
 
 Write record fields in braces. State the type once in a binding, as in

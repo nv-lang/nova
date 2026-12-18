@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LOCAL_NOT_MUT
+
+module neg.spec_bindings_readonly_neg
+
+fn main() Io -> () {
+    ro count = 5
+    // nova:expect E_LOCAL_NOT_MUT
+    count += 1
+    println(count)
+}

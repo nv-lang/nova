@@ -8,7 +8,10 @@ Read the first program, then follow how expressions, names and control flow fit 
 
 ## Minimal examples
 
-In an executable program, `main` is the entry point. Its `Io` effect allows output.
+A program starts in the function named `main`. The first line below names
+the module that contains the program. The keyword `fn` declares a function.
+
+This program prints `hello` on one line and `42` on the next.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_hello_example.nv -->
 
@@ -23,11 +26,27 @@ fn main() Io -> () {
 }
 ```
 
-Execution starts in `main`. The first call to `println` prints `hello`. The second prints `42`, the result of `double(21)`. In `double`, `x int` declares an integer parameter, `-> int` gives the result type and `=>` introduces the expression that computes the result.
+The function `println` prints a value and starts a new line. The first call
+prints the text in double quotes. The second prints the result of `double(21)`.
+
+- `x int` declares a parameter named `x` that takes an integer.
+- `-> int` says the function returns an integer.
+- `=> x * 2` computes the result. For `x = 21`, the result is `42`.
+
+In `main`, the empty parentheses mean the function takes no arguments.
+The effect `Io` allows output. The result type `()` means the caller gets
+no data back.
 
 ## Names, values and arithmetic
 
-Use `ro` for a binding you only read and `mut` for a variable you intend to change. Here each item costs 7. Adding one to the initial count of 5 gives 6 items. The program prints `42`.
+A binding gives a value a name. Choose how you will use that name.
+
+- `ro` (read-only) lets you read the value. You cannot assign a new value
+  through this name.
+- `mut` (mutable) also lets you change the value.
+
+An item costs 7. The price stays fixed, so use `ro` for `price`. The buyer
+adds one item to the original five, so use `mut` for `count`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_bindings_example.nv -->
 
@@ -42,9 +61,18 @@ fn main() Io -> () {
 }
 ```
 
+The `=` in a declaration sets the initial value. The statement `count += 1`
+adds one to `count`, just like `count = count + 1`. The program prints `42`
+because `7 * 6` is `42`.
+
+If you replace `mut count` with `ro count`, the compiler rejects
+`count += 1` with [`E_LOCAL_NOT_MUT`](../spec_tests/conformance/neg/spec_bindings_readonly_neg.nv).
+Use `ro` when you only need to read a value. Declaring the
+[same name again](#rebinding-a-name) creates a new binding.
+
 ## Choosing a branch with `if` and `else`
 
-An `if` condition has type `bool`. If it is true, the first block runs. Otherwise the optional `else` block runs. Here `12 >= 7` is true, so the program prints `enough`. Set `balance` to `5` to get `short`.
+An `if` condition has type `bool`. Its two possible values are `true` and `false`. If it is true, the first block runs. Otherwise the optional `else` block runs. Here `12 >= 7` is true, so the program prints `enough`. Set `balance` to `5` to get `short`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_branch_example.nv -->
 
@@ -647,7 +675,7 @@ To omit it, put the backtick immediately after the last character.
 
 ### Tagged templates
 
-A name before the opening backtick identifies the function to call.
+The function name before the opening backtick is the tag. The compiler calls this function with two arguments.
 The first argument, `parts []str`, contains the text segments.
 The second, `args []T`, contains the evaluated `${expr}` values.
 There is one more segment than there are values. The function
@@ -911,83 +939,6 @@ Do not use them for other purposes.
   (`into_str()`, `into_raw()`, D131). A universal `v.into()`
   (Rust-style, target type from context) does **not** exist in Nova — only
   concrete named methods.
-- **Linearity is inherited by the container** ([D156](decisions/02-types.md#current-d156)): if the element is a must-consume
-  type, the collection is must-consume too. A `Vec[T consume]` must be
-  consumed — by a taking traversal (`for consume`), by passing it on, or by
-  returning it; there is no "is the container empty" check, because emptiness
-  is only known at run time. The form `Vec[T consume Cleanup[E]]` declares its
-  own cleanup that walks the elements and, per
-  [D432](decisions/02-types.md#current-d432), becomes affine — you may forget it, the
-  compiler inserts the call. A newtype over a must-consume type (`type Tx2 Tx`)
-  is the same one-value wrapper and must-consume too.
-- **An empty `Vec` and an empty slice allocate nothing** ([D232](decisions/02-types.md#current-d232)): `Vec[T].new()`
-  and a zero-length `[]T` have a null data pointer and `cap == len == 0`; memory is allocated only
-  on the first `push` / `reserve` / `cap(n)`. At `len == 0` the pointer carries no data contract:
-  it is never dereferenced or handed to `memcpy` as a source; across FFI emptiness is the pair
-  `(NULL, 0)`. An empty `str`'s pointer is unspecified (the `""` literal is interned); judge it by
-  `byte_len()`.
-- **A plain `[T]` admits only ordinary types** ([D156](decisions/02-types.md#current-d156)): a must-consume type is substituted only into a
-  `[T consume]` parameter, whose body the compiler checks strictly. A container is declared
-  `type Vec[T consume]`; its methods that drop or duplicate elements are written with a plain
-  `[T]` and are simply unavailable for a must-consume element. In such a type a plain-`[T]`
-  method may not take `consume x T`: the consuming form is written once, with `[T consume]`
-  (`E_CONSUME_PARAM_UNBOUNDED`). A method may have a pair of
-  forms that differ only by the marker -- a general `[T consume]` and a fast plain `[T]`: an
-  ordinary `T` takes `[T]`, a must-consume one `[T consume]`, and the results must agree (point 7,
-  [D464](decisions/10-overloading.md#current-d464)).
-  Order (point 8): `for consume x in v` goes from the first element to the last, while a
-  `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
-- **Automatic cleanup.** A single-name `consume x = expr` binding can
-  be cleaned up automatically. A `consume` parameter and the result
-  binding `consume out = consume s { … }` follow the
-  [runtime cleanup conditions](runtime.md#memory-and-resource-ownership).
-  D432 lists typed handler operations among the cleanup cases.
-  The effect operation declaration determines ownership. For example,
-  given `fn take(consume t Ticket) -> int`, both `take(t Ticket)` and
-  `take(t)` receive ownership. Omit `consume` in the handler parameter
-  list. A handler cannot consume a borrowed argument.
-  [D133](decisions/02-types.md#current-d133) →
-  [D432](decisions/02-types.md#current-d432)
-- **Read-only access through an alias.** If a local binding refers to
-  a value through a `ro` name, access through the binding remains `ro`.
-  This applies to `ro al = v`, `ro f = v.field`, and `ro e = v[i]`.
-  The compiler rejects returning such an alias as mutable, including
-  from an `if` or `match` arm. A fresh value, such as the result of
-  `.clone()`, keeps its own access mode.
-- **Tuple elements.** If you return an alias in a tuple, the compiler
-  checks access against the declared type of that element.
-  For `fn wrap(v []int) -> ([]int, int) => (v, v.len())`, the compiler
-  reports `E_READONLY_COERCE`. Use `(ro []int, int)` as the result type.
-  The check accepts a `ro` element, a fresh value, or a wholly stack
-  value. [D246](decisions/02-types.md#current-d246)
-- **Tuple with named fields.** Pass required fields by position and fields
-  with defaults by name. Declare fields with defaults after required fields.
-  D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
-  `fn g(x int = 0, y int)`. Oracle accepts the former (registry entry 1096).
-  Destructure by field name with `{ x, y }`.
-  Use `(x, y)` for a tuple with positional fields.
-  [D102](decisions/03-syntax.md#current-d102) ·
-  [D215](decisions/02-types.md#current-d215) →
-  [D482](decisions/02-types.md#current-d482)
-- **Anonymous tuple with named components.** The result of
-  `fn loc() -> (file str, line int)` is a stack value. Do not apply
-  `value`. Structural identity includes names, so replacing `file` with
-  `path` changes the type. Supply required components by position, as in
-  `("main.nv", 42)`. Only components with defaults accept named arguments.
-  Use `l.file` and `ro { file, line } = l`. Neither `.0` nor positional
-  destructuring is valid. Oracle rejects the signature before checking
-  its uses (plan 296, finding 97).
-  [D469](decisions/02-types.md#current-d469)
-- **Three levels of ownership strictness, two of them available on a type**
-  ([D447](decisions/02-types.md#current-d447)): an ordinary type copies
-  freely; `type X consume` — must-consume, has to be used up on every exit path
-  ([D133](decisions/02-types.md#current-d133)); `#no_copy type X` — **affine: cannot be
-  bound to a second name, but may be forgotten**. The third form covers the case
-  where an obligation to consume is meaningless — a value holding a counter
-  allocates nothing and has nothing to close, yet must not be copied, because
-  every copy would become a separate counter. The trait is **declared, not
-  inferred**: a structural check would see a plain number inside and conclude
-  "safe to copy" — the semantics contradict the field layout.
 - `Display`/`@display(mut f Fmt)` — string representation for
   `${expr}` interpolation. Use `#impl(Display)` for a derived implementation
   ([D422](decisions/02-types.md#current-d422), [D186](decisions/02-types.md#current-d186)).
@@ -1008,6 +959,10 @@ Do not use them for other purposes.
   [Visibility and module declarations](#visibility-and-module-declarations) below).
 - Test names — natural-language strings: `test "insert and get"`,
   not `"test_insert_and_get"`.
+
+See [Ownership and borrowing](ownership.md#copying-and-transferring-ownership)
+for rules on copying and consuming values and [Type system](types.md#named-tuples)
+for tuples with named fields.
 
 ### Built-in names and types
 
