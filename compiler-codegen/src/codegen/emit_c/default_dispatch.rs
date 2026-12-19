@@ -86,8 +86,10 @@ impl CEmitter {
     // the protocol's own parameters. The candidate scope restores the map.
     pub(super) fn bind_default_impl(&mut self, type_name: &str, protocol: &str) -> bool {
         let Some(args) = self.default_impl_subst(type_name, protocol) else {
-            // An ungated thunk can have no #impl. A malformed specialization
-            // must never borrow unrelated type variables from the caller.
+            // [INV-PROPERTY] A malformed specialization must never borrow
+            // the caller's bindings. This early return rejects a matching
+            // #impl before extending current_type_subst. Only an ungated
+            // thunk with no matching #impl may proceed without bindings.
             return !self.default_impl_specs(type_name).is_some_and(|specs|
                 specs.iter().any(|spec| impl_spec_base_name(spec) == protocol));
         };
