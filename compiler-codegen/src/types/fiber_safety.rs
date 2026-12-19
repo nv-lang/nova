@@ -6146,8 +6146,11 @@ impl<'a> Judge<'a> {
 
 // ── what a named fn returns ─────────────────────────────────────────
 
+/// for_frame owns fresh actuals and closure marks. Only
+/// verdict_of writes the shared cache, from a frame with empty actuals.
+/// Regression: spec_tests/conformance/neg/p279_relay/sequence.nv.
 /// Substitute only for the resolved declaration. A summary containing actuals
-/// must never enter the declaration-only cache, including its closure marks.
+/// must never enter the declaration-only cache, including its closure marks. [INV-PROPERTY]
 fn instantiated_return(&self, fd: &'a FnDecl, args: &[crate::ast::CallArg], depth: u32) -> Option<RetVerdict> {
     let key = std::ptr::from_ref(fd) as usize;
     let ci = *self.cx.frame_of.get(&key)?;

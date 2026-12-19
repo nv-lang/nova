@@ -10,4 +10,10 @@ clang -O0 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--wrap=uv_ti
   spec_tests/conformance/standalone/p279_owner/timer_start_failure.c \
   compiler-codegen/nova_rt/{alloc_boehm,effects,fibers,fiber_arena,fiber_arena_win,fiber_stats,runtime,typeid,segv_diag,net,fs,process,eventloop}.c \
   -luv -lgc -pthread -ldl -lrt -lm -o "$work/test"
-timeout 8 "$work/test"
+timeout 8 "$work/test" || {
+    status=$?
+    if (( status == 124 )); then
+        echo "p279 timer failure probe timed out after 8s (inconclusive)" >&2
+    fi
+    exit "$status"
+}
