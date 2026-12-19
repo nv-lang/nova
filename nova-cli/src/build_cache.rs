@@ -35,7 +35,7 @@
 //! ранее успешно собранным (и, следовательно, успешно прошедшим
 //! type-check).
 //!
-//! Хранилище: `<repo>/target/.nova-cache/<key>.c` (v4 ключа). v1 без eviction —
+//! Хранилище: `<repo>/target/.nova-cache/<key>.c` (v5 ключа). v1 без eviction —
 //! каталог можно удалить вручную (`target/` — disposable). Отключается
 //! через `NOVA_CACHE=0`; пропускается при `--keep-artifacts` (там
 //! нужен полный набор промежуточных артефактов реальной сборки).
@@ -55,6 +55,22 @@ pub fn cache_dir(repo: &Path) -> PathBuf {
 pub fn cache_enabled() -> bool {
     !matches!(std::env::var("NOVA_CACHE").as_deref(),
               Ok("0") | Ok("off") | Ok("false"))
+}
+
+fn hash_compiler(path: &Path, h: &mut DefaultHasher) -> std::io::Result<()> {
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut remaining = file.metadata()?.len();
+    remaining.hash(h);
+    let mut buf = [0u8; 64 * 1024];
+    while remaining > 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        file.read_exact(&mut buf[..n])?;
+        h.write(&buf[..n]);
+        remaining -= n as u64;
+    }
+    Ok(())
 }
 
 /// Вычислить content-addressed ключ для сгенерированного `.c`.
@@ -96,21 +112,19 @@ pub fn compute_c_key(
     // (3 варианта вместо 2) — старые v1-ключи больше не сопоставимы.
     // v3 (CX5): в ключ вошло содержимое `nova_rt/**/*.{c,h}`.
     // v4 (#2156): a hit bypasses the field-cache pass for both emission shapes.
-    "nova-c-cache-v4".hash(&mut h);
+    // v5: compiler contents replace size and modification time.
+    "nova-c-cache-v5".hash(&mut h);
     nova_codegen::field_cache::FieldCacheConfig::from_env_or_default().hash(&mut h);
     // These two pass controls live outside FieldCacheConfig.
     std::env::var("NOVA_FC_LOOP_ITERS").ok().hash(&mut h);
     std::env::var("NOVA_FC_LEGACY_ITERATIVE_CLOSURE").ok().hash(&mut h);
 
-    // Отпечаток компилятора Nova: пересборка компилятора меняет
-    // кодогенерацию и ОБЯЗАНА инвалидировать кэш. mtime+size надёжно
-    // меняются при любой пересборке исполняемого файла.
+    // On Linux follow the running image even if its path has been replaced.
+    #[cfg(target_os = "linux")]
+    let exe = Path::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
     let exe = std::env::current_exe().ok()?;
-    let meta = std::fs::metadata(&exe).ok()?;
-    meta.len().hash(&mut h);
-    if let Ok(d) = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH) {
-        d.as_nanos().hash(&mut h);
-    }
+    hash_compiler(exe.as_ref(), &mut h).ok()?;
 
     // cfg-вход: активные features (отсортированы для детерминизма) +
     // target OS + предел мономорфизации.
@@ -337,6 +351,29 @@ pub fn store_obj(repo: &Path, key: &ObjectKey, object: &Path) -> Option<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiler_replacement_with_preserved_metadata_changes_hash() {
+        let path = tmp_root("compiler");
+        let fingerprint = || {
+            let mut h = DefaultHasher::new();
+            hash_compiler(&path, &mut h).unwrap();
+            h.finish()
+        };
+        let mut bytes = vec![0; 65537];
+        std::fs::write(&path, &bytes).unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        let original = fingerprint();
+        assert_eq!(original, fingerprint());
+        bytes[65536] = 1;
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap()
+            .set_modified(modified).unwrap();
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+        assert_ne!(original, fingerprint());
+        std::fs::remove_file(&path).unwrap();
+        assert!(hash_compiler(&path, &mut DefaultHasher::new()).is_err());
+    }
 
     #[test]
     fn object_key_is_stable_and_tracks_compilation_inputs() {
