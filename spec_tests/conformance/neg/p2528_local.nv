@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LOCAL_NOT_MUT
+module neg.p2528_local
+
+type Options { mut number int }
+fn Options @key() -> int => @number
+fn Options mut @key(n int) -> @ { @number = n }
+
+test "a getter does not authorize a setter" {
+    ro opts = Options { number: 0 }
+    // nova:expect E_LOCAL_NOT_MUT -- setter requires a writable receiver
+    opts.key(42)
+}

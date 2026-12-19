@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PARAM_NOT_MUT
+module neg.p2528_param
+
+type Options { mut number int }
+fn Options @key() -> int => @number
+fn Options mut @key(n int) -> @ { @number = n }
+fn use_options(opts Options) {
+    // nova:expect E_PARAM_NOT_MUT -- setter requires a writable receiver
+    opts.key(42)
+    return
+}

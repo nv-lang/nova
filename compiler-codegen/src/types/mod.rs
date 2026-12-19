@@ -48209,21 +48209,9 @@ struct ConsumeRegistry {
     /// методов с `mut`-receiver (`fn T mut @method(...)`).  Вызов такого
     /// метода на параметре без `mut` → E_PARAM_NOT_MUT.
     mut_methods: HashSet<(String, String)>,
-    /// Plan 135: `(receiver_type, method_name)` для методов с ro-receiver
-    /// (`fn T @method(...)`).  Если метод присутствует и в `mut_methods`,
-    /// и в `ro_methods` — это recv-mut overload пара; вызов на ro-binding
-    /// диспатчится на ro-overload → НЕ E_LOCAL_NOT_MUT/E_PARAM_NOT_MUT.
-    ro_methods: HashSet<(String, String)>,
-    /// Fix `[M-172.5-chain-gating-ro-at]` (2026-07-10): arity-aware companion
-    /// of `mut_methods`/`ro_methods` — `(receiver_type, method_name, arity)`.
-    /// The name-only sets collapse arity-overloaded same-name pairs (D117
-    /// amend: `@cap() -> int` 0-arg RO getter vs `mut @cap(n) -> @` 1-arg
-    /// setter on Vec/StringBuilder/HashMap/...) into a false Plan-135
-    /// "recv-mut overload pair", suppressing the mut requirement. Used ONLY
-    /// by the fluent method-chain receiver check below (`obj` itself a
-    /// `-> @` Call result, e.g. `Vec[T].new().cap(n).extend(xs)`) — the
-    /// pre-existing name-only checks elsewhere are UNCHANGED (broader
-    /// blast-radius fix, out of scope here).
+    /// #2528: a readonly overload exempts only argument counts it accepts.
+    /// Keep exact declaration arities separately for fluent-chain checks.
+    ro_methods: HashMap<(String, String), Vec<std::ops::RangeInclusive<usize>>>,
     mut_methods_arity: HashSet<(String, String, usize)>,
     ro_methods_arity: HashSet<(String, String, usize)>,
     /// `[M-178-server-typed-body]` fix (2026-07-12): arity-aware companion of
@@ -48578,6 +48566,17 @@ fn unwrap_result_err_tuple_names(rt: &TypeRef, self_ty: &str) -> Option<Vec<Opti
     unwrap_generic_tuple_names(rt, self_ty, 1, false)
 }
 
+fn receiver_arities(params: &[Param]) -> std::ops::RangeInclusive<usize> {
+    let required = params.iter().filter(|p| p.default.is_none() && !p.is_variadic).count();
+    let max = if params.iter().any(|p| p.is_variadic) { usize::MAX } else { params.len() };
+    required..=max
+}
+
+fn accepts_receiver_args(ranges: &[std::ops::RangeInclusive<usize>], args: &[CallArg]) -> bool {
+    args.iter().any(|a| matches!(a, CallArg::Spread(_)))
+        || ranges.iter().any(|r| r.contains(&args.len()))
+}
+
 impl ConsumeRegistry {
     fn build(module: &Module, collisions: &HashSet<String>) -> Self {
         let mut methods: HashSet<(String, String)> = HashSet::new();
@@ -48612,7 +48611,7 @@ impl ConsumeRegistry {
         // Plan 108.1 (D176 amend): mut-receiver methods registry.
         let mut mut_methods: HashSet<(String, String)> = HashSet::new();
         // Plan 135: ro-receiver methods registry (for recv-mut overload pairs).
-        let mut ro_methods: HashSet<(String, String)> = HashSet::new();
+        let mut ro_methods: HashMap<_, Vec<_>> = HashMap::new();
         // Fix [M-172.5-chain-gating-ro-at]: arity-aware companions (see field doc).
         let mut mut_methods_arity: HashSet<(String, String, usize)> = HashSet::new();
         let mut ro_methods_arity: HashSet<(String, String, usize)> = HashSet::new();
@@ -48801,7 +48800,8 @@ impl ConsumeRegistry {
                         mut_methods.insert((name.clone(), m.name.clone()));
                         mut_methods_arity.insert((name.clone(), m.name.clone(), m.params.len()));
                     } else {
-                        ro_methods.insert((name.clone(), m.name.clone()));
+                        ro_methods.entry((name.clone(), m.name.clone())).or_default()
+                            .push(receiver_arities(&m.params));
                         ro_methods_arity.insert((name.clone(), m.name.clone(), m.params.len()));
                     }
                 }
@@ -48853,7 +48853,8 @@ impl ConsumeRegistry {
                                 (r.type_name.clone(), fd.name.clone(), fd.params.len()));
                         } else if matches!(r.kind, ReceiverKind::Instance) {
                             // Plan 135: track ro-receiver instance methods.
-                            ro_methods.insert((r.type_name.clone(), fd.name.clone()));
+                            ro_methods.entry((r.type_name.clone(), fd.name.clone())).or_default()
+                                .push(receiver_arities(&fd.params));
                             ro_methods_arity.insert(
                                 (r.type_name.clone(), fd.name.clone(), fd.params.len()));
                         }
@@ -55169,16 +55170,18 @@ fn chain_link(module: &Module, root_ty: Option<&str>, e: &Expr) -> ChainLink {
 /// `ro` overload on some OTHER type is no pair: `AtomicIntCell @fetch_add`
 /// (a handle, its word is the synchronized state) must not un-mut
 /// `AtomicInt mut @fetch_add`, or a call through a `ro` field compiled again.
-fn chain_method_is_mut(reg: &ConsumeRegistry, method: &str, recv_ty: Option<&str>) -> bool {
+fn chain_method_is_mut(reg: &ConsumeRegistry, method: &str, recv_ty: Option<&str>, args: &[CallArg]) -> bool {
     let is_registered_mut_any = reg.mut_methods.iter().any(|(_, m)| m == method);
     match recv_ty.map(str::trim) {
         Some(t) if is_registered_mut_any => {
             let mut_here = reg.mut_methods.iter().any(|(r, m)| m == method && r.split('[').next().unwrap_or(r) == t);
-            let ro_here = reg.ro_methods.iter().any(|(r, m)| m == method && r.split('[').next().unwrap_or(r) == t);
+            let ro_here = reg.ro_methods.iter().any(|((r, m), ranges)| {
+                m == method && r.split('[').next().unwrap_or(r) == t && accepts_receiver_args(ranges, args)
+            });
             (mut_here && !ro_here) || is_builtin_mut_method(method)
         }
         _ => {
-            let has_any_ro_overload = reg.ro_methods.iter().any(|(_, m)| m == method);
+            let has_any_ro_overload = reg.ro_methods.keys().any(|(_, m)| m == method);
             (is_registered_mut_any && !has_any_ro_overload) || is_builtin_mut_method(method)
         }
     }
@@ -55936,7 +55939,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // THROUGH a `*mut` field mutates the pointee, not the
                             // binding -- the ro-view stops at every `*`.
                             let link_ty = chain_link_type(ctx.module, recv_ty.as_deref(), obj);
-                            let is_mut_method = chain_method_is_mut(ctx.reg, method, link_ty.as_deref())
+                            let is_mut_method = chain_method_is_mut(ctx.reg, method, link_ty.as_deref(), args)
                                 && !(method.as_str() == "copy_from" && args.len() == 2)
                                 && !chain_pointer_access(ctx.module, recv_ty.as_deref(), obj, method);
                             if is_mut_method {
@@ -56016,6 +56019,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 ctx.reg,
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
+                                args,
                             )
                             && !chain_pointer_access(ctx.module, ctx.self_type.as_deref(), obj, method)
                             && chain_crosses_ro_field(ctx.module, ctx.self_type.as_deref(), obj).is_some()
@@ -56038,6 +56042,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 ctx.reg,
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
+                                args,
                             )
                             && !chain_pointer_access(ctx.module, ctx.self_type.as_deref(), obj, method)
                         {
@@ -56198,7 +56203,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 // Plan 135: ro-binding may call ro-overload of a
                                 // recv-mut pair — not a param-not-mut error.
                                 let has_ro_overload = recv_ty.as_ref()
-                                    .map(|rty| ctx.reg.ro_methods.contains(&(rty.clone(), method.clone())))
+                                    .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
+                                    .map(|ranges| accepts_receiver_args(ranges, args))
                                     .unwrap_or(false);
                                 let builtin_mut_method = matches!(
                                     method.as_str(),
@@ -56247,7 +56253,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 // (type, method) pair, a ro-binding call dispatches
                                 // to the ro-overload — NOT an error.
                                 let has_ro_overload = recv_ty.as_ref()
-                                    .map(|rty| ctx.reg.ro_methods.contains(&(rty.clone(), method.clone())))
+                                    .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
+                                    .map(|ranges| accepts_receiver_args(ranges, args))
                                     .unwrap_or(false);
                                 let builtin_mut_method = matches!(
                                     method.as_str(),
@@ -56313,7 +56320,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     .map(|rty| ctx.reg.mut_methods.contains(&(rty.clone(), method.clone())))
                                     .unwrap_or(false);
                                 let has_ro_overload = recv_ty.as_ref()
-                                    .map(|rty| ctx.reg.ro_methods.contains(&(rty.clone(), method.clone())))
+                                    .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
+                                    .map(|ranges| accepts_receiver_args(ranges, args))
                                     .unwrap_or(false);
                                 let builtin_mut_method = matches!(
                                     method.as_str(),
@@ -56739,7 +56747,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 .map(|rty| ctx.reg.mut_methods.contains(&(rty.clone(), method.clone())))
                                 .unwrap_or(false);
                             let has_ro_overload = recv_ty.as_ref()
-                                .map(|rty| ctx.reg.ro_methods.contains(&(rty.clone(), method.clone())))
+                                .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
+                                .map(|ranges| accepts_receiver_args(ranges, args))
                                 .unwrap_or(false);
                             if registered && !has_ro_overload {
                                 let ty_str = recv_ty.as_deref().unwrap_or("?");
