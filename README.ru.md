@@ -227,10 +227,10 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 | Пакет | Что это | Выпущено |
 |---|---|---|
-| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS-клиент/сервер на базе mbedTLS | [v0.3.7](https://github.com/nv-lang/nova-tls/tree/v0.3.7) |
-| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1-клиент и протокольное ядро; серверный фреймворк — в Polaris | [v0.3.6](https://github.com/nv-lang/nova-http/tree/v0.3.6) |
-| [nova-compress](https://github.com/nv-lang/nova-compress) | Кодеки `deflate` / `gzip` / `zlib` / Brotli | [v0.2.4](https://github.com/nv-lang/nova-compress/tree/v0.2.4) |
-| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — веб-фреймворк: маршрутизатор, экстракторы, middleware, аутентификация, websocket'ы | [v0.2.14](https://github.com/nv-lang/nova-polaris/tree/v0.2.14) |
+| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS-клиент/сервер на базе mbedTLS | [v0.4.0](https://github.com/nv-lang/nova-tls/tree/v0.4.0) |
+| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1-клиент и протокольное ядро; серверный фреймворк — в Polaris | [v0.4.0](https://github.com/nv-lang/nova-http/tree/v0.4.0) |
+| [nova-compress](https://github.com/nv-lang/nova-compress) | Кодеки `deflate` / `gzip` / `zlib` / Brotli | [v0.3.0](https://github.com/nv-lang/nova-compress/tree/v0.3.0) |
+| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — веб-фреймворк: маршрутизатор, экстракторы, middleware, аутентификация, websocket'ы | [v0.3.0](https://github.com/nv-lang/nova-polaris/tree/v0.3.0) |
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Числа произвольной точности на чистом Nova, без C-зависимостей | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-socks](https://github.com/nv-lang/nova-socks) | Клиент SOCKS5 на чистом Nova (CONNECT, аутентификация по имени и паролю) | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | Привязка DuckDB для Nova с нативными библиотеками | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |

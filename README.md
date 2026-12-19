@@ -226,10 +226,10 @@ Some packages include native C components alongside Nova code.
 
 | Package | What it is | Released |
 |---|---|---|
-| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS client/server over mbedTLS | [v0.3.7](https://github.com/nv-lang/nova-tls/tree/v0.3.7) |
-| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1 client and protocol core; server framework is in Polaris | [v0.3.6](https://github.com/nv-lang/nova-http/tree/v0.3.6) |
-| [nova-compress](https://github.com/nv-lang/nova-compress) | `deflate` / `gzip` / `zlib` / Brotli codecs | [v0.2.4](https://github.com/nv-lang/nova-compress/tree/v0.2.4) |
-| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — web framework: router, extractors, middleware, auth, websockets | [v0.2.14](https://github.com/nv-lang/nova-polaris/tree/v0.2.14) |
+| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS client/server over mbedTLS | [v0.4.0](https://github.com/nv-lang/nova-tls/tree/v0.4.0) |
+| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1 client and protocol core; server framework is in Polaris | [v0.4.0](https://github.com/nv-lang/nova-http/tree/v0.4.0) |
+| [nova-compress](https://github.com/nv-lang/nova-compress) | `deflate` / `gzip` / `zlib` / Brotli codecs | [v0.3.0](https://github.com/nv-lang/nova-compress/tree/v0.3.0) |
+| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — web framework: router, extractors, middleware, auth, websockets | [v0.3.0](https://github.com/nv-lang/nova-polaris/tree/v0.3.0) |
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Arbitrary-precision numbers in pure Nova, without C dependencies | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-socks](https://github.com/nv-lang/nova-socks) | Pure-Nova SOCKS5 client (CONNECT, username/password authentication) | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | DuckDB binding for Nova, with native libraries | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
