@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E_FN_VALUE_CALL_ARITY
+module neg.p2544_fn_field_args_neg
+
+type Holder { f fn(int) -> int }
+type Box[T] { apply fn(T) -> T }
+type Callback alias fn(int) -> int
+type Wrapped { f Callback }
+
+fn check_calls(h Holder, b Box[int], w Wrapped) Io -> () {
+    // nova:expect E_FN_VALUE_CALL_ARITY
+    println(h.f())
+    // nova:expect E_FN_VALUE_CALL_ARITY
+    println(h.f(1, 2))
+    // nova:expect E7301
+    println(h.f(true))
+    // nova:expect E7301
+    println(b.apply(false))
+    // nova:expect E_FN_VALUE_CALL_ARITY
+    println((w.f)())
+}
+
+fn main() -> () {}
