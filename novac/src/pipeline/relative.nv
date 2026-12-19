@@ -12,9 +12,9 @@ import ../sem.{decl_fn_row, FnRow, raw_row}
 import ../source.{SourceText}
 import ../check.{check}
 
+/// Only the driver updates the collected context, before handing it to the checker.
 /// Only whole-module imports introduce a qualifier. Never select by suffix.
-fn link_relative(tree Node, decls []Node, initial Ctx, mut stack []int) -> Ctx {
-    mut ctx = initial
+fn link_relative(tree Node, decls []Node, mut ctx Ctx, mut stack []int) -> () {
     for imp in file_decls(tree) {
         if imp.kind_of() != NodeKind.ImportDecl { continue }
         ro path = import_path_text(imp)
@@ -40,26 +40,24 @@ fn link_relative(tree Node, decls []Node, initial Ctx, mut stack []int) -> Ctx {
             if active { continue }
             stack.push(t)
             ctx.fns.relative.push(RelativeModule { qualifier, home: owner })
-            ctx = check_owner(t, decls, ctx, stack)
+            check_owner(t, decls, ctx, stack)
             ro _ = stack.pop()
         }
     }
-    ctx
 }
 
 /// Node ids are local to the defining tree. Join on that tree and declaration,
 /// never on the spelling of a function in a different module.
-fn check_owner(t int, decls []Node, initial Ctx, mut stack []int) -> Ctx {
-    mut ctx = initial
+fn check_owner(t int, decls []Node, mut ctx Ctx, mut stack []int) -> () {
     ro tree = decls[t]
     mut owner = collect(tree, decls, ctx.interop, target_os: ctx.target_os)
     mut embeds = EmbedTable.new()
     embeds.home = embed_dir_of(ctx.interop.decl_name(t))
     owner.embeds = embeds
-    owner = link_relative(tree, decls, owner, stack)
+    link_relative(tree, decls, owner, stack)
     ro text = ctx.interop.decl_text(t) ?? ""
     ro (errors, facts) = check(tree, SourceText { text }, owner)
-    if errors.len() > 0 { return ctx }
+    if errors.len() > 0 { return }
     for f in file_exported_fns(tree) {
         ro index = match decl_fn_row(f, owner) {
             None => continue
@@ -78,5 +76,4 @@ fn check_owner(t int, decls []Node, initial Ctx, mut stack []int) -> Ctx {
             ctx.fns.safety[i].invoked = facts.inferred[index].invoked
         }
     }
-    ctx
 }
