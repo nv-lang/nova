@@ -9,7 +9,7 @@ version=$(awk -F'"' '/^version *=/ {print $2; exit}' nova-cli/Cargo.toml)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 prefix=nova-oracle-$version
 git rev-parse HEAD
-for platform in linux-x86_64 windows-x86_64 macos-arm64 src; do
+for platform in linux-x86_64 windows-x86_64 macos-arm64 macos-x86_64 src; do
     name=$prefix-$platform
     root=$work/$name
     archive=$name.tar.gz
@@ -22,7 +22,10 @@ for platform in linux-x86_64 windows-x86_64 macos-arm64 src; do
         *) tar -xzf "$out/$archive" -C "$work"
             cli=nova
             arch='ELF 64-bit.*x86-64'
-            if [[ $platform = macos-* ]]; then arch='Mach-O 64-bit.*arm64'; fi
+            case $platform in
+                macos-arm64) arch='Mach-O 64-bit.*arm64' ;;
+                macos-x86_64) arch='Mach-O 64-bit.*x86_64' ;;
+            esac
             required='setup-env.sh gc/lib/libgc.a nova_rt/libuv/src/unix/core.c' ;;
     esac
     echo "$archive"
@@ -49,7 +52,7 @@ for platform in linux-x86_64 windows-x86_64 macos-arm64 src; do
     done
 done
 cd "$out"
-sha256sum "$prefix"-{linux-x86_64.tar.gz,windows-x86_64.zip,macos-arm64.tar.gz,src.tar.gz} > "$work/SHA256SUMS"
+sha256sum "$prefix"-{linux-x86_64.tar.gz,windows-x86_64.zip,macos-arm64.tar.gz,macos-x86_64.tar.gz,src.tar.gz} > "$work/SHA256SUMS"
 if [[ -f SHA256SUMS ]]; then
     cmp SHA256SUMS "$work/SHA256SUMS"
 else

@@ -238,7 +238,7 @@ Some packages include native C components alongside Nova code.
 
 ## Status
 
-Oracle targets Windows and Linux on x86-64 and macOS on ARM64.
+Oracle targets Windows and Linux on x86-64 and macOS on Apple Silicon (ARM64) and Intel (x86-64).
 Carina prereleases are available for Windows and Linux.
 Language features and APIs can change between versions.
 
@@ -283,7 +283,7 @@ The `nova` command is in [`nova-cli/`](nova-cli/).
 
 ## Installation
 
-1. Download the Oracle 0.1.19 archive for Windows x86-64, Linux x86-64 or macOS ARM64
+1. Download the Oracle 0.1.19 archive for Windows x86-64, Linux x86-64 or macOS (ARM64 or x86-64)
    and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19)
 2. Open the extracted directory. On Windows, run `. .\setup-env.ps1`
    in PowerShell. On Linux and macOS, run `source ./setup-env.sh` in Bash.

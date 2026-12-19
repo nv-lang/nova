@@ -1,7 +1,7 @@
 # Nova Oracle 0.1.19 (alpha)
 
-Oracle 0.1.19 adds value-returning loops, dedicated OS threads and a macOS
-ARM64 package. Linux applications can pass a file to a child process and
+Oracle 0.1.19 adds value-returning loops, dedicated OS threads and macOS
+packages for Apple Silicon and Intel. Linux applications can pass a file to a child process and
 opt into shutdown notifications. **SIGINT no longer cancels main by default.**
 
 ## Upgrading
@@ -260,10 +260,11 @@ only the final path component against symlinks. Use trusted parent directories.
 | Linux x86_64 | `nova-oracle-0.1.19-linux-x86_64.tar.gz` |
 | Windows x86_64 | `nova-oracle-0.1.19-windows-x86_64.zip` |
 | macOS ARM64 | `nova-oracle-0.1.19-macos-arm64.tar.gz` |
+| macOS Intel x86_64 | `nova-oracle-0.1.19-macos-x86_64.tar.gz` |
 | Source with pinned submodules | `nova-oracle-0.1.19-src.tar.gz` |
 
 Compare each download's SHA-256 digest with its entry in `SHA256SUMS`.
-With all four archives and the checksum file in one directory, run
+With all five archives and the checksum file in one directory, run
 `sha256sum -c SHA256SUMS`.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.18...oracle-v0.1.19)
