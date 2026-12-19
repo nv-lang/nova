@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2530_reversed
+
+type Modifiers { mut key Option[str] }
+type View enum
+    | Button(Modifiers, str)
+
+fn View @key() -> Option[str] => @mods().key
+fn View mut @key(k str) -> @ {
+    @mods().key = Some(k)
+}
+fn View @mods() -> Modifiers => match @ { Button(m, _) => m }
+
+fn main() Io -> () {
+    ro m = Modifiers { key: None }
+    ro a = Button(m, "A").key("one")
+    assert(a.key() == Some("one"))
+    ro b View = Button(m, "B").key("two")
+    assert(b.key() == Some("two"))
+    mut original = Button(m, "C")
+    ro c = original.key("three")
+    assert(c.key() == Some("three"))
+    ro d View = original.key("four")
+    assert(d.key() == Some("four"))
+    assert(original.key() == Some("four"))
+    print("ok")
+}

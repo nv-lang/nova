@@ -63496,12 +63496,34 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !Self::is_value_struct_val(target_c) {
             return false;
         }
-        let ExprKind::Call { func, .. } = &expr.kind else { return false };
-        let ExprKind::Member { name: mname, .. } = &func.kind else { return false };
+        let ExprKind::Call { func, args, .. } = &expr.kind else { return false };
+        let ExprKind::Member { obj, name: mname } = &func.kind else { return false };
         let tn = target_c
             .strip_prefix("NovaValue_")
             .or_else(|| target_c.strip_prefix("NovaTuple_"))
             .unwrap_or("");
+        // #2530: the name-only return slot can belong to the getter.
+        // Prefer the chosen declaration. A temporary may have no checker
+        // selection, so use a unique instance signature at this arity.
+        if let Some(sigs) = self.method_overloads.get(&(tn.to_string(), mname.clone())) {
+            if sigs.len() > 1 {
+                let chosen = self.resolved_callees.get(&expr.id);
+                let mut candidates = sigs.iter().filter(|sig| {
+                    sig.is_instance && match chosen {
+                        Some(span) => sig.fn_span == Some(*span),
+                        None => sig.param_c_types.len() == args.len(),
+                    }
+                });
+                if let Some(sig) = candidates.next() {
+                    if candidates.next().is_none() {
+                        return sig.fn_span.is_some_and(|sp| self.fluent_recv_fn_spans.contains(&sp))
+                            && sig.return_c_type == format!("{target_c}*")
+                            && (chosen.is_some() || self.recv_c_type_materialized(obj)
+                                .is_some_and(|ty| ty.trim_end_matches('*') == target_c));
+                    }
+                }
+            }
+        }
         self.var_types
             .get(&format!("fn_ret_{}_{}", tn, mname))
             .map(|r| *r == format!("{}*", target_c))
