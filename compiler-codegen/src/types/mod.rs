@@ -23306,6 +23306,23 @@ impl<'a> TypeCheckCtx<'a> {
                     ));
                 }
             }
+            // #2529: the enclosing method fixes the sum receiver of an
+            // explicit @call. Unlike an inferred variant, it is unambiguous.
+            // Method tables already include declarations later in the file.
+            TypeDeclKind::Sum(_) if is_call_func && matches!(obj.kind, ExprKind::SelfAccess)
+                && !matches!(tname.as_str(), "Option" | "Result")
+                && !matches!(name, "into" | "try_into")
+                && !self.t_provides_method(tname, name)
+                && !self.prefix_generic_method_exists(&obj_tr, name)
+                && !self.protocol_method_satisfiable_for(tname, name)
+                && !crate::codegen::emit_c::CEmitter::primitive_instance_method_known(tname, name)
+                && !already_refused_as_unknown_method(errors, span, name) =>
+            {
+                errors.push(Diagnostic::new(
+                    format!("[E7320] no field or method `{name}` on type `{tname}`"),
+                    span,
+                ));
+            }
             _ => {} // Sum, Effect, Protocol, Alias, Opaque, etc. — conservative, skip
         }
     }

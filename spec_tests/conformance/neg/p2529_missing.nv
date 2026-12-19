@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7320
+module neg.p2529_missing
+
+type Modifiers { mut key Option[str] }
+type View enum
+    | Button(Modifiers, str)
+
+fn View mut @key(k str) -> @ {
+    // nova:expect E7320 -- missing method on the receiver
+    @mods().key = Some(k)
+}
+// nova:expect E7320 -- missing method in getter
+fn View @key() -> Option[str] => @mods().key
