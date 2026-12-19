@@ -245,7 +245,7 @@ Language features and APIs can change between versions.
 | Compiler | Use | Release |
 |---|---|---|
 | Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) |
-| Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) |
+| Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.4](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
 
 Oracle is written in Rust. The parser, type checker, C code generator,
 and runtime are in [`compiler-codegen/`](compiler-codegen/).

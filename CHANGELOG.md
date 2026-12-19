@@ -9,7 +9,7 @@ The version covers the `nova` command line and its exit codes, the Nova
 language, the standard library API, the project file `nova.toml` and the
 runtime behaviour of compiled programs. This file follows the Oracle compiler
 line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
-its own notes in `docs/dev/`.
+[its own changelog](novac/CHANGELOG.md).
 
 ## [Unreleased]
 

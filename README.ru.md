@@ -245,7 +245,7 @@ Oracle доступен для Windows и Linux на x86-64 и macOS на Apple 
 | Компилятор | Для чего использовать | Выпуск |
 |---|---|---|
 | Oracle | Основной инструмент Nova. Используйте `nova check`, `nova build` и `nova test`. | [Oracle 0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) |
-| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) |
+| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.4](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
 
 Oracle реализован на Rust. Парсер, проверка типов, генерация C и среда
 выполнения находятся в [`compiler-codegen/`](compiler-codegen/). Команда
