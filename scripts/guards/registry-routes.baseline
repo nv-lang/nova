@@ -1775,7 +1775,8 @@ no_caveat=0
 # 019 rows 2541-2543 await joint CI: D478 owner, scoped handlers and the callable field fixture.
 # Rows 2544-2546: callable fields, unit results and rejected close submission await CI.
 # 2547-2548: owner propagation and Exclusive boundary, both pending acceptance.
-blockers=188
+# 2550: generic receiver arguments. 2549: handler cursor checks.
+blockers=190
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
