@@ -89,12 +89,15 @@ fn RowBounds mut @register_bound(key str) -> int {
 /// No index is needed for signatures without generic parameters.
 fn row_bounds(kids []Node) -> Option[RowBounds] {
     mut first = 0
-    while first < kids.len() && kids[first].kind_of() != NodeKind.Generics { first += 1 }
+    for c in kids {
+        if c.kind_of() == NodeKind.Generics { break }
+        first += 1
+    }
     if first == kids.len() { return None }
     mut rows = RowBounds { names: NameTable.new(NamespaceId.NsEffects), marks: []SafetyMarks.new() }
-    for j in first..kids.len() {
-        if kids[j].kind_of() != NodeKind.Generics { continue }
-        ro g = branch_children(kids[j])
+    for c in kids[first..] {
+        if c.kind_of() != NodeKind.Generics { continue }
+        ro g = branch_children(c)
         mut active = -1
         for i in 1..g.len() {
             if !g[i].is_ident() {

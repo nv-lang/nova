@@ -390,16 +390,19 @@ fn runtime_params(gk []Node) -> []Node {
     // Row variables have no runtime type argument. Filter whole entries,
     // preserving the same positions for names, bounds and linear modes.
     mut out = []Node.new()
-    mut start = 1
-    for i in 1..gk.len() {
-        if !is_leaf_kind(gk[i], TokenKind.Comma) && !is_leaf_kind(gk[i], TokenKind.RBracket) { continue }
+    // Parsed lists include brackets. A constructed Generics branch can
+    // contain just the entries, so the end of the sequence also closes one.
+    mut start = if gk.len() > 0 && is_leaf_kind(gk[0], TokenKind.LBracket) { 1 } else { 0 }
+    for i in start..(gk.len() + 1) {
+        if i < gk.len() && !is_leaf_kind(gk[i], TokenKind.Comma) &&
+            !is_leaf_kind(gk[i], TokenKind.RBracket) { continue }
         ro row = start + 1 < i && gk[start + 1].is_ident() &&
             (leaf_text(gk[start + 1]) == EFFECTS_WORD || leaf_text(gk[start + 1]) == FORBID)
         ro first = start
         start = i + 1
         if row || first >= i { continue }
         ro from = if out.len() > 0 { first - 1 } else { first }
-        for j in from..i { out.push(gk[j]) }
+        out.append(gk[from..i])
     }
     out
 }

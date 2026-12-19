@@ -96,6 +96,27 @@ fn generic_id_file() -> Node {
     branch(5, NodeKind.File, []Node.of(decl))
 }
 
+test "runtime generic positions survive effect rows with or without brackets" {
+    ro comma = leaf(tok(TokenKind.Comma, ","))
+    ro all = []Node.of(leaf(tok(TokenKind.LBracket, "[")),
+        leaf(tok(TokenKind.Ident, "T")), leaf(tok(TokenKind.KwConsume, "consume")), comma,
+        leaf(tok(TokenKind.Ident, "E")), leaf(tok(TokenKind.Ident, "forbid")),
+        leaf(tok(TokenKind.Ident, "Exclusive")), comma,
+        leaf(tok(TokenKind.Ident, "U")), leaf(tok(TokenKind.Ident, "Equal")),
+        leaf(tok(TokenKind.RBracket, "]")))
+    ro parsed = branch(1, NodeKind.Generics, all)
+    ro bare = branch(2, NodeKind.Generics, all[1..all.len() - 1])
+    for gen in []Node.of(parsed, bare) {
+        ro kids = []Node.of(gen)
+        ro names = generic_names(kids)
+        ro bounds = generic_bounds(kids)
+        ro modes = generic_linear(kids)
+        assert(names.len() == 2 && names[0] == "T" && names[1] == "U")
+        assert(bounds.len() == 2 && bounds[0] == "" && bounds[1] == "Equal")
+        assert(modes.len() == 2 && modes[0] && !modes[1])
+    }
+}
+
 test "the COLLECTOR gives a type parameter a type, so an instance can be named" {
     // The measurement that made this wave (2026-08-20). Before it, `x T` and
     // `-> T` both held the -1 sentinel -- the name `T` was asked of the

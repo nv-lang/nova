@@ -833,11 +833,11 @@ export fn variants_named(ctx Ctx, name str) -> (VariantRow, int) {
 }
 
 /// Complete an inferred expression result without changing row identity.
-export fn FnTable mut @resolve_result(row FnRow, result TyId) -> ()
-    requires is_ty(result), "sem: a resolved function result must have a type"
+export fn FnTable mut @resolve_result(row FnRow, resolved TyId) -> ()
+    requires is_ty(resolved), "sem: a resolved function result must have a type"
 {
     ro fd = @rows[raw_row(row)]
-    @rows[raw_row(row)] = FnDef { name: fd.name, ret_id: result, param_off: fd.param_off,
+    @rows[raw_row(row)] = FnDef { name: fd.name, ret_id: resolved, param_off: fd.param_off,
                                       param_cnt: fd.param_cnt, has_recv: fd.has_recv,
                                       tparam_off: fd.tparam_off, tparam_cnt: fd.tparam_cnt,
                                       ret_ro: fd.ret_ro, ret_self: fd.ret_self, handed_from: fd.handed_from,
