@@ -1041,7 +1041,7 @@ void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread) {
     slot->wait = 0;
     slot->next = owners;
     owners = slot;
-    nova_aint_init(&root->_nova_fiber_state, slot->generation);
+    nova_owner_publish_generation(root, slot->generation);
     uv_mutex_unlock(&owner_mu);
 }
 

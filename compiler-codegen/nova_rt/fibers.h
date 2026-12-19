@@ -2502,6 +2502,13 @@ NovaOwnerTicket nova_owner_arm(int generation);
 void nova_owner_disarm(NovaOwnerTicket ticket);
 bool nova_owner_notify(NovaOwnerTicket ticket);
 
+/* Publish the immutable generation before the root is made runnable.
+ * Its acquire reader also sees the initialized context. The independent
+ * park word continues to carry the resumer CAS and wake token. */
+static inline void nova_owner_publish_generation(NovaSpawnCtxBase *base, int generation) {
+    nova_aint_store(&base->_nova_fiber_state, generation);
+}
+
 static inline int nova_owner_generation(NovaSpawnCtxBase *base) {
     return base ? nova_aint_load(&base->_nova_fiber_state) : 0;
 }
