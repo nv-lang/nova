@@ -49927,7 +49927,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // (and the Plan 154.1/D269 primitive guard): the single-key
                         // `method_receivers` fallback is last-wins by METHOD NAME
                         // ONLY. When the receiver's own C type is a KNOWN concrete
-                        // Nova type X (it has methods registered) that (a) is NOT
+                        // Nova type X that (a) is NOT
                         // the registered type_name and (b) does NOT itself have
                         // this method, emitting `Nova_<type_name>_method_<m>(recv)`
                         // is a type-confused call through a foreign struct layout —
@@ -49938,8 +49938,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // docs/plans/196.6-race-state-dump-notes.md). Fail loudly
                         // instead. Scope: skip slice/typevar registrations (they
                         // legitimately dispatch by name here) and unknown/erased
-                        // receivers (void*, mono/Opt/Res carriers — knownness
-                        // proxy: X must have ≥1 registered method).
+                        // receivers. #2527: a concrete schema proves the receiver
+                        // layout even when the type declares no methods at all.
                         if !type_name.starts_with("[]")
                             && !(type_name.len() <= 2
                                 && type_name.chars().all(|c| c.is_ascii_uppercase()))
@@ -49954,7 +49954,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     && !recv_is_typevar
                                     && recv_base != type_name
                                     && !self.all_methods.contains(&(recv_base.clone(), method.to_string()))
-                                    && self.all_method_recv_types.contains(&recv_base)
+                                    && (self.all_method_recv_types.contains(&recv_base)
+                                        || self.record_schemas.contains_key(&recv_base)
+                                        || self.sum_schemas.contains_key(&recv_base))
                                 {
                                     let (loc_file, loc_line, loc_col) =
                                         self.loc_line_col_for_span_raw(obj.span);

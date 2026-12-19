@@ -26,7 +26,27 @@
 use super::*;
 
 impl<'a> TypeCheckCtx<'a> {
-    pub(super) fn check_sum_method_exists(
+    // #2527: a field does not confer the unrelated receiver's method.
+    // Leave generic payloads, callable fields and blanket extensions to
+    // their respective resolution paths.
+    fn foreign_field_method(&self, name: &str, recv: &TypeRef, method: &str) -> bool {
+        if self.method_overloads(name, method).is_some() { return false; }
+        let Some(td) = self.types_get_here(name) else { return false };
+        if !td.generics.is_empty() { return false; }
+        let field = match &td.kind {
+            TypeDeclKind::Record(fs) => fs.iter().find(|f| f.name == method).map(|f| &f.ty),
+            TypeDeclKind::NamedTuple(fs) => fs.iter().find(|f| f.name == method).map(|f| &f.ty),
+            _ => None,
+        };
+        field.is_some_and(|ty| self.peel_func_shape_depth(ty, 0).is_none())
+            && !self.prefix_generic_method_exists(recv, method)
+            && self.sig.method_table.iter().any(|(other, methods)| {
+                other != name && methods.get(method).is_some_and(|fs| fs.iter().any(|f|
+                    f.receiver.as_ref().is_some_and(|r| matches!(r.kind, ReceiverKind::Instance))))
+            })
+    }
+
+    pub(super) fn check_receiver_method_exists(
         &self,
         obj: &Expr,
         method: &str,
@@ -47,6 +67,13 @@ impl<'a> TypeCheckCtx<'a> {
         let peeled = t.strip_modifiers();
         let TypeRef::Named { path, .. } = peeled else { return };
         let Some(name) = path.last() else { return };
+        if self.foreign_field_method(name, peeled, method) {
+            errors.push(Diagnostic::new(
+                format!("[E_RECV_METHOD_MISMATCH] `{name}.{method}` is a non-callable field and the method belongs to another type"),
+                span,
+            ));
+            return;
+        }
         if !matches!(name.as_str(), "Option" | "Result") {
             return;
         }

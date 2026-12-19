@@ -21787,7 +21787,7 @@ impl<'a> TypeCheckCtx<'a> {
                     obj, name, args, explicit_type_args.map(Vec::as_slice),
                     gs, scope, func.span, errors, call_id, expected,
                 );
-                self.check_sum_method_exists(obj, name, scope, func.span, errors); // #1456
+                self.check_receiver_method_exists(obj, name, scope, func.span, errors);
                 let ExprKind::Ident(prefix) = &obj.kind else { return; };
                 // Локальная переменная перекрывает имя → это instance-
                 // метод на значении, не module-call.
