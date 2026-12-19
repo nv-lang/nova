@@ -555,20 +555,7 @@ fn Emitter mut @emit_store_src(st StoreStmt) -> () {
 fn Emitter mut @build_value(e Node, ty TyId) -> Option[str] {
     ro k = e.kind_of()
     if k == NodeKind.RecordCtor {
-        // A record-form VARIANT's construction (`Branch { id, kind }`): the
-        // checker recorded it as a variant callee, and its value is the
-        // variant's maker -- not a record struct.
-        if @out.has_callee(e.id_of()) {
-            match @out.callee_of(e.id_of()).target {
-                CalleeVariant(v) => return Some(@emit_variant_ctor(e, v, ty))
-                // A local fn callee (door A) is recorded on free calls only,
-                // never a RecordCtor -- the construction shapes below own it.
-                CalleeFn(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => {}
-            }
-        } else {
-            // No callee: a record's construction, built below.
-        }
-        return Some(@emit_record_ctor(e, ty, false))
+        return Some(@build_brace_value(e, ty))
     }
     if k == NodeKind.TupleExpr {
         return Some(@emit_record_ctor(e, ty, true))
@@ -669,4 +656,22 @@ fn Emitter @value_field_path(target Node, base Node) -> str {
         AnonPositionalTuple | PositionalTuple => "${prefix}.f${name}"
         Record | ValueRecord | NamedTuple | AnonNamedTuple => "${prefix}.${c_ident(name)}"
     }
+}
+
+/// Use the same constructor decision in a placed value and a hoisted argument.
+fn Emitter mut @build_brace_value(e Node, ty TyId) -> str {
+    // A record-form VARIANT's construction (`Branch { id, kind }`): the
+    // checker recorded it as a variant callee, and its value is the
+    // variant's maker -- not a record struct.
+    if @out.has_callee(e.id_of()) {
+        match @out.callee_of(e.id_of()).target {
+            CalleeVariant(v) => return @emit_variant_ctor(e, v, ty)
+            // A local fn callee (door A) is recorded on free calls only,
+            // never a RecordCtor -- the construction shapes below own it.
+            CalleeFn(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => {}
+        }
+    } else {
+        // No callee: a record's construction, built below.
+    }
+    return @emit_record_ctor(e, ty, false)
 }

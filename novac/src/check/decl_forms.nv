@@ -20,7 +20,8 @@ import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
-import ../sem.{FnRow, no_row}
+import ../sem.{FnRow, no_row, leaf_kind}
+import ../lex.{TokenKind}
 
 /// An `import` declaration, judged by the subset walk.
 fn Checker mut @walk_import(imp Node, children []Node) -> () {
@@ -82,6 +83,7 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
     if (@owner_proven || @owner_native) &&
         (attr_kids_name(children, "owner_create") || attr_kids_name(children, "owner_use") ||
          attr_kids_name(children, "os_thread")) { return }
+    if stable_doc_attr(children) { return }
     if attr_kids_name(children, "thread_affine") {
         @report_first_leaf_kind(children,
             "D441 removed #thread_affine in 0.1.19. Declare SameThread for OS thread affinity. Exclusive only protects exclusive access.",
@@ -206,4 +208,14 @@ fn redundant_module_alias(parts []Node) -> bool {
     if end < 4 || !parts[end - 1].is_ident() || !parts[end - 3].is_ident() { return false }
     if parts[end - 2].kind_of() != NodeKind.LeafNode || leaf_text(parts[end - 2]) != "as" { return false }
     leaf_text(parts[end - 3]) == leaf_text(parts[end - 1])
+}
+
+/// D460 records a stability promise in documentation. Only the bare marker
+/// and its single named string argument are inert during code generation.
+fn stable_doc_attr(kids []Node) -> bool {
+    if kids.len() < 2 || leaf_text(kids[1]) != "stable" { return false }
+    if kids.len() == 2 { return true }
+    kids.len() == 7 && leaf_kind(kids[2]) == TokenKind.LParen &&
+        leaf_text(kids[3]) == "since" && leaf_kind(kids[4]) == TokenKind.Assign &&
+        leaf_kind(kids[5]) == TokenKind.StrLit && leaf_kind(kids[6]) == TokenKind.RParen
 }

@@ -52,6 +52,11 @@ fn is_short_circuit(e Node) -> bool {
     }
 }
 
+/// An interpolation evaluates a conditional slot before the printer builds
+/// the string. The condition and its selected arm must stay on the same path.
+fn conditional_slot(parent NodeKind, child Node) -> bool =>
+    parent == NodeKind.InterpStr && child.kind_of() == NodeKind.IfExpr
+
 /// Does this expression hold a block form that `@hoist_block_forms` must lay down?
 /// The forms that lower their own insides -- an `if` value, a `match`, `unsafe`, a
 /// handler literal, a closure, a supervised value -- stop the search: their branches
@@ -68,7 +73,7 @@ fn contains_block_form(e Node) -> bool {
                 return false
             }
             for c in children {
-                if contains_block_form(c) { return true }
+                if conditional_slot(kind, c) || contains_block_form(c) { return true }
             }
             false
         }
@@ -147,14 +152,15 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
     mut next = 0
     for i in 0..kids.len() {
         ro c = carried_expr(kids[i])
-        if !is_expr_kind(c.kind_of()) || !contains_block_form(c) { continue }
+        ro slot = conditional_slot(e.kind_of(), c)
+        if !is_expr_kind(c.kind_of()) || (!slot && !contains_block_form(c)) { continue }
         // Every earlier operand that calls something runs first (F65).
         for j in next..i {
-            @hoist_called(carried_expr(kids[j]))
+            @hoist_earlier(carried_expr(kids[j]), e.kind_of() == NodeKind.InterpStr)
         }
         next = i + 1
         if @ir.local_of_node(c.id_of()) != no_local() { continue }
-        if needs_own_lowering(c) {
+        if slot || needs_own_lowering(c) {
             ro t = @out.type_if_known(c.id_of())
             if !is_ty(t) {
                 // SILENT-OK: an untyped operand was refused where it was typed.
@@ -210,18 +216,17 @@ fn contains_block_form_inside(e Node) -> bool {
         Leaf(_) => false
         Branch { children, .. } => {
             for c in children {
-                if contains_block_form(c) { return true }
+                if conditional_slot(e.kind_of(), c) || contains_block_form(c) { return true }
             }
             false
         }
     }
 }
 
-/// An earlier operand that calls something, laid down in a temporary of its own
-/// so it runs before the block form that follows it; one that calls nothing has
-/// no effect to order and stays inline.
-fn Lowerer mut @hoist_called(c Node) -> () {
-    if !is_expr_kind(c.kind_of()) || !contains_call(c) { return }
+/// Earlier calls run first. In a string even a name needs a snapshot:
+/// a later conditional slot can change the binding before the builder runs.
+fn Lowerer mut @hoist_earlier(c Node, snapshot bool) -> () {
+    if !is_expr_kind(c.kind_of()) || (!snapshot && !contains_call(c)) { return }
     if @ir.local_of_node(c.id_of()) != no_local() { return }
     ro t = @out.type_if_known(c.id_of())
     if !is_ty(t) {

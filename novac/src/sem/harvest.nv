@@ -265,6 +265,7 @@ fn harvest_types(decls []Node, imports []RelativeModule, mut types []TypeDef, mu
 /// private ones of other modules, each under its module (`DefTable` home).
 fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDef, mut gates []str, mut defs DefTable,
                       mut tys Interner, mut fx EffectTable, own_module str, privates bool) -> () {
+    mut effects = []Node.new()
     for d in decls {
         // WHICH declarations of this file other modules may NAME (D281, registry
         // 221.1 #1491): the exported ones -- a type not exported is its module's
@@ -360,7 +361,7 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
             // TkEffect, the handed side of the same rule the file's own
             // declarations take in collect (E4 wave). The term reuses the
             // record interning; `rows` stays empty -- operation rows are not
-            // field rows, and they are registered in `fx` right here, the
+            // field rows, and they are registered after this pass, the
             // handed half of the schema the handler-literal typist judges
             // against (a handler literal in the compiled file implements
             // std's effect, so the HANDED side is the one that must be full).
@@ -372,7 +373,7 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
                                      gate_cnt: push_gates(gates, decls_here, c.id_of()),
                                      copy_pinned: false,
                                      must_consume: false, share: false, rows: TypeRows.NoRows })
-                fill_harvested_effect_ops(fx, c, tname, types, defs, tys)
+                effects.push(c)
                 continue
             }
             // AFTER the effect test on purpose: `type Fs effect { .. }` reads as a
@@ -408,6 +409,11 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
                                  must_consume: declared_consume(c),
                                  share: share_marked_before(decls_here, c.id_of()), rows: TypeRows.NoRows })
         }
+    }
+    // Resolve operation signatures after all names of this visibility are
+    // registered. The return type may live in a later file of the module.
+    for decl in effects {
+        fill_harvested_effect_ops(fx, decl, leaf_text(branch_children(decl)[1]), types, defs, tys)
     }
 }
 

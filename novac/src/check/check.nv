@@ -505,11 +505,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         // Initializer, argument or arm body: legal, and the
                         // children are walked below like any other node's.
                     }
-                    // A record-form VARIANT is built where the value is PLACED
-                    // (an initializer, an arm body, a tail, the right of `=`):
-                    // the argument and nested positions print a constructor
-                    // through the record's own builder, which knows no maker.
-                    if !init_pos && !arm_pos && ctor_head_variant(@ctx, children[0]).is_some() {
+                    // Arguments and placed values share the variant maker.
+                    if !init_pos && !arg_pos && !arm_pos && ctor_head_variant(@ctx, children[0]).is_some() {
                         @report_first_leaf_of(children, VARIANT_CTOR_POSITION_MSG)
                         return
                     } else {
@@ -933,6 +930,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // emission side needed no change once this gate
                       // agreed.
                       arg_pos: kind == NodeKind.Call || kind == NodeKind.MethodCall ||
+                               (kind == NodeKind.InterpStr && c.kind_of() == NodeKind.IfExpr) ||
                                kind == NodeKind.CtorField || kind == NodeKind.NamedArg ||
                                (kind == NodeKind.ArrayLit &&
                                 (of_lparen_at < 0 || at > of_lparen_at)),

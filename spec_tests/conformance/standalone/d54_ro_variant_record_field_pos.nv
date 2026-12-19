@@ -1,0 +1,35 @@
+// EXPECT_STDOUT area=24 weighted=64 tuple=3
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// A record-form variant (D54) whose fields are written with an explicit `ro`
+// (D176, D445): `| Rect { ro w int, ro h int }`. `ro` lexes as a keyword, and
+// the reader of a variant record's fields used to wait for a name alone, so it
+// stopped before the first field.
+//
+// The constructor names `h` before `w`, the opposite of the declared order,
+// and `weighted` reads the two fields asymmetrically: 10*w + h = 64. Swapping
+// the slots gives 10*4 + 6 = 46, and `area` alone could not tell: 6*4 = 4*6.
+module standalone.d54_ro_variant_record_field_pos
+
+type Shape enum
+    | Rect { ro w int, ro h int }
+    | Point(int)
+    | Nothing
+
+fn area(s Shape) -> int => match s {
+    Rect { w, h } => w * h
+    Point(n)       => n
+    Nothing        => 0
+}
+
+fn weighted(s Shape) -> int => match s {
+    Rect { w: a, h: b } => 10 * a + b
+    Point(n)            => n
+    Nothing             => 0
+}
+
+fn main() {
+    ro r = Shape.Rect { h: 4, w: 6 }
+    ro p = Shape.Point(3)
+    println("area=${area(r)} weighted=${weighted(Shape.Rect { h: 4, w: 6 })} tuple=${area(p)}")
+}

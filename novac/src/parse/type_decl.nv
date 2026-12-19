@@ -354,13 +354,13 @@ fn Cursor mut @type_decl() -> Node {
 /// the door parameters use -- so the collector and the checker meet the same
 /// node they meet in `type X { ... }`. Until 2026-10-01 the brace run was kept
 /// as raw leaves, and the collector counted every name in it that happened to
-/// be a type as a positional payload. No mode word and no default: a variant's
-/// field is neither written nor defaulted, and a leaf where a field name
-/// belongs falls to the expected-brace recovery below.
+/// be a type as a positional payload. An explicit read-only mode precedes the
+/// name, as in an ordinary record. Other modes require ownership checks.
 fn Cursor mut @variant_record_fields(mut vk []Node) -> () {
     vk.push(@take()) // '{'
-    while @peek() == TokenKind.Ident {
+    while @peek() == TokenKind.Ident || @peek() == TokenKind.KwRo {
         mut fk = []Node.new()
+        @push_if(fk, TokenKind.KwRo)
         @push_name(fk) // field name -- a reserved word is refused (D83)
         fk.append(@type_ref(qualified: true))
         vk.push(@node(NodeKind.Field, fk))

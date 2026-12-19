@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 1/2/4
+// EXPECT_STDOUT plain
+// EXPECT_STDOUT false
+// EXPECT_STDOUT 1 2
+// EXPECT_STDOUT a=} b=42
+module standalone.interp_conditional
+
+fn mark(n int) Io -> int {
+    println(n)
+    return n
+}
+
+fn show(pooled bool) Io -> () {
+    ro text = "${mark(1)}/${if pooled { mark(3) } else { mark(2) }}/${mark(4)}"
+    println(text)
+    println("${if pooled { "blocking" } else { "plain" }}")
+    ro skipped = pooled && "${if pooled { mark(5) } else { mark(6) }}" == "5"
+    println(skipped)
+}
+
+fn main() Io -> () {
+    show(false)
+    mut n = 1
+    println("${n} ${if true { n = 2; n } else { 3 }}")
+    ro a = true
+    println("a=${if a { if a { "}" } else { "{" } } else { "no" }} b=${if false { 0 } else { 42 }}")
+}

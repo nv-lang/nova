@@ -547,6 +547,7 @@ export fn lex(src str) -> []Token {
     // closing brace back into string gathering. One level only -- a nested
     // string inside a slot lexes whole (its own `${` does not re-enter).
     mut interp_mode = false
+    mut slot_depth = 0
     mut i = 0
     while i < n {
         // Leading trivia: spaces, newlines, // comments (up to newline).
@@ -562,7 +563,7 @@ export fn lex(src str) -> []Token {
             }
         }
         ro leading = src[trivia_start..i]
-        if interp_mode && i < n && b[i] == INTERP_RBRACE_B {
+        if interp_mode && slot_depth == 0 && i < n && b[i] == INTERP_RBRACE_B {
             // The slot ends: `}` is the InterpClose, and the STRING resumes
             // right after it -- gather the next fragment up to the next slot
             // or the closing quote. The fragments' leading is the empty
@@ -941,6 +942,12 @@ export fn lex(src str) -> []Token {
                     }
                 }
             }
+        }
+        // Only brace tokens nest a slot. Quoted braces and comments stay opaque.
+        if interp_mode {
+            slot_depth += brace_delta(kind)
+        } else {
+            // Braces in the enclosing function do not belong to a slot.
         }
         toks.push(Token { kind, leading, text: src[start..i] })
     }

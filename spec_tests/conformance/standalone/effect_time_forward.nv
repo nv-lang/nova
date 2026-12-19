@@ -1,0 +1,6 @@
+// EXPECT_STDOUT true
+module standalone.effect_time_forward
+fn main() Time Io -> () {
+    ro t = Time.now()
+    println(t.compare(t) == 0)
+}

@@ -203,7 +203,7 @@ fn Emitter mut @hoist_array_lits(e Node) -> () {
                 }
                 return
             }
-            @lit_tmp[raw_node(e.id_of())] = @emit_record_ctor(e, @out.type_of(e.id_of()), false)
+            @lit_tmp[raw_node(e.id_of())] = @build_brace_value(e, @out.type_of(e.id_of()))
         }
     }
 }

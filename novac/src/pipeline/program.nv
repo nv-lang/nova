@@ -86,7 +86,14 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         ro tree = parsed[k]
         for imp in file_decls(tree) {
             if imp.kind_of() != NodeKind.ImportDecl { continue }
-            ro path = absolute_alias(imp, interop.package_name != "")
+            // Selective imports bind names directly and need no alias row,
+            // but their exported functions still require the owner's body.
+            ro path = if import_path_text(imp).ends_with(".") {
+                module_path_of(imp)
+            } else {
+                absolute_alias(imp, interop.package_name != "")
+            }
+            if path.starts_with(".") { continue }
             if path == "" { continue }
             if path.starts_with("std.") { continue }
             ro (home, issue) = program_owner(path, dirs[k], decls, interop)
@@ -235,7 +242,7 @@ fn BodyRequests mut @request_bodies(k int, ctx Ctx, reach Reach) -> () {
         if owner == k { continue }
         ro nm = c_callable(ctx, row, []TyId.new())
         if owner < 0 || @state[owner] != 2 {
-            ice_at("novac/src/pipeline/program.nv:238", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
+            ice_at("novac/src/pipeline/program.nv:245", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
         } else if @wanted.add(nm) {
             @pending[owner] = true
         } else {
