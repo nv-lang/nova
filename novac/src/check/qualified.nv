@@ -92,7 +92,8 @@ fn Checker mut @known_module_alias(imp Node) -> bool {
 
 /// Qualifiers are the original token slices. A peer in a combined unit
 /// cannot see this file's imports. Handed generic bodies have their own
-/// source and must never borrow a caller's qualifier.
+/// source and must never borrow a caller's qualifier. [INV-PROPERTY]
+/// The holds check rejects slices outside this source before offset lookup.
 fn Checker @alias_in_file(e Node, qualifier str) -> bool {
     if !@src.holds(qualifier) { return false }
     if @ctx.embeds.file_starts.len() <= 1 { return true }
