@@ -44,7 +44,7 @@ import ../lower.{HandlerSwap, CleanupCall, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
 import ../sem.{c_type, effect_slot_c, is_any_ty}
-import ../sem.{c_ident}
+import ../sem.{c_ident, c_name_of_program_type}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, TypeKind}
 
@@ -666,9 +666,9 @@ fn Emitter mut @fail_e_nominal_tid_c(t TyId) -> str {
     // source name (`NovaValue_IoError` and `TimeoutError` are both in the
     // shell). Both spellings are this file's doors; nothing is parsed back
     // out of a name.
-    if shell_defines("NOVA_TID_USER_${c_type(@ctx, t)}") {
+    if !c_name_of_program_type(@ctx, t) && shell_defines("NOVA_TID_USER_${c_type(@ctx, t)}") {
         "NOVA_TID_USER_${c_type(@ctx, t)}"
-    } else if shell_defines("NOVA_TID_USER_${ty_source_name(@ctx, t)}") {
+    } else if !c_name_of_program_type(@ctx, t) && shell_defines("NOVA_TID_USER_${ty_source_name(@ctx, t)}") {
         "NOVA_TID_USER_${ty_source_name(@ctx, t)}"
     } else {
         for k in 0..@infos.len() {
