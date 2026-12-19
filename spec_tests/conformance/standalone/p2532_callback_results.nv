@@ -1,0 +1,20 @@
+// EXPECT_STDOUT ok
+module standalone.p2532_callback_results
+
+type Text2532 { t str }
+type Box2532 { kids []Text2532 }
+fn mk2532(n int) -> Text2532 => { t: n.to_str() }
+fn withKids2532(f fn() -> Text2532) -> Box2532 => { kids: [f()] }
+fn count2532(n Box2532) -> int => n.kids.len()
+fn run2532(f fn() -> ()) -> () => f()
+
+fn main() Io -> () {
+    ro z Box2532 = { kids: [] }
+    ro a = withKids2532() { mk2532(count2532(z)) }
+    ro b = withKids2532(fn() -> Text2532 => mk2532(count2532(z)))
+    assert(count2532(a) == 1 && count2532(b) == 1)
+    run2532() {}
+    ro empty fn() -> () = fn() {}
+    run2532(empty)
+    print("ok")
+}

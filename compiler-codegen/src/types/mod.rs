@@ -36574,6 +36574,32 @@ struct PendingBounds<'a> {
     scope: GenericScope,
 }
 
+// D55: an empty block is unit even with a record as the expected type.
+// A return or throw that exits the block cannot fall through to that unit.
+fn missing_block_result(b: &Block) -> Option<Span> {
+    if block_diverges(b) { return None; }
+    match &b.trailing {
+        None => Some(b.span),
+        Some(t) => missing_expr_result(t),
+    }
+}
+
+fn missing_expr_result(e: &Expr) -> Option<Span> {
+    match &e.kind {
+        ExprKind::Block(b) => missing_block_result(b),
+        ExprKind::UnitLit => Some(e.span),
+        _ => None,
+    }
+}
+
+fn missing_fn_result(body: &FnBody) -> Option<Span> {
+    match body {
+        FnBody::Block(b) => missing_block_result(b),
+        FnBody::Expr(e) => missing_expr_result(e),
+        FnBody::External => None,
+    }
+}
+
 /// Plan 15 (D72): registry для bound enforcement.
 ///
 /// `protocol_specs`: для каждого `type Foo protocol { ... }` — список
@@ -37176,6 +37202,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 // №386 (Plan p386-bound-doors): explicit `ro x: T = …` / `mut x: T = …`
                 // annotation is a WRITTEN TypeRef (`ro m: IndexMap[NoMethods, int] = …`).
                 if let Some(ty) = &d.ty {
+                    self.check_callback_argument(ty, &d.value, errors);
                     self.check_typeref_bounds(ty, errors);
                 }
                 // Plan 53: refutable pattern в `let` — compile error.
@@ -37585,6 +37612,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 restore_scope_entries(scope, saved);
             }
             ExprKind::ClosureFull(sb) => {
+                self.check_callback_result(sb.return_type.as_ref(), missing_fn_result(&sb.body), errors);
                 let mut saved: Vec<(String, Option<TypeRef>)> = Vec::new();
                 for p in &sb.params {
                     saved.push((p.name.clone(), scope.insert(p.name.clone(), p.ty.clone())));
@@ -38928,19 +38956,59 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         }
     }
 
+    fn check_callback_result(&self, ret: Option<&TypeRef>, missing: Option<Span>, errors: &mut Vec<Diagnostic>) {
+        let (Some(ret), Some(span)) = (ret, missing) else { return };
+        match ret.strip_modifiers() {
+            TypeRef::Unit(_) => return,
+            // A bare unresolved type parameter may be instantiated with unit.
+            TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => {
+                let name = &path[0];
+                if !PRIMITIVE_TYPE_NAMES.contains(&name.as_str()) && !self.type_decls.contains_key(name) {
+                    return;
+                }
+                if matches!(self.type_decls.get(name).map(|d| &d.kind),
+                    Some(TypeDeclKind::Alias(TypeRef::Unit(_)))) { return; }
+            }
+            _ => {}
+        }
+        errors.push(Diagnostic::new(format!(
+            "[E_MISSING_RETURN] callback must return `{}`, but its body yields `()`",
+            render_type_ref(ret)
+        ), span));
+    }
+
+    fn check_callback_argument(&self, slot: &TypeRef, value: &Expr, errors: &mut Vec<Diagnostic>) {
+        let missing = match &value.kind {
+            ExprKind::ClosureFull(sb) if sb.return_type.is_none() => missing_fn_result(&sb.body),
+            ExprKind::ClosureLight { body: ClosureBody::Block(b), .. } => missing_block_result(b),
+            ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. }
+            | ExprKind::Lambda { body: e, .. } => missing_expr_result(e),
+            _ => return,
+        };
+        if let Some(TypeRef::Func { return_type, .. }) = self.callback_signature(slot) {
+            self.check_callback_result(return_type.as_deref(), missing, errors);
+        }
+    }
+
     fn check_trailing_slot(
         &self,
         slot: Option<&TypeRef>,
         trailing: &crate::ast::Trailing,
         errors: &mut Vec<Diagnostic>,
     ) -> bool {
-        let Some(TypeRef::Func { .. }) = slot.and_then(|ty| self.callback_signature(ty)) else {
+        let Some(TypeRef::Func { return_type, .. }) = slot.and_then(|ty| self.callback_signature(ty)) else {
             errors.push(Diagnostic::new(
                 "[E_TRAILING_NON_FUNCTION] a trailing argument requires a final function parameter (D43)",
                 trailing.span(),
             ));
             return false;
         };
+        let missing = match trailing {
+            crate::ast::Trailing::Block(b) => missing_block_result(b),
+            crate::ast::Trailing::Fn(sb) => missing_fn_result(&sb.body),
+            crate::ast::Trailing::LegacyBlockWithParams(tb) => missing_block_result(&tb.body),
+        };
+        self.check_callback_result(return_type.as_deref(), missing, errors);
         true
     }
 
@@ -38992,9 +39060,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 // The closure call is validated via the var's fn-type / codegen,
                 // so skip the free-fn arg-check entirely when shadowed.
                 if let Some(local) = scope.get(name) {
-                    if let Some(t) = trailing {
+                    if trailing.is_some() || args.iter().any(|a| is_closure_literal_expr(a.expr())) {
                         if let Some(TypeRef::Func { params, .. }) = self.callback_signature(local) {
-                            self.check_trailing_slot(params.last(), t, errors);
+                            if let Some(t) = trailing {
+                                self.check_trailing_slot(params.last(), t, errors);
+                            }
+                            for (ty, arg) in params.iter().zip(args) {
+                                self.check_callback_argument(ty, arg.expr(), errors);
+                            }
                         }
                     }
                     return;
@@ -39128,6 +39201,12 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 // Отдельная диагностика на КАЖДЫЙ нарушающий аргумент
                 // (не «первый и стоп») — error recovery без каскада:
                 // просто продолжаем цикл.
+                for (p, binding) in effective_params.iter().zip(&bindings) {
+                    use crate::argbind::ArgBinding;
+                    if let ArgBinding::Positional(i) | ArgBinding::Named(i) = binding {
+                        self.check_callback_argument(&p.ty, args[*i].expr(), errors);
+                    }
+                }
                 self.check_keyword_only(effective_params, args, &bindings, callee_name, errors);
                 // Plan 172.5 (D326): validate `ref` passing-mode — call-site
                 // marker ⟺ `mut ref` param, arg addressability + mutability,
