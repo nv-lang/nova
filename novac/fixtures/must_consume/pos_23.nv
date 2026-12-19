@@ -16,6 +16,7 @@ fn Lk consume @cleanup(outcome ScopeOutcome) -> () {
 
 fn Lk consume @release() -> () {
     println("release ${@id}")
+    consume @
 }
 
 type Tx consume {
@@ -24,6 +25,7 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println("commit ${@id}")
+    consume @
 }
 
 fn mk(n int) -> Option[int] {

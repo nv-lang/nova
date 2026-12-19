@@ -12,6 +12,7 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println(@id)
+    consume @
 }
 
 fn Tx @peek() -> int => @id

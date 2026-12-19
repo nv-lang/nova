@@ -5,7 +5,8 @@ module consume_field_move.pos_1
 // Consumed). `@body.into_str()` hands the field's obligation to the consuming
 // call -- the form of novac's own `Emitter @into_parts` (emit_c.nv). Until
 // registry #1719 the field answered as a `mut` place and P14 refused it ("needs
-// ownership"). The oracle compiles it.
+// ownership"). The oracle compiles it. Since #672 the receiver itself is ended
+// by an explicit `consume @` after the field has left.
 type Pad consume {
     n int
     consume body StringBuilder
@@ -16,7 +17,11 @@ fn Pad mut @add(s str) -> () {
     @n += 1
 }
 
-fn Pad consume @finish() -> (str, int) => (@body.into_str(), @n)
+fn Pad consume @finish() -> (str, int) {
+    ro result = (@body.into_str(), @n)
+    consume @
+    result
+}
 
 fn main() {
     consume p = Pad { n: 0, body: StringBuilder.new(cap: 8) }

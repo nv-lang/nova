@@ -16,6 +16,7 @@ fn Lk consume @cleanup(outcome ScopeOutcome) -> () {
 
 fn Lk consume @release() -> () {
     println("release ${@id}")
+    consume @
 }
 
 fn eat(consume t Lk) -> int {
