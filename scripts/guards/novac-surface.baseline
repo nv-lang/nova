@@ -1359,7 +1359,9 @@ resolve 29
 #   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
 #   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 440
+# Program ownership of nominal Fail ids: c_name_of_program_type is read by emit_c/emit_flow.
+# Consume receivers: receiver_in_defining_module is read by check/consume_receiver for D432.
+sem 442
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в
