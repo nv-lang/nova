@@ -5958,6 +5958,9 @@ impl<'a> Judge<'a> {
             ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. } => {
                 Some(Row::Exact { marked: self.closure_marked(e.span) })
             }
+            ExprKind::SelfAccess => slot_of_type(
+                self.f.receiver_type.as_ref()?, self.cx.type_decls, &self.f.generics, "the receiver",
+            ),
             ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: self.closure_marked(e.span) }),
             // Plan 279 П29 (the old `NOVA_FIBER_INDIRECT` path is gone): a
             // binding this pass reads no row for — a name bound by a
@@ -6388,12 +6391,32 @@ fn returned_row(&self) -> RetVerdict {
         slot_of_type(ret, self.cx.type_decls, generics, "the result of a callable slot")
     }
 
+    // A closure's inferred function type can lose the result carrier. Use
+    // the checked return contract of its resolved tail call. The literal's
+    // own annotation alone cannot prove what it actually returns.
+    fn forwarded_factory_result(&self, value: &Expr) -> Option<Row> {
+        let tail = match &value.kind {
+            ExprKind::ClosureFull(sb) => match &sb.body {
+                FnBody::Expr(e) => e,
+                FnBody::Block(b) if b.stmts.is_empty() => b.trailing.as_deref()?,
+                _ => return None,
+            },
+            ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. }
+            | ExprKind::Lambda { body: e, .. } => e,
+            _ => return None,
+        };
+        let ExprKind::Call { func, .. } = &tail.kind else { return None };
+        let fd = self.cx.targets.get(&func.id)?;
+        slot_of_type(fd.return_type.as_ref()?, self.cx.type_decls, &fd.generics, "the forwarded factory result")
+    }
+
     /// Check the guarantee when writing a factory, before using it on a read.
     fn check_factory_store(&mut self, slot: &TypeRef, generics: &[GenericParam], value: &Expr, code: &str) {
         let Some(Row::Slot { missing, .. }) = self.factory_result(slot, generics) else { return };
         if missing.len() == markers().len() { return; }
         let row = self.expr_type(value, 0)
             .and_then(|ty| self.factory_result(&ty, &self.f.generics))
+            .or_else(|| self.forwarded_factory_result(value))
             .unwrap_or_else(|| Row::Slot {
                 proven: false, missing: markers().to_vec(),
                 what: "an unknown factory result".to_string(), param: None,
