@@ -33,14 +33,16 @@ type Probe consume {
     got   AtomicIntCell,
 }
 
-fn Probe consume @cleanup(_outcome ScopeOutcome) -> () => {
-    match self.child.wait() {
-        Ok(st) => self.got.store(st.code())
-        Err(_) => self.got.store(-1)
+fn Probe consume @cleanup(_outcome ScopeOutcome) Proc -> () {
+    consume child = @child
+    match child.wait() {
+        Ok(st) => @got.store(st.code())
+        Err(_) => @got.store(-1)
     }
+    consume @
 }
 
-fn waiter(got AtomicIntCell) Os -> () {
+fn waiter(got AtomicIntCell) Os Proc -> () {
     match exiter().start() {
         Err(_) => { got.store(-2) }
         Ok(consume child) => {
