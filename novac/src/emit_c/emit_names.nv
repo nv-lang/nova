@@ -49,14 +49,14 @@ fn Emitter mut @emit_name(e Node) -> () {
                     }
                     CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) =>
                         ice_at(
-                            "novac/src/emit_c/emit_names.nv:47",
+                            "novac/src/emit_c/emit_names.nv:51",
                             "emit: a bare name resolved to a non-variant callee")
                 }
             } else {
                 ro name = expr_leaf_name(e)
                 if !is_bool_literal(name) {
                     ice_at(
-                        "novac/src/emit_c/emit_names.nv:54",
+                        "novac/src/emit_c/emit_names.nv:58",
                         "emit: an ordinary name has no exported binding identity")
                 }
                 @body.append(name)

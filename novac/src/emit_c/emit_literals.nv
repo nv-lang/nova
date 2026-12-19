@@ -34,6 +34,15 @@ import ../types.{TyId, is_ty, raw_ty}
 import ../types.{no_ty}
 import ../lower.{FnBuilder, Lowerer, Local, Cond, no_local}
 
+/// A direct literal can be printed twice without repeating a computation.
+fn direct_literal(e Node) -> bool => e.kind_of() == NodeKind.Lit
+
+/// Share the literal element list between construction and static capacity planning.
+fn array_literal_items(e Node) -> Option[[]Node] {
+    if e.kind_of() != NodeKind.ArrayLit { return None }
+    Some(literal_elems(branch_children(e)))
+}
+
 /// Emit a record constructor into a fresh temporary and answer its C name.
 ///
 /// ONE door for both positions: the initializer of a binding, and the
@@ -48,7 +57,7 @@ import ../lower.{FnBuilder, Lowerer, Local, Cond, no_local}
 /// and the value is the same vector). Both names are the shell's -- INTEROP,
 /// and check has already asked the surface whether it carries them, so nothing
 /// printed here can be missing at link time.
-fn Emitter mut @emit_array_lit(init Node, vtype TyId) -> str {
+fn Emitter mut @emit_array_lit(elems []Node, vtype TyId) -> str {
     ro tmp = "_novac_tmp_t${@fresh_uniq()}"
     // CAPACITY IS EXACT (owner, 2026-08-27): the literal knows its element
     // count, so the constructor gets it and no push reallocates. The oracle
@@ -56,7 +65,6 @@ fn Emitter mut @emit_array_lit(init Node, vtype TyId) -> str {
     // group V): behaviour is identical, capacity is not observable. When a
     // form with an unknown count arrives (spread), its cap becomes an
     // estimate -- the rule is "exact when known, approximate otherwise".
-    ro elems = literal_elems(branch_children(init))
     // A SPREAD's source (D60) is read twice -- its length for the capacity, its
     // elements for the pushes -- so it is placed in a local first; the
     // literal's plain elements are counted, the spread ones added at run time.
@@ -140,8 +148,8 @@ fn Emitter mut @hoist_array_lits(e Node) -> () {
             // `while` or `if` condition with `[]T.new()` died as "never
             // hoisted" (task #23, whole-program emission of novac).
             if e.id_of() != @hoist_root && @lo.ir.local_of_node(e.id_of()) != no_local() { return }
-            if kind == NodeKind.ArrayLit {
-                @lit_tmp[raw_node(e.id_of())] = @emit_array_lit(e, @out.type_of(e.id_of()))
+            if Some(elems) = array_literal_items(e) {
+                @lit_tmp[raw_node(e.id_of())] = @emit_array_lit(elems, @out.type_of(e.id_of()))
                 return
             }
             if kind == NodeKind.TupleExpr {

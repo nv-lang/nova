@@ -46,7 +46,7 @@ fn Emitter mut @emit_local_call(e Node, kids []Node, t TyId) -> () {
         None => {}
     }
     if !addressed {
-        ice_at("novac/src/emit_c/emit_local_call.nv:47",
+        ice_at("novac/src/emit_c/emit_local_call.nv:49",
             "emit_c: a local fn call without its binding read or capture -- door A records the read on the call node")
         return
     }
@@ -71,7 +71,7 @@ fn Emitter mut @emit_field_helpers(types []TyId, mut seen []TyId) -> () {
     for t in types {
         mut duplicate = false
         for prior in seen {
-            if prior == t { duplicate = true }
+            if prior == t { duplicate = true; break }
         }
         if duplicate { continue }
         seen.push(t)
@@ -90,6 +90,7 @@ fn Emitter mut @emit_field_helpers(types []TyId, mut seen []TyId) -> () {
     }
 }
 
+/// Pass the callable field to its signature helper, reusing a lowered receiver when present.
 fn Emitter mut @emit_field_call(e Node, kids []Node, t TyId) -> () {
     @body.append("novac_field_${@tag}${raw_ty(t)}((")
     ro local = @lo.ir.local_of_node(kids[0].id_of())

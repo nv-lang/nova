@@ -66,7 +66,7 @@ fn Emitter @spawn_number(id NodeId) -> int {
     for i in 0..@spawns.len() {
         if @spawns[i].id_of() == id { return i }
     }
-    ice_at("novac/src/emit_c/emit_spawn.nv:68", "emit: a spawn outside the reached functions reached the emitter")
+    ice_at("novac/src/emit_c/emit_spawn.nv:69", "emit: a spawn outside the reached functions reached the emitter")
 }
 
 /// For each spawn: its context type and the prototypes of its body and entry
@@ -81,6 +81,8 @@ fn Emitter mut @emit_spawn_protos() -> () {
         }
         if @collecting(n) {
             @body.append("    Nova_ChanReader* _pf_rx;\n    Nova_ChanWriter* _pf_tx;\n    void* _pf_values;\n")
+        } else {
+            // Only collecting iterations share a context layout with a drain.
         }
         @body.append("    NovaFiberQueue* _nova_captured_scope_q;\n} novac_sctx_${@tag}${n};\n")
         @body.append("static ${@iteration_result_c(n)} novac_spawnbody_${@tag}${n}(novac_sctx_${@tag}${n}* _novac_cap);\n")
@@ -137,7 +139,14 @@ fn Emitter mut @emit_spawn_entry(n int) -> () {
     @body.append("        NovaFailFrame _ff;\n        nova_fail_push(&_ff);\n")
     @body.append("        if (setjmp(_ff.jmp) == 0) {\n")
     if @collecting(n) {
-        @emit_channel_work(n)
+        // The drain and each producer enter through the same fail frame.
+        @body.append("            if (_c->_pf_rx) {\n                for (;;) {\n")
+        @body.append("                    NovaOpt_nova_int item = nova_chan_reader_recv(_c->_pf_rx);\n")
+        @body.append("                    if (item.tag != NOVA_TAG_Option_Some) break;\n")
+        @emit_received_item(n)
+        @body.append("                }\n            } else {\n")
+        @emit_iteration_send(n)
+        @body.append("            }\n")
     } else {
         @body.append("            (void)novac_spawnbody_${@tag}${n}(_c);\n")
     }
@@ -159,6 +168,8 @@ fn Emitter mut @emit_spawn_entry(n int) -> () {
     if @collecting(n) {
         // Both normal and exceptional exits release their own channel end.
         @body.append("    if (_c->_pf_rx) nova_chan_reader_close(_c->_pf_rx);\n    else nova_chan_writer_close(_c->_pf_tx);\n")
+    } else {
+        // No channel endpoints are present in an ordinary context.
     }
     @body.append("    ${b}_nova_fiber_anchor = NULL;\n    if (${b}_nova_parent_scope) {\n")
     @body.append("        if (${b}_nova_worker_slot >= 0) {\n")
@@ -201,7 +212,7 @@ fn Emitter @spawn_queue(s SpawnSite) -> str {
 /// the captures filled -- `mut` by address, the rest by copy -- the slots
 /// cleared, then the M:N hand-off with the effect snapshot taken here, or the
 /// bootstrap one.
-fn Emitter mut @emit_spawn_site(s SpawnSite) -> () {
+fn Emitter mut @emit_spawn_worker(s SpawnSite) -> () {
     ro n = @spawn_number(s.node)
     ro v = "_novac_sp${@fresh_uniq()}"
     ro cx = "novac_sctx_${@tag}${n}"
@@ -225,12 +236,19 @@ fn Emitter mut @emit_spawn_site(s SpawnSite) -> () {
     }
     if @collecting(n) {
         @body.append("    ${v}->_pf_rx = NULL;\n    ${v}->_pf_tx = nova_chan_writer_clone(_novac_pair${s.scope}.tx);\n")
+    } else {
+        // An ordinary worker does not own a result writer.
     }
-    @emit_launch(n, v, qe, orphan)
+    @emit_spawn_site(n, v, qe, orphan)
 }
 
-fn Emitter mut @emit_launch(n int, v str, qe str, orphan bool) -> () {
-    if orphan { @body.append("    nova_runtime_orphan_scope_init();\n") }
+/// Hand a prepared worker or drain context to the runtime with its effect snapshot.
+fn Emitter mut @emit_spawn_site(n int, v str, qe str, orphan bool) -> () {
+    if orphan {
+        @body.append("    nova_runtime_orphan_scope_init();\n")
+    } else {
+        // Supervised workers and the drain already have a scope queue.
+    }
     @body.append("    ${v}->_nova_captured_scope_q = ${qe};\n")
     @body.append("    ${v}->_nova_base._nova_worker_slot = -1;\n    ${v}->_nova_base._nova_parent_slot = -1;\n")
     @body.append("    if (${v}_init) {\n        ${v}->_nova_base._nova_parent_scope = ${qe};\n")

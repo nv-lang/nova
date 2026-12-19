@@ -219,6 +219,8 @@ fn Emitter mut @emit_sup_end_ok(u int, has_cancel bool = false, has_outer bool =
     @body.append("        _novac_sgfail${u}: ;\n")
     if collecting {
         @body.append("        nova_chan_writer_close(_novac_pair${u}.tx);\n")
+    } else {
+        // A statement scope has no result writer to close on failure.
     }
     @body.append("        nova_fail_pop();\n")
     @body.append("        nova_scope_disarm_early_deadline(_novac_sedl${u});\n")

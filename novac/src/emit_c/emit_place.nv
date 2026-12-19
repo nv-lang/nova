@@ -544,7 +544,7 @@ fn Emitter mut @build_value(e Node, ty TyId) -> Option[str] {
         return Some(@emit_record_ctor(e, ty, true))
     }
     if k == NodeKind.ArrayLit {
-        return Some(@emit_array_lit(e, ty))
+        return Some(@emit_array_lit(literal_elems(branch_children(e)), ty))
     }
     if k == NodeKind.ClosureLit {
         if !@is_closure_handler(e) { return Some(@closure_clos_value(e)) }

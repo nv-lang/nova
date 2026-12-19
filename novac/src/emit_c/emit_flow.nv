@@ -507,7 +507,7 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         Caught(f) => @emit_caught(f)
         ScopeOpen(q) => @emit_scope_open(q)
         ScopeJoin(q) => @emit_scope_join(q)
-        Spawn(s) => @emit_spawn_site(s)
+        Spawn(s) => @emit_spawn_worker(s)
         Cleanup(c) => @emit_cleanup(c)
     }
 }

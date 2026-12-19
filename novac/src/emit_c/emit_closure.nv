@@ -72,7 +72,9 @@ fn Emitter @is_closure_handler(lit Node) -> bool {
 /// The closure literals under `n`, pre-order.
 fn collect_closure_nodes(n Node, chan CheckOut, mut out []Node) -> () {
     if n.kind_of() == NodeKind.LeafNode { return }
-    if n.kind_of() == NodeKind.ClosureLit || ((n.kind_of() == NodeKind.Name || n.kind_of() == NodeKind.FieldAccess) && named_closure(n, chan)) {
+    ro k = n.kind_of()
+    ro named = k == NodeKind.Name || k == NodeKind.FieldAccess
+    if k == NodeKind.ClosureLit || (named && named_closure(n, chan)) {
         out.push(n)
     } else {
         // Not a closure itself; one may stand below it.
@@ -195,7 +197,7 @@ fn Emitter mut @emit_closure_fn(n int) -> () {
         ro row = @out.callee_of(lit.id_of()).callable_row()
         @body.append("    return ${c_callable(@ctx, row, no_subst())}(")
         for i in 0..arity {
-            if i > 0 { @body.append(", ") }
+            @body.append(if i > 0 { ", " } else { "" })
             @body.append("_novac_p${i}")
         }
         @body.append(");\n}\n")
@@ -252,7 +254,7 @@ fn Emitter mut @emit_closure_value(e Node) -> () {
     ro tmp = @lit_tmp[raw_node(e.id_of())]
     if tmp == "" {
         ice_at(
-            "novac/src/emit_c/emit_closure.nv:241",
+            "novac/src/emit_c/emit_closure.nv:256",
             "emit: a closure literal in expression position was never hoisted (E.11 wave)")
     } else {
         // Hoisted: the temporary carries the closure value.
@@ -260,6 +262,7 @@ fn Emitter mut @emit_closure_value(e Node) -> () {
     @body.append(tmp)
 }
 
+/// Only a resolved function needs a thunk when used as a named value.
 fn named_closure(n Node, chan CheckOut) -> bool {
     if !chan.has_callee(n.id_of()) { return false }
     match chan.callee_of(n.id_of()).target {

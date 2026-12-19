@@ -2,51 +2,60 @@
 // Donor: D71 channel collection and the D414 supervised queue.
 // Role: collect completed iteration results in a single reader fiber.
 // Used by: emit_spawn.nv and emit_supervised.nv.
-// Guarded by: spec_tests/conformance/standalone/p279_parallel.
+// Guarded by: check-novac-one-branch-head.py and acceptance in spec_tests/conformance/standalone/p279_parallel.
 module novac.emit_c
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../sem.{leaf_kind, is_unit_ty, literal_elems}
+import ../sem.{leaf_kind, is_unit_ty}
 import ../sem.{branch_children, iteration_of, parallel_child, c_type, vec_op_c}
-import ../builtins.{EMPTY_CTOR, LITERAL_PUSH}
+import ../builtins.{EMPTY_CTOR, LITERAL_PUSH, BYTE_C_NAME}
 import ../types.{TyId, is_ty}
 
+/// A value-producing parallel loop records the result vector on its child.
 fn Emitter @collecting(n int) -> bool =>
     parallel_child(@spawns[n]) && is_ty(@out.type_if_known(@spawns[n].id_of()))
 
+/// The producer returns one element, while a statement worker returns unit.
 fn Emitter @iteration_result(n int) -> TyId {
     if !@collecting(n) { return @ctx.prims.unit_id }
     @ctx.tys.arg(@out.type_of(@spawns[n].id_of()), 0)
 }
 
+/// C return type shared by the body prototype and definition.
 fn Emitter @iteration_result_c(n int) -> str => c_type(@ctx, @iteration_result(n))
 
-fn Emitter mut @emit_channel_work(n int) -> () {
+/// Values whose ABI fits the channel word directly, including transparent newtypes.
+fn Emitter @channel_scalar(elem str) -> bool =>
+    elem == c_type(@ctx, @ctx.prims.int_id) || elem == BYTE_C_NAME || elem == c_type(@ctx, @ctx.prims.bool_id)
+
+/// Decode one received word and append it to the drain's vector.
+fn Emitter mut @emit_received_item(n int) -> () {
     ro vt = @out.type_of(@spawns[n].id_of())
     ro elem = @iteration_result_c(n)
-    ro scalar = elem == "nova_int" || elem == "nova_byte" || elem == "nova_bool"
+    ro scalar = @channel_scalar(elem)
     ro pointer = elem.ends_with("*")
     ro read = if scalar { "(${elem})item.value" } else if pointer { "(${elem})(intptr_t)item.value" }
         else { "*(${elem}*)(intptr_t)item.value" }
     ro add = vec_op_c(@ctx, vt, LITERAL_PUSH, @out.vec_op_row(LITERAL_PUSH))
-    @body.append("            if (_c->_pf_rx) {\n                for (;;) {\n")
-    @body.append("                    NovaOpt_nova_int item = nova_chan_reader_recv(_c->_pf_rx);\n")
-    @body.append("                    if (item.tag != NOVA_TAG_Option_Some) break;\n")
     @body.append("                    (void)${add}((${c_type(@ctx, vt)})_c->_pf_values, ${read});\n")
-    @body.append("                }\n            } else {\n")
+}
+
+/// Send a word or pointer directly and heap-copy larger values for the reader.
+fn Emitter mut @emit_iteration_send(n int) -> () {
+    ro elem = @iteration_result_c(n)
     @body.append("                ${elem} value = novac_spawnbody_${@tag}${n}(_c);\n")
-    if scalar {
+    if @channel_scalar(elem) {
         @body.append("                (void)nova_chan_writer_send(_c->_pf_tx, (nova_int)value);\n")
-    } else if pointer {
+    } else if elem.ends_with("*") {
         @body.append("                (void)nova_chan_writer_send(_c->_pf_tx, (nova_int)(intptr_t)value);\n")
     } else {
         @body.append("                ${elem}* slot = (${elem}*)nova_alloc(sizeof(${elem}));\n")
         @body.append("                *slot = value;\n                (void)nova_chan_writer_send(_c->_pf_tx, (nova_int)(intptr_t)slot);\n")
     }
-    @body.append("            }\n")
 }
 
+/// Start the reader before the producers and join both before returning the vector.
 fn Emitter mut @emit_parallel_value(e Node, ty TyId) -> str {
     if is_unit_ty(@ctx, ty) {
         @emit_supervised_stmt(e)
@@ -66,7 +75,7 @@ fn Emitter mut @emit_parallel_value(e Node, ty TyId) -> str {
     @body.append("    nova_bool ${v}_init = nova_runtime_is_initialized();\n")
     @body.append("    ${cx}* ${v} = (${cx}*)(${v}_init ? nova_spawn_pool_acquire(sizeof(${cx})) : nova_alloc(sizeof(${cx})));\n")
     @body.append("    ${v}->_pf_rx = _novac_pair${u}.rx;\n    ${v}->_pf_values = ${res};\n")
-    @emit_launch(n, v, "&_novac_q${u}", false)
+    @emit_spawn_site(n, v, "&_novac_q${u}", false)
     @emit_sup_eager_body(kids[1], u)
     @body.append("    nova_chan_writer_close(_novac_pair${u}.tx);\n")
     @emit_sup_join(u)
@@ -83,27 +92,34 @@ fn Emitter mut @emit_result_queue(body Node, u int) -> () {
     ro head = branch_children(loop_node)[3]
     ro size = "_novac_capacity${u}"
     @body.append("    nova_int ${size} = 16;\n")
+    @emit_known_capacity(head, loop_node, size)
+    @body.append("    Nova_ChannelPair _novac_pair${u} = nova_channel_new(${size} < 1 ? 1 : (${size} > 16 ? 16 : ${size}));\n")
+}
+
+/// Override the bound only when the loop head can be sized without replaying effects.
+fn Emitter mut @emit_known_capacity(head Node, loop_node Node, size str) -> () {
     if head.kind_of() == NodeKind.Bin {
         ro range = branch_children(head)
-        if range[0].kind_of() == NodeKind.Lit && range[2].kind_of() == NodeKind.Lit {
-            @body.append("    ${size} = ")
-            @emit_expr(range[2])
-            @body.append(" - ")
-            @emit_expr(range[0])
-            if leaf_kind(range[1]) == TokenKind.DotDotEq { @body.append(" + 1") }
-            @body.append(";\n")
-        }
-    } else if head.kind_of() == NodeKind.Name && !@out.has_callee(loop_node.id_of()) {
+        if !direct_literal(range[0]) || !direct_literal(range[2]) { return }
+        @body.append("    ${size} = ")
+        @emit_expr(range[2])
+        @body.append(" - ")
+        @emit_expr(range[0])
+        @body.append(if leaf_kind(range[1]) == TokenKind.DotDotEq { " + 1;\n" } else { ";\n" })
+        return
+    }
+    if head.kind_of() == NodeKind.Name && !@out.has_callee(loop_node.id_of()) {
         @body.append("    ${size} = (")
         @emit_expr(head)
         @body.append(")->len;\n")
-    } else if head.kind_of() == NodeKind.ArrayLit {
-        ro elems = literal_elems(branch_children(head))
-        mut fixed = true
-        for c in elems {
-            if c.kind_of() == NodeKind.ArraySpread { fixed = false }
-        }
-        if fixed { @body.append("    ${size} = ${elems.len()};\n") }
+        return
     }
-    @body.append("    Nova_ChannelPair _novac_pair${u} = nova_channel_new(${size} < 1 ? 1 : (${size} > 16 ? 16 : ${size}));\n")
+    if Some(elems) = array_literal_items(head) {
+        for c in elems {
+            if c.kind_of() == NodeKind.ArraySpread { return }
+        }
+        @body.append("    ${size} = ${elems.len()};\n")
+    } else {
+        // Calls and other computed collections keep the D71 upper bound.
+    }
 }
