@@ -226,10 +226,10 @@ Some packages include native C components alongside Nova code.
 
 | Package | What it is | Released |
 |---|---|---|
-| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS client/server over mbedTLS | [v0.2.1](https://github.com/nv-lang/nova-tls/tree/v0.2.1) |
-| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1 client and protocol core; server framework is in Polaris | [v0.2.1](https://github.com/nv-lang/nova-http/tree/v0.2.1) |
-| [nova-compress](https://github.com/nv-lang/nova-compress) | `deflate` / `gzip` / `zlib` / Brotli codecs | [v0.1.3](https://github.com/nv-lang/nova-compress/tree/v0.1.3) |
-| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — web framework: router, extractors, middleware, auth, websockets | [v0.2.4](https://github.com/nv-lang/nova-polaris/tree/v0.2.4) |
+| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS client/server over mbedTLS | [v0.3.7](https://github.com/nv-lang/nova-tls/tree/v0.3.7) |
+| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1 client and protocol core; server framework is in Polaris | [v0.3.6](https://github.com/nv-lang/nova-http/tree/v0.3.6) |
+| [nova-compress](https://github.com/nv-lang/nova-compress) | `deflate` / `gzip` / `zlib` / Brotli codecs | [v0.2.4](https://github.com/nv-lang/nova-compress/tree/v0.2.4) |
+| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — web framework: router, extractors, middleware, auth, websockets | [v0.2.14](https://github.com/nv-lang/nova-polaris/tree/v0.2.14) |
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Arbitrary-precision numbers in pure Nova, without C dependencies | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-socks](https://github.com/nv-lang/nova-socks) | Pure-Nova SOCKS5 client (CONNECT, username/password authentication) | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | DuckDB binding for Nova, with native libraries | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
@@ -238,12 +238,13 @@ Some packages include native C components alongside Nova code.
 
 ## Status
 
-Both compilers are available as prereleases for Windows and Linux.
+Oracle targets Windows and Linux on x86-64 and macOS on ARM64.
+Carina prereleases are available for Windows and Linux.
 Language features and APIs can change between versions.
 
 | Compiler | Use | Release |
 |---|---|---|
-| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) |
+| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) |
 | Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) |
 
 Oracle is written in Rust. The parser, type checker, C code generator,
@@ -282,11 +283,11 @@ The `nova` command is in [`nova-cli/`](nova-cli/).
 
 ## Installation
 
-1. Download the Oracle 0.1.10 archive for Windows x86-64 or Linux x86-64
-   and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+1. Download the Oracle 0.1.19 archive for Windows x86-64, Linux x86-64 or macOS ARM64
+   and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19)
 2. Open the extracted directory. On Windows, run `. .\setup-env.ps1`
-   in PowerShell. On Linux, run `source ./setup-env.sh` in Bash.
-3. Run `nova --version`. The command should print `nova 0.1.10`.
+   in PowerShell. On Linux and macOS, run `source ./setup-env.sh` in Bash.
+3. Run `nova --version`. The command should print `nova 0.1.19`.
 4. Install a C compiler to build programs. Follow the
    [quickstart](docs/guide/quickstart.md) to create your first program.
 
@@ -351,7 +352,7 @@ nova doc src/api.nv --test         # run doc-tests
 nova doc src/api.nv --check        # validate (broken links, missing summaries)
 ```
 
-Full user guide: [docs/nova-doc.md](docs/nova-doc.md).
+Full user guide: [nova doc](docs/guide/nova-cli.md#nova-doc).
 
 ## SMT verification + Z3 setup
 

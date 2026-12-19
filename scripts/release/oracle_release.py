@@ -287,6 +287,60 @@ def verify_source(repo, tag, source_sha, repo_root):
                       (tag, source_sha))
 
 
+PAGES = ("README.md", "README.ru.md", "CONTRIBUTING.md", "LICENSE",
+         "LICENSE-APACHE", "LICENSE-MIT", "SECURITY.md")
+
+
+def check_pages(root, tag, revision):
+    """Read the review and pages from the same Git tree, never untracked files."""
+    path = "docs/dev/github-pages-%s.json" % tag
+
+    def read(name):
+        result = subprocess.run(["git", "-C", str(root), "show", revision + ":" + name],
+                                capture_output=True)
+        if result.returncode or not result.stdout.strip():
+            raise Stopped("missing or empty %s for %s" % (name, tag))
+        return result.stdout
+
+    try:
+        review = json.loads(read(path))
+    except ValueError as error:
+        raise Stopped("invalid %s: %s" % (path, error))
+    if (not isinstance(review, dict) or review.get("tag") != tag
+            or not isinstance(review.get("pages"), dict)
+            or any(not isinstance(review.get(k), str) or not review[k].strip()
+                   for k in ("reviewed_by", "decision", "about"))):
+        raise Stopped("incomplete GitHub page review in " + path)
+    compiler, version = tag.split("-v")
+    for name in PAGES:
+        data = read(name)
+        blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        if review["pages"].get(name) != blob:
+            raise Stopped("review %s again and update %s" % (name, path))
+        if name.startswith("README"):
+            link = "[%s %s](https://github.com/nv-lang/nova/releases/tag/%s)" % (
+                compiler.capitalize(), version, tag)
+            versions = re.findall(rb"(?:oracle-v|Oracle |\x60nova )(\d+\.\d+\.\d+)", data)
+            if link.encode() not in data or (compiler == "oracle" and
+                    (("`nova %s`" % version).encode() not in data or set(versions) != {version.encode()})):
+                raise Stopped("%s must document %s and its download link" % (name, tag))
+    print("%s ok: GitHub pages reviewed for %s" % (NAME, tag))
+    return review
+
+
+def check_live_pages(repo, review, publishing):
+    base = "/repos/" + repo
+    if api("GET", base).get("description") != review["about"]:
+        raise Stopped("GitHub About differs from the reviewed description")
+    if publishing:
+        # GitHub's overview shows the default branch, which can differ from the tag.
+        files = api("GET", base + "/contents/")
+        live = {f["name"]: f["sha"] for f in files if f["type"] == "file"}
+        for name in PAGES:
+            if live.get(name) != review["pages"][name]:
+                raise Stopped("GitHub default branch differs from reviewed " + name)
+
+
 def checked_draft(release, tag, title, body):
     """The server's draft must contain the reviewed metadata before publish."""
     if (release.get("tag_name") != tag or release.get("name") != title or
@@ -337,6 +391,8 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
 
     verify_source(repo, tag, source_sha, repo_root)
     title, body = notes_for(tag, source_sha, repo_root, repo)
+    review = check_pages(repo_root, tag, source_sha)
+    check_live_pages(repo, review, False)
 
     release = draft_of(tag)
     created = release is None
@@ -389,6 +445,7 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
         print("%s ok: the draft of %s is complete and judged; publication not requested"
               % (NAME, tag))
         return
+    check_live_pages(repo, review, True)
     checked_published(api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]),
                           {"draft": False, "prerelease": True, "name": title, "body": body}),
                       tag, title, body)
@@ -411,6 +468,12 @@ def main():
     global REPO
     parser = argparse.ArgumentParser(prog=NAME)
     sub = parser.add_subparsers(dest="command", required=True)
+    pages = sub.add_parser("pages", help="verify the committed GitHub page review")
+    pages.add_argument("--tag", required=True)
+    pages.add_argument("--root", default=".")
+    remote = pages.add_mutually_exclusive_group()
+    remote.add_argument("--live", metavar="OWNER/REPO")
+    remote.add_argument("--about", metavar="OWNER/REPO")
     w = sub.add_parser("wait")
     w.add_argument("--repo", required=True)
     w.add_argument("--sha", required=True)
@@ -423,6 +486,13 @@ def main():
     a.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parents[2]))
     args = parser.parse_args()
     try:
+        if args.command == "pages":
+            if not re.fullmatch(r"(oracle|carina)-v\d+\.\d+\.\d+", args.tag):
+                raise Stopped("invalid compiler release tag")
+            review = check_pages(args.root, args.tag, "HEAD")
+            if args.live or args.about:
+                check_live_pages(args.live or args.about, review, bool(args.live))
+            return 0
         if args.command == "wait":
             runs = wait(args.repo, args.sha)
             for workflow, run in runs.items():

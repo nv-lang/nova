@@ -117,7 +117,14 @@ NOTES = ("# Nova Oracle %s (alpha)\n\n## Fixed\n\n" % VER +
          "[Full changelog](https://github.com/%s/compare/oracle-v0.1.98...%s)\n" % (REPO, TAG))
 
 
-def notes_root(content=NOTES, present=True):
+ABOUT = "A language with algebraic effects"
+PAGE = ("[Oracle %s](https://github.com/nv-lang/nova/releases/tag/%s) `nova %s`\n"
+        % (VER, TAG, VER)).encode()
+PAGE_IDS = {name: hashlib.sha1(b"blob %d\0" % len(PAGE) + PAGE).hexdigest()
+            for name in chain.PAGES}
+
+
+def notes_root(content=NOTES, present=True, mutation=None):
     root = pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release-notes."))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     relative = pathlib.Path("docs/dev/oracle-release-notes-v%s.md" % VER)
@@ -129,6 +136,22 @@ def notes_root(content=NOTES, present=True):
     else:
         (root / "README.md").write_text("no notes\n", encoding="utf-8")
         files = ["README.md"]
+    review = dict(tag=TAG, about=ABOUT, reviewed_by="test", decision="unchanged", pages=PAGE_IDS)
+    if mutation == "stale":
+        review["pages"] = PAGE_IDS.copy()
+        old = PAGE + b"Download Oracle 0.1.98\n"
+        review["pages"]["README.md"] = hashlib.sha1(b"blob %d\0" % len(old) + old).hexdigest()
+    for name in chain.PAGES:
+        page = old if mutation == "stale" and name == "README.md" else PAGE
+        (root / name).write_bytes(page if mutation != name else b"changed\n")
+        files.append(name)
+    if mutation != "missing":
+        record = root / ("docs/dev/github-pages-%s.json" % TAG)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        if mutation == "tag":
+            review["tag"] = "oracle-v0.1.98"
+        record.write_text(json.dumps(review), encoding="utf-8")
+        files.append(str(record.relative_to(root)))
     subprocess.run(["git", "-C", str(root), "add", "--", *files], check=True)
     env = os.environ.copy()
     env.update(GIT_AUTHOR_NAME="release-test", GIT_AUTHOR_EMAIL="release-test@example.invalid",
@@ -144,6 +167,8 @@ SOURCE_SHA = subprocess.check_output(["git", "-C", str(NOTES_ROOT), "rev-parse",
 
 
 class GitHub:
+    description = ABOUT
+    pages = PAGE_IDS
     """The part of the GitHub API the chain and the guard use, with a memory."""
 
     def __init__(self):
@@ -177,6 +202,10 @@ class GitHub:
         body = request.data
         log = lambda note="": self.log.append("%s %s%s" % (method, parsed.path, note))  # noqa: E731
 
+        if method == "GET" and parsed.path == "/repos/" + REPO:
+            return Reply(json.dumps({"description": self.description}))
+        if method == "GET" and parsed.path.endswith("/contents/"):
+            return Reply(json.dumps([dict(name=k, sha=v, type="file") for k, v in self.pages.items()]))
         if method == "GET" and parsed.path.endswith("/git/ref/tags/" + TAG):
             return Reply(json.dumps({"ref": "refs/tags/" + TAG,
                                      "object": {"type": self.tag_type, "sha": "a" * 40}}))
@@ -320,6 +349,27 @@ def case(title, argv, expect_rc, needle, gh, tmp=None, in_text=None, staged=True
     else:
         bad("%s: ожидался код %d и %r, получен код %s; вывод: %s" % (title, expect_rc, needle, rc, text.strip()[:600]))
     return rc, out, err
+
+
+for mutation, needle in [("missing", "missing or empty"), ("tag", "incomplete GitHub"),
+                         ("stale", "README.md must document"),
+                         ("README.md", "review README.md"), ("CONTRIBUTING.md", "review CONTRIBUTING.md")]:
+    gh = GitHub()
+    root = notes_root(mutation=mutation)
+    gh.tag_target = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    case("review " + mutation, ATTACH[:5] + ["--source-sha", gh.tag_target, "--root", str(root)],
+         1, needle, gh, tempfile.mkdtemp())
+    if gh.releases:
+        bad("invalid page review created a draft")
+
+gh = GitHub()
+gh.description = "changed"
+case("About drift", ATTACH, 1, "GitHub About", gh, tempfile.mkdtemp())
+gh = GitHub()
+gh.pages = dict(PAGE_IDS, **{"SECURITY.md": "0" * 40})
+case("default branch drift", ATTACH + ["--publish"], 1, "reviewed SECURITY.md", gh, tempfile.mkdtemp())
+if not gh.releases or not gh.releases[0]["draft"]:
+    bad("page drift must leave the release in draft")
 
 
 def release_of(gh):

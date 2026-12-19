@@ -1,0 +1,15 @@
+{
+  "tag": "oracle-v0.1.19",
+  "reviewed_by": "Codex",
+  "about": "Nova — a programming language for the AI era. Algebraic effects make side effects visible in function signatures.",
+  "pages": {
+    "README.md": "c3b003da050a2ff481638a2c61c82a383a89e43e",
+    "README.ru.md": "36cf5a957838d45237d171d94c1d290117589eb7",
+    "CONTRIBUTING.md": "134fe9365538bb7831e348b1ba1ba114bf4025ee",
+    "LICENSE": "7c91e84b65d7ea9f7514c4f7854e5e2fb5e8b29c",
+    "LICENSE-APACHE": "8874ec34daf669ef214c92f1c37133416fb01d26",
+    "LICENSE-MIT": "46b2b11af12b389373233f19cbeb3d0ae24df007",
+    "SECURITY.md": "64a5f571602cd54ece990266cf0718eaeea44d2f"
+  },
+  "decision": "Updated both READMEs for Oracle, macOS, package pins and the CLI guide. Corrected lint coverage in Contributing. Licenses, security policy and About reviewed without changes."
+}
