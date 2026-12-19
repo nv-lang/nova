@@ -532,10 +532,16 @@ fn field_not_closed_msg(path str, ty str, how str, when str, partly bool) -> str
 /// a `consume` parameter only (s2; amendment #672; rev-2), and a field is neither -- no
 /// cleanup runs for it here. Called at the exits of the FUNCTION (`mark` 0): a `break`
 /// leaves an iteration, not the method. `at`: where the refusal stands.
+///
+/// The FIELDS are judged before the receiver (registry 221.1 No. 672, D432): an open field
+/// is the precise reason the receiver cannot end, and the receiver door asked first hid
+/// it behind "still owns its receiver" in every `consume` method exit fixture. The
+/// receiver door is reached only when the record closed: an empty method, or one that
+/// consumed its fields without `consume @`, is still refused there.
 fn Checker mut @flow_close_record(mut fl ConsumeFlow, at Node, when str) -> () {
-    @flow_check_receiver_exit(at, fl)
-    if fl.stopped { return }
     @flow_close_fields(at, when, fl)
+    if fl.stopped { return }
+    @flow_check_receiver_exit(at, fl)
 }
 
 /// Check that no owned field is live before the receiver ends.
