@@ -110,8 +110,6 @@ fn Cursor mut @type_ref() -> []Node {
         }
         if @peek(skip: ahead) == TokenKind.Arrow {
             for _ in 0..ahead { out.push(@take()) }
-        }
-        if @peek() == TokenKind.Arrow {
             out.push(@take())
             out.append(@type_ref())
         } else {

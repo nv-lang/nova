@@ -639,8 +639,7 @@ fn Cursor mut @stmt() -> Node {
 /// D71 expands to a private supervised queue and one launch per iteration.
 /// The header stays on the ordinary pattern, range and iterator paths.
 fn Cursor mut @for_form(concurrent bool) -> Node {
-    mut wrapper = []Node.new()
-    if concurrent { wrapper.push(@take()) }
+    mut wrapper = if concurrent { []Node.of(@take()) } else { []Node.new() }
     mut kids = []Node.of(@take())
     // The header reads its pattern through the ONE door (wave P5, D486
     // s1/s4: the for-header is a binding position, and no binding

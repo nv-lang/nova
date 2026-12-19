@@ -381,7 +381,8 @@ test "unknown method is an honest subset refusal at the name" {
 
 test "D20 omitted block result is unit with no integer fallback (#652)" {
     ro (a, implicit) = compile_to_c("fn helper() Io { println(\"x\") }\nfn main() Io -> () { helper() }", std_decls())
-    ro (b, explicit) = compile_to_c("fn helper() Io -> () { println(\"x\") }\nfn main() Io -> () { helper() }", std_decls())
+    ro (b, explicit) = compile_to_c(
+        "fn helper() Io -> () { println(\"x\") }\nfn main() Io -> () { helper() }", std_decls())
     assert(a.len() == 0, messages(a))
     assert(b.len() == 0, messages(b))
     assert(implicit.contains("nova_unit novac_fn_helper__to_nova_unit("), implicit)

@@ -67,7 +67,6 @@ fn context_with_embeds(tree Node, decls []Node, interop InteropTable, embeds Emb
     // the collector reads no file (sem/embeds.nv).
     ctx.embeds = embeds
     link_relative(tree, decls, ctx, []int.new())
-    ctx
 }
 
 /// The interop surface, read from the embedded shell ONCE per process -- the
