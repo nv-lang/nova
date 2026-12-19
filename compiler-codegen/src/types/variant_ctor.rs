@@ -556,15 +556,6 @@ impl<'a> TypeCheckCtx<'a> {
         sums
     }
 
-    /// Registry 221.1 №2347 (D478 rule 3): the in-scope owners of a bare
-    /// variant name when MORE THAN ONE sum declares it; `None` otherwise. The
-    /// names are sorted, so the diagnostic does not depend on the order the
-    /// sums are declared in.
-    fn shared_variant_sums(&self, name: &str, args: Option<&[CallArg]>, file: crate::diag::FileId) -> Option<Vec<&'a TypeDecl>> {
-        let sums = self.visible_variant_sums(name, args, file);
-        (sums.len() > 1).then_some(sums)
-    }
-
     /// Registry 221.1 №2347 (D478 rule 3, plan 296 observations 36 and 57): a
     /// binding with NO declared type whose value is a bare variant name that
     /// more than one sum in scope declares (`type Color enum Red | Green`
@@ -627,7 +618,25 @@ impl<'a> TypeCheckCtx<'a> {
         if shadowed {
             return;
         }
-        let Some(sums) = self.shared_variant_sums(name, args, value.span.file_id) else { return };
+        let sums = self.visible_variant_sums(name, args, value.span.file_id);
+        // #2541, D478 rule 1: a unit variant identifies its owner even
+        // when it cannot supply the generic arguments (#1610). Keep the
+        // declaration separate from the as-yet unknown instance type.
+        if let [owner] = sums.as_slice() {
+            if args.is_none() && value.id.is_set() {
+                if let TypeDeclKind::Sum(variants) = &owner.kind {
+                    if let Some(idx) = variants.iter().position(|v| v.name == *name) {
+                        self.resolved_variant_ctors_buf.borrow_mut()
+                            .insert(value.id, (owner.name.clone(), idx));
+                    }
+                }
+            }
+            return;
+        }
+        if sums.is_empty() {
+            return;
+        }
+        // Sorted by visible_variant_sums, independent of declaration order.
         let names: Vec<&str> = sums.iter().map(|td| td.name.as_str()).collect();
         let qualified: Vec<String> = sums.iter().map(|td| format!("`{}.{}`", td.name, name)).collect();
         errors.push(Diagnostic::new(
