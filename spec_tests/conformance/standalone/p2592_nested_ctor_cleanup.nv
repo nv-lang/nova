@@ -1,3 +1,4 @@
+// no-marker: the test block asserts ResourceTrace counts before and after transfer.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // #2592: a constructor chain moves a resource, an observer borrows it.
 module standalone.p2592_nested_ctor_cleanup
