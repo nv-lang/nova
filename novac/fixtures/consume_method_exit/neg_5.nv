@@ -12,14 +12,18 @@ type Pair consume {
     consume b StringBuilder
 }
 
-fn Pair consume @join() -> str => "${@a.into_str()}${@b.into_str()}"
+fn Pair consume @join() -> str {
+    ro text = "${@a.into_str()}${@b.into_str()}"
+    consume @
+    text
+}
 
 type Outer consume {
     consume inner Pair
     k int
 }
 
-fn Outer consume @close() -> str => @inner.a.into_str() // the one refusal: line 22
+fn Outer consume @close() -> str => @inner.a.into_str() // the one refusal: line 26
 
 fn main() {
     consume o = Outer { inner: Pair { a: StringBuilder.new(cap: 4), b: StringBuilder.new(cap: 4) }, k: 1 }
