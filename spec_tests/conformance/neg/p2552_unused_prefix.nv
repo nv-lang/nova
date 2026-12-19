@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_UNUSED_PREFIX_TYPEVAR
+module neg.p2552_unused_prefix
+
+// Only Element occurs in the receiver.
+// nova:expect E_UNUSED_PREFIX_TYPEVAR
+fn[Element, Unused] Element @answer() -> int => 42
+
+fn main() -> () {}

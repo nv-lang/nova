@@ -7884,20 +7884,15 @@ impl<'a> TypeCheckCtx<'a> {
             // Если объявлен но не используется — error.
             {
                 let mut referenced: HashSet<String> = HashSet::new();
-                // Collect from receiver type-name (bare T case).
-                let tn_rec = r.type_name.as_str();
-                if tn_rec.len() <= 2 && tn_rec.chars().all(|c| c.is_ascii_uppercase()) {
-                    referenced.insert(tn_rec.to_string());
-                }
+                // #2552: membership in fd.generics below decides which names are parameters.
+                referenced.insert(r.type_name.clone());
                 // Collect from receiver type generics (`[]T`, Option[T], etc.).
                 for tr in &r.generics {
                     Self::collect_named_idents(tr, &mut referenced);
                 }
                 // Array element if receiver is []T.
                 if let Some(elem) = r.type_name.strip_prefix("[]") {
-                    if elem.len() <= 2 && elem.chars().all(|c| c.is_ascii_uppercase()) {
-                        referenced.insert(elem.to_string());
-                    }
+                    referenced.insert(elem.to_string());
                 }
                 // Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: a NESTED
                 // receiver (`[][]T`, `Vec[Vec[T]]`) references its typevars only
