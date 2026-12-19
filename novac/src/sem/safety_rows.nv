@@ -93,9 +93,10 @@ fn row_bounds(kids []Node) -> Option[RowBounds] {
         if c.kind_of() == NodeKind.Generics { break }
         first += 1
     }
-    if first == kids.len() { return None }
+    ro end = kids.len()
+    if first == end { return None }
     mut rows = RowBounds { names: NameTable.new(NamespaceId.NsEffects), marks: []SafetyMarks.new() }
-    for c in kids[first..kids.len()] {
+    for c in kids[first..end] {
         if c.kind_of() != NodeKind.Generics { continue }
         ro g = branch_children(c)
         mut active = -1
