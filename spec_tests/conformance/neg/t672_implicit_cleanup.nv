@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.t672_implicit_cleanup
+type Inner672 consume { id int }
+fn Inner672 consume @release() -> () { consume @ }
+type Shell672 consume { consume inner Inner672 }
+// nova:expect D133-not-consumed
+fn Shell672 consume @cleanup(_outcome ScopeOutcome) -> () {}
+fn main() {}

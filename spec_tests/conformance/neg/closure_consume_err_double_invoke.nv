@@ -8,7 +8,7 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 test "consume-closure — двойной invoke даёт error" {
     consume tx = Transaction { id: 1 }

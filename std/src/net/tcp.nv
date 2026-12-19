@@ -184,7 +184,7 @@ export fn TcpListener mut @set_reuse_address(on bool) Net {
 
 /// Close the listener (consume).
 #stable(since = "0.1")
-export fn TcpListener consume @close() Net { Net.close_listener(@) }
+export fn TcpListener consume @close() Net { Net.close_listener(@); consume @ }
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.
 /// Makes `TcpListener` usable with auto-`@cleanup` (C hybrid, D432) — an
@@ -354,6 +354,7 @@ export fn TcpStream consume @close() Net {
     if @rc.fetch_sub(1) == 1 {
         Net.close_stream(@)
     }
+    consume @
 }
 
 /// D188 `Cleanup[never]` implementation (Plan 201): cleanup = `@close()`
@@ -402,11 +403,13 @@ export fn TcpStream consume @cleanup(_outcome ScopeOutcome) Net -> () {
 #stable(since = "0.1")
 export fn TcpStream consume @into_split() Net -> (TcpReadHalf, TcpWriteHalf) {
     if @rc.load() != 1 {
+        @close()
         panic("TcpStream.into_split(): stream has live share()-copies — split requires sole ownership (close the copies first)")
     }
     @rc.fetch_sub(1)
     ro h = @handle
     Net.mark_split(TcpStream.from_raw(h))
+    consume @
     split_pair(TcpReadHalf.from_raw(h), TcpWriteHalf.from_raw(h))
 }
 
@@ -429,6 +432,7 @@ export fn TcpReadHalf @local_port() Net -> int {
 #stable(since = "0.1")
 export fn TcpReadHalf consume @close() Net {
     Net.close_stream(TcpStream.from_raw(@handle))
+    consume @
 }
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.
@@ -475,6 +479,7 @@ export fn TcpWriteHalf consume @close() Net {
     // nova:allow W_RESULT_DISCARDED -- best-effort/advisory по замыслу: отказ shutdown не меняет того, что делает close() дальше
     ro _ = Net.shutdown(TcpStream.from_raw(@handle))
     Net.close_stream(TcpStream.from_raw(@handle))
+    consume @
 }
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.

@@ -1,0 +1,12 @@
+module standalone.t672_peer
+
+fn Peer672 consume @finish() -> int {
+    ro result = @id
+    consume @
+    result
+}
+
+test "a sibling in the defining module can terminate receiver ownership" {
+    consume item = Peer672 { id: 672 }
+    assert(item.finish() == 672)
+}

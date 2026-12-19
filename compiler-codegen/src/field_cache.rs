@@ -907,7 +907,7 @@ fn explain_walk_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             explain_walk_expr(expr, type_fields, info);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         Stmt::Let(_) => {} // handled above
         // Plan 136: tuple destructuring assignment.
@@ -1692,7 +1692,7 @@ fn collect_writes_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             collect_writes_expr(expr, recv_type, writes, callees);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment. №291 fix: same
         // chain-write recording as `Stmt::Assign` above — `lhs` targets
@@ -1941,7 +1941,7 @@ fn collect_reads_stmt(s: &Stmt, recv_type: &str, reads: &mut HashSet<String>, ca
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             collect_reads_expr(expr, recv_type, reads, callees);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -3018,7 +3018,7 @@ fn count_field_reads_in_stmt_weighted(s: &Stmt, fname: &str, loop_mult: usize) -
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             count_field_reads_in_expr_weighted(expr, fname, loop_mult)
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => 0,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -3138,7 +3138,7 @@ fn stmt_span(s: &Stmt) -> Option<crate::diag::Span> {
         Stmt::Assign { span, .. } => *span,
         Stmt::Return { span, .. } => *span,
         Stmt::Throw { span, .. } => *span,
-        Stmt::Break { span, .. } | Stmt::Continue(span) => *span,
+        Stmt::Break { span, .. } | Stmt::ConsumeReceiver(span) | Stmt::Continue(span) => *span,
         Stmt::Defer { span, .. } => *span,
         Stmt::ConsumeScope { span, .. } => *span,
         Stmt::AssertStatic { span, .. } => *span,
@@ -3243,7 +3243,7 @@ fn stmt_contains_invalidating_call_for(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             expr_contains_invalidating_call_for(expr, fname, ipa)
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -3561,7 +3561,7 @@ fn stmt_contains_write_to(s: &Stmt, fname: &str) -> bool {
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             expr_contains_write_to(expr, fname)
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -3730,7 +3730,7 @@ fn stmt_contains_call(s: &Stmt) -> bool {
             expr_contains_call(init) || block_contains_call(body)
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => expr_contains_call(expr),
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -3866,7 +3866,7 @@ fn count_field_reads_in_stmt(s: &Stmt, fname: &str) -> usize {
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             count_field_reads_in_expr(expr, fname)
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => 0,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -4110,7 +4110,7 @@ fn analyze_stmt(s: &Stmt, fields: &HashMap<String, FieldKind>, a: &mut FnAnalysi
             }
         }
         Stmt::Throw { value, .. } => analyze_expr(value, fields, a),
-        Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => analyze_expr(body, fields, a),
         Stmt::ConsumeScope { init, body, .. } => {
             analyze_expr(init, fields, a);
@@ -4466,7 +4466,7 @@ fn scan_stmt(s: &Stmt, fields: &HashMap<String, FieldKind>, out: &mut HashSet<St
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             scan_expr(expr, fields, out);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -4778,7 +4778,7 @@ fn collect_locals_stmt(s: &Stmt, out: &mut HashSet<String>) {
             }
         }
         Stmt::Throw { value, .. } => collect_locals_expr(value, out),
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => {
             collect_locals_expr(body, out);
@@ -5460,7 +5460,7 @@ fn descend_stmt_for_nested(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             descend_expr_for_nested(expr, fname, cfg, ipa, local_names, seq, budget_left);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -5740,7 +5740,7 @@ fn rewrite_stmt(s: &mut Stmt, replace_map: &HashMap<String, String>) {
             }
         }
         Stmt::Throw { value, .. } => rewrite_expr(value, replace_map),
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => {
             rewrite_expr(body, replace_map);
@@ -6275,7 +6275,7 @@ fn licm_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             licm_expr(expr, fields, cfg, local_names, hoist_count, ipa);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -6618,7 +6618,7 @@ fn collect_closures_captures_in_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             collect_closures_captures_in_expr(expr, fields, out);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -6858,7 +6858,7 @@ fn stmt_contains_spawn(s: &Stmt) -> bool {
             expr_contains_spawn(init) || block_contains_spawn(body)
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => expr_contains_spawn(expr),
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -7010,7 +7010,7 @@ fn first_field_span_in_stmt(s: &Stmt, fname: &str) -> Option<crate::diag::Span> 
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             first_field_span_in_expr(expr, fname)
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => None,
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -7427,7 +7427,7 @@ fn capture_sample_args_in_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             capture_sample_args_in_expr(expr, pure_methods, recv_type, name_map, out);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -7605,7 +7605,7 @@ fn rewrite_pure_calls_in_stmt_v31(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             rewrite_pure_calls_in_expr_v31(expr, pure_methods, recv_type, renames);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -7822,7 +7822,7 @@ fn collect_body_writes_stmt(s: &Stmt, out: &mut HashSet<String>) {
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             collect_body_writes_expr(expr, out);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment. №291 fix: same
         // chain-write recording as `Stmt::Assign` above.
@@ -8072,7 +8072,7 @@ fn count_pure_in_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             count_pure_in_expr(expr, pure_methods, recv_type, counts, first_spans, captured, in_closure);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -8954,7 +8954,7 @@ fn count_chains_in_stmt(
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             count_chains_in_expr(expr, counts, first_spans, captured, max_depth, in_closure);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -9222,7 +9222,7 @@ fn rewrite_chains_in_stmt(s: &mut Stmt, name_map: &HashMap<Vec<String>, String>)
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             rewrite_chains_in_expr(expr, name_map);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment.
         Stmt::TupleAssign { lhs, rhs, .. } => {

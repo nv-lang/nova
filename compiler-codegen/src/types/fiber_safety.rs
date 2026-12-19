@@ -332,7 +332,7 @@ fn gp_walk_stmt(
             gp_walk_block(body, params, guards, found);
         }
         Stmt::Const(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -871,7 +871,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             pb_walk_block(body, ctx, guards, facts);
         }
         Stmt::Const(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -1952,7 +1952,7 @@ fn find_seeds_stmt(
             find_seeds_block(body, rc, tags, fn_index, name_index, type_method_index, own_param_names, errors);
         }
         Stmt::Const(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -2384,7 +2384,7 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
             collect_seed_calls_block(body, out, locals);
         }
         Stmt::Const(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -2897,7 +2897,7 @@ fn rp_walk_stmt(s: &Stmt, ctx: &ReqCtx, in_fiber: bool, out: &mut ReqFacts) {
             rp_walk_block(body, ctx, in_fiber, out);
         }
         Stmt::Const(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -3606,7 +3606,7 @@ fn cpp_walk_stmt(
             cpp_walk_block(body, ctx, closure_lets, tags, required, fn_index, errors);
         }
         Stmt::Const(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -4956,7 +4956,7 @@ impl<'a> Collector<'a> {
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => self.expr(expr, Role::Read, ic),
             // Constants, control transfer and proof steps carry no fn value
             // that crosses anything.
-            Stmt::Const(_) | Stmt::Continue(_) => {}
+            Stmt::Const(_) | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         }
     }

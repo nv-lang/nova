@@ -12,17 +12,17 @@ module spec_tests.conformance
 // наблюдаемый LIFO-порядок cleanup'ов без доп. инструментария. ──
 type D188MvResA consume { id int }
 fn D188MvResA consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn D188MvResA consume @dispose() -> () { }
+fn D188MvResA consume @dispose() -> () { consume @ }
 fn d188mv_a(v int) -> D188MvResA => { id: v }
 
 type D188MvResB consume { id int }
 fn D188MvResB consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn D188MvResB consume @dispose() -> () { }
+fn D188MvResB consume @dispose() -> () { consume @ }
 fn d188mv_b(v int) -> D188MvResB => { id: v }
 
 type D188MvResC consume { id int }
 fn D188MvResC consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn D188MvResC consume @dispose() -> () { }
+fn D188MvResC consume @dispose() -> () { consume @ }
 fn d188mv_c(v int) -> D188MvResC => { id: v }
 
 // Ресурс, чей cleanup ПАНИКУЕТ — сторож дизарма: если return-вынос не
@@ -31,7 +31,7 @@ type D188MvBoom consume { id int }
 fn D188MvBoom consume @cleanup(_outcome ScopeOutcome) -> () {
     panic("D188MvBoom.cleanup must be disarmed on return escape (Plan 174 multivar)")
 }
-fn D188MvBoom consume @defuse() -> () { }
+fn D188MvBoom consume @defuse() -> () { consume @ }
 fn d188mv_boom(v int) -> D188MvBoom => { id: v }
 
 test "Plan 174 D188-multivar: consume A, B, C { } — LIFO cleanup order via ResourceTrace" {

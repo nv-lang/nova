@@ -5,7 +5,7 @@ type Transaction4 consume {
     id int,
 }
 
-fn Transaction4 consume @commit() -> () { () }
+fn Transaction4 consume @commit() -> () { consume @ }
 
 test "view-closure — multiple invokes" {
     consume tx = Transaction4 { id: 10 }

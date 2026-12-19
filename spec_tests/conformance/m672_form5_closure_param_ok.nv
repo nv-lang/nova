@@ -8,7 +8,7 @@ type M672C5Ok consume { tag int }
 
 fn M672C5Ok consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
-fn M672C5Ok consume @close() -> () { () }
+fn M672C5Ok consume @close() -> () { consume @ }
 
 fn m672_form5_ok() -> () {
     ro k = fn(consume v M672C5Ok) -> () {

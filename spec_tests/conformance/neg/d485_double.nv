@@ -1,7 +1,7 @@
 // EXPECT_COMPILE_ERROR D131
 module neg.d485_double
 type Resource consume { id int }
-fn Resource consume @close() -> () {}
+fn Resource consume @close() -> () { consume @ }
 fn bad() {
     consume owner = loop {
         consume local = Resource { id: 1 }

@@ -73,7 +73,7 @@ type D216ConsumePtrRes consume {
     id int,
 }
 
-fn D216ConsumePtrRes consume @close() -> () { () }
+fn D216ConsumePtrRes consume @close() -> () { consume @ }
 
 fn d216_make_res(i int) -> D216ConsumePtrRes => { id: i }
 

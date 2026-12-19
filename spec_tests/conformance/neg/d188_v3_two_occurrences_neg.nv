@@ -7,7 +7,7 @@ module neg.d188_v3_two_occurrences_neg
 
 type MoRes2 consume { id int }
 fn MoRes2 consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn MoRes2 consume @dispose() -> () { }
+fn MoRes2 consume @dispose() -> () { consume @ }
 
 fn mo2_pair(consume x MoRes2, consume y MoRes2) -> int {
     x.dispose()

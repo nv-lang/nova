@@ -2402,6 +2402,8 @@ pub enum FiberTransfer {
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
+    /// D432: end ownership of the current receiver without invoking cleanup.
+    ConsumeReceiver(Span),
     Let(LetDecl),
     /// Plan 114.4 Ф.2: scope-local `const N = expr` — strict constexpr
     /// binding inside function body / block. Codegen inline'ит literal

@@ -22,7 +22,7 @@ type M176Stream consume {
     id int,
 }
 
-fn M176Stream consume @close() -> () { () }
+fn M176Stream consume @close() -> () { consume @ }
 
 fn dial(v int) -> Result[M176Stream, str] => Ok(M176Stream { id: v })
 

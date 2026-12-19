@@ -102,7 +102,7 @@ type P520Res consume { ro tag str, mut counter P520Counter }
 fn P520Res.new(tag str, counter P520Counter) -> P520Res => { tag, counter }
 
 #coerce
-export fn P520Res consume @into_finish() -> str => @tag
+export fn P520Res consume @into_finish() -> str { ro result = @tag; consume @; result }
 
 fn P520Res consume @cleanup(_outcome ScopeOutcome) -> () {
     @counter.n += 1

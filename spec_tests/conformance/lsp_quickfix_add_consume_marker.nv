@@ -10,8 +10,8 @@ module spec_tests.conformance
 // Correctly declared consume type — no D133-type-marker-missing error.
 type Buffer consume { data str; size int }
 
-fn Buffer consume @flush() -> () { () }
-fn Buffer consume @discard() -> () { () }
+fn Buffer consume @flush() -> () { consume @ }
+fn Buffer consume @discard() -> () { consume @ }
 
 fn make_buffer(s str) -> Buffer => { data: s; size: s.byte_len() }
 

@@ -11,7 +11,7 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 fn begin() -> Transaction => { id: 1 }
 

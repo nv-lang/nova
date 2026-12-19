@@ -13,7 +13,7 @@ type Lin consume {
     id int
 }
 
-fn Lin consume @done() -> int => @id
+fn Lin consume @done() -> int { ro result = @id; consume @; result }
 
 // nova:expect D133-not-consumed -- reported at the scope of `v`: `Lin` has no @cleanup, so `Vec[Lin]` is family 1 (linear) and forgetting it is an error
 fn main() Io -> () {

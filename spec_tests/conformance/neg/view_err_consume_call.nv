@@ -8,7 +8,7 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 fn f(t Transaction) -> () {
     // ОШИБКА D157-consume-via-view: попытка consume через view.

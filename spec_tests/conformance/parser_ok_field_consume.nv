@@ -13,9 +13,10 @@ type Outer1 consume {
     name str,
 }
 
-fn Inner7 consume @destroy() -> () { () }
+fn Inner7 consume @destroy() -> () { consume @ }
 fn Outer1 consume @close() -> () {
     @inner.destroy()
+    consume @
 }
 
 fn make_inner() -> Inner7 => { id: 1 }

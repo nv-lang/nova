@@ -8,7 +8,7 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 // ❌ Strict mode: x принят как consume, но не consumed внутри.
 // ОШИБКА D156-strict-forget на exit'е fn body.

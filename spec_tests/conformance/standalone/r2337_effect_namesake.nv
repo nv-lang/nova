@@ -6,7 +6,7 @@ import std.runtime.sync.{AtomicIntCell}
 
 type Token consume { hits AtomicIntCell }
 fn Token consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(1) }
-fn Token consume @release() -> () { @hits.fetch_add(10) }
+fn Token consume @release() -> () { @hits.fetch_add(10); consume @ }
 
 type Reader effect { fn observe(x Token) -> () }
 fn observe(consume x Token) { x.release() }

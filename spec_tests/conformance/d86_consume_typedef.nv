@@ -10,7 +10,7 @@ export type D86TypedefRes consume {
     id int,
 }
 
-export fn D86TypedefRes consume @close() -> () { () }
+export fn D86TypedefRes consume @close() -> () { consume @ }
 
 export fn d86_typedef_open(ok bool) -> Result[D86TypedefRes, str] {
     if ok { Ok(D86TypedefRes { id: 1 }) } else { Err("boom") }

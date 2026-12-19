@@ -16,14 +16,13 @@ type Res consume {
 }
 
 // nova:allow W_CONSUME_NAKED_NAME -- #1355: prelude consume-conversion naming (pair of forms) is undecided; remove with the decision
-fn Res consume @close() -> int => @id
+fn Res consume @close() -> int { ro result = @id; consume @; result }
 
 type Bag[T consume] consume {
     n int
 }
 
-fn Bag[T consume] consume @done() -> () {
-}
+fn Bag[T consume] consume @done() -> () { consume @ }
 
 fn Bag[T] @find(v T) -> int => 1
 

@@ -1,8 +1,8 @@
 module d47_store.items
 
 export type Session consume { token int }
-fn Session consume @finish() -> int => @token
-export fn Session consume @close() -> int => @token
+fn Session consume @finish() -> int { ro result = @token; consume @; result }
+export fn Session consume @close() -> int { ro result = @token; consume @; result }
 export fn open_session() -> Session => { token: 7 }
 
 export type Ticket { token int }

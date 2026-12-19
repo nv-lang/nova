@@ -11,7 +11,7 @@ module neg.m672_form1_consume_param_no_cleanup_neg
 
 type M672NC consume { tag int }
 
-fn M672NC consume @close() -> () { () }
+fn M672NC consume @close() -> () { consume @ }
 
 // nova:expect D133-not-consumed -- the type has no `@cleanup`, so the consume parameter gets no auto-cleanup under D432 rev-2 either; it must be released here (#672 form 1)
 fn m672_eat_nc(consume r M672NC) -> () {

@@ -9,7 +9,7 @@ type Transaction2 consume {
     id int,
 }
 
-fn Transaction2 consume @commit() -> () { () }
+fn Transaction2 consume @commit() -> () { consume @ }
 
 test "consume-closure (FnOnce) — invoke ровно один раз" {
     consume tx = Transaction2 { id: 1 }

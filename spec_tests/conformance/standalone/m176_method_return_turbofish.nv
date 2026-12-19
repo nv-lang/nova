@@ -36,7 +36,7 @@ fn Res.new(n int) -> Res => { n }
 // (double "into"); renaming to anything else would lose fidelity to the
 // exact historically-confirmed repro shape this fixture pins.
 // nova:allow W_CONSUME_NAKED_NAME -- see comment above (exact repro shape, not a naming-convention miss)
-fn Res consume @into[T]() -> Option[T] => None
+fn Res consume @into[T]() -> Option[T] { consume @; None }
 
 test "consume method with turbofish is recognized as consuming its receiver" {
     consume r = Res.new(5)

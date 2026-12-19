@@ -267,6 +267,7 @@ impl Body<'_, '_, '_> {
                     reaches_tail = false;
                     break;
                 }
+                Stmt::ConsumeReceiver(_) => {}
                 Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Continue(_) => {
                     reaches_tail = false;
                     break;

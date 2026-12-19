@@ -470,7 +470,7 @@ impl Numberer {
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { init, body, .. } => {
                 self.expr(init);

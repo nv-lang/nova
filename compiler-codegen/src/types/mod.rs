@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 /// tag over the resolved call graph — measurement/dump only, no
 /// enforcement (Ф.2). See `fiber_safety.rs`'s module doc for the full
 /// design and `docs/plans/238-fiber-memory-model.md`.
+mod receiver_ownership;
 mod fiber_safety;
 mod lock_isolation;
 mod fiber_transfer;
@@ -3500,7 +3501,7 @@ fn check_const_fn_block(
                     check_const_fn_expr(v, param_consts, const_fn_names, &locals, current_fn, call_targets)?;
                 }
             }
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             // Ghost statements (assume/assert_static/apply/calc/reveal) — reject
             // в const fn V1 как unsupported.
             Stmt::AssertStatic { span, .. } | Stmt::Assume { span, .. }
@@ -6951,7 +6952,7 @@ impl<'a> TypeCheckCtx<'a> {
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
                 self.check_consume_scopes_in_expr(expr, current_fn_effects, errors);
             }
-            Stmt::Continue(_) | Stmt::Reveal { .. }
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. }
             | Stmt::Apply { .. } | Stmt::Calc { .. } => {}
             // Plan 136: tuple destructuring assignment.
             Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -9598,7 +9599,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, gs, errors),
-            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, gs, errors);
             }
@@ -11034,6 +11035,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         match s {
+            Stmt::ConsumeReceiver(_) => {}
             Stmt::Expr(e) => {
                 self.f1_expr(e, gs, scope, errors);
                 // №2347: a bare shared variant name as a statement -- the value
@@ -37440,7 +37442,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 if let Some(v) = value { self.walk_expr(v, scope, errors); }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, scope, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             // D90 Plan 20 Ф.2: body парсится, walk'аем — bound-checker
             // получит call'ы внутри body. Body-constraint проверки
             // (no Fail, no suspend, no exit-control) добавляются в Ф.3.
@@ -41435,7 +41437,7 @@ impl<'a> CapabilityCtx<'a> {
                 if let Some(v) = value { self.walk_expr(v, state, errors); }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, state, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             // D90 Plan 20 Ф.2: проверяем capability'и внутри body
             // defer'а. Полные constraints (no Fail/suspend/exit-control)
             // — Ф.3.
@@ -43343,7 +43345,7 @@ fn capture_scan_stmt(s: &Stmt, shadow: &mut HashSet<String>, free: &mut HashSet<
             if let Some(v) = value { capture_scan_expr(v, shadow, free); }
         }
         Stmt::Throw { value, .. } => capture_scan_expr(value, shadow, free),
-        Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => capture_scan_expr(body, shadow, free),
         // Plan 173.3 (D415 §4): the ONE sanctioned move-capture exception —
         // `init`'s referenced names are exempt (explicit visible move); the
@@ -43582,7 +43584,7 @@ fn stmt_contains_fiber_boundary(s: &Stmt) -> bool {
         Stmt::TupleAssign { lhs, rhs, .. } => {
             lhs.iter().any(expr_contains_fiber_boundary) || rhs.iter().any(expr_contains_fiber_boundary)
         }
-        Stmt::Const(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
+        Stmt::Const(_) | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
     }
 }
@@ -43719,7 +43721,7 @@ fn own_fiber_calls_stmt(s: &Stmt, out: &mut dyn FnMut(&Expr)) {
             for e in lhs { own_fiber_calls_expr(e, out); }
             for e in rhs { own_fiber_calls_expr(e, out); }
         }
-        Stmt::Const(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
+        Stmt::Const(_) | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
     }
 }
@@ -44479,7 +44481,7 @@ impl NameResCtx {
             }
             // Plan 33.2 Ф.8: assert_static — walk expr.
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => self.walk_expr(expr, file_id, scope, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             // Ф.4.1: apply — ghost, args walk для name-resolution.
             Stmt::Apply { args, .. } => {
                 for a in args { self.walk_expr(a, file_id, scope, errors); }
@@ -46072,7 +46074,7 @@ fn collect_raw_effect_ops_stmt(s: &Stmt, known: &HashSet<String>, out: &mut Hash
             if let Some(v) = value { collect_raw_effect_ops_expr(v, known, out); }
         }
         Stmt::Throw { value, .. } => collect_raw_effect_ops_expr(value, known, out),
-        Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         // D90: defer/errdefer body — как и has_throw, отдельный scope с
         // ограничениями; сырые опы там всё равно принадлежат ЭТОЙ fn
         // (defer не заводит своей сигнатуры) — сканируем.
@@ -46333,7 +46335,7 @@ fn has_throw_in_stmt(s: &Stmt) -> bool {
             let _ = value;
             true
         }
-        Stmt::Continue(_) => false,
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => false,
         // D90: defer/errdefer body **запрещают** throw внутри (Ф.3
         // body-constraint). Throw в body — compile error. Поэтому
         // body не считается throw-носителем — он отдельный scope с
@@ -47321,7 +47323,7 @@ fn walk_block_for_handler_lits(b: &Block, never_ops: &HashSet<(String, String)>,
                 walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
             }
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_handler_lits(expr, never_ops, in_supervisor, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
                 for a in args { walk_expr_for_handler_lits(a, never_ops, in_supervisor, errors); }
             }
@@ -50036,6 +50038,7 @@ struct ConsumeCtx<'a> {
     /// `fn Box consume @take()`. Проверка линейности живёт на ИМЕНАХ
     /// биндингов, а `@` имени не имеет — поэтому такой вызов проходил
     /// молча, и одно значение отдавалось трижды.
+    owner: Option<receiver_ownership::ReceiverOwner>,
     self_recv: Option<(String, bool)>,
     /// Plan 100.1 (D133): LinearityRegistry для consume-типов и методов.
     lin_reg: &'a LinearityRegistry,
@@ -50248,6 +50251,7 @@ impl<'a> ConsumeCtx<'a> {
             checked_callback_bodies,
             checked_slots,
             resolved_types,
+            owner: None,
             self_recv: None,
             lin_reg,
             rebind_shadows,
@@ -51030,9 +51034,10 @@ impl<'a> ConsumeCtx<'a> {
         }
     }
 
-    fn consume_args(&mut self, args: &[CallArg], idxs: &[usize], span: Span) {
+    fn consume_args(&mut self, args: &[CallArg], idxs: &[usize], span: Span, errors: &mut Vec<Diagnostic>) {
         for &i in idxs {
             if let Some(CallArg::Item(arg)) = args.get(i) {
+                self.transfer_place(arg, errors);
                 if let ExprKind::Ident(name) = &arg.kind {
                     self.mark_consumed(name, span);
                 }
@@ -51423,29 +51428,33 @@ impl<'a> ConsumeCtx<'a> {
     /// Пометить consume-поле как Consumed.
     fn mark_field_consumed(&mut self, field_name: &str, span: Span) {
         if self.field_states.contains_key(field_name) {
-            self.field_states.insert(field_name.to_string(), VarState::Consumed(span));
+            if self.owner.is_some() {
+                self.states.insert(format!("@{field_name}"), VarState::Consumed(span));
+            } else {
+                self.field_states.insert(field_name.to_string(), VarState::Consumed(span));
+            }
         }
     }
 
     /// Пометить consume-поле как Live (после rebind через assign).
     fn mark_field_live(&mut self, field_name: &str) {
         if self.field_states.contains_key(field_name) {
-            self.field_states.insert(field_name.to_string(), VarState::Live);
+            if self.owner.is_some() {
+                self.states.insert(format!("@{field_name}"), VarState::Live);
+            } else {
+                self.field_states.insert(field_name.to_string(), VarState::Live);
+            }
         }
     }
 
-    /// Проверить exit-point инварианты для consume-полей:
-    /// - consume-метод: все consume-поля должны быть Consumed.
-    /// - non-consume метод: все consume-поля должны быть Live.
-    fn check_fields_at_exit(&self,
+    /// Consuming methods use the path-sensitive receiver slots instead.
+    fn check_borrowed_fields_at_exit(&self,
                              receiver_type: &str,
-                             is_consume_method: bool,
                              fn_name: &str,
-                             exit_span: Span,
                              errors: &mut Vec<Diagnostic>) {
         for (field_name, state) in &self.field_states {
-            match (is_consume_method, state) {
-                (false, VarState::Consumed(at)) => {
+            match state {
+                VarState::Consumed(at) => {
                     // Non-consume метод потребил поле без rebind.
                     errors.push(Diagnostic::new(
                         format!(
@@ -51459,7 +51468,7 @@ impl<'a> ConsumeCtx<'a> {
                         *at,
                     ));
                 }
-                (false, VarState::MaybeConsumed(at)) => {
+                VarState::MaybeConsumed(at) => {
                     errors.push(Diagnostic::new(
                         format!(
                             "[D133-field-not-restored] метод `{}` возможно \
@@ -51468,13 +51477,6 @@ impl<'a> ConsumeCtx<'a> {
                             fn_name, field_name),
                         *at,
                     ));
-                }
-                (true, VarState::Live) => {
-                    // consume-метод не потребил поле — разрешено (может не
-                    // использовать поле). Но если поле существует и Live —
-                    // это нормально (consume-method закрывает весь record).
-                    // Ошибку не эмитим: record-consume = весь объект consumed.
-                    let _ = exit_span; // avoid unused warning
                 }
                 _ => {}
             }
@@ -53092,7 +53094,7 @@ fn check_consume(
                     // флагман-примеров против `nova-tls` (`stream.nv:376`) уже ПОСЛЕ
                     // слияния — приёмка окна этого не проверила.
                     ctx.self_recv_is_mut = recv.mutable || recv.consume;
-                    if let Some(td) = module.items.first_type_decl(&recv.type_name) {
+                    if let Some(td) = types.types_get_for_file(&recv.type_name, f.span.file_id) {
                         if let TypeDeclKind::Record(fields) = &td.kind {
                             for field in fields.iter().filter(|field| field.consume) {
                                 ctx.init_field_live(&field.name);
@@ -53100,6 +53102,7 @@ fn check_consume(
                         }
                     }
                 }
+                ctx.begin_receiver(f, types);
                 match &f.body {
                     FnBody::Block(b) => {
                         // Plan 73.1 V3 [M-73.1-fluent-return-implicit-consume]:
@@ -53115,15 +53118,15 @@ fn check_consume(
                         // Plan 100.1 (D133): exit-point checks.
                         let exit_span = b.span;
                         ctx.check_obligations_at_exit(exit_span, errors);
+                        if !block_diverges(b) {
+                            if !matches!(f.return_type, None | Some(TypeRef::Unit(_))) {
+                                if let Some(t) = &b.trailing { ctx.transfer_place(t, errors); }
+                            }
+                            ctx.receiver_exit(f.span, errors);
+                        }
                         // Field-exit check for methods.
-                        if let Some(recv) = &f.receiver {
-                            ctx.check_fields_at_exit(
-                                &recv.type_name,
-                                recv.consume,
-                                &f.name,
-                                exit_span,
-                                errors,
-                            );
+                        if let Some(recv) = f.receiver.as_ref().filter(|r| !r.consume) {
+                            ctx.check_borrowed_fields_at_exit(&recv.type_name, &f.name, errors);
                         }
                         // Plan 100.8 (D166): D162 coverage check — errdefer/okdefer
                         // for consume vars in failable functions.
@@ -53140,6 +53143,10 @@ fn check_consume(
                             ctx.mark_consumed(&name, e.span);
                         }
                         ctx.check_obligations_at_exit(e.span, errors);
+                        if !expr_diverges(e) {
+                            ctx.transfer_place(e, errors);
+                            ctx.receiver_exit(f.span, errors);
+                        }
                     }
                     FnBody::External => {}
                 }
@@ -54211,6 +54218,7 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
     match s {
         Stmt::Let(decl) => {
             consume_walk_expr(ctx, &decl.value, errors);
+            if decl.consume { ctx.transfer_place(&decl.value, errors); }
             // #1332: the binding's spelling, for rule 3 of the mode axis --
             // same shape as the checker's `consume_binding_names` update.
             if let Some(name) = pattern_simple_name(&decl.pattern) {
@@ -54670,7 +54678,13 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
                     // не consumed, без частичного consume sub-fields) →
                     // silent-overwrite error. MaybeConsumed = sub-field was
                     // consumed (D5.2 nested pattern) → assign is OK (rebind).
-                    if let Some(VarState::Live) = ctx.field_states.get(field_name.as_str()) {
+                    ctx.use_var("@", target.span, errors);
+                    let live = if ctx.owner.is_some() {
+                        matches!(ctx.states.get(&format!("@{field_name}")), Some(VarState::Live | VarState::MaybeConsumed(_)))
+                    } else {
+                        matches!(ctx.field_states.get(field_name), Some(VarState::Live))
+                    };
+                    if live {
                         errors.push(Diagnostic::new(
                             format!(
                                 "[D133-assign-live-field] присваивание в Live \
@@ -54725,8 +54739,16 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
                     walk_guarded_escape_expr_multi(ctx, v, errors);
                 }
             }
+            if matches!(s, Stmt::Return { .. }) {
+                if let Some(v) = value { ctx.transfer_place(v, errors); }
+                ctx.receiver_exit(*span, errors);
+            }
         }
-        Stmt::Throw { value, .. } => consume_walk_expr(ctx, value, errors),
+        Stmt::Throw { value, .. } => {
+            consume_walk_expr(ctx, value, errors);
+            ctx.receiver_exit(value.span, errors);
+        }
+        Stmt::ConsumeReceiver(span) => ctx.end_receiver(*span, errors),
         Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         // defer/errdefer/okdefer/defer-with-result исполняются на scope-exit.
         // Plan 100.4.5 (D162): тело walk'ается изолированно (use-after-consume
@@ -55063,6 +55085,7 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
 fn consume_walk_isolated_block(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo],
                                b: &Block, errors: &mut Vec<Diagnostic>) {
     let saved = ctx.states.clone();
+    let owner = ctx.owner.take();
     // D432 rev-2: this body is a block -- its entries get a scope.
     let saved_block_body = std::mem::replace(&mut ctx.fn_body_is_block, true);
     let obligations_before = ctx.consume_obligations.clone();
@@ -55071,11 +55094,13 @@ fn consume_walk_isolated_block(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo]
     check_and_clear_closure_param_obligations(ctx, &obligations_before, b.span, errors);
     ctx.fn_body_is_block = saved_block_body;
     ctx.states = saved;
+    ctx.owner = owner;
 }
 
 fn consume_walk_isolated_expr(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo],
                               e: &Expr, errors: &mut Vec<Diagnostic>) {
     let saved = ctx.states.clone();
+    let owner = ctx.owner.take();
     // D432 rev-2: an arrow body -- no scope for an entry, stay strictly linear.
     let saved_block_body = std::mem::replace(&mut ctx.fn_body_is_block, false);
     let obligations_before = ctx.consume_obligations.clone();
@@ -55084,6 +55109,7 @@ fn consume_walk_isolated_expr(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo],
     check_and_clear_closure_param_obligations(ctx, &obligations_before, e.span, errors);
     ctx.fn_body_is_block = saved_block_body;
     ctx.states = saved;
+    ctx.owner = owner;
 }
 
 /// №672 форма (5): завести параметр замыкания / хендлер-опа ПО ТЕМ ЖЕ
@@ -56162,7 +56188,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
         ExprKind::IntLit(_) | ExprKind::FloatLit(_) | ExprKind::StrLit(_)
         | ExprKind::BoolLit(_) | ExprKind::UnitLit | ExprKind::CharLit(_)
         | ExprKind::HexBlobLit(_) | ExprKind::NullPtrLit
-        | ExprKind::Path(_) | ExprKind::SelfAccess => {}
+        | ExprKind::Path(_) => {}
+        ExprKind::SelfAccess => ctx.use_var("@", e.span, errors),
 
         // ─── Использование переменной ───
         ExprKind::Ident(name) => ctx.use_var(name, e.span, errors),
@@ -56192,7 +56219,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         for arg in args {
                             consume_walk_expr(ctx, arg.expr(), errors);
                         }
-                        ctx.consume_args(args, &positions, e.span);
+                        ctx.consume_args(args, &positions, e.span, errors);
                         return;
                     }
                 }
@@ -56219,7 +56246,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     if let Some(i) = value_idx {
                         consume_walk_expr(ctx, obj, errors);
                         for a in args { consume_walk_expr(ctx, a.expr(), errors); }
-                        ctx.consume_args(args, &[i], e.span);
+                        ctx.consume_args(args, &[i], e.span, errors);
                         return;
                     }
                 }
@@ -56773,9 +56800,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         // `Item::Fn`), поэтому нет и не может быть родного
                         // `method_params`-реестра, откуда взять индекс иначе.
                         if method == "write_consume" && args.len() == 1 {
-                            ctx.consume_args(args, &[0], e.span);
+                            ctx.consume_args(args, &[0], e.span, errors);
                         } else if method == "write_consume_at" && args.len() == 2 {
-                            ctx.consume_args(args, &[1], e.span);
+                            ctx.consume_args(args, &[1], e.span, errors);
                         }
                         // consume-метод → receiver (весь alias-класс)
                         // потребляется.
@@ -56807,7 +56834,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // #1332: mode-pair aware (`callee_consume_idxs`).
                             let idxs = ctx.callee_consume_idxs(
                                 ConsumeCallee::Method(&ty, method), args);
-                            ctx.consume_args(args, &idxs, e.span);
+                            ctx.consume_args(args, &idxs, e.span, errors);
                             // Plan 108.1 followup ([M-108.1-readonly-to-explicit-mut-coerce]):
                             // E_READONLY_COERCE — передача readonly-binding в mut-param метода.
                             if let Some(mut_idxs) = ctx.reg
@@ -56858,6 +56885,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         // Plan 100.1 (D5): `@field.method()` — field-level
                         // consume tracking. SelfAccess = `@`.
                         if matches!(inner_obj.kind, ExprKind::SelfAccess) {
+                            if ctx.owner.is_some() { consume_walk_expr(ctx, obj, errors); }
                             for a in args { consume_walk_expr(ctx, a.expr(), errors); }
                             if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                             // Если метод — consume-метод типа поля → mark field Consumed.
@@ -56871,6 +56899,13 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     .map_or(false, |ms| ms.contains(method))
                                     && !recv_mode_pair(ctx.reg.method_recv_shapes
                                         .get(&(ty.clone(), method.clone()))));
+                            let is_consume_method = ctx.self_type.as_deref()
+                                .and_then(|ty| (ctx.field_types)(ty))
+                                .and_then(|fields| fields.get(field_name))
+                                .map_or(is_consume_method, |ty| {
+                                    let key = (ty.clone(), method.clone());
+                                    ctx.reg.methods.contains(&key) && !recv_mode_pair(ctx.reg.method_recv_shapes.get(&key))
+                                });
                             if is_consume_method {
                                 // Verify field indeed tracked (is a consume-field).
                                 if ctx.field_states.contains_key(field_name.as_str()) {
@@ -56910,9 +56945,11 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     // Mark parent as MaybeConsumed: sub-field was
                                     // consumed but parent was not directly consumed.
                                     // This prevents D5.1 false positive on rebind.
-                                    ctx.field_states.insert(
-                                        parent_field.clone(),
-                                        VarState::MaybeConsumed(e.span));
+                                    if ctx.owner.is_some() {
+                                        ctx.states.insert(format!("@{parent_field}"), VarState::MaybeConsumed(e.span));
+                                    } else {
+                                        ctx.field_states.insert(parent_field.clone(), VarState::MaybeConsumed(e.span));
+                                    }
                                 }
                             }
                             consume_walk_expr(ctx, obj, errors);
@@ -56939,7 +56976,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 // Also: consume-param indexes for chain-receiver consume args.
                                 let idxs = ctx.callee_consume_idxs(
                                     ConsumeCallee::Method(&ty, method), args);
-                                ctx.consume_args(args, &idxs, e.span);
+                                ctx.consume_args(args, &idxs, e.span, errors);
                             }
                         }
                     }
@@ -57026,7 +57063,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     for a in args { consume_walk_expr(ctx, a.expr(), errors); }
                     if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                     if !consume_idxs.is_empty() {
-                        ctx.consume_args(args, &consume_idxs, e.span);
+                        ctx.consume_args(args, &consume_idxs, e.span, errors);
                     }
                     // Plan 214 (D429): credit an implicit `#coerce` FINALIZE
                     // insertion as a consuming use (see `fn_param_output_keys`/
@@ -57118,6 +57155,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     // Все Live consume-obligations на panic-call → D133.
                     if fname == "panic" || fname == "exit" || fname == "abort" {
                         ctx.check_obligations_at_exit(e.span, errors);
+                        ctx.receiver_exit(e.span, errors);
                     }
                 }
                 // Path call: Type.static(args) / module.fn(args).
@@ -57129,7 +57167,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         // #1332: mode-pair aware (`callee_consume_idxs`).
                         let idxs = ctx.callee_consume_idxs(
                             ConsumeCallee::Method(&parts[0], &parts[1]), args);
-                        ctx.consume_args(args, &idxs, e.span);
+                        ctx.consume_args(args, &idxs, e.span, errors);
                         // Owner fix 2026-08-09 (closes №468): `CONST.method(...)`
                         // — an UPPERCASE-named receiver (the conventional const
                         // naming style) parses as `Path(["CONST","method"])`,
@@ -57178,10 +57216,10 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         }
                     }
                     if let Some(idxs) = effect {
-                        ctx.consume_args(args, idxs, e.span);
+                        ctx.consume_args(args, idxs, e.span, errors);
                     } else if let Some(last) = parts.last() {
                         let idxs = ctx.callee_consume_idxs(ConsumeCallee::Fn(last), args);
-                        ctx.consume_args(args, &idxs, e.span);
+                        ctx.consume_args(args, &idxs, e.span, errors);
                     }
                 }
                 _ => {
@@ -57190,8 +57228,20 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                 }
             }
-            // #671: владение ушло в payload варианта — гасим обязательство
-            // ПОСЛЕ обхода аргументов (см. комментарий у `variant_ctor_moved`).
+            // Commit moves only after evaluating the arguments.
+            if let (Some((ty, true)), ExprKind::Member { obj, name }) = (&ctx.self_recv, &func.kind) {
+                let key = (ty.clone(), name.clone());
+                if matches!(obj.kind, ExprKind::SelfAccess) && ctx.reg.methods.contains(&key)
+                    && !recv_mode_pair(ctx.reg.method_recv_shapes.get(&key))
+                {
+                    ctx.transfer_receiver(e.span, errors);
+                }
+            }
+            if matches!(&func.kind, ExprKind::Ident(n) if ctx.variant_ctor_names.contains(n)
+                && !ctx.reg.fn_params.contains_key(n) && !ctx.reg.fn_view_params.contains_key(n))
+            {
+                for arg in args { ctx.transfer_place(arg.expr(), errors); }
+            }
             for (arg_name, span) in variant_ctor_moved {
                 // Биндинг `consume X { … }`-блока исключён: владение внутри блока
                 // безусловно держит САМ блок (D188-амендмент, Plan 201), а
@@ -57211,20 +57261,36 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
         }
 
         // ─── Доступы / операторы ───
-        ExprKind::Member { obj, .. } => consume_walk_expr(ctx, obj, errors),
+        ExprKind::Member { obj, name } => {
+            consume_walk_expr(ctx, obj, errors);
+            if ctx.owner.is_some() && matches!(obj.kind, ExprKind::SelfAccess) {
+                ctx.use_var(&format!("@{name}"), e.span, errors);
+            }
+        }
         ExprKind::Index { obj, index } => {
             consume_walk_expr(ctx, obj, errors);
             consume_walk_expr(ctx, index, errors);
         }
         ExprKind::TurboFish { base, .. } => consume_walk_expr(ctx, base, errors),
-        ExprKind::Try(inner) | ExprKind::Bang(inner) => consume_walk_expr(ctx, inner, errors),
+        ExprKind::Try(inner) | ExprKind::Bang(inner) => {
+            consume_walk_expr(ctx, inner, errors);
+            ctx.receiver_exit(e.span, errors);
+        }
         ExprKind::As(inner, _) | ExprKind::Is(inner, _) => consume_walk_expr(ctx, inner, errors),
         ExprKind::Unary { operand, .. } => consume_walk_expr(ctx, operand, errors),
-        ExprKind::Binary { left, right, .. } => {
+        ExprKind::Binary { left, right, op } => {
             consume_walk_expr(ctx, left, errors);
+            let skipped = (ctx.owner.is_some() && matches!(op, BinOp::And | BinOp::Or))
+                .then(|| ctx.states.clone());
             consume_walk_expr(ctx, right, errors);
+            if let Some(skipped) = skipped {
+                ctx.states = consume_join(&skipped, &skipped, &ctx.states);
+            }
         }
-        ExprKind::Throw(inner) => consume_walk_expr(ctx, inner, errors),
+        ExprKind::Throw(inner) => {
+            consume_walk_expr(ctx, inner, errors);
+            ctx.receiver_exit(e.span, errors);
+        }
         ExprKind::Interrupt(opt) => {
             if let Some(v) = opt { consume_walk_expr(ctx, v, errors); }
         }
@@ -57305,12 +57371,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             // receiver field (`match consume @file`, D157's own example --
             // `mark_field_consumed` is itself a no-op unless `field_name` is
             // a tracked consume-field, so this is safe to call unconditionally).
-            // A bare `match consume @` (the receiver itself, D157's sum-typed
-            // case) falls through the `_` arm: there is no existing notion of
-            // "the whole receiver is Consumed" to update (the method's own
-            // `consume @` already transferred that receiver in as a whole).
             if ctx.module.consume_match_scrutinees.contains(&scrutinee.span) {
                 match &scrutinee.kind {
+                    ExprKind::SelfAccess => ctx.transfer_receiver(scrutinee.span, errors),
                     ExprKind::Ident(name) => ctx.mark_consumed(name, scrutinee.span),
                     ExprKind::Member { obj, name: field_name }
                         if matches!(obj.kind, ExprKind::SelfAccess) =>
@@ -57649,6 +57712,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             for f in fields {
                 if let Some(v) = &f.value {
                     consume_walk_expr(ctx, v, errors);
+                    if consume_field_names.is_some_and(|names| names.contains(&f.name)) {
+                        ctx.transfer_place(v, errors);
+                    }
                     // Plan 201 (D188-амендмент): move guarded-биндинга
                     // re-consume блока в поле конструктора (вкл. consume-поле,
                     // [M-178-consume-field-ctor-from-var]) — move-out:
@@ -57948,7 +58014,7 @@ fn walk_block_for_defers(b: &Block, fn_effects: &HashMap<String, Vec<TypeRef>>, 
             }
             Stmt::Throw { value, .. } => walk_expr_for_defers(value, fn_effects, current_fn_effects, errors),
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_defers(expr, fn_effects, current_fn_effects, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
                 for a in args { walk_expr_for_defers(a, fn_effects, current_fn_effects, errors); }
             }
@@ -58176,7 +58242,7 @@ fn check_try_return_only_block(b: &Block, ret_ok: bool, errors: &mut Vec<Diagnos
                 for e in lhs { check_try_return_only_expr(e, ret_ok, errors); }
                 for e in rhs { check_try_return_only_expr(e, ret_ok, errors); }
             }
-            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
     if let Some(t) = &b.trailing {
@@ -58579,6 +58645,7 @@ fn walk_defer_subexprs(e: &Expr, kw: &str, fn_effects: &HashMap<String, Vec<Type
 fn check_defer_body_block(b: &Block, kw: &str, fn_effects: &HashMap<String, Vec<TypeRef>>, current_fn_effects: &[TypeRef], ctx: &DeferBodyCtx, errors: &mut Vec<Diagnostic>) {
     for s in &b.stmts {
         match s {
+            Stmt::ConsumeReceiver(_) => {}
             Stmt::Return { span, value } => {
                 // Вариант 3 (D90): return локален только внутри nested fn-литерала.
                 if ctx.fn_depth == 0 {
@@ -59819,7 +59886,7 @@ impl MapLitCtx {
                 }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value, None, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, None, errors);
             }
@@ -61113,7 +61180,7 @@ impl MapLitAnnotator<'_> {
             }
             Stmt::Throw { value, .. } => self.walk_sum_slot(value),
             Stmt::Break { value, .. } => { if let Some(v) = value { self.walk_expr(v, None); } }
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.walk_expr(body, None);
             }
@@ -62960,7 +63027,7 @@ fn direct_suspend_call_in_stmt(s: &Stmt) -> Option<(String, Span)> {
             lhs.iter().find_map(direct_suspend_call_in_expr)
                 .or_else(|| rhs.iter().find_map(direct_suspend_call_in_expr))
         }
-        Stmt::Const(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
+        Stmt::Const(_) | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. } | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => None,
     }
 }
@@ -63352,7 +63419,7 @@ fn walk_block_for_handler_op_decls(
                 walk_block_for_handler_op_decls(body, effect_decls, errors);
             }
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_handler_op_decls(expr, effect_decls, errors),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
                 for a in args { walk_expr_for_handler_op_decls(a, effect_decls, errors); }
             }

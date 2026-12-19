@@ -17,9 +17,9 @@ type M672NC4 consume { tag int }
 
 fn M672S4C consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
-fn M672S4C consume @close() -> () { () }
+fn M672S4C consume @close() -> () { consume @ }
 
-fn M672NC4 consume @close() -> () { () }
+fn M672NC4 consume @close() -> () { consume @ }
 
 fn M672S4C @plain() -> M672NC4 => { tag: @tag * 10 }
 

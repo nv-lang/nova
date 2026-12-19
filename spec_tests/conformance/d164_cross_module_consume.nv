@@ -15,8 +15,8 @@ export type D164Session consume {
     token int,
 }
 
-export fn D164Session consume @expire() -> () { () }
-export fn D164Session consume @logout() -> () { () }
+export fn D164Session consume @expire() -> () { consume @ }
+export fn D164Session consume @logout() -> () { consume @ }
 export fn d164_session_start(token int) -> D164Session => { token }
 
 // «Package A» — protocol-контракт.
@@ -29,7 +29,7 @@ export type D164DbConn consume {
     id int,
 }
 
-export fn D164DbConn consume @cleanup() -> () { () }
+export fn D164DbConn consume @cleanup() -> () { consume @ }
 export fn d164_db_open(id int) -> D164DbConn => { id }
 
 fn d164_drain(consume conn D164DbConn) -> () {
@@ -44,6 +44,7 @@ export type D164Wallet consume {
 
 export fn D164Wallet consume @close() -> () {
     @session.logout()
+    consume @
 }
 
 // «Package B» — helper с прямым cross-package consume-dispatch.

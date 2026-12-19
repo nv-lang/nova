@@ -12,7 +12,7 @@ type D157DblStream consume {
     id int,
 }
 
-fn D157DblStream consume @close() -> () { () }
+fn D157DblStream consume @close() -> () { consume @ }
 
 fn dial() -> Result[D157DblStream, str] => Ok(D157DblStream { id: 1 })
 

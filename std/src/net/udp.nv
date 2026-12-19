@@ -107,7 +107,7 @@ export fn UdpSocket @local_addr() Net -> SocketAddr {
 
 /// Close the socket (consume).
 #stable(since = "0.1")
-export fn UdpSocket consume @close() Net { Net.close_socket(@) }
+export fn UdpSocket consume @close() Net { Net.close_socket(@); consume @ }
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.
 /// Makes `UdpSocket` usable with auto-`@cleanup` (C hybrid, D432) — an

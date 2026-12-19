@@ -293,7 +293,7 @@ fn normalize_chains_stmt(s: &mut Stmt, counter: &mut ChainCounter, ctx: &ChainNo
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             normalize_chains_expr(expr, counter, ctx);
         }
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment — walk all lhs + rhs exprs.
         Stmt::TupleAssign { lhs, rhs, .. } => {

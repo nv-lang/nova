@@ -201,7 +201,7 @@ impl<'a> Analyzer<'a> {
             Stmt::Calc { steps, .. } => {
                 for st in steps { self.walk_expr(cur, recv, &st.expr); }
             }
-            Stmt::Break { .. } | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
 

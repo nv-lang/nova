@@ -22,7 +22,7 @@ module spec_tests.conformance
 
 type P325InheritCtrlRes consume { x int }
 
-fn P325InheritCtrlRes consume @into_finish() -> int { self.x }
+fn P325InheritCtrlRes consume @into_finish() -> int { ro result = self.x; consume @; result }
 
 fn p325_inherit_make_result(ok bool) -> Result[P325InheritCtrlRes, str] {
     if ok {

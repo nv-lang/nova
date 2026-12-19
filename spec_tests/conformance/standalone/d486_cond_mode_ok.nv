@@ -8,7 +8,7 @@ module standalone.d486_cond_mode_ok
 
 type Tx consume { n int }
 
-fn Tx consume @into_n() -> int => @n
+fn Tx consume @into_n() -> int { ro result = @n; consume @; result }
 
 fn find(k int) -> Option[int] => if k > 0 { Some(k) } else { None }
 

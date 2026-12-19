@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR D133-receiver-scope
+module neg.t672_foreign
+import std.fs.{File}
+fn File consume @discard_foreign() -> () {
+    // nova:expect D133-receiver-scope
+    consume @
+}
+fn main() {}

@@ -12,8 +12,8 @@ module neg.diag_D153_cross_pkg_with_source_pkg
 // Connection type — declared consume in this same file (simulates cross-pkg pattern).
 type Connection consume { id int; addr str }
 
-fn Connection consume @close() -> () { () }
-fn Connection consume @abort() -> () { () }
+fn Connection consume @close() -> () { consume @ }
+fn Connection consume @abort() -> () { consume @ }
 
 fn dial(addr str) -> Connection => { id: 1; addr }
 

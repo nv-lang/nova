@@ -37,7 +37,7 @@ type D432Tr consume { hits AtomicIntCell }
 
 fn D432Tr consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
-fn D432Tr consume @close() -> () { @hits.fetch_add(1) }
+fn D432Tr consume @close() -> () { @hits.fetch_add(1); consume @ }
 
 fn cell(hits AtomicIntCell, label str) {
     println("${label}: ${hits.load()}")

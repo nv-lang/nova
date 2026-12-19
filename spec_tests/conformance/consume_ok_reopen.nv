@@ -9,7 +9,7 @@ type File1 consume {
     fd int,
 }
 
-fn File1 consume @close() -> () { () }
+fn File1 consume @close() -> () { consume @ }
 
 priv(file) fn File_open(path int) -> File1 => { fd: path }
 
@@ -19,6 +19,7 @@ type Service consume {
 
 fn Service consume @shutdown() -> () {
     @file.close()                              // @.file → Consumed (record closes)
+    consume @
 }
 
 // Reopen pattern: close старый файл, rebind на новый.

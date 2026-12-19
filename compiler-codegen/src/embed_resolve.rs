@@ -1013,7 +1013,7 @@ impl EmbedCtx {
                 }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.walk_expr(body),
             Stmt::ConsumeScope { init, body, .. } => {
                 self.walk_expr(init);

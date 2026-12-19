@@ -22,7 +22,7 @@ fn DcamStream consume @cleanup(_outcome ScopeOutcome) -> () { () }
 // release. Before the fix a `consume` parameter was freed by the D432
 // exemption the codegen does not back, and this fixture leaked in silence --
 // it is about the `detach consume` move, and the leak rode along unnoticed.
-fn DcamStream consume @close() -> () { () }
+fn DcamStream consume @close() -> () { consume @ }
 
 fn dcam_accept(v int) -> Result[DcamStream, str] => Ok(DcamStream { id: v })
 

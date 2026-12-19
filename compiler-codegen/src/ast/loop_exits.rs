@@ -34,7 +34,7 @@ impl<F> LoopWalk<F> {
             Stmt::Return { value, .. } => value.as_ref().map(|x| self.expr(x)).unwrap_or(false),
             // Continue belongs to enclosing loop scope but does not
             // break out — does NOT count as break.
-            Stmt::Continue(_) => false,
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => false,
             // ConsumeScope opens new block-scope but same loop scope —
             // a break inside still targets enclosing loop.
             Stmt::ConsumeScope { init, body, .. } => self.expr(init) || self.block(body),

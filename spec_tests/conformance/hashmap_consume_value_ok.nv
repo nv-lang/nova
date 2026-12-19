@@ -9,7 +9,7 @@ module spec_tests.conformance
 type Transaction16 consume {
     id int,
 }
-fn Transaction16 consume @commit() -> () { () }
+fn Transaction16 consume @commit() -> () { consume @ }
 
 fn begin5(n int) -> Transaction16 => { id: n }
 

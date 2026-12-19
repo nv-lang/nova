@@ -29,7 +29,7 @@ fn M456Half.new(id int) -> M456Half => { id }
 
 fn M456Half consume @cleanup(_outcome ScopeOutcome) -> () => ()
 
-fn M456Half consume @close() -> () => ()
+fn M456Half consume @close() -> () { consume @ }
 
 // Зеркало `pump()` моста плана 249 Ф.2
 // (`examples/_wip/http_proxy_chain/main.nv`): обе половины приходят

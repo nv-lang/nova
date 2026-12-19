@@ -7,7 +7,7 @@ type Tx consume {
     id int,
 }
 
-fn Tx consume @commit() -> () { () }
+fn Tx consume @commit() -> () { consume @ }
 
 type TxState consume {
     tx Tx,
@@ -15,6 +15,7 @@ type TxState consume {
 
 fn TxState consume @commit_all() -> () {
     @tx.commit()
+    consume @
 }
 
 test "consume-поле без маркера — D133-field-marker-missing" {

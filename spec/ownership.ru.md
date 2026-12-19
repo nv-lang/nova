@@ -270,7 +270,7 @@ module standalone.spec_ticket_example
 
 type Ticket consume { number int }
 
-fn Ticket consume @into_number() -> int => @number
+fn Ticket consume @into_number() -> int { ro result = @number; consume @; result }
 
 fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
@@ -343,6 +343,9 @@ fn main() Io -> () {
 Метод очистки контейнера с `Cleanup` обходит их в обратном порядке,
 как при выполнении `defer` (пункт 8 и D161).
 
+- **Получатель consume-метода.** Передайте ресурс целиком или выполните
+  `consume @` в модуле определения типа после выполнения вложенных
+  обязательств. Инструкция не требует `unsafe` и не вызывает очистку.
 - **Автоматическая очистка.** Запись `consume x = expr` с одним именем
   допускает автоматическую очистку. Для параметра `consume` и привязки
   результата `consume out = consume s { … }` действуют условия

@@ -16,7 +16,7 @@ module neg.consume_collection_vec_push_forgotten_neg
 
 type P325ForgottenRes consume { x int }
 
-fn P325ForgottenRes consume @into_finish() -> int { self.x }
+fn P325ForgottenRes consume @into_finish() -> int { ro result = self.x; consume @; result }
 
 test "container of a must-consume element requires `consume` on its own binding" {
     mut v = Vec[P325ForgottenRes].new()

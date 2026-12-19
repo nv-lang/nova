@@ -1105,7 +1105,7 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             }
         }
         Stmt::Throw { value, .. } => collect_expr(value, out),
-        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => {
             collect_expr(body, out)
         }
@@ -1989,7 +1989,7 @@ fn walk_stmt_lints(s: &Stmt, out: &mut Vec<LintWarning>) {
             if let Some(v) = value { walk_expr_lints(v, out); }
         }
         Stmt::Throw { value, .. } => walk_expr_lints(value, out),
-        Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => walk_expr_lints(body, out),
         // Plan 110 D188: lint walk through init + body block.
         Stmt::ConsumeScope { init, body, .. } => {

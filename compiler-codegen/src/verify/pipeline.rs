@@ -2533,7 +2533,7 @@ fn stmt_has_assignment(s: &Stmt) -> bool {
             expr_has_assignment(init) || block_has_assignment(body)
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => expr_has_assignment(expr),
-        Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
         // Plan 136: tuple destructuring assignment — counts as assignment.
         Stmt::TupleAssign { .. } => true,

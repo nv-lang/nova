@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR D133-receiver-scope
+module neg.t672_defer
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+// nova:expect D133-receiver-scope
+fn Ticket consume @later() -> () { defer { consume @ }; consume @ }
+fn main() {}

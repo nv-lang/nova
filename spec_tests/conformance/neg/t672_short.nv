@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.t672_short
+type Flag672 consume { id int }
+fn Flag672 consume @take() -> bool { consume @; true }
+// nova:expect D133-not-consumed
+fn Flag672 consume @conditional(flag bool) -> bool => flag && @take()
+fn main() {}

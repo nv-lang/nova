@@ -38,15 +38,13 @@ type Res consume {
     id int
 }
 
-fn Res consume @close() -> () {
-}
+fn Res consume @close() -> () { consume @ }
 
 type Bag[T consume] consume {
     n int
 }
 
-fn Bag[T consume] consume @done() -> () {
-}
+fn Bag[T consume] consume @done() -> () { consume @ }
 
 // Linearity axis (D84 amendment 2026-09-25): plain T takes `[T]`.
 fn lin[T](consume b Bag[T]) -> str {

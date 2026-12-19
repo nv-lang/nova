@@ -16,7 +16,7 @@ type Tok consume {
 
 fn Tok @peek() -> int => 1
 
-fn Tok consume @peek() -> int => 2
+fn Tok consume @peek() -> int { consume @; 2 }
 
 fn main() Io -> () {
     consume t = Tok { n: 3 }

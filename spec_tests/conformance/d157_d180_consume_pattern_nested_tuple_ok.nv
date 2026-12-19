@@ -14,7 +14,7 @@ type P216TupleElem consume {
     id int,
 }
 
-fn P216TupleElem consume @close() -> () { () }
+fn P216TupleElem consume @close() -> () { consume @ }
 fn P216TupleElem mut @touch() -> () { () }
 
 fn dial_p216_tuple(v int) -> Result[(P216TupleElem, int), str] =>

@@ -4,7 +4,7 @@ module neg.d446_protocol_literal_transfer_unconsumed
 
 type ExplicitTransferResource consume { ro id int }
 
-fn ExplicitTransferResource consume @close() {}
+fn ExplicitTransferResource consume @close() { consume @ }
 
 type ExplicitTransferSlot protocol {
     @accept(#transfer consume resource ExplicitTransferResource) -> int

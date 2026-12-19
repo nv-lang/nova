@@ -3,7 +3,7 @@
 module neg.r2426_match_obligation_neg
 
 type Token consume { id int }
-fn Token consume @release() -> () {}
+fn Token consume @release() -> () { consume @ }
 fn stop_now() -> never => panic("stop")
 
 fn read_id(flag bool) -> int {

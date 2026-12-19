@@ -15,7 +15,7 @@ type P216ErrPayload consume {
     code int,
 }
 
-fn P216ErrPayload consume @log_and_drop() -> () { () }
+fn P216ErrPayload consume @log_and_drop() -> () { consume @ }
 fn P216ErrPayload mut @touch() -> () { () }
 
 fn dial_p216_err(v int) -> Result[int, P216ErrPayload] =>

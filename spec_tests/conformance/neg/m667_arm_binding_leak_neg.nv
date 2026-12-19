@@ -11,7 +11,7 @@ type M667Leak consume { tag int }
 
 fn M667Leak consume @cleanup(_outcome ScopeOutcome) -> () { () }
 
-fn M667Leak consume @close() -> () { () }
+fn M667Leak consume @close() -> () { consume @ }
 
 fn m667_open(tag int) -> Result[M667Leak, ()] {
     consume r = M667Leak { tag }

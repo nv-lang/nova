@@ -12,7 +12,7 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 // ❌ Поле consume, но type-decl без `consume` — обязательство record'а
 // потеряется (не отслеживается на scope-exit'е).

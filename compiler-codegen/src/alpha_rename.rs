@@ -425,7 +425,7 @@ impl<'t> Renamer<'t> {
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { binding, init, body, result, .. } => {
                 // init evaluated in the enclosing scope (R3 order).
@@ -915,7 +915,7 @@ fn collect_names_stmt(s: &Stmt, out: &mut HashSet<String>) {
             }
         }
         Stmt::Throw { value, .. } => collect_names_expr(value, out),
-        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => collect_names_expr(body, out),
         Stmt::ConsumeScope { binding, init, body, result, .. } => {
             out.insert(binding.clone());

@@ -28,7 +28,7 @@ type M465Secret consume value {
     data int
 }
 
-fn M465Secret consume @finish() -> () => ()
+fn M465Secret consume @finish() -> () { consume @ }
 
 fn m465_consume_param_helper(consume s M465Secret) -> int {
     ro d = s.data
@@ -46,7 +46,7 @@ type M465Plain consume value {
     data int
 }
 
-fn M465Plain consume @finish() -> () => ()
+fn M465Plain consume @finish() -> () { consume @ }
 
 fn m465_plain_consume_param_helper(consume s M465Plain) -> int {
     ro d = s.data

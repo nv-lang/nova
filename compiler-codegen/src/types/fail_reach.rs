@@ -271,7 +271,7 @@ fn walk_stmt<K: Eq + Hash + Clone>(s: &Stmt, ctx: &Ctx<K>, fail_ok: bool, sink: 
                 walk_expr(e, ctx, fail_ok, sink);
             }
         }
-        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
     }
 }
 

@@ -6,7 +6,7 @@ type P1370Res consume {
     id int,
 }
 
-fn P1370Res consume @into_close() -> int { self.id }
+fn P1370Res consume @into_close() -> int { ro result = self.id; consume @; result }
 
 fn p1370_open(v int) -> Result[P1370Res, str] =>
     if v > 0 { Ok(P1370Res { id: v }) } else { Err("no") }

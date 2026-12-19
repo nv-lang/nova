@@ -1,0 +1,4 @@
+// EXPECT_COMPILE_ERROR D133-receiver-scope
+module neg.t672_free
+// nova:expect D133-receiver-scope
+fn main() { consume @ }

@@ -15,7 +15,7 @@ export type Transaction consume {
     id int,
 }
 
-export fn Transaction consume @commit() -> () { () }
+export fn Transaction consume @commit() -> () { consume @ }
 export fn Transaction_begin(id int) -> Transaction => { id: id }
 
 // Package B — потребитель. Предполагает что в v1.1 убрали consume (major-bump

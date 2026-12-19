@@ -8,7 +8,7 @@ export type Lock1 consume {
     id int,
 }
 
-export fn Lock1 consume @release() -> () { () }
+export fn Lock1 consume @release() -> () { consume @ }
 fn Lock_make(id int) -> Lock1 => { id }
 export fn Lock_acquire(id int) -> Lock1 => Lock_make(id)
 
@@ -20,6 +20,7 @@ export type GuardedSection consume {
 
 export fn GuardedSection consume @exit() -> () {
     @lock.release()                                 // consume-field consumed
+    consume @
 }
 
 fn GuardedSection_make(id int, v int) -> GuardedSection => {

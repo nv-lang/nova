@@ -14,7 +14,7 @@ fn Boom consume @cleanup(_o ScopeOutcome) -> () {
     panic("p1100 cleanup fired")
 }
 
-fn Boom consume @defuse() -> () { }
+fn Boom consume @defuse() -> () { consume @ }
 
 fn mk(v int) -> Boom => { id: v }
 

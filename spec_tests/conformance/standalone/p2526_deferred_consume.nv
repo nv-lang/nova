@@ -7,7 +7,7 @@ import std.runtime.sync.{AtomicIntCell}
 // The two paths are distinguishable even if a duplicate release is harmless.
 type Lease2526 consume { hits AtomicIntCell }
 fn Lease2526 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
-fn Lease2526 consume @release() -> () { @hits.fetch_add(1) }
+fn Lease2526 consume @release() -> () { @hits.fetch_add(1); consume @ }
 
 fn normal(hits AtomicIntCell) {
     consume lease = Lease2526 { hits }

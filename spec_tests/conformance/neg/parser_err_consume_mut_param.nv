@@ -12,7 +12,7 @@ type Token consume {
     id int,
 }
 
-fn Token consume @close() -> () { () }
+fn Token consume @close() -> () { consume @ }
 fn make_token() -> Token => { id: 1 }
 
 // ❌ consume + mut в одном параметре — parse error.

@@ -10,7 +10,7 @@ module spec_tests.conformance
 
 type P325CtrlRes consume { x int }
 
-fn P325CtrlRes consume @into_finish() -> int { self.x }
+fn P325CtrlRes consume @into_finish() -> int { ro result = self.x; consume @; result }
 
 fn p325_ctrl_opt_dial(v int) -> Option[P325CtrlRes] => Some(P325CtrlRes { x: v })
 

@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.t672_leak
+type Lost672 consume { id int }
+// nova:expect D133-not-consumed
+fn Lost672 consume @lose() -> () {}
+fn main() {}

@@ -247,11 +247,19 @@ export fn StringBuilder mut @write(bytes []u8) -> () { @buf.append(bytes) }
 // УРОК ДЛЯ СЛЕДУЮЩЕГО: обход, чья причина не проверяется, живёт дольше
 // причины. Пометка обхода обязана нести способ ПРОВЕРИТЬ, что он ещё нужен.
 #coerce
-export fn StringBuilder consume @into_str() -> str => unsafe { @buf.into_str_unchecked() }
+export fn StringBuilder consume @into_str() -> str {
+    ro result = unsafe { @buf.into_str_unchecked() }
+    consume @
+    result
+}
 
 // Checked twin of `@into_str()` — validates UTF-8 instead of assuming it.
 // Delegates to `[]u8 @to_str()` (std/runtime/string/core.nv).
-export fn StringBuilder consume @into_str_checked() -> Result[str, Utf8Error] => @buf.to_str()
+export fn StringBuilder consume @into_str_checked() -> Result[str, Utf8Error] {
+    ro result = @buf.to_str()
+    consume @
+    result
+}
 
 // ─── Buffer-primitive plumbing ───
 //

@@ -11,7 +11,7 @@ module neg.rebind_double_consume_neg
 type NRbTx consume {
     id int,
 }
-fn NRbTx consume @commit() -> () { () }
+fn NRbTx consume @commit() -> () { consume @ }
 
 fn nrb_begin(n int) -> NRbTx => { id: n }
 

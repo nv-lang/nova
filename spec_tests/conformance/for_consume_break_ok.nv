@@ -6,8 +6,8 @@ module spec_tests.conformance
 type Transaction3_1 consume {
     id int,
 }
-fn Transaction3_1 consume @commit() -> () { () }
-fn Transaction3_1 consume @rollback() -> () { () }
+fn Transaction3_1 consume @commit() -> () { consume @ }
+fn Transaction3_1 consume @rollback() -> () { consume @ }
 
 test "for + break — обе arm-ветки consume" {
     ro txs = [Transaction3_1 { id: 1 }, Transaction3_1 { id: 2 }, Transaction3_1 { id: 3 }]

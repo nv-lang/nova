@@ -221,7 +221,11 @@ export type RejectedFile consume {
     priv consume file File
 }
 
-export fn RejectedFile consume @into_file() -> File => @file
+export fn RejectedFile consume @into_file() -> File {
+    consume result = @file
+    consume @
+    result
+}
 
 export fn Ports mut @stdin(consume source File) -> Result[(), RejectedFile] {
     if @input_fd >= 0 {
@@ -351,7 +355,7 @@ export fn Child consume @cleanup(_outcome ScopeOutcome) Proc -> () { @release() 
 // Raw effect ops need `Proc` declared (D62). `@cleanup` declares `Proc` too: its effects are
 // DIRECT effects of the function the compiler inserts it into (D432, amendment of 2026-08-04),
 // the same as `@close` of TcpStream declaring `Net`.
-fn Child consume @release() Proc { Proc.child_release(@) }
+fn Child consume @release() Proc { Proc.child_release(@); consume @ }
 
 // ─── ChildStdin (io.Write) ──
 
@@ -366,7 +370,7 @@ export fn ChildStdin mut @flush() -> Result[(), IoError] => Ok(())
 
 /// Close the pipe: the child sees end-of-input. Idempotent by ownership (`consume`).
 #stable(since = "0.1")
-export fn ChildStdin consume @close() Proc { Proc.pipe_close(@pipe) }
+export fn ChildStdin consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
 #stable(since = "0.1")
 export fn ChildStdin consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
@@ -381,7 +385,7 @@ export fn ChildStdout mut @read(mut buf []u8) Proc -> Result[int, IoError] => Pr
 /// Close our end. A still-running child that writes more gets a broken pipe;
 /// the process itself is untouched — `wait()` still waits for it.
 #stable(since = "0.1")
-export fn ChildStdout consume @close() Proc { Proc.pipe_close(@pipe) }
+export fn ChildStdout consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
 #stable(since = "0.1")
 export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
@@ -391,7 +395,7 @@ export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) Proc -> () { @clos
 export fn ChildStderr mut @read(mut buf []u8) Proc -> Result[int, IoError] => Proc.pipe_read(@pipe, buf)
 
 #stable(since = "0.1")
-export fn ChildStderr consume @close() Proc { Proc.pipe_close(@pipe) }
+export fn ChildStderr consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
 #stable(since = "0.1")
 export fn ChildStderr consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }

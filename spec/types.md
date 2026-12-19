@@ -62,7 +62,7 @@ Write `export` before `type` to expose the type. After the record name,
 write the modifiers you need in this order, as in
 `export type Handle consume value priv { id int }`. For this type also
 declare a consuming method such as
-`fn Handle consume @close() -> () { () }` (D133).
+`fn Handle consume @close() -> () { consume @ }` (D133).
 The `consume` modifier requires consumption of the whole value,
 `value` selects its representation and `priv` makes fields private
 by default. Omitting a modifier preserves the order of the others.

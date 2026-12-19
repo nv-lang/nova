@@ -10,8 +10,8 @@ export type Session consume {
     token str,
 }
 
-export fn Session consume @expire() -> () { () }
-export fn Session consume @logout() -> () { () }
+export fn Session consume @expire() -> () { consume @ }
+export fn Session consume @logout() -> () { consume @ }
 export fn Session_start(token str) -> Session => { token: token }
 
 // "Package B" — imports Session, использует consume binding но забывает consume:

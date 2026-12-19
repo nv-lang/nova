@@ -12,7 +12,7 @@ module neg.diag_D146_view_escape_suggest_alternative
 // Consume type with single consume method.
 type Opaque consume { handle int }
 
-fn Opaque consume @release() -> () { () }
+fn Opaque consume @release() -> () { consume @ }
 
 fn acquire() -> Opaque => { handle: 42 }
 

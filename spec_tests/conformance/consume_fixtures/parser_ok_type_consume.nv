@@ -9,7 +9,7 @@ type Transaction consume {
 }
 
 fn begin() -> Transaction => { id: 1 }
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 test "type T consume { } — парсируется" {
     consume tx = begin()

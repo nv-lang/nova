@@ -258,7 +258,7 @@ module standalone.spec_ticket_example
 
 type Ticket consume { number int }
 
-fn Ticket consume @into_number() -> int => @number
+fn Ticket consume @into_number() -> int { ro result = @number; consume @; result }
 
 fn main() Io -> () {
     consume ticket = Ticket { number: 42 }
@@ -308,6 +308,9 @@ The program prints one line.
   [D464](decisions/10-overloading.md#current-d464)).
   Order (point 8): `for consume x in v` goes from the first element to the last, while a
   `Cleanup` container's cleanup goes from the last to the first, LIFO like `defer` (D161).
+- **Consuming receivers.** Transfer the whole resource or use `consume @`
+  in its defining module after discharging nested obligations. This
+  statement needs no `unsafe` and runs no cleanup.
 - **Automatic cleanup.** A single-name `consume x = expr` binding can
   be cleaned up automatically. A `consume` parameter and the result
   binding `consume out = consume s { … }` follow the

@@ -24,7 +24,7 @@ type M176FgStream consume {
     id int,
 }
 
-fn M176FgStream consume @close() -> () { () }
+fn M176FgStream consume @close() -> () { consume @ }
 
 fn dial(v int) -> Result[M176FgStream, str] => Ok(M176FgStream { id: v })
 

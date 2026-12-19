@@ -17,4 +17,4 @@ type M465HeapSecret consume {
     data int
 }
 
-fn M465HeapSecret consume @finish() -> () => ()
+fn M465HeapSecret consume @finish() -> () { consume @ }

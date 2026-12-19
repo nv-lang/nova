@@ -6,7 +6,7 @@ module neg.d188_consume_block_move_out_param_neg
 
 type MoRes consume { id int }
 fn MoRes consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn MoRes consume @dispose() -> () { }
+fn MoRes consume @dispose() -> () { consume @ }
 
 fn mo_eat(consume r MoRes) -> () { r.dispose() }
 
