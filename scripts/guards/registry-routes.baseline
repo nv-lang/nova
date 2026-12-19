@@ -1782,7 +1782,8 @@ no_caveat=0
 # 2562: Oracle accepts incompatible primitive throw payloads.
 # 2563 Oracle default method blocks release. 2564 Carina module collision tracked separately.
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
-blockers=200
+# 2568-2570: owner payload, constant imports and Carina indexed writes.
+blockers=202
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed

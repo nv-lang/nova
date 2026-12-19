@@ -2735,8 +2735,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2563 Oracle default method blocks release. 2564 Carina module collision tracked separately.
 # 2565 Carina caller location in default arguments.
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
-rows=2475
-max=2567
+# 2568-2570: owner payload, constant imports and Carina indexed writes.
+rows=2478
+max=2570
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
