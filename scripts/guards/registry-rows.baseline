@@ -2726,8 +2726,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2550: generic receiver arguments. 2549: handler cursor checks.
 # 2551-2553: nested spawn and two blanket method C generation cases.
 # 2554-2555: compiler replacement cache and anonymous record emission.
-rows=2463
-max=2555
+# 2556: plan 301 structural method result inference, pending D514 acceptance.
+rows=2464
+max=2556
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
