@@ -1,12 +1,74 @@
 # Nova Oracle 0.1.19 (alpha)
 
-This candidate adds file input for child processes and opt-in shutdown events
-on Linux. The default SIGINT policy changes in this alpha.
+Oracle 0.1.19 adds value-returning loops, dedicated OS threads and a macOS
+ARM64 package. Linux applications can pass a file to a child process and
+opt into shutdown notifications. **SIGINT no longer cancels main by default.**
 
 ## Upgrading
 
-Import `std.runtime.sync` and match the result of a lock attempt. On success,
-consume the guard exactly once. On failure, there is nothing to release.
+This alpha includes breaking changes from 0.1.18. Pin the exact Oracle
+version, matching standard library and native runtime together. Rebuild
+native dependencies. Keep the complete 0.1.18 toolchain until your sources,
+handlers and dependencies are ready.
+
+### Shutdown and process handlers
+
+- **Migrate SIGINT handling.** Previously Nova requested cancellation of main.
+  Now SIGINT and SIGTERM retain their OS dispositions, including inherited
+  ignore settings. With normal OS defaults either signal can terminate the
+  process before cleanup runs. In the default Linux runtime with Boehm GC, the first successful
+  `AppEvents.shutdown_token()?` installs both handlers for the process lifetime.
+  A library can activate delivery by calling this operation. Imports cannot.
+  Dropping or cancelling all tokens does not deactivate delivery.
+  During installation each signal switches separately. For example, TERM can
+  still terminate the process after INT has switched. If installation fails,
+  Nova restores the old handlers and replays a captured INT without preserving
+  signal metadata. Do not change handlers concurrently.
+  Set `shutdown = "managed"` in the root manifest's `[runtime]` section to
+  start delivery before main on Linux. Announce readiness only after activation.
+  Call `AppEvents.wait_shutdown_request()` or poll with
+  `AppEvents.shutdown_reason()`. All observers receive the first
+  reason. Before activation waiting returns `Unsupported`. Cancelling one wait
+  leaves the others active. The application decides when to stop accepting
+  work, drain active jobs or cancel them. Repeated signals do not escalate.
+  Unsupported targets reject managed shutdown before entering main.
+
+- On Linux with Boehm GC, each call to
+  `AppEvents.shutdown_token()?` returns a fresh token. Call `token.wait()`
+  to wait for a signal or a local cancellation request. The first request
+  wins. A local reason can also be spelled `SIGINT` or `SIGTERM`. Use
+  `AppEvents.shutdown_reason()` to identify the actual process signal.
+  For graceful shutdown, keep this token separate from the token used to
+  cancel active work. Test SIGINT and SIGTERM in separate runs after
+  readiness and verify that cleanup finishes before exit.
+
+- Custom `Fs` handlers now implement `open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError]`.
+  Import `File` from `std.fs`. Providers without OS file input return
+  `Err` with `ErrorKind.Unsupported`.
+- Custom `Proc` handlers now implement `accepts_file_input() -> bool` and
+  `launch_ports(cmd Command, ports Ports) -> Result[Child, IoError]`.
+  Return false and an unsupported error if the backend cannot launch with
+  these descriptors. Existing callers of `Command.start()` need no changes.
+
+### Thread ownership
+
+Oracle rejects `#thread_affine`. Remove the attribute and put `SameThread`
+in the effect row, as in `fn read(x i32) SameThread -> i32`. Propagate the
+requirement through wrappers and callback types. A call without another
+proven owner requires the main thread.
+
+For native bindings, check the library's thread contract. Mark constructors
+with `#owner_create(main)` or `#owner_create(current)` and operations on a
+handle with `#owner_use(handle)`, using the actual parameter name. These
+annotations belong on `extern` declarations with `SameThread`.
+`current` requires an already pinned context. Keep creation,
+use and cleanup on the owning thread. Pass independent data across threads.
+Check indirect calls, captured handlers and blocking pool work too.
+
+### Locks and permits
+
+The following operations in `std.runtime.sync` used to return a boolean.
+Match the option and consume the successful result exactly once.
 
 | Operation | Result |
 |---|---|
@@ -15,15 +77,35 @@ consume the guard exactly once. On failure, there is nothing to release.
 | `RwLock.try_write()`, `RwLock.write_for(d)` | `Option[WriteGuard]` |
 | `Semaphore.acquire_for(d)` | `Option[Permit]` |
 
-Call `unlock()` on the guard and `release()` on the permit. To add one
-permit independently, use `sem.release_n(1)`. Replace `Once.run()` and
-`Once.done()` with `call_once` or `start` and a consumed `OnceGuard`.
-The recursive locking API of `ReentrantMutex` is unchanged.
+Replace `mu.unlock()`, `rw.read_unlock()` and `rw.write_unlock()` with
+`unlock()` on the corresponding guard. For example, replace a boolean
+test of `mu.try_lock()` with this pattern.
 
-For `nova test`, replace `--include-slow` with `--slow` and `--slow-only`
-with `--full` to preserve the previous test selection.
+```nova
+match mu.try_lock() {
+    Some(consume held) => {
+        // Work under the lock.
+        held.unlock()
+    }
+    None => ()
+}
+```
 
-For Oracle 0.1.19, update conditional compilation in your sources and dependencies. From the Nova checkout, replace `path/to/src` with your source directory. Preview the changes, apply them, then verify the result.
+Replace `sem.release()` with `permit.release()` for an acquired permit.
+Use `sem.release_n(1)` to add one independently. `try_acquire()` already
+returns an optional permit. Recursive `ReentrantMutex` attempts still
+return a boolean and each success requires an `unlock()`.
+
+Replace `Once.run()` and `Once.done()` with `call_once(body)` or match
+`start()`. On `Some(consume guard)`, call `guard.commit()` after successful
+initialization or `guard.abort()` to allow a retry. On `None`, skip the body.
+
+### Conditional compilation and dependencies
+
+Oracle rejects the old key-value syntax, including attributes that mix
+old and dotted predicates. Convert application and dependency sources,
+including tests. From the Nova checkout, substitute your source directory
+below and review the preview before writing.
 
 | Previous syntax | Replacement |
 |---|---|
@@ -32,25 +114,46 @@ For Oracle 0.1.19, update conditional compilation in your sources and dependenci
 | `#cfg(feature = "http-2")` | `#cfg(feature."http-2")` |
 
 ```sh
-python scripts/tools/migrate-cfg-dotted.py -r path/to/src
-python scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
-python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
+python3 scripts/tools/migrate-cfg-dotted.py -r path/to/src
+python3 scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
+python3 scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
 ```
 
-- For projects using these packages, update the lockfile with `nova update`
-  and review the resolved commits. The examples use `compress` 0.2.4, `tls`
-  0.3.6, `http` 0.3.6 and `polaris` 0.2.14. Older locks can still select sources with the
-  previous conditional compilation syntax.
-- Replace the compiler, standard library and native runtime together. Rebuild
-  native dependencies. Keep projects that still use the old effect contracts
-  pinned to the complete 0.1.18 toolchain until their handlers are updated.
-- Custom `Fs` handlers now implement `open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError]`.
-  Import `File` from `std.fs`. Providers without OS file input return
-  `Err` with `ErrorKind.Unsupported`.
-- Custom `Proc` handlers now implement `accepts_file_input() -> bool` and
-  `launch_ports(cmd Command, ports Ports) -> Result[Child, IoError]`.
-  Return false and an unsupported error if the backend cannot launch with
-  these descriptors. Existing callers of `Command.start()` need no changes.
+Run `nova update` in your package and review the resolved commits.
+Older locks can still select sources with the previous syntax. The
+examples pin [compress](https://github.com/nv-lang/nova-compress) 0.2.4,
+[tls](https://github.com/nv-lang/nova-tls) 0.3.7,
+[http](https://github.com/nv-lang/nova-http) 0.3.6 and
+[polaris](https://github.com/nv-lang/nova-polaris) 0.2.14.
+
+Check stacked `#cfg` attributes together. All must hold. Check that folder
+peers declare the same module and that imports remain available when
+`_module.nv` disables a folder. Run `nova check` for each feature set and
+target you ship. The migration script only rewrites predicates.
+
+### Test scripts
+
+`nova test` rejects `--include-slow` and `--slow-only`. Use `--slow` to
+include slow tests in the selected categories. Use `--full` for all
+categories including slow tests. To run only slow tests, narrow the input
+paths to the intended slow files and enable their categories with `--full`.
+
+### Stricter source checks
+
+- Calls that used private methods or protocol implementations across modules
+  can fail. Export the intended public declarations or use a public wrapper.
+  Remove file visibility from receiver methods. Check receiver mutability
+  and parameter and result types against each required protocol.
+- Pass mandatory arguments positionally and each named argument once.
+  Defaults may refer only to earlier parameters. Move generic defaults
+  after the parameters they reference. Pass compile-time values to
+  `const` parameters even when other arguments are evaluated at runtime.
+- Supply a result on every reachable path of a value-returning function
+  or callback. Attach trailing closures only to callable final parameters.
+  Match `Option` and `Result` before reading payload fields.
+- Bind and consume resource temporaries even in statement position.
+  Check loop paths for reuse after a move. Move concurrent work out of
+  cleanup methods and copy read-only data before mutating it.
 - When a chained method returns a resource through `?`, bind the owner with
   `consume`. For example, change `mut file = options.open(path)?` to
   `consume file = options.open(path)?`.
@@ -79,33 +182,28 @@ python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
   `rejected.into_file()` to retrieve the file for closing under its original provider.
   Success transfers the file at its logical position. Pass the ports once
   to `Command.start_with` and open a fresh file for another launch.
-- **Migrate SIGINT handling.** Previously Nova requested cancellation of main.
-  Now SIGINT and SIGTERM retain their OS dispositions, including inherited
-  ignore settings. With normal OS defaults either signal can terminate the
-  process before cleanup runs. On Linux with Boehm the first successful
-  `AppEvents.shutdown_token()?` installs both handlers for the process lifetime.
-  A library can activate delivery by calling this operation. Imports cannot.
-  Dropping or cancelling all tokens does not deactivate delivery.
-  During installation each signal switches separately. For example, TERM can
-  still terminate the process after INT has switched. If installation fails,
-  Nova restores the old handlers and replays a captured INT without preserving
-  signal metadata. Do not change handlers concurrently.
-  Set `shutdown = "managed"` in the root manifest's `[runtime]` section to
-  start delivery before main. Announce readiness only after activation.
-  Call `AppEvents.wait_shutdown_request()` or poll with
-  `AppEvents.shutdown_reason()`. All observers receive the first
-  reason. Before activation waiting returns `Unsupported`. Cancelling one wait
-  leaves the others active. The application decides when to stop accepting
-  work, drain active jobs or cancel them. Repeated signals do not escalate.
-  Unsupported targets reject managed shutdown before entering main.
+  Leave the command's stdin mode at its default. The provider borrows
+  the ports only for the synchronous launch.
 
-- On Linux with Boehm GC, each call to
-  `AppEvents.shutdown_token()?` returns a fresh token. Call `token.wait()`
-  to wait for a signal or a local cancellation request. The first request
-  wins. A local reason can also be spelled `SIGINT` or `SIGTERM`. Use
-  `AppEvents.shutdown_reason()` to identify the actual process signal.
-  For graceful shutdown, keep this token separate from the token used to
-  cancel active work.
+- A `loop` can produce a value, for example
+  `ro answer = loop { break 6 * 7 }`. Keep the operand on the same line as
+  `break`. Exits from the same loop must agree on a result type. A bare
+  `break` yields `()`, and a loop without an exit has type `never`.
+  Only the nearest loop receives the result. A resource moves to the
+  recipient before remaining scope cleanup runs. Use bare exits in
+  `for` and `while`.
+- Mark a function with `#os_thread` to run each invocation on a dedicated
+  OS thread. The caller joins the invocation after cleanup. A dedicated
+  thread can own its own resources but cannot take over a main-thread handle.
+
+## Changed
+
+- Oracle evaluates compile-time calls during checking and specializes
+  functions that combine constant and runtime parameters.
+- Documentation diagnostics flag misplaced and redundant comments.
+  Trailing documentation ends at the physical line boundary.
+- The standard library exports reflection implementations for primitives
+  and containers and serialization support for decimal wrappers.
 
 ## Fixed
 
@@ -135,5 +233,33 @@ python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
 - Derived serialization handles nested vectors such as `[][]str`.
 - With `CallerLoc`, long `requires` and `assert` messages keep the caller
   and the check location. Truncation respects UTF-8 character boundaries.
+
+- Fixed array repetition, spread checks and generic variadic calls now
+  preserve element types. A vector annotation can supply the element type
+  for `Vec.new()`.
+- Mutable captures follow lexical bindings even when a name is reused.
+  Functions stored in record fields retain their signatures after destructuring.
+- A closed-only `select` arm no longer receives a channel value. The
+  scheduler limits consecutive priority handoffs so queued children can run.
+
+## Known issues
+
+Managed shutdown and protected file input for child processes are Linux
+features. On Windows and macOS, use platform-specific shutdown handling
+and keep using the existing child stream APIs. The `no_follow_final` option protects
+only the final path component against symlinks. Use trusted parent directories.
+
+## Artifacts
+
+| Target | Archive |
+|---|---|
+| Linux x86_64 | `nova-oracle-0.1.19-linux-x86_64.tar.gz` |
+| Windows x86_64 | `nova-oracle-0.1.19-windows-x86_64.zip` |
+| macOS ARM64 | `nova-oracle-0.1.19-macos-arm64.tar.gz` |
+| Source with pinned submodules | `nova-oracle-0.1.19-src.tar.gz` |
+
+Compare each download's SHA-256 digest with its entry in `SHA256SUMS`.
+With all four archives and the checksum file in one directory, run
+`sha256sum -c SHA256SUMS`.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.18...oracle-v0.1.19)
