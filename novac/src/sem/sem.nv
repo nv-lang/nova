@@ -308,7 +308,26 @@ export type Prims value {
 export type CallForm enum
     | FreeCall /// `f(x)`: only a callable declared without a receiver can answer
     | MethodCall /// `x.f(y)`: only a callable declared WITH a receiver can answer
+    | StaticCall(TyId) /// `T.f(y)`: only a STATIC method of the type answers -- no receiver, and the owner is that type
 
+
+/// May a call of this FORM reach a row OWNED by `owner`? A free call and a
+/// method call reach no static method: one is reached through its type and
+/// answers `StaticCall(head)` alone, and only for ITS head -- a nominal one
+/// matches by its declaration (`Vec[T]` and `Vec[int]` are one head), a
+/// primitive (`int.max_value()`) by the type itself.
+export fn form_reaches_owner(tys Interner, form CallForm, owner TyId) -> bool {
+    match form {
+        StaticCall(head) => {
+            if !is_ty(owner) || !is_ty(head) { return false }
+            if tys.names_a_decl(owner) {
+                return tys.names_a_decl(head) && tys.decl_head_of(owner) == tys.decl_head_of(head)
+            }
+            owner == head
+        }
+        FreeCall | MethodCall => !is_ty(owner)
+    }
+}
 
 /// File-level semantic context. Row STORAGE is flat id-indexed vectors of
 /// VALUE row records (rustc IndexVec camp; the architecture's "storage
@@ -477,7 +496,7 @@ export fn Ctx @ty_of_name(name str) -> Option[TyId] {
 /// refusal names what it found instead -- no silent int default (#652 class).
 export fn Ctx @ty_of_name_or_ice(name str) -> TyId =>
     @ty_of_name(name) ?? ice_at(
-        "novac/src/sem/sem.nv:479",
+        "novac/src/sem/sem.nv:498",
         "sem: a name in TYPE position that the registry does not hold (#652 class)")
 
 /// A NAME in type position -> its type, or `no_ty()` when the registry does not

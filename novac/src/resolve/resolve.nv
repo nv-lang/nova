@@ -41,6 +41,7 @@ import ../types.{TyId, is_ty, Interner}
 import ../sem.{FnTable, FnDef, FnRow, raw_row, no_row, Ctx, ProtoSig, ArgSpec, CallForm, bind_fault, ParamMode}
 import ../sem.{SafetyMarks, no_marks, FieldTable, FieldRow, raw_frow, is_frow}
 import ../sem.{bind_slot_of, mode_admits, type_admits, lit_admits, slot_binding_in}
+import ../sem.{form_reaches_owner}
 import ../sem.{ty_source_name, decl_of_ty, gate_names}
 
 /// How a callable lookup turned out. A sum, not an int code: "not found"
@@ -453,7 +454,7 @@ export fn FieldIndex @field_type(fields FieldTable, owner_id TyId, fname str) ->
     // An INVARIANT (#700 triage 2026-09-30): a typo in a field name is refused
     // by check (`unknown field`, check/exprs.nv), and every caller of this
     // door asks `@has_field` first. Pinned by pipeline/handed_fields_test.nv.
-    ice_at("novac/src/resolve/resolve.nv:456", "resolve: unknown field past check -- every caller asks has_field first")
+    ice_at("novac/src/resolve/resolve.nv:457", "resolve: unknown field past check -- every caller asks has_field first")
 }
 
 /// Does this row take a call with these argument types?
@@ -480,15 +481,16 @@ fn fits(fns FnTable, tys Interner, row FnRow, args []ArgSpec, form CallForm) -> 
     ro wants_recv = match form {
         FreeCall => false
         MethodCall => true
+        StaticCall(_) => false
     }
     if fd.has_recv != wants_recv {
         return false
     } else {
         // The declaration was written in the form the call site uses.
     }
-    // A STATIC method answers neither form: it is reached through its type
-    // (`Vec[T].new`), and a free call of the same name is not a call of it.
-    if is_ty(fd.owner) { return false }
+    // A STATIC method answers neither form: it is reached through its type (`Vec[T].new`),
+    // and answers `StaticCall(head)` alone, under THAT head (`form_reaches_owner`).
+    if !form_reaches_owner(tys, form, fd.owner) { return false }
     // ARITY IS NO LONGER EQUALITY (wave 4, D102). A call may write FEWER
     // arguments than the declaration has parameters -- the omitted ones carry
     // defaults -- and it may write them BY NAME, in which case the written
@@ -725,7 +727,7 @@ export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec
     // through its receiver, not a scope, and is not filtered.
     ro view = match form {
         FreeCall => @free_view(fns, name)
-        MethodCall => 0
+        MethodCall | StaticCall(_) => 0
     }
     mut r = @heads.find(name)
     while r >= 0 {

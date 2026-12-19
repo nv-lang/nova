@@ -4,6 +4,10 @@
 //   (P14) -- the resolver's `args_misfit`, the question every lookup candidate
 //   passes. Until then one row of the name and arity was taken unjudged:
 //   `Tb.row("s")` for `fn Tb.row(h int)` compiled.
+//   Since the StaticCall form: a call narrowed among several rows of one name
+//   and arity by the argument types (D84) -- both declaration orders, a type no
+//   row takes, a tie, the C name of the chosen overload (the program's and a
+//   handed type's), and a NAMED argument of a required parameter (D102).
 // Used by: nova test novac/src/pipeline (the module-test batch of the gate).
 // Guarded by: check-novac-module-tests, check-novac-file-size.py.
 //
@@ -68,4 +72,71 @@ test "a NAMED argument of a static call is counted, bound and judged (1650)" {
     assert(bad.len() == 1 && messages(bad).contains("argument `k` of type `int`"), messages(bad))
     ro (good, _) = compile_to_c("${defs}fn main() {\n ro t = Tb.row(1, k: 5)\n println(t.n)\n}", std_decls())
     assert(good.len() == 0, messages(good))
+}
+
+test "an OVERLOADED static method of the program is narrowed by the argument type, int declared first (D84)" {
+    ro defs = "type Tb { n int }\nfn Tb.row(h int) -> int => h\nfn Tb.row(s str) -> str => s\n"
+    ro (good, c) = compile_to_c("${defs}fn main() {\n ro a int = Tb.row(7)\n ro b str = Tb.row(\"x\")\n println(a)\n println(b)\n}", std_decls())
+    assert(good.len() == 0, messages(good))
+    // The SIGNATURE of the chosen row (an `int` and a `str` bound by their
+    // declared types) and its C name. A static method of the PROGRAM's type is
+    // ours, not the shell's (`c_name_door.nv`: StaticMethod is the shell's
+    // role only for a type that is not the program's): every overload is
+    // `novac_fn_<name>__<param>__to_<ret>`, none bare (measured, mix st00).
+    assert(c.contains("novac_fn_row__nova_int__to_nova_int("), c)
+    assert(c.contains("novac_fn_row__nova_str__to_nova_str("), c)
+}
+
+test "an OVERLOADED static method of the program is narrowed by the argument type, str declared first -- not by order (D84)" {
+    // The returns are swapped with the parameters, so the C names tell which
+    // row each call went to whatever the declaration order.
+    ro defs = "type Tb { n int }\nfn Tb.row(s str) -> int => 0\nfn Tb.row(h int) -> str => \"()\"\n"
+    ro (good, c) = compile_to_c("${defs}fn main() {\n ro a str = Tb.row(7)\n ro b int = Tb.row(\"x\")\n println(a)\n println(b)\n}", std_decls())
+    assert(good.len() == 0, messages(good))
+    assert(c.contains("novac_fn_row__nova_int__to_nova_str("), c)
+    assert(c.contains("novac_fn_row__nova_str__to_nova_int("), c)
+}
+
+test "a HANDED overloaded static method: both rows are chosen, and the body of one calls the other" {
+    mut std = std_decls()
+    std.push("module std.sbx\nexport type Sbx { n int }\n")
+    std.push("export fn Sbx.make(a int) -> Sbx => { n: a }\n")
+    std.push("export fn Sbx.make(s str) -> Sbx => Sbx.make(3)\n")
+    ro (good, c) = compile_to_c("import std.sbx.{Sbx}\nfn main() {\n ro a = Sbx.make(5)\n ro b = Sbx.make(\"q\")\n println(a.n)\n println(b.n)\n}", std)
+    assert(good.len() == 0, messages(good))
+    // A type that is not the program's is the SHELL's spelling, the scheme
+    // `plain_overload_test.nv` measures on the same shape: the first overload
+    // bare, a later one with its parameter's type.
+    assert(c.contains("Nova_Sbx_static_make("), c)
+    assert(c.contains("Nova_Sbx_static_make__nova_str("), c)
+}
+
+test "a NAMED argument does not reach a parameter without a default (D102: required is positional)" {
+    // D102 rule 2 (2026-09-04): a parameter without a default binds only
+    // positionally; by name it is an error. So `s: "x"` names no slot of
+    // either overload, and the call is refused -- not narrowed to the `str`
+    // row by the parameter's NAME (measured, mix st01).
+    ro defs = "type Tb { n int }\nfn Tb.row(h int) -> int => h\nfn Tb.row(s str) -> str => s\n"
+    ro (bad, _) = compile_to_c("${defs}fn main() {\n ro b str = Tb.row(s: \"x\")\n println(b)\n}", std_decls())
+    assert(bad.len() == 1, messages(bad))
+    assert(messages(bad).contains("(D84)"), messages(bad))
+    assert(!messages(bad).contains("internal compiler error"), messages(bad))
+}
+
+test "an OVERLOADED static method no row of which takes the argument's type is refused (D84)" {
+    ro defs = "type Tb { n int }\nfn Tb.row(h int) -> int => h\nfn Tb.row(s str) -> str => s\n"
+    ro (bad, _) = compile_to_c("${defs}fn main() {\n ro a int = Tb.row(true)\n println(a)\n}", std_decls())
+    assert(bad.len() == 1, messages(bad))
+    assert(messages(bad).contains("none takes an argument of these types (D84)"), messages(bad))
+    assert(!messages(bad).contains("internal compiler error"), messages(bad))
+}
+
+test "an OVERLOADED static method two rows of which take the call equally is refused as ambiguous (D84)" {
+    // Zero parameters: nothing tells the rows apart but the return type, and
+    // the result axis (D84 filter 3) is not read from the context.
+    ro defs = "type Tb { n int }\nfn Tb.pick() -> int => 1\nfn Tb.pick() -> str => \"s\"\n"
+    ro (bad, _) = compile_to_c("${defs}fn main() {\n ro a = Tb.pick()\n println(1)\n}", std_decls())
+    assert(bad.len() == 1, messages(bad))
+    assert(messages(bad).contains("more than one static method and none is more specific"), messages(bad))
+    assert(!messages(bad).contains("internal compiler error"), messages(bad))
 }

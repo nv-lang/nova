@@ -186,6 +186,8 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
                 ro arg = match form {
                     FreeCall => call_arg_at(kids, 1, at)
                     MethodCall => if at == 0 { kids[0] } else { call_arg_at(kids, 3, at - 1) }
+                    // A static call has no receiver: its arguments start at child 3.
+                    StaticCall(_) => call_arg_at(kids, 3, at)
                 }
                 @judge_fresh_in_view(arg, key[at].type_id)
                 return
@@ -228,6 +230,8 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
                     "outside the subset: this argument coerces through a `#coerce` method whose body novac does not emit -- the pair is declared on a type whose methods arrive as signatures only (D429 R7 names the call, so there must be one to name)")
                 // No method coercing stage ran, so the text may not claim one
                 // declined: the pair is declared and the stage is the gap.
+                StaticCall(_) => @report_first_leaf_of(kids,
+                    "outside the subset: a static call's argument is not coerced yet (E2-b3)")
                 MethodCall => @report_first_leaf_of(kids,
                     "outside the subset: this argument reaches the parameter only through a declared `#coerce` pair, and the coercing stage for method calls has not arrived yet (E2-b3)")
             }
@@ -246,7 +250,7 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
     }
     // Every slot matched, so `fits` refused for a reason the slots cannot
     // explain -- and it judges only the form, the binding and the slots.
-    ice_at("novac/src/check/calls.nv:249", "check: a candidate of the right arity refused with every position matching")
+    ice_at("novac/src/check/calls.nv:253", "check: a candidate of the right arity refused with every position matching")
 }
 
 /// WHY this call does not bind to this declaration -- or `None` when it binds
@@ -921,7 +925,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:923",
+        "novac/src/check/calls.nv:927",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

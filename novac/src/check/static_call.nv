@@ -7,12 +7,14 @@
 //   E.10 step 4c-2): std's bodies call `RawMem.alloc(n)` and
 //   `RawMem.copy_n_nonoverlapping(src, dst, n)`, which a `Vec[T]` instance over
 //   a type of the program has to compile. The row is chosen among the type's
-//   static methods of that name by the written arity; a generic one is
-//   deduced from its arguments and made from its body when the shell lacks it.
+//   static methods of that name by the written arity and, when several take
+//   it, by the argument types and modes (D84 filters 2 and 4 -- the resolver's
+//   own lookup, `CallForm.StaticCall`); a generic one is deduced from its
+//   arguments and made from its body when the shell lacks it.
 // Used by: check/methods.nv `@type_method_call`, before the variant door (the
 //   two share the spelling `Type.name(args)`).
-// Guarded by: nova test novac/src/pipeline/handed_free_test.nv (the static
-//   call tests), check-novac-no-silent-skip.py.
+// Guarded by: nova test novac/src/pipeline/handed_free_test.nv and
+//   static_args_test.nv (the static call tests), check-novac-no-silent-skip.py.
 
 module novac.check
 
@@ -21,8 +23,8 @@ import ../lex.{TokenKind}
 import ../sem.{is_arg_node, arg_expr_of}
 import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
 import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
-import ../sem.{ArgSpec, ty_source_name, mode_admits}
-import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND}
+import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
+import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND, FnLookup}
 import ../diag.{ice_at}
 import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow}
 import ../types.{TyId, no_ty, is_ty}
@@ -165,11 +167,21 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     // An effectful argument is hoisted into a local, and a local needs its
     // type (F65) -- the method and free call doors record them the same way.
     @record_arg_types(kids, 3)
+    ro key = typed_args(kids, 3, @ctx, @scope, @chan, @fres)
+    // SEVERAL static methods take this arity: narrowed by the arguments' TYPES
+    // and MODES, the one lookup every call form asks (D84 filters 2 and 4).
+    // std declares `TcpStream.connect(addr SocketAddr)` beside
+    // `TcpStream.connect(addr str)`; the call used to stop here as a subset
+    // limit (E2-b3) and L094/L095 did not compile. The arguments are typed
+    // ONCE -- `key` reads what the walk above recorded, it types nothing.
+    // SILENT-OK: the lookup door refused by name, or the arguments were never all typed.
     if cnt > 1 {
-        @report_first_leaf_of(kids, "outside the subset: this type declares several static methods of this name and arity, and novac does not narrow them by argument type yet (E2-b3)")
-        return true
+        match @narrow_static_call(kids, mname, key, head_t) {
+            None => return true
+            Some(chosen) => { row = chosen }
+        }
     } else {
-        // One static method: judged below.
+        // One static method of this arity: judged below, unchosen.
     }
     ro fd = @ctx.fns.rows[raw_row(row)]
     // AN `unsafe fn` is called inside `unsafe { }` only, and the call is the
@@ -184,7 +196,6 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     } else {
         // A safe static method: callable anywhere.
     }
-    ro key = typed_args(kids, 3, @ctx, @scope, @chan, @fres)
     // THE ROW IS JUDGED, chosen or alone (registry 1650): the arguments pass
     // the question every candidate of a lookup passes (`args_misfit`, the
     // resolver's own) -- binding, type, mode. One row of the name and arity
@@ -237,6 +248,45 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
         bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key))
     @record(e, @ctx.tys.subst(fd.ret_id, ids))
     true
+}
+
+/// The refusal of a static call that fit no row of its name: the arity was
+/// right for several, the argument types for none.
+const STATIC_NO_TYPE_FIT_MSG = "this type declares several static methods of this name, and none takes an argument of these types (D84)"
+
+/// The refusal of a static call two rows of its name take equally.
+const STATIC_AMBIGUOUS_MSG = "this call fits more than one static method and none is more specific -- an ambiguity is refused, never chosen (D84)"
+
+const STATIC_UNNARROWED_MSG = "outside the subset: an argument's type is not decided yet, so this overloaded static method is not narrowed (E2-b3)"
+
+/// Which static method of `head` named `mname` the typed `key` means -- or
+/// None, refused here by the cause established. The same three answers the
+/// free and the method call give (`calls.nv`, `judge_method_lookup`): a row
+/// no other fitting row fails to be beaten by is the call's; no fit is the
+/// arguments'; two rows neither of which is more specific is D84's refusal,
+/// unless a slot novac could not type matched every row -- ignorance, not
+/// ambiguity. The set is never narrowed by ORDER: the resolver's verifying
+/// pass is what says the winner beats every other fitting row.
+fn Checker mut @narrow_static_call(kids []Node, mname str, key []ArgSpec, head_t TyId) -> Option[FnRow] {
+    match @lookup_call(mname, key, CallForm.StaticCall(head_t)) {
+        FnFound(row) => Some(row)
+        // SILENT-OK: refused by name just below.
+        FnUnknown => {
+            @reject_first_leaf_of(kids, STATIC_NO_TYPE_FIT_MSG)
+            None
+        }
+        // SILENT-OK: refused by name, or silenced by the poisoned argument.
+        FnOverloaded(_) => {
+            if key_fully_typed(key) {
+                @reject_first_leaf_of(kids, STATIC_AMBIGUOUS_MSG)
+            } else if args_read_poisoned(kids, 3, @scope) {
+                // The untyped slot reads a name refused earlier: that refusal is the cause.
+            } else {
+                @report_first_leaf_of(kids, STATIC_UNNARROWED_MSG)
+            }
+            None
+        }
+    }
 }
 
 /// The refusal of a type applied to arguments where novac does not compile it
@@ -343,7 +393,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:345",
+                "novac/src/check/static_call.nv:395",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false
