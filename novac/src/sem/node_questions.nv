@@ -246,3 +246,13 @@ export fn is_coalesce_return(qk []Node) -> bool {
         Branch { .. } => false
     }
 }
+
+/// Find the place that must be written back after a field store (#2570).
+/// A heap record ends the path because its fields belong to the pointee.
+/// Only projections through values can require a vector write overload.
+export fn CheckOut @store_base(ctx Ctx, target Node) -> ro Node {
+    if target.kind_of() != NodeKind.FieldAccess { return target }
+    ro base = branch_children(target)[0]
+    if !is_value_record(ctx, @type_if_known(base.id_of())) { return target }
+    @store_base(ctx, base)
+}

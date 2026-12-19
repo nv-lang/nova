@@ -1,0 +1,18 @@
+// EXPECT_STDOUT 42
+module standalone.p2570_value_store_nested
+
+// An indexed value needs write-back. A heap element keeps its identity.
+type Stats value { count int }
+type Ticket value { stats Stats, kept int }
+type Boxed { count int }
+fn pick() Io -> int {
+    print("4")
+    0
+}
+fn main() Io -> () {
+    mut rows = [Ticket { stats: Stats { count: 40 }, kept: 5 }]
+    rows[pick()].stats.count += 2
+    mut refs = [Boxed { count: 0 }]
+    refs[0].count = rows[0].stats.count
+    if rows[0].kept == 5 { println(refs[0].count - 40) }
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The importer selects values but cannot name their dependencies.
+module selected_constants.leaf
+
+const N = 19
+const STEP int = N + 4
+export const VALUE = N + STEP
+export const BIG = 4611686018427387903 + 1

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 31
+module p279_import.data_alias
+
+import ./right.{Packet as Reply, LIMIT as MAX_REPLY}
+import ./left.{Packet as Request, LIMIT as MAX_REQUEST}
+
+fn main() Io -> () {
+    ro a Request = { size: MAX_REQUEST }
+    ro b Reply = { count: MAX_REPLY }
+    println("${a.size} ${b.count}")
+}

@@ -140,7 +140,7 @@ export fn emit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Instantiat
     // four parts in their order are the text this door printed before programs
     // existed, byte for byte.
     ro u = emit_unit(file, ctx, out, reach, insts, src_name, "", false, CNames.new(), 0)
-    render_spelled(u.lits, "${u.types}${u.protos}${u.bodies}", u.init)
+    render_spelled(u.lits, "${u.types}${u.protos}${u.bodies}", u.init, u.local_effects)
 }
 
 /// One unit's C, cut where a PROGRAM interleaves its units (274.11 E.10 step
@@ -148,6 +148,7 @@ export fn emit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Instantiat
 /// prototype before any body, so the program relies on no order between its
 /// modules but the import order of its types.
 export type UnitC {
+    local_effects []str /// ordered TLS registrations owned by this unit
     lits str /// the literal pool, spelled; its names carry the unit's mark
     types str /// the blobs and type infos, the type declarations, the module value cells
     protos str /// handler and spawn prototypes, instance structs and prototypes -- in a program also the unit's own function prototypes
@@ -248,7 +249,8 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     ro infos = type_info_defs(e.ctx, e.infos, tag, tid_base)
     ro ninfos = e.infos.len()
     ro (lits, code, made) = e.into_unit_parts()
-    UnitC { lits: strlit_defs(lits, tag), types: "${blobs}${infos}${code[..at_protos]}",
+    UnitC { local_effects: out.local_effects, lits: strlit_defs(lits, tag),
+            types: "${blobs}${infos}${code[..at_protos]}",
             protos: code[at_protos..at_bodies], bodies: code[at_bodies..], init, made, infos: ninfos }
 }
 
@@ -260,7 +262,9 @@ export fn render_program(units []UnitC) -> str {
     consume lits = StringBuilder.new()
     consume code = StringBuilder.new()
     consume init = StringBuilder.new()
+    mut effects = []str.new()
     for u in units {
+        effects.append(u.local_effects)
         lits.append(u.lits)
         code.append(u.types)
         init.append(u.init)
@@ -271,7 +275,7 @@ export fn render_program(units []UnitC) -> str {
     for u in units {
         code.append(u.bodies)
     }
-    render_spelled(lits.into_str(), code.into_str(), init.into_str())
+    render_spelled(lits.into_str(), code.into_str(), init.into_str(), effects)
 }
 
 /// Which of the unit's instances it prints: all of them alone; in a program,
@@ -324,7 +328,7 @@ fn Emitter mut @first_in_program(name str) -> bool {
 /// Emit every fn declaration of the file in source order.
 fn Emitter mut @emit_file(file Node) -> () {
     match file {
-        Leaf(_) => ice_at("novac/src/emit_c/emit_c.nv:327", "emit: file node must be a branch")
+        Leaf(_) => ice_at("novac/src/emit_c/emit_c.nv:331", "emit: file node must be a branch")
         Branch { kind, .. } => {
             assert(kind == NodeKind.File, "emit: root is not File")
             for c in @reached_fns(file) {
@@ -387,7 +391,7 @@ fn Emitter @has_selected_fn(row FnRow) -> bool {
 fn Emitter mut @emit_file_protos(file Node) -> () {
     for c in @reached_fns(file) {
         ro row = decl_fn_row(c, @ctx) ?? ice_at(
-            "novac/src/emit_c/emit_c.nv:389",
+            "novac/src/emit_c/emit_c.nv:393",
             "emit: a reached declaration with no row in the callable table")
         // An `extern-C fn` row's declaration is nobody's to define: its
         // prototype comes from the ROW walk below, which every unit reaching
@@ -463,7 +467,7 @@ fn Emitter mut @emit_extern_c_protos() -> () {
 fn decl_name(f Node) -> str {
     ro kids = branch_children(f)
     leaf_text(kids[decl_name_at(kids) ?? ice_at(
-        "novac/src/emit_c/emit_c.nv:465",
+        "novac/src/emit_c/emit_c.nv:469",
         "emit: a declaration without a name reached the emitter")])
 }
 
@@ -482,7 +486,7 @@ fn Emitter mut @emit_fn(f Node) -> () {
     // wrapping its answer in `FnRow(..)` again is E_NEWTYPE_CTOR_SELF (D52
     // amendment 2026-10-02).
     ro fn_row = decl_fn_row(f, @ctx) ?? ice_at(
-        "novac/src/emit_c/emit_c.nv:484",
+        "novac/src/emit_c/emit_c.nv:488",
         "emit: a declaration with no row in the callable table")
     // An `extern-C fn` declaration owns NO body to emit -- the symbol is the
     // library's, spelled by its literal name (D282). Its prototype is written
@@ -567,7 +571,8 @@ fn Emitter @returns_recv_pointer(row FnRow, ptypes []ParamDef) -> bool {
 /// Written by one door because a prototype and a definition must agree by
 /// construction: two writers of the same signature is how a prototype starts
 /// declaring something the definition does not implement.
-fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes []ParamDef, ret TyId) -> () {
+fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes []ParamDef, ret TyId,
+                               prefix str = "") -> () {
     // The ROW, not the spelling: an overload of `main` is an ordinary callable
     // and gets an ordinary signature (fixed 2026-08-22 -- see `is_entry_fn`).
     if @ctx.fns.is_entry_row(row) {
@@ -582,7 +587,7 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
     // pointer (1654): `NovaValue_X*`, the oracle's shape -- the body returns
     // the receiver as it holds it.
     @body.append(if @returns_recv_pointer(row, ptypes) { "*" } else { "" })
-    @body.append(" ${c_callable(@ctx, row, subst)}(")
+    @body.append(" ${prefix}${c_callable(@ctx, row, subst)}(")
     mut first = true
     mut slot = 0
     // THE RECEIVER IS PARAMETER ZERO and the tree has no `Param` node for it
@@ -618,7 +623,7 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
         // The name by its DOOR, not by index zero: `mut v int` puts the mode
         // there, and the emitter used to print the mode as the parameter name.
         ro pname = leaf_text(pk[param_name_at(pk) ?? ice_at(
-            "novac/src/emit_c/emit_c.nv:620",
+            "novac/src/emit_c/emit_c.nv:625",
             "emit: a parameter without a name reached the emitter")])
         // Position is the whole mapping: plan 273 §4.4 fixes a parameter's
         // slot, and the count is asserted after the loop rather than assumed.
@@ -642,7 +647,22 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
 /// substitution and the concrete types ARRIVE here; nothing below substitutes.
 fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes []ParamDef, ret TyId) -> () {
     ro kids = branch_children(f)
-    @emit_signature(f, name, row, subst, ptypes, ret)
+    mut prefix = ""
+    for entry in @out.pool_rows {
+        if entry == row {
+            @emit_dedicated(f, name, row, subst, ptypes, ret, pool: true)
+            prefix = "_novac_os_body_"
+            break
+        }
+    }
+    for entry in @out.dedicated_rows {
+        if entry == row {
+            @emit_dedicated(f, name, row, subst, ptypes, ret)
+            prefix = "_novac_os_body_"
+            break
+        }
+    }
+    @emit_signature(f, name, row, subst, ptypes, ret, prefix: prefix)
     @body.append(" {\n")
     // The lowered body of THIS callable (274.8 M1): its locals are the return
     // place, the bindings and the temporaries; every value position records
@@ -696,7 +716,7 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
     @lo.ir.end_body()
     ro lowered = @lo.ir.finish()
     if lowered.blocks.len() == 0 {
-        ice_at("novac/src/emit_c/emit_c.nv:699", "emit: a finished body without its entry block")
+        ice_at("novac/src/emit_c/emit_c.nv:719", "emit: a finished body without its entry block")
     }
     // THE BODY IS PRINTED HERE, IN ONE WALK (M2b-2 step 3b): the graph is sealed, so
     // printing no longer depends on the order in which it was built. Everything above

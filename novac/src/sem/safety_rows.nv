@@ -36,7 +36,9 @@ export type SafetyMarks value {
 
 /// An import spelling paired with its resolved module.
 export type RelativeModule {
-    qualifier str /// Qualifier written at the call site.
+    qualifier str /// Module qualifier or local spelling of the selected function.
+    original str /// Exported function name, empty for a whole module.
+    site_id int /// Import declaration in the importing tree.
     home str /// Module that owns the declaration.
 }
 

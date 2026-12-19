@@ -1,0 +1,959 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D493 owner provenance and D441 structured thread boundaries.
+// Role: follow local resource origins before a contract can reach code generation.
+// Used by: check/run.nv before the safety row analysis.
+// Guarded by: check-novac-branch-complete.py and conformance tests p279_origin and p279_contract.
+module novac.check
+
+import ../names.{NameTable, NamespaceId}
+import ../builtins.{PRINT_FN, PRINT_PIECE_FN, is_print_fn, PANIC_FN, ENTRY_FN, CANCEL_TOKEN_TYPE, EMPTY_CTOR}
+import ../tree.{Node, NodeKind}
+import ../builtins.{RECV_BINDING}
+import ../types.{TyId, no_ty, is_ty}
+import ../sem.{CallForm, ctor_field_name, FnRow, no_row, ArgSpec}
+import ../resolve.{FnLookup}
+import ../lex.{TokenKind}
+import ../sem.{leaf_kind, arg_expr_of}
+import ../builtins.{IO_EFFECT, FAIL_EFFECT}
+import ../sem.{is_int_prim, ParamMode}
+import ../sem.{attr_arg_names, attr_kids_name, branch_children, decl_fn_row, raw_row}
+import ../sem.{leaf_text, expr_leaf_name, call_callee_text, is_arg_node, param_name_at}
+
+// Only a creation contract produces a proven resource. A join may retain
+// evidence of a resource without proving that every alternative owns one.
+/// Provenance of a value at one point in the owner walk.
+type OwnerValue {
+    bound bool /// Every path produces a resource.
+    mixed bool /// Alternatives disagree about resource ownership.
+    ok int /// Success payload index or -1 when absent.
+    err int /// Failure payload index or -1 when absent.
+    record int /// Index of the constructed record, or -1 for no known layout.
+    target int /// Function index, -1 for no target or -2 for a cancellation token.
+}
+
+/// A scalar without a resource or callable target.
+fn ordinary_value() -> OwnerValue => { bound: false, mixed: false, ok: -1, err: -1, record: -1, target: -1 }
+/// Retain only ownership and call targets shared by both branches.
+fn owner_join(a OwnerValue, b OwnerValue) -> OwnerValue {
+    ro target = if a.target == b.target { a.target } else { -1 }
+    ro record = if a.record == b.record { a.record } else { -1 }
+    ro mixed = a.mixed || b.mixed || a.bound != b.bound
+    return { ok: -1, err: -1, record, bound: a.bound && b.bound, mixed, target }
+}
+
+/// Header facts needed to follow calls without retyping the body.
+type OwnerFn {
+    method bool /// The first actual is the receiver.
+    decl Node /// Function syntax walked at each call.
+    native bool /// Extern function with no Nova body.
+    same bool /// Declared SameThread contract.
+    entry bool /// Starts a dedicated OS thread.
+    creates str /// Required creation thread, empty without a contract.
+    uses int /// Resource parameter index or -1.
+}
+
+/// Immutable constructor snapshot. A sibling field never proves ownership.
+type OwnerRecord {
+    ty TyId /// Concrete receiver type for the normal method lookup.
+    fields []str /// Field names in constructor order.
+    values []OwnerValue /// Corresponding origins, including nested records.
+}
+
+/// Call graph and reversible lexical environment of one owner proof.
+type OwnerFlow {
+    payloads []OwnerValue /// Immutable payload snapshots per Result variant.
+    records []OwnerRecord /// Constructor snapshots shared by aliases.
+    by_row []int /// Local body index per semantic function row, or -1.
+    locals NameTable /// Innermost visible slot by spelling.
+    previous []int /// Shadowed slot per binding, restored on scope exit.
+    methods NameTable /// Local method names excluded from the scalar chain proof.
+    functions NameTable /// Declaration index by name, or -2 for ambiguity.
+    funcs []OwnerFn /// Declarations in local source order.
+    names []str /// Binding spellings in stack order.
+    vals []OwnerValue /// Current provenance by binding slot.
+    writes []bool /// Writable flag by binding slot.
+    visiting []bool /// Active call path by function index.
+    visited []bool /// Functions reached from a proof root.
+    complete bool /// Every encountered transfer has a supported proof.
+    fuel int /// Remaining expression visits.
+    cut int /// First slot inside the current thread boundary.
+    exits []OwnerValue /// Pending explicit returns in call stack order.
+    detached_root bool /// Analyzing roots outside the main call graph.
+    inside_op bool /// An installed operation is currently being evaluated.
+    invocation Option[Node] /// Outermost local call supplying the current proof obligation.
+    installation Option[Node] /// Handler literal whose environment crosses the current thread boundary.
+    escaping Option[Node] /// First explicit return carrying a resource out of this frame.
+    handlers []Node /// Lexically installed handler literals.
+    limits []int /// Visible binding depth at each handler installation.
+}
+
+/// A branch can select distinct constructors of the same record. Join
+/// corresponding fields before dispatch, never treat a lost layout as a scalar.
+fn OwnerFlow mut @join_paths(a OwnerValue, b OwnerValue) -> OwnerValue {
+    if has_result(a) || has_result(b) { return @join_results(a, b) }
+    ro joined = owner_join(a, b)
+    if a.record == b.record { return joined }
+    if a.record < 0 || b.record < 0 || @fuel <= 0 {
+        @complete = false
+        return joined
+    }
+    ro left = @records[a.record]
+    ro right = @records[b.record]
+    if left.ty != right.ty || left.fields.len() != right.fields.len() {
+        @complete = false
+        return joined
+    }
+    mut values = []OwnerValue.new()
+    for i in 0..left.fields.len() {
+        @fuel -= 1
+        if @fuel <= 0 || left.fields[i] != right.fields[i] {
+            @complete = false
+            return joined
+        }
+        values.push(@join_paths(left.values[i], right.values[i]))
+    }
+    ro record = @records.len()
+    @records.push(OwnerRecord { ty: left.ty, fields: left.fields, values })
+    return { ok: -1, err: -1, record, bound: joined.bound, mixed: joined.mixed, target: joined.target }
+}
+
+/// Find the innermost binding visible in this call frame.
+#realtime nogc
+fn OwnerFlow @local(name str, base int) -> int {
+    ro i = @locals.find(name)
+    if i >= base { i } else { -1 }
+}
+
+/// Ambiguous declarations shadow the builtin just as unique ones do.
+#realtime nogc
+fn OwnerFlow @declares(name str) -> bool => @functions.find(name) != -1
+
+/// Resolve local shadowing before looking up an unambiguous declaration.
+fn OwnerFlow mut @resolve_owner(name str, base int) -> OwnerValue {
+    ro slot = @local(name, base)
+    if slot >= 0 { return @vals[slot] }
+    ro target = @functions.find(name)
+    if target == -2 {
+        @complete = false
+        return ordinary_value()
+    }
+    return { bound: false, mixed: false, ok: -1, err: -1, record: -1, target }
+}
+
+/// Push a local binding and remember the slot it shadows.
+fn OwnerFlow mut @bind_owner(name str, v OwnerValue, writable bool) -> () {
+    @previous.push(@locals.find(name))
+    @locals.put(name, @names.len())
+    @names.push(name)
+    @vals.push(v)
+    @writes.push(writable)
+}
+
+/// Restore bindings visible before this block or call.
+fn OwnerFlow mut @restore_owner(base int) -> () {
+    while @names.len() > base {
+        ro i = @names.len() - 1
+        @locals.put(@names[i], @previous[i])
+        ro _ = @previous.pop()
+        ro _ = @names.pop()
+        ro _ = @vals.pop()
+        ro _ = @writes.pop()
+    }
+}
+
+/// Start an independent proof frame without an inherited diagnostic site.
+fn no_owner_site() -> Option[Node] => None
+
+/// Report only the first failed owner obligation.
+fn Checker mut @owner_error(site Node, reason str) -> () {
+    if @out.len() != 0 { return }
+    @report_first_leaf_kind([]Node.of(site), reason, DiagKind.OwnerProof)
+}
+
+/// Check that every dedicated entry fits the scalar wrapper ABI.
+fn Checker @scalar_entries() -> bool {
+    for row in @chan.dedicated_rows {
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        if fd.has_recv || fd.tparam_cnt != 0 { return false }
+        if fd.ret_id != @ctx.prims.unit_id && !is_int_prim(@ctx.tys, fd.ret_id) { return false }
+        for j in 0..fd.param_cnt {
+            ro p = @ctx.fns.params[fd.param_off + j]
+            if p.mode != ParamMode.ModeRo || !is_int_prim(@ctx.tys, p.type_id) { return false }
+        }
+    }
+    true
+}
+
+// A leading sequence of closed, infallible cleanups can be armed before
+// entering the body. Neither local storage nor a dynamic activation bit is
+// needed. Refuse later, conditional, capturing or fallible cleanup sites.
+/// Accept only a builtin printer with one string literal.
+fn cleanup_output_call(a []Node) -> bool {
+    if a.len() != 4 || a[0].kind_of() != NodeKind.LeafNode || a[2].kind_of() != NodeKind.Lit { return false }
+    if !is_print_fn(leaf_text(a[0])) { return false }
+    ro lit = branch_children(a[2])
+    return lit.len() == 1 && leaf_kind(lit[0]) == TokenKind.StrLit
+}
+
+// Resolve only a unique local helper, including forward declarations.
+// Its complete body must itself be literal output. In particular there
+// is no call chain, effect dispatch, suspension or second OS entry.
+/// Return the unique declaration index, or a negative sentinel.
+#realtime nogc
+fn OwnerFlow @function_index(name str) -> int => @functions.find(name)
+
+/// Check the unique helper body before arming a call from a cleanup.
+fn Checker @closed_output_helper(name str, fl OwnerFlow) -> bool {
+    ro target = fl.function_index(name)
+    if target < 0 { return false }
+    ro f = fl.funcs[target]
+    if f.native || f.entry || f.same || f.creates != "" || f.uses >= 0 { return false }
+    mut found = false
+    if Some(row) = decl_fn_row(f.decl, @ctx) {
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        if fd.param_cnt != 0 || fd.ret_id != @ctx.prims.unit_id || fd.has_recv ||
+            fd.tparam_cnt != 0 || !@has_selected_fn(row) { return false }
+    } else { return false }
+    for c in branch_children(f.decl) {
+        if c.kind_of() == NodeKind.EffectItem {
+            ro e = branch_children(c)
+            if e.len() != 1 || e[0].kind_of() != NodeKind.LeafNode || leaf_text(e[0]) != IO_EFFECT { return false }
+            continue
+        }
+        if c.kind_of() != NodeKind.Block { continue }
+        ro b = branch_children(c)
+        if b.len() < 3 { return false }
+        for i in 1..b.len() - 1 {
+            if b[i].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(b[i])) { return false }
+        }
+        found = true
+    }
+    found
+}
+
+/// Validate every output action in a leading deferred block.
+fn Checker @closed_output(n Node, fl OwnerFlow) -> bool {
+    ro d = branch_children(n)
+    if d.len() != 2 || d[1].kind_of() != NodeKind.Block { return false }
+    ro body = branch_children(d[1])
+    if body.len() < 3 { return false }
+    for i in 1..body.len() - 1 {
+        if body[i].kind_of() != NodeKind.Call { return false }
+        ro a = branch_children(body[i])
+        if cleanup_output_call(a) { continue }
+        if a.len() != 3 || a[0].kind_of() != NodeKind.LeafNode ||
+            !@closed_output_helper(leaf_text(a[0]), fl) { return false }
+    }
+    true
+}
+
+// A straight-line body ending in a literal return or throw has no call, transfer
+// or suspension after registration except the same built-in literal output
+// allowed inside a cleanup. No conditional or late registration is accepted.
+/// Prove a single literal return after a prefix of deferred outputs.
+fn direct_output_exit(body Node) -> bool {
+    ro b = branch_children(body)
+    if b.len() < 4 || b[1].kind_of() != NodeKind.DeferStmt { return false }
+    ro last = b.len() - 2
+    ro raises = b[last].kind_of() == NodeKind.ThrowStmt
+    if !raises && b[last].kind_of() != NodeKind.RetStmt { return false }
+    ro r = branch_children(b[last])
+    if r.len() != 2 || r[1].kind_of() != NodeKind.Lit { return false }
+    ro t = branch_children(r[1])
+    if t.len() != 1 || t[0].kind_of() != NodeKind.LeafNode { return false }
+    if leaf_kind(t[0]) != TokenKind.IntLit && !(raises && leaf_kind(t[0]) == TokenKind.StrLit) { return false }
+    mut leading = true
+    for i in 1..last {
+        if b[i].kind_of() != NodeKind.DeferStmt {
+            leading = false
+            if b[i].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(b[i])) { return false }
+            continue
+        }
+        if !leading { return false }
+        ro d = branch_children(b[i])
+        if d.len() != 2 || d[1].kind_of() != NodeKind.Block { return false }
+        ro body = branch_children(d[1])
+        if body.len() < 3 { return false }
+        for j in 1..body.len() - 1 {
+            if body[j].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(body[j])) { return false }
+        }
+    }
+    true
+}
+
+/// Mark a direct cleanup only when no program binding can shadow the printer.
+fn Checker mut @note_direct_defers(d Node, decls []Node) -> () {
+    for c in branch_children(d) {
+        if c.kind_of() != NodeKind.Block || !direct_output_exit(c) { continue }
+        // This straight-line proof admits no local bindings, receivers,
+        // parameter shadowing or program replacements of either printer.
+        if Some(row) = decl_fn_row(d, @ctx) {
+            ro fd = @ctx.fns.rows[raw_row(row)]
+            if fd.param_cnt != 0 || fd.has_recv || fd.tparam_cnt != 0 { return }
+        } else { return }
+        for item in decls {
+            if item.kind_of() == NodeKind.LetDecl || item.kind_of() == NodeKind.ConstDecl { return }
+            if item.kind_of() != NodeKind.FnDecl { continue }
+            if Some(other) = decl_fn_row(item, @ctx) {
+                ro name = @ctx.fns.rows[raw_row(other)].name
+                if is_print_fn(name) { return }
+            } else {
+                // No callable row for this declaration.
+            }
+        }
+        @chan.direct_cleanup_blocks.push(c.id_of())
+        for st in branch_children(c) {
+            if st.kind_of() != NodeKind.DeferStmt { continue }
+            @entry_defers.push(st.id_of())
+        }
+        return
+    }
+}
+
+/// Record the contiguous cleanup prefix of an entry block.
+fn Checker mut @note_entry_defers(d Node, fl OwnerFlow) -> () {
+    for c in branch_children(d) {
+        if c.kind_of() != NodeKind.Block { continue }
+        ro b = branch_children(c)
+        for i in 1..b.len() {
+            if b[i].kind_of() != NodeKind.DeferStmt || !@closed_output(b[i], fl) { break }
+            @entry_defers.push(b[i].id_of())
+        }
+    }
+}
+
+/// Does this defer belong to the wrapper cleanup prefix?
+fn Checker @entry_defer(n Node) -> bool {
+    for id in @entry_defers {
+        if id == n.id_of() { return true }
+    }
+    false
+}
+
+// A statement Fail arm runs on the caller after join. Prove it has no
+// free reads: only the arm parameter may be printed by the builtin.
+/// Only field projections rooted in the error parameter are capture free.
+fn owner_error_read(n Node, param str) -> bool {
+    if n.kind_of() == NodeKind.Name { return expr_leaf_name(n) == param }
+    if n.kind_of() != NodeKind.FieldAccess { return false }
+    ro kids = branch_children(n)
+    kids.len() == 3 && owner_error_read(kids[0], param)
+}
+
+/// Verify the scope and output calls of a statement failure arm.
+fn owner_fail_arm(kids []Node, fl OwnerFlow, base int) -> bool {
+    if kids.len() != 5 || kids[1].kind_of() != NodeKind.EffectItem { return false }
+    ro eff = branch_children(kids[1])
+    if eff.len() == 0 || leaf_text(eff[0]) != FAIL_EFFECT ||
+        kids[3].kind_of() != NodeKind.ClosureLit || kids[4].kind_of() != NodeKind.Block { return false }
+    ro arm = branch_children(kids[3])
+    if arm.len() != 4 || arm[1].kind_of() != NodeKind.LeafNode ||
+        arm[3].kind_of() != NodeKind.Block { return false }
+    ro b = branch_children(arm[3])
+    ro end = fail_interrupt_at(b)
+    if end < 0 { return false }
+    ro param = leaf_text(arm[1])
+    for i in 1..end {
+        if b[i].kind_of() != NodeKind.Call { return false }
+        ro call = branch_children(b[i])
+        if call.len() != 4 || call[0].kind_of() != NodeKind.LeafNode ||
+            param == "_" || !owner_error_read(call[2], param) { return false }
+        ro name = leaf_text(call[0])
+        if !is_print_fn(name) || param == leaf_text(call[0]) { return false }
+        if fl.local(name, base) >= 0 || fl.declares(name) { return false }
+    }
+    true
+}
+
+/// Prove the resource boundaries of local functions starting from main.
+fn Checker mut @owner_proof(decls []Node) -> bool {
+    mut enabled = false
+    for d in decls {
+        if d.kind_of() != NodeKind.AttrDecl { continue }
+        ro a = branch_children(d)
+        if attr_kids_name(a, "owner_create") || attr_kids_name(a, "owner_use") || attr_kids_name(a, "os_thread") {
+            enabled = true
+            break
+        }
+    }
+    if !enabled {
+        for d in decls {
+            if d.kind_of() != NodeKind.FnDecl { continue }
+            @note_direct_defers(d, decls)
+        }
+        return false
+    }
+    mut fl = OwnerFlow { locals: NameTable.new(NamespaceId.NsLocals), previous: []int.new(),
+        payloads: []OwnerValue.new(), records: []OwnerRecord.new(), by_row: []int.new(),
+        methods: NameTable.new(NamespaceId.NsCallables),
+        functions: NameTable.new(NamespaceId.NsCallables), funcs: []OwnerFn.new(),
+        names: []str.new(), vals: []OwnerValue.new(),
+        writes: []bool.new(), visiting: []bool.new(), visited: []bool.new(), complete: true,
+        fuel: 20000, cut: -1, exits: []OwnerValue.new(), detached_root: false, inside_op: false,
+        invocation: None, installation: None, escaping: None,
+        handlers: []Node.new(), limits: []int.new() }
+    for _ in @ctx.fns.rows { fl.by_row.push(-1) }
+    mut create = ""
+    mut use_name = ""
+    mut entry = false
+    mut root = -1
+    for d in decls {
+        if d.kind_of() == NodeKind.AttrDecl {
+            ro a = branch_children(d)
+            ro args = attr_arg_names(a)
+            entry = entry || attr_kids_name(a, "os_thread")
+            if args.len() != 1 { continue }
+            if attr_kids_name(a, "owner_create") {
+                create = args[0]
+            } else if attr_kids_name(a, "owner_use") {
+                use_name = args[0]
+            } else {
+                // Other attributes do not specify a resource.
+            }
+            continue
+        }
+        if d.kind_of() == NodeKind.FnDecl {
+            if Some(row) = decl_fn_row(d, @ctx) {
+                ro r = raw_row(row)
+                ro fd = @ctx.fns.rows[r]
+                if entry {
+                    @chan.dedicated_rows.push(row)
+                } else {
+                    // Ordinary functions run without an entry wrapper.
+                }
+                mut use_at = -1
+                for j in 0..fd.param_cnt {
+                    if use_name == "" || @ctx.fns.params[fd.param_off + j].name != use_name { continue }
+                    use_at = j
+                }
+                root = if fd.name == ENTRY_FN && !fd.has_recv { fl.funcs.len() } else { root }
+                fl.complete = fl.complete && fd.tparam_cnt == 0 && @has_selected_fn(row)
+                fl.by_row[r] = fl.funcs.len()
+                if !fd.has_recv {
+                    ro target = if fl.functions.find(fd.name) == -1 { fl.funcs.len() } else { -2 }
+                    fl.functions.put(fd.name, target)
+                } else {
+                    fl.methods.put(fd.name, r)
+                    fl.complete = fl.complete && !fd.extern_c && !entry
+                }
+                fl.funcs.push(OwnerFn { decl: d, native: fd.extern_c, method: fd.has_recv,
+                    same: @ctx.fns.safety[r].declared.same, entry, creates: create, uses: use_at })
+                fl.visiting.push(false)
+                fl.visited.push(false)
+            } else {
+                fl.complete = false
+            }
+        } else {
+            // Another declaration consumes the pending attributes.
+        }
+        entry = false
+        create = ""
+        use_name = ""
+    }
+    for f in fl.funcs {
+        if f.entry { @note_entry_defers(f.decl, fl) } else { @note_direct_defers(f.decl, decls) }
+    }
+    if root >= 0 {
+        ro _ = @owner_body(root, []OwnerValue.new(), fl, false)
+    } else {
+        // Without main every local function is an independent root.
+    }
+    for i in 0..fl.funcs.len() {
+        ro f = fl.funcs[i]
+        if f.native || fl.visited[i] { continue }
+        // Roots outside the local main graph have no installed handlers.
+        fl.detached_root = true
+        ro _ = @owner_body(i, []OwnerValue.new(), fl, f.entry)
+    }
+    // A module without main was checked above from every detached root.
+    // Without an importing caller we cannot validate external owner contracts.
+    if !fl.complete || @out.len() != 0 { return false }
+    if root >= 0 { return true }
+    if @chan.dedicated_rows.len() == 0 || !@scalar_entries() { return false }
+    for f in fl.funcs {
+        if f.native { return false }
+    }
+    true
+}
+
+/// Analyze a call frame and join explicit returns with the tail.
+fn Checker mut @owner_body(i int, args []OwnerValue, mut fl OwnerFlow, worker bool) -> OwnerValue {
+    if fl.visiting[i] || fl.fuel <= 0 {
+        fl.complete = false
+        return ordinary_value()
+    }
+    fl.visiting[i] = true
+    fl.visited[i] = true
+    // A return in an earlier branch is an alternative to the tail.
+    // Nested calls consume only the exits recorded in their own frame.
+    ro first_exit = fl.exits.len()
+    ro prior_escape = fl.escaping
+    fl.escaping = no_owner_site()
+    mut tail = fl.funcs[i].decl
+    ro f = fl.funcs[i]
+    ro base = fl.names.len()
+    mut pos = 0
+    if f.method {
+        if args.len() == 0 {
+            fl.complete = false
+        } else {
+            fl.bind_owner(RECV_BINDING, args[0], false)
+            pos = 1
+        }
+    } else {
+        // A free function starts at the first written argument.
+    }
+    mut result = ordinary_value()
+    for c in branch_children(f.decl) {
+        if c.kind_of() == NodeKind.Param {
+            ro pk = branch_children(c)
+            if Some(ix) = param_name_at(pk) {
+                ro v = if pos < args.len() { args[pos] } else { ordinary_value() }
+                fl.bind_owner(leaf_text(pk[ix]), v, false)
+            } else {
+                // An unnamed parameter introduces no binding.
+            }
+            pos += 1
+        } else if c.kind_of() == NodeKind.Block || c.kind_of() == NodeKind.FnExprBody {
+            result = @owner_expr(c, fl, base, worker)
+            if f.entry {
+                for part in branch_children(c) {
+                    if part.kind_of() == NodeKind.LeafNode { continue }
+                    tail = part
+                }
+            } else {
+                // A local result does not cross the entry boundary.
+            }
+        } else {
+            // Signature nodes contribute no executable expressions.
+        }
+    }
+    while fl.exits.len() > first_exit {
+        result = fl.join_paths(result, fl.exits[fl.exits.len() - 1])
+        ro _ = fl.exits.pop()
+    }
+    if f.entry && (result.bound || result.mixed) {
+        @owner_error(fl.escaping ?? tail, "transfer of a thread-owned result across its owner boundary (D441)")
+    } else {
+        // The result stays local or carries no resource.
+    }
+    fl.escaping = prior_escape
+    fl.restore_owner(base)
+    fl.visiting[i] = false
+    result
+}
+
+/// A wrapper exports its requirements to its caller. A dedicated entry
+/// starts a separate proof at the first operation on its own thread.
+fn Checker mut @follow_owner(site Node, i int, args []OwnerValue, mut fl OwnerFlow, worker bool) -> OwnerValue {
+    ro prior = fl.invocation
+    ro entry = fl.funcs[i].entry
+    if entry {
+        fl.invocation = no_owner_site()
+    } else {
+        fl.invocation = Some(prior ?? site)
+    }
+    ro result = @owner_body(i, args, fl, worker || entry)
+    fl.invocation = prior
+    result
+}
+
+/// Apply creation and use contracts or follow a local call.
+fn Checker mut @owner_call(n Node, mut fl OwnerFlow, base int, worker bool) -> OwnerValue {
+    ro kids = branch_children(n)
+    ro name = call_callee_text(kids)
+    ro callee = fl.resolve_owner(name, base)
+    mut args = []OwnerValue.new()
+    for i in 1..kids.len() {
+        if !is_arg_node(kids[i]) { continue }
+        fl.complete = fl.complete && kids[i].kind_of() != NodeKind.NamedArg
+        args.push(@owner_expr(kids[i], fl, base, worker))
+    }
+    if callee.target < 0 && args.len() == 1 && is_result_head(name) &&
+        fl.local(name, base) < 0 && !fl.declares(name) {
+        return fl.wrap_result(name, args[0])
+    }
+    if callee.target < 0 {
+        fl.complete = fl.complete && (is_print_fn(name) || name == PANIC_FN)
+        return ordinary_value()
+    }
+    ro f = fl.funcs[callee.target]
+    if f.entry {
+        for arg in args {
+            if !arg.bound && !arg.mixed { continue }
+            @owner_error(fl.invocation ?? n,
+                "transfer of a resource to a different owner (D441)")
+        }
+    } else {
+        // An ordinary call keeps its arguments on the current thread.
+    }
+    if !f.native { return @follow_owner(n, callee.target, args, fl, worker) }
+    if f.uses >= 0 {
+        if f.uses >= args.len() || !args[f.uses].bound || args[f.uses].mixed {
+            @owner_error(fl.invocation ?? n,
+                "owner of this argument is not proven by a trusted creation contract (D493)")
+        } else {
+            // The declared resource slot has a unique owner.
+        }
+        return ordinary_value()
+    }
+    if worker && f.same && f.creates != "current" {
+        @owner_error(fl.invocation ?? n,
+            "main thread required by this extern declaration (D493)")
+    } else {
+        // No main-thread boundary is crossed here.
+    }
+    if f.creates != "" { return { bound: true, mixed: false, ok: -1, err: -1, record: -1, target: -1 } }
+    return ordinary_value()
+}
+
+/// A shorthand initializer and an implicit receiver are reads too.
+fn Checker mut @owner_read(n Node, name str, mut fl OwnerFlow, base int) -> OwnerValue {
+    ro slot = fl.local(name, base)
+    ro v = fl.resolve_owner(name, base)
+    if v.target >= 0 {
+        ro f = fl.funcs[v.target]
+        if f.entry {
+            @owner_error(n, "direct calls only for an #os_thread entry (D441)")
+            return v
+        }
+        fl.complete = fl.complete && !f.native
+    } else {
+        // This value does not name a local declaration.
+    }
+    if slot >= 0 && slot < fl.cut && (v.bound || v.mixed) {
+        @owner_error(fl.installation ?? n, "transfer of a captured resource across owners (D441)")
+    } else {
+        // The binding is visible on the current side of the boundary.
+    }
+    return v
+}
+
+/// Evaluate each initializer once, retaining both aggregate and field origins.
+fn Checker mut @owner_record(kids []Node, mut fl OwnerFlow, base int, worker bool) -> OwnerValue {
+    ro ty = if kids[0].kind_of() == NodeKind.Name {
+        @ctx.ty_of_name(expr_leaf_name(kids[0])) ?? no_ty()
+    } else { no_ty() }
+    fl.complete = fl.complete && is_ty(ty)
+    mut field_names = []str.new()
+    mut values = []OwnerValue.new()
+    mut joined = ordinary_value()
+    for c in kids {
+        if c.kind_of() == NodeKind.LeafNode || c.kind_of() == NodeKind.Name { continue }
+        if c.kind_of() != NodeKind.CtorField {
+            fl.complete = false
+            ro _ = @owner_expr(c, fl, base, worker)
+            continue
+        }
+        ro fk = branch_children(c)
+        ro name = ctor_field_name(c)
+        ro v = if fk.len() >= 3 || fk[0].kind_of() == NodeKind.SelfField {
+            @owner_expr(fk[fk.len() - 1], fl, base, worker)
+        } else { @owner_read(c, name, fl, base) }
+        joined = if field_names.len() == 0 { v } else { owner_join(joined, v) }
+        field_names.push(name)
+        values.push(v)
+    }
+    ro record = fl.records.len()
+    fl.records.push(OwnerRecord { ty, fields: field_names, values })
+    return { ok: -1, err: -1, record, bound: joined.bound, mixed: joined.mixed, target: joined.target }
+}
+
+/// Select a unique method without building a call frame in the lookup.
+#realtime nogc
+fn Checker @owner_method_row(name str, key []ArgSpec) -> FnRow {
+    match @res.lookup(@ctx.fns, @ctx.tys, name, key, CallForm.MethodCall) {
+        FnFound(row) => row
+        FnUnknown | FnOverloaded(_) => no_row()
+    }
+}
+
+/// Apply the same arity probe as methods.nv before evaluating actuals.
+fn Checker mut @owner_method(kids []Node, obj OwnerValue, mut fl OwnerFlow, base int, worker bool) -> OwnerValue {
+    ro ty = fl.records[obj.record].ty
+    ro row = if is_ty(ty) { @owner_method_row(leaf_text(kids[2]), @method_arity_key(kids, ty)) } else { no_row() }
+    if raw_row(row) >= 0 {
+        ro i = fl.by_row[raw_row(row)]
+        if i >= 0 && fl.funcs[i].method && !fl.funcs[i].native && !fl.funcs[i].entry {
+            mut args = []OwnerValue.of(obj)
+            for j in 3..kids.len() {
+                if !is_arg_node(kids[j]) { continue }
+                fl.complete = fl.complete && kids[j].kind_of() != NodeKind.NamedArg
+                args.push(@owner_expr(arg_expr_of(kids[j]), fl, base, worker))
+            }
+            fl.complete = fl.complete && args.len() == @ctx.fns.rows[raw_row(row)].param_cnt
+            return @follow_owner(kids[0], i, args, fl, worker)
+        }
+    } else {
+        // Unresolved calls cannot establish an owner.
+    }
+    fl.complete = false
+    ordinary_value()
+}
+
+/// Track provenance through bindings, branches and thread boundaries.
+fn Checker mut @owner_expr(n Node, mut fl OwnerFlow, base int, worker bool) -> OwnerValue {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode || @out.len() > 0 { return ordinary_value() }
+    fl.fuel -= 1
+    if fl.fuel <= 0 {
+        fl.complete = false
+        return ordinary_value()
+    }
+    ro kids = branch_children(n)
+    if k == NodeKind.MatchExpr && kids.len() >= 2 { return @owner_match(kids, fl, base, worker) }
+    if k == NodeKind.RecordCtor { return @owner_record(kids, fl, base, worker) }
+    if k == NodeKind.SelfField || k == NodeKind.FieldAccess {
+        ro obj = if k == NodeKind.SelfField { @owner_read(n, RECV_BINDING, fl, base) }
+            else { @owner_expr(kids[0], fl, base, worker) }
+        if obj.record >= 0 {
+            ro rec = fl.records[obj.record]
+            ro field = leaf_text(kids[kids.len() - 1])
+            for i in 0..rec.fields.len() {
+                if rec.fields[i] == field { return rec.values[i] }
+            }
+        } else {
+            // No field snapshot is available for this receiver.
+        }
+        fl.complete = false
+        return { ok: obj.ok, err: obj.err, record: obj.record, bound: obj.bound, mixed: obj.mixed, target: obj.target }
+    }
+    if k == NodeKind.Name || k == NodeKind.SelfExpr {
+        ro name = if k == NodeKind.SelfExpr { RECV_BINDING } else { expr_leaf_name(n) }
+        return @owner_read(n, name, fl, base)
+    }
+    if k == NodeKind.Call { return @owner_call(n, fl, base, worker) }
+    if k == NodeKind.BindStmt && kids.len() > 2 && kids[1].kind_of() == NodeKind.LeafNode {
+        ro value = @owner_expr(kids[kids.len() - 1], fl, base, worker)
+        fl.bind_owner(leaf_text(kids[1]), value, leaf_text(kids[0]) == "mut")
+        return ordinary_value()
+    }
+    if k == NodeKind.AssignStmt && kids.len() == 3 && kids[0].kind_of() == NodeKind.Name {
+        ro id = fl.local(expr_leaf_name(kids[0]), base)
+        ro value = @owner_expr(kids[2], fl, base, worker)
+        if id >= 0 {
+            if id < fl.cut && fl.writes[id] {
+                ro capture = if Some(h) = fl.installation { branch_children(h) } else { kids }
+                @report_first_leaf_kind(capture,
+                    "a mutable handler capture cannot cross threads (D441)", DiagKind.UnsafeCall)
+            } else {
+                // This assignment does not write across a handler boundary.
+            }
+            fl.vals[id] = value
+        } else {
+            fl.complete = false
+        }
+        return ordinary_value()
+    }
+    if k == NodeKind.IfExpr || k == NodeKind.IfStmt {
+        if kids.len() < 3 { fl.complete = false
+            return ordinary_value() }
+        ro _ = @owner_expr(kids[1], fl, base, worker)
+        mut saved = []OwnerValue.new()
+        saved.append(fl.vals)
+        ro a = @owner_expr(kids[2], fl, base, worker)
+        mut left = []OwnerValue.new()
+        left.append(fl.vals)
+        for i in 0..saved.len() {
+            fl.vals[i] = saved[i]
+        }
+        ro b = if kids.len() >= 5 { @owner_expr(kids[4], fl, base, worker) } else { ordinary_value() }
+        for i in 0..saved.len() { fl.vals[i] = fl.join_paths(left[i], fl.vals[i]) }
+        // An if without an else yields no value. Explicit returns are
+        // already in the frame's exits and join its actual tail there.
+        if kids.len() < 5 { return ordinary_value() }
+        return fl.join_paths(a, b)
+    }
+    if k == NodeKind.Cast && kids.len() > 0 {
+        return @owner_expr(kids[0], fl, base, worker)
+    }
+    if k == NodeKind.DeferStmt && @entry_defer(n) {
+        ro shadow = fl.declares(PRINT_FN) || fl.declares(PRINT_PIECE_FN)
+        fl.complete = fl.complete && !shadow && fl.local(PRINT_PIECE_FN, base) < 0 && fl.local(PRINT_FN, base) < 0
+        return @owner_expr(kids[1], fl, base, worker)
+    }
+    if k == NodeKind.SupervisedStmt {
+        for c in kids {
+            if c.kind_of() == NodeKind.LeafNode { continue }
+            ro child = if c.kind_of() == NodeKind.NamedArg { arg_expr_of(c) } else { c }
+            ro _ = @owner_expr(child, fl, base, worker)
+        }
+        return ordinary_value()
+    }
+    if k == NodeKind.ThrowStmt {
+        // The failure payload may escape through a joining worker just
+        // like a result. Evaluate calls and check their provenance first.
+        ro err = @owner_expr(kids[1], fl, base, worker)
+        if worker && (err.bound || err.mixed) {
+            @owner_error(n, "transfer of a failure payload to a different owner (D441)")
+            return ordinary_value()
+        }
+        fl.complete = fl.complete && err.target < 0
+        return ordinary_value()
+    }
+    if k == NodeKind.WithStmt {
+        if owner_fail_arm(kids, fl, base) {
+            return @owner_expr(kids[4], fl, base, worker)
+        }
+        ro mark = fl.handlers.len()
+        mut result = ordinary_value()
+        for child in kids {
+            if child.kind_of() == NodeKind.HandlerLit {
+                fl.handlers.push(child)
+                fl.limits.push(fl.names.len())
+            } else if child.kind_of() != NodeKind.Block && child.kind_of() != NodeKind.LeafNode &&
+                child.kind_of() != NodeKind.EffectItem {
+                fl.complete = false
+            } else if child.kind_of() == NodeKind.Block {
+                result = @owner_expr(child, fl, base, worker)
+            } else {
+                // Effect names and delimiters have no runtime value.
+            }
+        }
+        while fl.handlers.len() > mark {
+            ro _ = fl.handlers.pop()
+            ro _ = fl.limits.pop()
+        }
+        return result
+    }
+    if k == NodeKind.MethodCall && kids.len() >= 3 {
+        ro receiver = @owner_expr(kids[0], fl, base, worker)
+        if receiver.record >= 0 && receiver.target < 0 {
+            return @owner_method(kids, receiver, fl, base, worker)
+        }
+        if kids[0].kind_of() != NodeKind.Name {
+            // Preserve the zero-argument scalar chain proof (duration.sleep).
+            fl.complete = fl.complete && kids.len() == 5 && receiver.record < 0 &&
+                !receiver.bound && !receiver.mixed && receiver.target < 0 && fl.methods.find(leaf_text(kids[2])) < 0
+            return ordinary_value()
+        }
+        ro recv = expr_leaf_name(kids[0])
+        ro field = leaf_text(kids[2])
+        ro obj = receiver
+        // The cancellation token carries no OS-thread owner. Track its
+        // origin through the same bindings as the other resource values.
+        if kids.len() == 5 && recv == CANCEL_TOKEN_TYPE && field == EMPTY_CTOR && fl.local(recv, base) < 0 {
+            return { bound: false, mixed: false, ok: -1, err: -1, record: -1, target: -2 }
+        }
+        if kids.len() == 5 && obj.target == -2 && field == "cancel" { return ordinary_value() }
+        if obj.target >= 0 && fl.funcs[obj.target].uses >= 0 {
+            for j in 3..kids.len() {
+                if !is_arg_node(kids[j]) { continue }
+                ro arg = @owner_expr(kids[j], fl, base, worker)
+                if !arg.bound {
+                    @owner_error(fl.invocation ?? n,
+                        "owner of the callback argument is not proven (D493)")
+                } else {
+                    // The callback argument has a known owner.
+                }
+                break
+            }
+        }
+        mut i = fl.handlers.len()
+        while i > 0 && fl.local(recv, base) < 0 {
+            i -= 1
+            ro hk = branch_children(fl.handlers[i])
+            if hk.len() < 2 || leaf_text(hk[1]) != recv { continue }
+            for op in hk {
+                if op.kind_of() != NodeKind.HandlerOp { continue }
+                ro ok = branch_children(op)
+                if ok.len() < 2 || leaf_text(ok[0]) != field { continue }
+                if fl.inside_op {
+                    fl.complete = false
+                    return ordinary_value()
+                }
+                // Evaluate the arguments in the caller before hiding its frame.
+                mut actuals = []OwnerValue.new()
+                for j in 4..kids.len() {
+                    if !is_arg_node(kids[j]) { continue }
+                    fl.complete = fl.complete && kids[j].kind_of() != NodeKind.NamedArg
+                    actuals.push(@owner_expr(kids[j], fl, base, worker))
+                }
+                // A handler sees its definition environment, never the
+                // intervening callers' locals with coincident names.
+                ro limit = fl.limits[i]
+                ro top = fl.names.len()
+                mut j = top
+                while j > limit {
+                    j -= 1
+                    fl.locals.put(fl.names[j], fl.previous[j])
+                }
+                ro prior = fl.cut
+                fl.cut = if worker { limit } else { prior }
+                mut arg = 0
+                for p in ok {
+                    if p.kind_of() != NodeKind.Param { continue }
+                    ro pk = branch_children(p)
+                    ro pos = arg
+                    arg += 1
+                    if pos >= actuals.len() { continue }
+                    if Some(ix) = param_name_at(pk) {
+                        fl.bind_owner(leaf_text(pk[ix]), actuals[pos], false)
+                    } else {
+                        // This parameter introduces no local name.
+                    }
+                }
+                fl.complete = fl.complete && arg == actuals.len()
+                ro exits = fl.exits.len()
+                ro prior_installation = fl.installation
+                fl.installation = Some(fl.handlers[i])
+                fl.inside_op = true
+                ro result = @owner_expr(ok[ok.len() - 1], fl, 0, worker)
+                fl.inside_op = false
+                fl.installation = prior_installation
+                fl.restore_owner(top)
+                while fl.exits.len() > exits {
+                    fl.complete = false
+                    ro _ = fl.exits.pop()
+                }
+                for slot in limit..top { fl.locals.put(fl.names[slot], slot) }
+                fl.cut = prior
+                return result
+            }
+            break
+        }
+        if fl.detached_root && kids.len() == 5 && fl.local(recv, base) < 0 {
+            if Some(schema) = @ctx.effects.def_of(recv) {
+                if schema.op_cnt > 0 { return ordinary_value() }
+            } else {
+                // Unknown operations cannot establish ownership.
+            }
+        } else {
+            // An installed handler was required but none matched.
+        }
+        fl.complete = false
+        return ordinary_value()
+    }
+    ro mark = fl.names.len()
+    ro prior = fl.cut
+    fl.cut = if k == NodeKind.SpawnStmt { mark } else { prior }
+    mut result = ordinary_value()
+    for c in kids {
+        if c.kind_of() == NodeKind.LeafNode { continue }
+        result = @owner_expr(c, fl, base, worker)
+        if k == NodeKind.Block && c.kind_of() == NodeKind.RetStmt { break }
+    }
+    fl.cut = prior
+    if k == NodeKind.Block {
+        fl.restore_owner(mark)
+        return result
+    }
+    if k == NodeKind.InterpStr || k == NodeKind.SupervisedStmt || k == NodeKind.SpawnStmt {
+        return ordinary_value()
+    }
+    if k == NodeKind.Bin || k == NodeKind.Lit || k == NodeKind.UnitLit { return ordinary_value() }
+    if k == NodeKind.RetStmt {
+        if (result.bound || result.mixed) && fl.escaping.is_none() {
+            fl.escaping = Some(kids[kids.len() - 1])
+        } else {
+            // Keep the first escaping return in source order.
+        }
+        fl.exits.push(result)
+        return result
+    }
+    if k == NodeKind.FnExprBody || k == NodeKind.Paren {
+        return result
+    }
+    fl.complete = false
+    return result
+}

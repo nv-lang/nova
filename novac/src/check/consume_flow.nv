@@ -525,7 +525,7 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
     ro forced = fl.forced
     fl.forced = false
     ro k = st.kind_of()
-    ro leaves = k == NodeKind.RetStmt || k == NodeKind.LoopCtl
+    ro leaves = k == NodeKind.RetStmt || k == NodeKind.ThrowStmt || k == NodeKind.LoopCtl
     if leaves && fl.depth > 0 && fl.owned_ty.len() > fl.fields {
         @flow_stop(st, "left early from a `with`, a `spawn` or a handler body while one is tracked", fl)
         return
@@ -536,7 +536,7 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
         @flow_bind(st, fl)
     } else if k == NodeKind.DestructureBind {
         @flow_destructure(st, fl)
-    } else if k == NodeKind.RetStmt {
+    } else if k == NodeKind.RetStmt || k == NodeKind.ThrowStmt {
         // The returned value leaves first; then every other owned value must be done.
         for c in branch_children(st) {
             match c {
@@ -548,7 +548,7 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
             }
         }
         if fl.stopped { return }
-        @flow_exit(fl, 0, st, "this `return`")
+        @flow_exit(fl, 0, st, if k == NodeKind.ThrowStmt { "this `throw`" } else { "this `return`" })
         fl.dead = true
     } else if k == NodeKind.LoopCtl {
         @flow_loop_ctl(st, fl)

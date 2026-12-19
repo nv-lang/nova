@@ -48,8 +48,8 @@ import ../check.{check, check_instance, derive_serialize_text, DerivedText}
 import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
-import ../sem.{Ctx, CheckOut, collect, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
-import ../sem.{EmbedTable}
+import ../sem.{Ctx, collect, collect_imports, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
+import ../sem.{CheckOut, EmbedTable, branch_children, leaf_text}
 import ../types.{TyId}
 
 /// A file's semantic context: the file's types + method signatures, READ
@@ -62,7 +62,8 @@ fn context(tree Node, decls []Node, interop InteropTable) -> Ctx => collect(tree
 /// The same, with what the door read for the text's `embed` calls (D412).
 fn context_with_embeds(tree Node, decls []Node, interop InteropTable, embeds EmbedTable,
                        target_os str = "") -> Ctx {
-    mut ctx = collect(tree, decls, interop, target_os: target_os)
+    ro bindings = selections(tree, embeds.home, decls, interop)
+    mut ctx = collect_imports(tree, decls, interop, bindings, target_os)
     // The door's `embed` findings (D412) are HANDED, like the interop surface:
     // the collector reads no file (sem/embeds.nv).
     ctx.embeds = embeds
@@ -79,8 +80,23 @@ export fn interop_surface() -> InteropTable => shell_surface()
 /// handed from the program's own root (NOVAC_SELF_PATH) is a module whose
 /// bodies the program compiles (274.11 E.10 step 2a); std's trees are not.
 export fn mark_program(mut link InteropTable, program_decls []Node) -> () {
+    mut modules = []str.new()
     for d in program_decls {
-        link.add_module(module_dotted(d))
+        ro home = module_dotted(d)
+        link.add_module(home)
+        index_public_names(d, home, link)
+        if index_of(modules, home) < 0 {
+            modules.push(home)
+        } else {
+            // Another source of this module uses its existing owner index.
+        }
+        ro owner = index_of(modules, home)
+        for c in file_decls(d) {
+            if c.kind_of() != NodeKind.TypeDecl && c.kind_of() != NodeKind.SumDecl { continue }
+            ro kids = branch_children(c)
+            if kids.len() < 2 || !kids[1].is_ident() { continue }
+            link.note_type_owner(leaf_text(kids[1]), owner)
+        }
     }
 }
 
@@ -453,7 +469,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
         // construction and a failure here would mean the copy lost a
         // boundary -- an invariant of this function, not an input error.
         Err(_) => ice_at(
-            "novac/src/pipeline/pipeline.nv:455",
+            "novac/src/pipeline/pipeline.nv:471",
             "pipeline: a unit built from strings did not read back as UTF-8")
     }
 }
@@ -568,7 +584,7 @@ export fn compile_with_embeds(text str, decls []Node, interop InteropTable, embe
                               target_os str = "") -> []Diagnostic {
     ro fr = front(text, decls, interop, embeds, target_os: target_os)
     ro { src, tree, ctx, .. } = fr
-    ro (diags, chan) = check(tree, src, ctx)
+    ro (diags, chan) = check(tree, src, ctx, static_only: true)
     if diags.len() > 0 { return derived_named(diags, fr) }
     // A generic body's mistakes exist only once an INSTANCE does, so `check`
     // runs the same instances the emitter will. Otherwise a file passes check
@@ -732,12 +748,12 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     // broken invariant -- a call to a body novac does not compile
                     // is refused BY NAME in check.
                     ro decl = ctx.handed.decl_of(it.row) ?? ice_at(
-                        "novac/src/pipeline/pipeline.nv:734",
+                        "novac/src/pipeline/pipeline.nv:750",
                         "pipeline: an instance of a row with no body novac was handed")
                     ro t = ctx.handed.tree_of(it.row)
                     if t < 0 || t >= decls.len() {
                         ice_at(
-                            "novac/src/pipeline/pipeline.nv:739",
+                            "novac/src/pipeline/pipeline.nv:755",
                             "pipeline: a handed body names a declaration tree outside the decls")
                     } else {
                         // The tree the body was read from.
@@ -746,7 +762,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     // The ORIGINAL text, not a reserialized copy: a position is a
                     // slice's distance from the buffer it was cut from.
                     ro htext = ctx.interop.decl_text(t) ?? ice_at(
-                        "novac/src/pipeline/pipeline.nv:748",
+                        "novac/src/pipeline/pipeline.nv:764",
                         "pipeline: a handed body to instantiate, but the declarations were handed undescribed")
                     ro hname = ctx.interop.decl_name(t)
                     ro hsrc = SourceText { text: htext }

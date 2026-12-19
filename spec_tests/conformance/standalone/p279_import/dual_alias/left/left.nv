@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Imported by the parent fixture, which asserts both results.
+module dual_alias.left
+
+import ../leaf.{step as advance}
+
+export fn apply(x int) -> int => advance(x)

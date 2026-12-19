@@ -266,7 +266,10 @@ fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
 /// wrapper above is the whole difference. The seam exists because the boundary
 /// between foreign and own rows is fixed INSIDE this function -- between the
 /// handed-over types and the file's own passes -- and a caller cannot place it.
-export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx {
+export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx =>
+    collect_selected(file, decls, []RelativeModule.new(), target_os)
+/// Install type bindings before any field or signature reads them.
+fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os str) -> Ctx {
     mut types = []TypeDef.new()
     mut consts = ConstTable.new()
     mut defs = DefTable.new()
@@ -315,11 +318,20 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     // harvest below, this file's own in pass 2, the ProtoTable two-pass
     // contract. Declared BEFORE the harvest because the harvest fills it.
     mut fx = EffectTable.new()
-    harvest_types(decls, types, gates, defs, tys, fx, module_dotted(file))
+    harvest_types(decls, imports, types, gates, defs, tys, fx, module_dotted(file))
     // THE HANDED CONSTANTS, beside the handed types and before the seal: a
     // file's own constant of the same name is registered after it, and the
     // last put wins -- the file shadows what it was handed.
     harvest_consts(decls, defs, consts)
+    for m in imports {
+        if Some(id) = defs.exported_type(m.home, m.original) {
+            ro forwarded = m.site_id < 0
+            ro owner = if forwarded { module_dotted(decls[0 - m.site_id - 1]) } else { m.home }
+            bind_import_type(defs, m.qualifier, id, owner, forwarded)
+        } else {
+            // Constants and functions are linked against their own tables.
+        }
+    }
     // THE HANDED NEWTYPES' TERMS, before ANY reader of a handed name's term: the
     // file's own pass 2 (a field or a representation that names one, 2026-10-01:
     // they used to be records) and the handed sums' variants just below. A

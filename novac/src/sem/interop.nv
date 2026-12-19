@@ -35,6 +35,16 @@ import ../names.{NameTable, NamespaceId}
 export type InteropTable {
     names NameTable /// identifier -> insertion index; presence is the fact, the index is incidental (NsInterop namespace)
     sym_cnt int /// how many identifiers were lifted; printed by the gate so a shell that lost its symbols is loud
+    invalid_manifest str /// Unsupported source directory in the nearest D78 manifest.
+    package_name str /// D78 name of the manifest owning the program root.
+    package_root str /// Normalized source directory from the same manifest.
+    std_cnt int /// Prefix of declaration trees read from NOVA_STD_PATH, before program files.
+    public_owners NameTable /// Stable ids for all interfaces, including non-program standard modules.
+    public_names NameTable /// Latest public declaration by original spelling.
+    public_modules []int /// Interface id of each public declaration.
+    public_prev []int /// Earlier declaration with the same spelling.
+    module_cnt int /// Number of interfaces indexed for public names.
+    type_owners NameTable /// First program module index or a shared spelling (D381).
     modules NameTable /// the PROGRAM's modules, dotted (`novac.sem`): files handed from the program's own root (NOVAC_SELF_PATH), whose bodies the program compiles -- std's are not here (274.11 E.10 step 2a) (NsInterop namespace)
     stubs NameTable /// functions whose shell BODY is a constant in place of a refusal (registry 1643): the erased generic layer `Nova_Vec_method_equal(..) { (void)..; return (nova_bool){0}; }` -- carried, never callable; `@has` answers no for them (NsInterop namespace)
     receiver_abi NameTable /// shell method symbol -> 1 for a pointer receiver, 0 for a copied receiver; read from the linked C prototype
@@ -71,6 +81,11 @@ export fn CNames @has(name str) -> bool => @names.find(name) >= 0
 /// An empty surface -- what a test builds when it wants no interop at all.
 export fn InteropTable.new() -> InteropTable =>
     { names: NameTable.new(NamespaceId.NsInterop), sym_cnt: 0,
+      invalid_manifest: "", package_name: "", package_root: "",
+      public_owners: NameTable.new(NamespaceId.NsInterop),
+      std_cnt: 0, public_names: NameTable.new(NamespaceId.NsInterop),
+      public_modules: []int.new(), public_prev: []int.new(), module_cnt: 0,
+      type_owners: NameTable.new(NamespaceId.NsInterop),
       modules: NameTable.new(NamespaceId.NsInterop), stubs: NameTable.new(NamespaceId.NsInterop),
       receiver_abi: NameTable.new(NamespaceId.NsInterop),
       struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new() }
@@ -246,4 +261,29 @@ export fn InteropTable @receiver_by_pointer(sym str) -> Option[bool] {
     ro i = @receiver_abi.find(sym)
     if i < 0 { return None }
     Some(i == 1)
+}
+
+/// Count distinct owners, not imports or repeated declarations of one module.
+export fn InteropTable mut @note_type_owner(name str, owner int) -> () {
+    ro first = @type_owners.find(name)
+    if first < 0 {
+        @type_owners.put(name, owner + 1)
+    } else if first != owner + 1 {
+        @type_owners.put(name, 0)
+    } else {
+        // Another file in the same module does not change the owner.
+    }
+}
+
+/// Match both spelling and owner without allocating a composite key.
+#realtime nogc
+export fn InteropTable @has_public(home str, name str) -> bool {
+    ro owner = @public_owners.find(home)
+    if owner < 0 { return false }
+    mut row = @public_names.find(name)
+    while row >= 0 {
+        if @public_modules[row] == owner { return true }
+        row = @public_prev[row]
+    }
+    false
 }

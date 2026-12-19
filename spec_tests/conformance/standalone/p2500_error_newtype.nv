@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p2500_error_newtype
+
+type ErrorCode int
+
+fn raise_it() Fail[ErrorCode] -> () {
+    throw ErrorCode(42)
+}
+
+fn main() Io -> () {
+    with Fail[ErrorCode] = |err| {
+        println(err as int)
+        interrupt ()
+    } {
+        raise_it()
+        panic("throw returned")
+    }
+}

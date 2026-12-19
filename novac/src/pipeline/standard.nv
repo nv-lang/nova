@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29, D289 and the driver's declaration ordering.
+// Role: resolve aliases against the standard interface, separate from program units.
+// Used by: main, selection and relative.
+// Guarded by: acceptance tests p2500_std_alias and d289_redundant_alias_neg.
+module novac.pipeline
+
+import ../tree.{Node}
+import ../sem.{InteropTable, Ctx, FnRow, module_dotted, file_exported_fns}
+
+/// The standard interface is handed first. It never provides a program unit.
+export fn mark_standard(mut link InteropTable, decls []Node) -> () {
+    link.std_cnt = decls.len()
+    for tree in decls {
+        ro home = module_dotted(tree)
+        if home == "" { continue }
+        index_public_names(tree, home, link)
+    }
+}
+
+/// Some standard modules include the package prefix in their module line.
+/// Preserve the actual spelling for symbol generation and reject competing owners.
+fn standard_owner(path str, decls []Node, link InteropTable) -> str {
+    mut found = ""
+    for t in 0..link.std_cnt {
+        ro home = module_dotted(decls[t])
+        if home == "" { continue }
+        ro full = if home.starts_with("std.") { home } else { "std.${home}" }
+        if full != path { continue }
+        if link.has_module(home) || (found != "" && home != found) { return "" }
+        found = home
+    }
+    found
+}
+
+/// Mark only the exported declaration in its original tree. Existing signature,
+/// safety and shell availability checks still apply to every selected overload.
+fn expose_standard_rows(t int, tree Node, mut ctx Ctx) -> () {
+    ro exports = file_exported_fns(tree)
+    for r in ctx.fns.own_cnt..ctx.fns.rows.len() {
+        ro row = FnRow(r)
+        if ctx.handed.tree_of(row) != t { continue }
+        ro d = if Some(decl) = ctx.handed.decl_of(row) { decl } else { continue }
+        for f in exports {
+            if f.id_of() != d.id_of() { continue }
+            ctx.fns.safety[r].exported = true
+            break
+        }
+    }
+}

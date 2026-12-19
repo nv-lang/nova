@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Imported by the parent fixture, which asserts both results.
+module dual_alias.right
+
+import ../leaf.{step as next_step}
+
+export fn apply(x int) -> int => next_step(x) - 3

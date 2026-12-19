@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The parent exercises both back edges into the left module.
+module p291_cycle_reach.right
+import ../left.{step_two, finish_count}
+
+export fn step_one() -> int => step_two() + 1
+export fn step_three() -> int => finish_count() + 1

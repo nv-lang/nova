@@ -5,19 +5,137 @@
 // Guarded by: acceptance tests for relative imports and function values (plan 279).
 module novac.check
 
-import ../tree.{Node, NodeKind}
-import ../sem.{leaf_text, expr_leaf_name, CallForm, raw_row, no_row, arg_expr_of, is_arg_node}
+import ../tree.{Node, NodeKind, raw_node}
+import ../sem.{call_callee_text, leaf_text, expr_leaf_name, CallForm, raw_row, no_row, arg_expr_of, is_arg_node}
 import ../types.{no_ty, TyId, is_ty}
-import ../sem.{FnRow, CalleeTarget, ParamMode, identity_slots, branch_children}
+import ../sem.{const_init_interpolates, FnRow, CalleeTarget, ParamMode, identity_slots, branch_children}
 
-/// Check whether the final identifier names a loaded relative module.
-fn Checker @known_module_alias(kids []Node) -> bool {
-    if kids.len() < 4 || !kids[kids.len() - 1].is_ident() { return false }
-    ro alias_name = leaf_text(kids[kids.len() - 1])
-    for m in @ctx.fns.relative {
-        if m.qualifier == alias_name { return true }
+/// Handed functions enter the definitions table after the foreign type and
+/// constant prefix. Only the callable table records which bodies belong here.
+fn Checker @local_declaration(name str) -> bool {
+    match @ctx.defs.fn_row(name) {
+        Some(row) => raw_row(row) < @ctx.fns.own_cnt
+        None => @ctx.defs.declared_by_file(name)
     }
-    false
+}
+
+/// Require a link from this exact import, even when two modules share names.
+fn Checker mut @known_module_alias(imp Node) -> bool {
+    ro site = raw_node(imp.id_of())
+    for issue in @ctx.fns.import_errors {
+        if issue.site_id == site {
+            @reject_first_leaf_of(branch_children(imp), issue.message)
+            return true
+        }
+    }
+    for unavailable in @ctx.fns.unavailable_exports {
+        if site == unavailable {
+            @report_first_leaf_of(branch_children(imp), "outside the subset: selected export has no supported representation or checked body (E3, module interfaces, D29)")
+            return true
+        }
+    }
+    for missing in @ctx.fns.missing_exports {
+        if site == missing.site_id {
+            if missing.original == "" {
+                @reject_first_leaf_of(branch_children(imp), "unknown import module `${missing.home}` (D29)")
+                return true
+            }
+            @reject_first_leaf_of(branch_children(imp), "no exported declaration `${missing.original}` in imported module `${missing.home}` (D29)")
+            return true
+        }
+    }
+    for i in 0..@ctx.fns.plain_types.len() {
+        ro plain = @ctx.fns.plain_types[i]
+        if plain.site_id != site { continue }
+        mut duplicate = @local_declaration(plain.qualifier)
+        for j in 0..i {
+            ro prev = @ctx.fns.plain_types[j]
+            if prev.qualifier == plain.qualifier && prev.home != plain.home && @alias_in_file(imp, prev.qualifier) {
+                duplicate = true
+                break
+            }
+        }
+        mut link = @selection_head(plain.qualifier)
+        while link >= 0 {
+            ro selected = @ctx.fns.relative[link]
+            link = @ctx.fns.selection_prev[link]
+            if @alias_in_file(imp, selected.qualifier) {
+                duplicate = true
+                break
+            }
+        }
+        if duplicate {
+            @reject_first_leaf_of(branch_children(imp), "duplicate import binding in this file (E_IMPORT_NAME_CONFLICT, D29)")
+            return true
+        }
+    }
+    mut linked = false
+    for i in 0..@ctx.fns.relative.len() {
+        ro m = @ctx.fns.relative[i]
+        if m.site_id != site { continue }
+        linked = true
+        mut clash = @local_declaration(m.qualifier)
+        for j in 0..i {
+            ro other = @ctx.fns.relative[j]
+            if other.qualifier == m.qualifier && @alias_in_file(imp, other.qualifier) {
+                clash = true
+                break
+            }
+        }
+        if clash {
+            @reject_first_leaf_of(branch_children(imp), "duplicate import binding in this file (D29)")
+            return true
+        }
+    }
+    linked
+}
+
+/// Qualifiers are the original token slices. A peer in a combined unit
+/// cannot see this file's imports. Handed generic bodies have their own
+/// source and must never borrow a caller's qualifier.
+fn Checker @alias_in_file(e Node, qualifier str) -> bool {
+    if !@src.holds(qualifier) { return false }
+    if @ctx.embeds.file_starts.len() <= 1 { return true }
+    @same_import_file(@src.offset_of(qualifier), @first_leaf_offset(e))
+}
+
+/// A constant read also resolves by its token slice, before typing the name.
+fn Checker @same_import_file(bound int, used int) -> bool {
+    if @ctx.embeds.file_starts.len() <= 1 { return true }
+    // unit_of groups the headers before the bodies. Compare the original
+    // file identities, since even a single source can have three runs.
+    mut header = 0
+    mut body = 0
+    for i in 0..@ctx.embeds.file_starts.len() {
+        ro at = @ctx.embeds.file_starts[i]
+        header = if at <= bound { i } else { header }
+        body = if at <= used { i } else { body }
+    }
+    @ctx.embeds.file_paths[header] == @ctx.embeds.file_paths[body]
+}
+
+/// Start at the most recent selective import with this local spelling.
+#realtime nogc
+fn Checker @selection_head(name str) -> int => @ctx.fns.selections.find(name)
+
+/// Local bindings take precedence. Imported calls retain the defining row.
+fn Checker mut @selected_call(e Node, kids []Node, name str) -> bool {
+    mut home = ""
+    mut original = ""
+    mut link = @selection_head(name)
+    while link >= 0 {
+        ro m = @ctx.fns.relative[link]
+        link = @ctx.fns.selection_prev[link]
+        if !@alias_in_file(e, m.qualifier) { continue }
+        if home != "" || @local_declaration(name) {
+            @reject_first_leaf_of(kids, "ambiguous imported function alias (D29)")
+            return true
+        }
+        home = m.home
+        original = m.original
+    }
+    if home == "" { return false }
+    @linked_call(e, kids, kids, original, home)
 }
 
 /// Type a qualified free call unless a local shadows the qualifier.
@@ -27,7 +145,8 @@ fn Checker mut @qualified_call(e Node, kids []Node, args []Node) -> bool {
     if @scope.is_bound(prefix) { return false }
     mut home = ""
     for m in @ctx.fns.relative {
-        if m.qualifier != prefix { continue }
+        if !@alias_in_file(e, m.qualifier) { continue }
+        if m.original != "" || m.qualifier != prefix { continue }
         if home != "" && home != m.home {
             @reject_first_leaf_of(kids, "ambiguous relative module qualifier (D29)")
             return true
@@ -35,7 +154,11 @@ fn Checker mut @qualified_call(e Node, kids []Node, args []Node) -> bool {
         home = m.home
     }
     if home == "" { return false }
-    ro name = leaf_text(kids[2])
+    @linked_call(e, kids, args, leaf_text(kids[2]), home)
+}
+
+/// Use the declared name for lookup and the caller's nodes for diagnostics.
+fn Checker mut @linked_call(e Node, kids []Node, args []Node, name str, home str) -> bool {
     ro mark = @out.len()
     ro saved = @value_expect
     @value_expect = no_ty()
@@ -62,7 +185,18 @@ fn Checker mut @qualified_call(e Node, kids []Node, args []Node) -> bool {
             if @out.len() != mark { return true }
             @type_deferred_args(args, 1, false, target, key)
         }
-        FnUnknown => @reject_first_leaf_of(kids, "no matching exported function in the imported module (D29)")
+        FnUnknown => {
+            if !@res.has_name(name) {
+                @reject_first_leaf_of(kids, "no exported function `${name}` in imported module `${home}` (E7401, D29)")
+                return true
+            }
+            ro spelling = if e.kind_of() == NodeKind.MethodCall { "${expr_leaf_name(kids[0])}.${name}" } else { name }
+            if raw_row(row) >= 0 {
+                @reject_first_leaf_of(kids, "argument type mismatch for imported function `${spelling}` (E7301)")
+            } else {
+                @reject_first_leaf_of(kids, "no overload of `${spelling}` accepts these arguments in imported module `${home}` (D84)")
+            }
+        }
         FnOverloaded(_) => @reject_first_leaf_of(kids, "ambiguous call in the imported module (D84)")
     }
     true
@@ -70,14 +204,42 @@ fn Checker mut @qualified_call(e Node, kids []Node, args []Node) -> bool {
 
 /// Resolve a bare function once, before mono walks the channel. The closure
 /// ABI has no mode slots, so only ordinary read-only parameters can enter it.
-fn Checker mut @named_fn_value(e Node, name str) -> bool => @function_value(e, name, "")
+fn Checker mut @named_fn_value(e Node, name str) -> bool {
+    mut home = ""
+    mut original = name
+    mut link = @selection_head(name)
+    while link >= 0 {
+        ro m = @ctx.fns.relative[link]
+        link = @ctx.fns.selection_prev[link]
+        if !@alias_in_file(e, m.qualifier) { continue }
+        if home != "" || @local_declaration(name) { return false }
+        home = m.home
+        original = m.original
+    }
+    @function_value(e, original, home)
+}
 
 /// Check that the selected row belongs to the exported interface of the qualifier.
 fn Checker @imported_target(e Node, row FnRow) -> bool {
+    if e.kind_of() == NodeKind.Call {
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        ro alias_name = call_callee_text(branch_children(e))
+        mut link = @selection_head(alias_name)
+        while link >= 0 {
+            ro m = @ctx.fns.relative[link]
+            link = @ctx.fns.selection_prev[link]
+            if !@alias_in_file(e, m.qualifier) { continue }
+            if m.original == fd.name && fd.handed_from == m.home {
+                return @ctx.fns.safety[raw_row(row)].exported && !@scope.is_bound(alias_name)
+            }
+        }
+        return false
+    }
     if e.kind_of() != NodeKind.MethodCall { return false }
     ro prefix = expr_leaf_name(branch_children(e)[0])
     for m in @ctx.fns.relative {
-        if m.qualifier == prefix && @ctx.fns.rows[raw_row(row)].handed_from == m.home {
+        if !@alias_in_file(e, m.qualifier) { continue }
+        if m.original == "" && m.qualifier == prefix && @ctx.fns.rows[raw_row(row)].handed_from == m.home {
             return @ctx.fns.safety[raw_row(row)].exported && !@scope.is_bound(prefix)
         }
     }
@@ -90,7 +252,22 @@ fn Checker mut @qualified_value(e Node, kids []Node) -> bool {
     ro prefix = expr_leaf_name(kids[0])
     if @scope.is_bound(prefix) { return false }
     for m in @ctx.fns.relative {
-        if m.qualifier != prefix { continue }
+        if !@alias_in_file(e, m.qualifier) { continue }
+        if m.original != "" || m.qualifier != prefix { continue }
+        match @ctx.defs.const_in(m.home, leaf_text(kids[2])) {
+            Some(row) => {
+                if const_init_interpolates(@ctx, row) {
+                    @report_first_leaf_of(kids, INTERP_CONST_MSG)
+                    return true
+                }
+                @record(e, @const_type_of(row))
+                @chan.record_const(e.id_of(), row)
+                return true
+            }
+            None => {
+                // A function value can also have a module qualifier.
+            }
+        }
         if @function_value(e, leaf_text(kids[2]), m.home) { return true }
         @reject_first_leaf_of(kids, "expected a unique exported function value in the imported module (D29)")
         return true
@@ -128,4 +305,98 @@ fn Checker mut @function_value(e Node, name str, home str) -> bool {
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(winner), []TyId.new(), identity_slots(fd.param_cnt))
     @record(e, ty)
     true
+}
+
+/// Distinguish aliases outside their file from unknown calls.
+fn Checker mut @report_unknown_or_hidden(e Node, kids []Node, cname str) -> () {
+    // Peer declarations share a module, but their import bindings do not.
+    // Ordinary local and intrinsic resolution has already had precedence.
+    for binding in @ctx.fns.relative {
+        if binding.original != "" && binding.qualifier == cname && !@alias_in_file(e, binding.qualifier) {
+            @reject_first_leaf_of(kids, "imported function alias is not visible in this file (D29)")
+            return
+        }
+    }
+    if @ctx.fns.private_aliases.find(cname) >= 0 {
+        @reject_first_leaf_of(kids, "an import alias of another module is not visible in this file (D29)")
+        return
+    }
+    @report_first_leaf_of(kids, unknown_callee_msg(cname))
+}
+
+/// A renamed import introduces only its new spelling in this file.
+fn Checker @hidden_type_spelling(n Node) -> bool {
+    ro name = leaf_text(n)
+    if @local_declaration(name) { return false }
+    mut selected = @selection_head(name)
+    mut foreign = false
+    while selected >= 0 {
+        ro item = @ctx.fns.relative[selected]
+        selected = @ctx.fns.selection_prev[selected]
+        if @ctx.defs.exported_type(item.home, item.original).is_none() { continue }
+        if @alias_in_file(n, item.qualifier) { return false }
+        foreign = true
+    }
+    if foreign { return true }
+    mut link = @original_head(name)
+    while link >= 0 {
+        ro m = @ctx.fns.relative[link]
+        link = @ctx.fns.original_prev[link]
+        if m.qualifier == m.original || !@alias_in_file(n, m.qualifier) { continue }
+        if @ctx.defs.exported_type(m.home, name).is_some() { return true }
+    }
+    false
+}
+
+/// First candidate in the chain of renamed declarations.
+#realtime nogc
+fn Checker @original_head(name str) -> int => @ctx.fns.originals.find(name)
+
+/// A test has no function row, so no later body pass will resolve its
+/// qualified calls. Type the enclosing block with its lexical bindings.
+fn Checker @uses_qualifier(n Node) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    ro kids = branch_children(n)
+    if n.kind_of() == NodeKind.MethodCall && kids.len() >= 3 && kids[0].kind_of() == NodeKind.Name {
+        ro prefix = expr_leaf_name(kids[0])
+        for m in @ctx.fns.relative {
+            if m.original == "" && m.qualifier == prefix && @alias_in_file(n, m.qualifier) { return true }
+        }
+    } else {
+        // A nested expression may contain the qualified call.
+    }
+    for kid in kids {
+        if @uses_qualifier(kid) { return true }
+    }
+    false
+}
+
+/// Keep the shape checks on test declarations, including malformed blocks.
+fn Checker mut @type_qualified_test(children []Node) -> () {
+    if @ctx.fns.relative.len() == 0 { return } // SILENT-OK: No linked imports can require qualified test typing.
+    for part in children {
+        if part.kind_of() != NodeKind.Block || !@uses_qualifier(part) { continue }
+        ro saved = @scope
+        @scope = Scope.new()
+        @scope.owner = part.id_of()
+        @scope.lexical = part.id_of()
+        @type_block(part)
+        @scope = saved
+    }
+}
+
+/// A missing qualified function has the same owner as a successful call.
+/// The syntactic method check runs before expression typing.
+fn Checker mut @missing_qualified(kids []Node) -> bool {
+    if kids.len() < 3 || kids[0].kind_of() != NodeKind.Name { return false }
+    ro prefix = expr_leaf_name(kids[0])
+    for m in @ctx.fns.relative {
+        if m.original != "" || m.qualifier != prefix { continue }
+        if !@alias_in_file(kids[0], m.qualifier) { continue }
+        ro name = leaf_text(kids[2])
+        if @ctx.interop.has_public(m.home, name) { return false }
+        @reject_first_leaf_of(kids, "no exported function `${name}` in imported module `${m.home}` (E7401, D29)")
+        return true
+    }
+    false
 }

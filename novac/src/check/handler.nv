@@ -116,6 +116,9 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // context is filled from the outer op's context.
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(e.id_of())
+    // This body can install local Fail keys but cannot borrow its creator's.
+    ro saved_fail = @scope.fail_base
+    @scope.fail_base = @scope.fail_keys.len()
     for c in kids {
         if c.kind_of() != NodeKind.HandlerOp { continue }
         @type_handler_op(c, name, schema)
@@ -124,6 +127,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
         // "unknown name" about the op's own parameters would be the second
         // word about one cause.
     }
+    @scope.fail_base = saved_fail
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     if @out.len() > before { return }
@@ -142,7 +146,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // declared `Effect[Fs]` with that malformed name in the sentence. The
     // with slot never noticed: its rule admits every application kind.
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-        "novac/src/check/handler.nv:144",
+        "novac/src/check/handler.nv:148",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
     @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)))
 }
@@ -420,7 +424,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
     ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
-        "novac/src/check/handler.nv:422",
+        "novac/src/check/handler.nv:426",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {
         @report_first_leaf_of(branch_children(lit), HANDLER_LAMBDA_MULTI_OP_MSG)
@@ -531,7 +535,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:533",
+                "novac/src/check/handler.nv:537",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
             @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))

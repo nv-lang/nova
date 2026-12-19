@@ -258,6 +258,31 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     // `@` is the receiver's type spelled as a sign (`-> @`); it reaches the
     // leaf door with `Self`, and every other non-identifier is no type.
     if leaf_kind(head) != TokenKind.Ident && leaf_kind(head) != TokenKind.At { return no_ty() }
+    ro last = type_path_end(pk, at)
+    if last > at {
+        ro found = qualified_type_decl(pk, at, last, types, defs)
+        if Some(d) = found {
+            ro flat = last + 1 < pk.len() && is_leaf_kind(pk[last + 1], TokenKind.LBracket)
+            ro grouped = last + 1 < pk.len() && pk[last + 1].kind_of() == NodeKind.Generics
+            if !flat && !grouped {
+                if types[raw_decl(d)].tparam_cnt > 0 { return no_ty() }
+                return ty_of_row(types, d)
+            }
+            ro args = if flat {
+                flat_type_args(pk, last + 1, recv_t, tps, param_rows, types, defs, tys)
+            } else {
+                flat_type_args(branch_children(pk[last + 1]), 0, recv_t, tps, param_rows, types, defs, tys)
+            }
+            if args.len() == 0 || args.len() != types[raw_decl(d)].tparam_cnt { return no_ty() }
+            for a in args {
+                if !is_ty(a) { return no_ty() }
+            }
+            return tys.app(d, args)
+        } else {
+            // A qualified path must not fall through to a bare name.
+            return no_ty()
+        }
+    }
     // `Name [ Args ]` INSIDE A PAREN RUN arrives FLAT -- `[`, the arguments, `]`
     // as leaves (type_ref.nv keeps a tuple's run flat) -- where outside it is a
     // Generics branch. Until 2026-09-30 only the branch was read, so
@@ -295,6 +320,46 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     }
     // A plain name: the reading every caller had before the door.
     ref_leaf_ty(head, recv_t, tps, param_rows, types, defs)
+}
+
+/// The last segment of a written type path. A static receiver ends in a
+/// dot without a following identifier in the same node.
+export fn type_path_end(pk []Node, at int) -> int {
+    mut last = at
+    while last + 2 < pk.len() && is_leaf_kind(pk[last + 1], TokenKind.Dot) && pk[last + 2].is_ident() {
+        last += 2
+    }
+    last
+}
+
+/// D29: a qualified spelling identifies the original exported declaration,
+/// never a same-named local type, private row or file-local alias.
+export fn qualified_type_decl(pk []Node, at int, last int, types []TypeDef, defs DefTable) -> Option[DeclId] {
+    ro name = leaf_text(pk[last])
+    consume path = StringBuilder.new(cap: 32)
+    path.append(leaf_text(pk[at]))
+    mut part = at + 2
+    while part < last {
+        path.append(".")
+        path.append(leaf_text(pk[part]))
+        part += 2
+    }
+    ro home = path.into_str()
+    ro head = defs.first_def(name)
+    mut i = head
+    while i >= 0 {
+        ro row = i
+        i = defs.prev_def(i)
+        if defs.is_private(row) || defs.home_at(row) != home { continue }
+        match defs.def_at(row).target {
+            DefType(d) => {
+                // Only the declaration's own NameTable chain qualifies.
+                if raw_decl(d) < types.len() && defs.first_def(types[raw_decl(d)].name) == head { return Some(d) }
+            }
+            DefFn(_) | DefConst(_) => {}
+        }
+    }
+    None
 }
 
 /// The slice term over `elem` -- `Vec[elem]` through the D239 sugar -- or

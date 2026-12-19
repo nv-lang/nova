@@ -16,6 +16,7 @@
 
 module novac.check
 
+import ../names.{raw_decl}
 import ../source.{SourceText}
 import ../lex.{Token, TokenKind, spelling_of}
 import ../tree.{Node, NodeKind, NodeId, no_node, bin_op_of, un_op_of, raw_node}
@@ -25,9 +26,10 @@ import ../builtins.{is_field_visibility_word}
 import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics_have_protocol_bound, param_type_at}
 // The tree question that decides what a hoist must order (F65).
 import ../sem.{contains_call}
-import ../sem.{decl_of_ty, decl_name_at}
+import ../sem.{decl_of_ty, decl_name_at, DeclShape, RecordShape, shape_of_decl, shape_of_record_decl}
 import ../sem.{branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind, expr_leaf_name}
-import ../sem.{generic_bounds, effect_marker_of}
+import ../sem.{generic_bounds, effect_marker_of, is_int_prim, c_ident, effect_op_dispatcher_c}
+import ../sem.{effect_slot_c, effect_vtable_c}
 import ../sem.{is_arg_node, is_collection_head}
 import ../sem.{ret_is_unit, param_default_slot, interp_slices}
 import ../types.{TyId, no_ty, is_ty}
@@ -579,17 +581,40 @@ fn Checker mut @report_if_misplaced_generics(kids []Node) -> () {
     }
 }
 
-/// An EFFECT declaration parses (2026-09-21) and is refused BY NAME: its
-/// runtime pieces (table, slot, dispatchers) are not emitted by novac -- the
-/// shell carries std's (`effect_without_runtime_msg`, E.9 step 2). Reading it turns a WRONG
-/// diagnostic into an HONEST one: before this the form fell into the alias
-/// tail (`type Name Y`), and `effect` was refused as "undeclared type name"
-/// -- a misspelling nobody made, about an import nobody was missing
-/// (registry TBD, found surveying rung 0.3). `effect` is an IDENT marker like
-/// `protocol` and `value`, so it is found by TEXT, not by token kind.
-///
-/// The marker scan itself is `effect_marker_of` in `sem` -- the collectors
-/// classify on the same marker, and one scan serves all three readers (P18).
+/// The owner walk resolves installed operations without arguments. Keep
+/// their ABI scalar until it can also prove argument and aggregate transfer.
+fn Checker @native_effect(name str) -> bool {
+    if !@owner_native && @chan.dedicated_rows.len() != 0 { return false }
+    ro schema = match @ctx.effects.def_of(name) {
+        Some(s) => s
+        None => { return false }
+    }
+    if schema.op_cnt == 0 { return false }
+    if @ctx.interop.carries(effect_slot_c(name)) || @ctx.interop.carries(effect_vtable_c(name)) { return false }
+    if Some(id) = @ctx.defs.type_decl(name) {
+        if raw_decl(id) < @ctx.foreign_types_cnt { return false }
+    } else {
+        // No imported type competes for the dispatcher name.
+    }
+    for i in schema.op_off..schema.op_off + schema.op_cnt {
+        ro op = @ctx.effects.ops[i]
+        if !is_ty(op.ret_id) { return false }
+        for j in 0..op.param_cnt {
+            ro ty = @ctx.effects.op_params[op.param_off + j]
+            if !is_ty(ty) || !is_int_prim(@ctx.tys, ty) { return false }
+        }
+        if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
+            !is_int_prim(@ctx.tys, op.ret_id) { return false }
+        if op.name == "ctx" || c_ident(op.name) != op.name { return false }
+        if @ctx.interop.carries(effect_op_dispatcher_c(name, op.name)) { return false }
+        for j in schema.op_off..i {
+            if @ctx.effects.ops[j].name == op.name { return false }
+        }
+    }
+    true
+}
+
+/// Require an available dispatcher for each local effect operation.
 fn Checker mut @report_if_effect_type(decl Node) -> () {
     match effect_marker_of(decl) {
         Some(marker) => {
@@ -598,7 +623,11 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
                 Some(i) => leaf_text(dk[i])
                 None => "?"
             }
-            @report_first_leaf_of([]Node.of(marker), effect_without_runtime_msg(nm))
+            if @native_effect(nm) {
+                @chan.local_effects.push(nm)
+            } else {
+                @report_first_leaf_of([]Node.of(marker), effect_without_runtime_msg(nm))
+            }
         }
         None => {}
     }
@@ -608,7 +637,12 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
 /// subset at all: a generic TYPE (`type Box[T]`) and a generic RECEIVER
 /// (`fn[T] []T @map`). A free function's own parameters are admitted with
 /// E2-b2 (mono over explicit type arguments) and do NOT come here.
-fn Checker mut @report_if_generic_form(kids []Node) -> () {
+fn Checker mut @report_if_generic_form(n Node, kids []Node) -> () {
+    if n.kind_of() == NodeKind.TypeDecl && shape_of_decl(n) == DeclShape.ShapeRecord &&
+        shape_of_record_decl(n) == RecordShape.Record && effect_marker_of(n).is_none() &&
+        !decl_marked_consume(n) && !generics_have_consume(kids) && !generics_have_protocol_bound(kids) {
+        return
+    }
     for c in kids {
         if c.kind_of() == NodeKind.Generics {
             @report_first_leaf_of([]Node.of(c), GENERIC_MSG)
@@ -816,6 +850,7 @@ fn Checker @recv_chain_broken(recv Node) -> bool {
 /// chain, on its innermost broken link).
 fn Checker mut @report_if_unknown_method(kids []Node) -> () {
     if !@method_name_unknown(kids) { return }
+    if @missing_qualified(kids) { return }
     // Registry 2037 (the 984 doctrine, chain form): a link standing on an
     // already-broken receiver adds nothing -- one diagnostic per chain, on
     // its innermost broken link. Measured before the fix:

@@ -793,6 +793,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // Scope is what the body reads; a non-fn local is refused here.
     // SILENT-OK: `@type_local_call` returns true only after recording the call or reporting its refusal.
     if @type_local_call(e, kids, cname) { return }
+    if @selected_call(e, kids, cname) { return }
     // A VARIANT CONSTRUCTOR by bare name (`Red(7)`) is asked of the sums
     // first (wave B6, #964): one sum -> that variant, its payload bound by
     // position; several -> ambiguous, refused by name.
@@ -841,7 +842,7 @@ fn Checker mut @type_free_call(e Node) -> () {
         // does not even appear in that file). `println` stays as the
         // one worked example of the CLASS this door refuses, not a
         // claim about the file being read.
-        @report_first_leaf_of(kids, unknown_callee_msg(cname))
+        @report_unknown_or_hidden(e, kids, cname)
         return
     }
     // ARGUMENTS FIRST, since 2026-08-21. The key of a call IS its argument
@@ -919,7 +920,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:921",
+        "novac/src/check/calls.nv:922",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

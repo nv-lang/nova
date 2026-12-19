@@ -126,6 +126,20 @@ export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
                     @lower_exit_value(c, @ir.ret_place(), b.id_of())
                     cleaned = true
                 } else {
+                    if c.kind_of() == NodeKind.RetStmt || c.kind_of() == NodeKind.ThrowStmt {
+                        for id in @out.direct_cleanup_blocks {
+                            if id != b.id_of() { continue }
+                            // The checker proved a single exit with an inert
+                            // literal payload. Run complete bodies in LIFO order.
+                            mut i = j
+                            while i > 1 {
+                                i -= 1
+                                if kids[i].kind_of() != NodeKind.DeferStmt { continue }
+                                @lower_block_stmts_fn(branch_children(kids[i])[1], false)
+                            }
+                            break
+                        }
+                    }
                     @lower_stmt(c)
                 }
             }
@@ -365,6 +379,17 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
             // A plain spawn, or a re-consume list: nothing is bound here.
         }
         @ir.spawn_site(st.id_of())
+    } else if k == NodeKind.DeferStmt {
+        // Deferred to the direct return above or the dedicated entry wrapper.
+        return
+    } else if k == NodeKind.ThrowStmt {
+        ro payload = branch_children(st)[1]
+        ro value = @ir.temp(@out.type_of(payload.id_of()))
+        @lower_place(payload, value)
+        @lower_cleanups(st.id_of(), ExitOutcome.FailureExit(value))
+        // Handler frames must still be live when the runtime dispatches.
+        ro next = @ir.reserve()
+        @ir.close(Terminator.Raise(value), next)
     } else if k == NodeKind.RetStmt {
         @lower_return(st)
     } else if k == NodeKind.LoopCtl {
@@ -458,7 +483,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:461", "emit: statement kind outside the subset")
+        ice_at("novac/src/lower/lowering.nv:486", "emit: statement kind outside the subset")
     }
 }
 
@@ -607,7 +632,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:610", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice_at("novac/src/lower/lowering.nv:635", "emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 

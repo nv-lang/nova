@@ -680,7 +680,7 @@ export type BuiltinType value {
 // could not export a `ro` vector are gone.
 export ro BuiltinType.ALL []BuiltinType = [
     BuiltinType { name: "int", c_name: "nova_int", family: PrimFamily.PfInt, bits: 64, signed: true },
-    BuiltinType { name: "str", c_name: "nova_str", family: PrimFamily.PfStr, bits: 0, signed: false },
+    BuiltinType { name: STR_TYPE, c_name: "nova_str", family: PrimFamily.PfStr, bits: 0, signed: false },
     BuiltinType { name: "bool", c_name: "nova_bool", family: PrimFamily.PfBool, bits: 0, signed: false },
     BuiltinType { name: "f64", c_name: "nova_f64", family: PrimFamily.PfFloat, bits: 64, signed: true },
     BuiltinType { name: "uint", c_name: "nova_uint", family: PrimFamily.PfInt, bits: 64, signed: false },
@@ -838,7 +838,7 @@ export const DETACH_EFFECT = "Detach"
 /// Built-in names accepted in a D493 prohibition without a local declaration.
 export fn is_safety_effect(name str) -> bool =>
     name == EXCLUSIVE_EFFECT || name == SAME_THREAD_EFFECT || name == FAIL_EFFECT ||
-    name == "Io" || name == "Net" || name == "Db" || name == "Fs" ||
+    name == IO_EFFECT || name == "Net" || name == "Db" || name == "Fs" ||
     name == "Time" || name == "Random" || name == "Log" || name == "Trace" ||
     name == "Ask" || name == "Alloc" || name == DETACH_EFFECT || name == "Blocking"
 
@@ -855,9 +855,18 @@ export const DEFER_WORD = "defer"
 /// door names it through this constant (P5).
 export const LOOP_WORD = "loop"
 
-ro RESERVED_WORDS = []str.of("alias", "blocking", "defer", "detach", "effect", "errdefer", "external",
+/// Output effect permitted in a closed cleanup helper.
+export const IO_EFFECT = "Io"
+/// Pool dispatch attribute shared by the declaration and owner checks.
+export const BLOCKING_ATTR = "blocking"
+/// Statement keyword for an explicit failure payload.
+export const THROW_WORD = "throw"
+/// String payload spelling in an effect argument.
+export const STR_TYPE = "str"
+
+ro RESERVED_WORDS = []str.of("alias", BLOCKING_ATTR, "defer", "detach", "effect", "errdefer", "external",
     "false", "forbid", "interrupt", "lemma", "let", "loop", "okdefer", "parallel", "priv", "protocol",
-    "pub", "readonly", "realtime", "ref", "safe", "select", "spawn", "supervised", "throw", "true",
+    "pub", "readonly", "realtime", "ref", "safe", "select", "spawn", "supervised", THROW_WORD, "true",
     "uninit", "with")
 
 /// Is this word one the language reserves although novac's lexer hands it over

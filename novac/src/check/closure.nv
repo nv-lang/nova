@@ -107,6 +107,9 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
     // capture, recorded by exprs.nv's Name arm against this owner.
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(e.id_of())
+    // This body can install local Fail keys but cannot borrow its creator's.
+    ro saved_fail = @scope.fail_base
+    @scope.fail_base = @scope.fail_keys.len()
     ro pmark = @scope.mark()
     // The params ride the children between the pipes: Ident leaves in order,
     // Comma leaves skipped, the closing Pipe and the body excluded. `_` binds
@@ -212,6 +215,7 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
     @sup_split_depth = saved_split
     @value_expect = saved_ve
     @scope.release(pmark)
+    @scope.fail_base = saved_fail
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     @scope.lexical = lexical

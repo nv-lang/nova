@@ -24,9 +24,10 @@
 
 module novac.sem
 
-import ../tree.{Node, NodeKind, bin_op_of, un_op_of}
-import ../lex.{TokenKind}
-import ../builtins.{is_bool_literal}
+import ../tree.{Node, NodeKind, branch, leaf, no_node, bin_op_of, un_op_of}
+import ../lex.{Token, TokenKind}
+import ../names.{NameTable, NamespaceId}
+import ../builtins.{is_bool_literal, BOOL_TYPE_NAME, INT_TYPE_NAME}
 
 /// Is `e` constexpr-eligible (D184 / D199)? The spec's list and nothing else:
 /// a literal of a primitive type; arithmetic, bitwise or comparison over
@@ -204,34 +205,107 @@ export fn is_const_int_expr(e Node) -> bool {
     false
 }
 
-/// The magnitude bound of the fold: every literal and every intermediate stays
-/// strictly inside +-2^62, so no `+ - *` of two of them can leave `int` before
-/// the bound is asked. A SIMPLIFICATION (docs/dev/simplifications.md): Go folds
-/// with arbitrary precision; here a constant expression past 2^62 anywhere is
-/// not folded, and its position refuses it as it refused it before this wave.
-const CONST_FOLD_LIMIT = 4611686018427387904
+/// The signed range of a natural integer constant. Check each operation
+/// before executing it, including negation and division at the lower bound.
+const FOLD_MAX = 9223372036854775807
+const FOLD_MIN = -9223372036854775807 - 1
 
-/// The EXACT value of an untyped integer constant expression
-/// (`is_const_int_expr`), or `None` when it does not fold: a division by zero,
-/// or a magnitude reaching `CONST_FOLD_LIMIT`. Division truncates toward zero,
-/// as the operator does at run time.
-export fn const_int_value(e Node) -> Option[int] {
-    ro k = e.kind_of()
-    if k == NodeKind.Lit { return lit_int_value(e) }
-    if k == NodeKind.Paren { return const_int_value(branch_children(e)[1]) }
-    if k == NodeKind.Unary {
-        ro v = const_int_value(branch_children(e)[1])
-        if v.is_none() { return None }
-        return Some(0 - (v ?? 0))
+/// A dependency belongs to the declaring module, even when private or
+/// declared in another file. A visited row with no value is either on the
+/// current path (a cycle) or failed earlier. Neither supplies a proof.
+type FoldDecl {
+    home str /// Dotted module name from the source declaration.
+    decl Node /// Original constant declaration, read only in this graph.
+    prev_row int /// Previous declaration with this spelling, or -1.
+    visited bool /// Set before following any references.
+    result Option[int] /// Exact value after successful evaluation.
+}
+
+/// A temporary index for one harvest. No tree identity escapes into a caller.
+type ConstFold {
+    heads NameTable /// Source spelling to the newest declaration row.
+    rows []FoldDecl /// Indexed declarations and their memoized values.
+}
+
+/// The first row of a same-spelling chain, shared by insertion and lookup.
+#realtime nogc
+fn fold_head(heads NameTable, name str) -> int => heads.find(name)
+
+/// Index all declarations before reading any initializer, including forward references.
+fn const_fold(decls []Node) -> ConstFold {
+    mut heads = NameTable.new(NamespaceId.NsDefs)
+    mut rows = []FoldDecl.new()
+    for tree in decls {
+        ro home = module_dotted(tree)
+        for d in file_decls(tree) {
+            if d.kind_of() != NodeKind.ConstDecl { continue }
+            ro decl = if Some(c) = const_decl_of(d) { c } else { continue }
+            ro name = if Some(n) = const_full_name(branch_children(decl)) { n } else { continue }
+            ro prev_row = fold_head(heads, name)
+            heads.put(name, rows.len())
+            rows.push(FoldDecl { home, decl, prev_row, visited: false, result: None })
+        }
     }
-    if k != NodeKind.Bin { return None }
+    ConstFold { heads, rows }
+}
+
+/// Only a unique declaration in this exact module can justify a reference.
+#realtime nogc
+fn ConstFold @owner_row(home str, name str) -> int {
+    mut i = fold_head(@heads, name)
+    mut found = -1
+    while i >= 0 {
+        ro pos = i
+        ro row = @rows[pos]
+        i = row.prev_row
+        if row.home != home { continue }
+        if found >= 0 { return -1 }
+        found = pos
+    }
+    found
+}
+
+/// A named operand has a type (D491). Never reinterpret a narrower or
+/// unsigned dependency as an untyped literal of the importing expression.
+fn ConstFold mut @named_int(home str, name str) -> Option[int] {
+    if home == "" { return None }
+    ro i = @owner_row(home, name)
+    if i < 0 { return None }
+    if @rows[i].visited { return @rows[i].result }
+    @rows[i].visited = true
+    ro kids = branch_children(@rows[i].decl)
+    ro init = const_init_at(kids)
+    if init < 0 || !natural_const(kids, init, INT_TYPE_NAME) { return None }
+    ro result = @integer(kids[init], home)
+    @rows[i].result = result
+    result
+}
+
+/// An untyped expression has no declaring module and cannot resolve names.
+export fn const_int_value(e Node) -> Option[int] {
+    mut fold = const_fold([]Node.new())
+    fold.integer(e, "")
+}
+
+/// Evaluate only the arithmetic forms accepted for exact integer transfer.
+fn ConstFold mut @integer(e Node, home str) -> Option[int] {
+    ro k = e.kind_of()
+    if k == NodeKind.Name { return @named_int(home, expr_leaf_name(e)) }
+    if k == NodeKind.Lit {
+        if !is_const_int_expr(e) { return None }
+        return lit_int_value(e)
+    }
     ro bk = branch_children(e)
-    ro lo = const_int_value(bk[0])
-    ro hi = const_int_value(bk[2])
-    if lo.is_none() || hi.is_none() { return None }
-    ro a = lo ?? 0
-    ro b = hi ?? 0
-    // The shape test admitted `+ - * /` only; any other operator answers as a
+    if k == NodeKind.Paren && bk.len() == 3 { return @integer(bk[1], home) }
+    if k == NodeKind.Unary && bk.len() == 2 && leaf_kind(bk[0]) == TokenKind.Minus {
+        ro v = @integer(bk[1], home)?
+        if v == FOLD_MIN { return None }
+        return Some(0 - v)
+    }
+    if k != NodeKind.Bin || bk.len() != 3 { return None }
+    ro a = @integer(bk[0], home)?
+    ro b = @integer(bk[2], home)?
+    // Only accept `+ - * /`; any other operator answers as a
     // division by zero does -- no value. A number per operator rather than an
     // `Option` per arm: a bare `None` in a match arm has no type to take in
     // novac's own subset.
@@ -243,36 +317,37 @@ export fn const_int_value(e Node) -> Option[int] {
         Modulo | BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => 0
         Less | LessEq | Greater | GreaterEq | Equal | NotEqual | AndAlso | OrElse | Range => 0
     }
-    if code == 1 { return within_limit(Some(a + b)) }
-    if code == 2 { return within_limit(Some(a - b)) }
-    if code == 3 { return mul_within_limit(a, b) }
-    if code != 4 || b == 0 { return None }
+    if code == 1 {
+        if (b > 0 && a > FOLD_MAX - b) || (b < 0 && a < FOLD_MIN - b) { return None }
+        return Some(a + b)
+    }
+    if code == 2 {
+        if (b > 0 && a < FOLD_MIN + b) || (b < 0 && a > FOLD_MAX + b) { return None }
+        return Some(a - b)
+    }
+    if code == 3 { return bounded_product(a, b) }
+    if code != 4 || b == 0 || (a == FOLD_MIN && b == -1) { return None }
     Some(a / b)
 }
 
-/// `a * b` when its magnitude stays under the bound; asked BEFORE multiplying.
-fn mul_within_limit(a int, b int) -> Option[int] {
+/// Divide the bound by a nonzero operand before multiplying. Never take
+/// the absolute value of the minimum signed integer.
+fn bounded_product(a int, b int) -> Option[int] {
     if a == 0 || b == 0 { return Some(0) }
-    if magnitude(a) >= CONST_FOLD_LIMIT / magnitude(b) { return None }
+    if a > 0 {
+        if b > FOLD_MAX / a || b < FOLD_MIN / a { return None }
+    } else if b > 0 {
+        if a < FOLD_MIN / b { return None }
+    } else if a < FOLD_MAX / b {
+        return None
+    } else {
+        // Both negative and their positive product fits.
+    }
     Some(a * b)
 }
 
-/// `|x|` for a value inside the bound (no `int` minimum reaches here).
-fn magnitude(x int) -> int {
-    if x < 0 { return 0 - x }
-    x
-}
-
-/// The value itself when it stays strictly inside the bound, `None` otherwise.
-fn within_limit(v Option[int]) -> Option[int] {
-    if v.is_none() { return None }
-    ro x = v ?? 0
-    if x >= CONST_FOLD_LIMIT || 0 - x >= CONST_FOLD_LIMIT { return None }
-    Some(x)
-}
-
 /// The value of an integer LITERAL node (`[Minus, lit]` negated), decimal with
-/// `_` separators or `0x` hex, or `None` at the bound.
+/// `_` separators or `0x` hex, or `None` outside the signed range.
 fn lit_int_value(e Node) -> Option[int] {
     ro lk = branch_children(e)
     ro b = leaf_text(lk[lk.len() - 1]).bytes()
@@ -284,16 +359,18 @@ fn lit_int_value(e Node) -> Option[int] {
     } else {
         // Decimal: every byte is a digit or a separator.
     }
+    // Accumulate negatively so the minimum integer is representable.
+    ro limit = if lk.len() > 1 { FOLD_MIN } else { 0 - FOLD_MAX }
     mut v = 0
     while i < b.len() {
         ro d = fold_digit(b[i])
         i += 1
-        if d < 0 { continue }
-        if v >= CONST_FOLD_LIMIT / base { return None }
-        v = v * base + d
+        if b[i - 1] == ('_' as u8) { continue }
+        if d < 0 || d >= base || v < (limit + d) / base { return None }
+        v = v * base - d
     }
-    if lk.len() > 1 { return Some(0 - v) }
-    Some(v)
+    if lk.len() > 1 { return Some(v) }
+    Some(0 - v)
 }
 
 /// One digit's value, or -1 for the `_` separator.
@@ -302,4 +379,38 @@ fn fold_digit(c u8) -> int {
     if c >= ('a' as u8) && c <= ('f' as u8) { return (c - ('a' as u8)) as int + 10 }
     if c >= ('A' as u8) && c <= ('F' as u8) { return (c - ('A' as u8)) as int + 10 }
     -1
+}
+
+/// A written type must match the natural representation without conversion.
+fn natural_const(kids []Node, init int, expected str) -> bool {
+    ro at = const_type_at(kids)
+    if at < 0 { return true }
+    at + 2 == init && kids[at].is_ident() && leaf_text(kids[at]) == expected
+}
+
+/// Rebuild a substituted value without importing node ids from the owner's tree.
+/// D489 folding needs both the shape check and an exact value. Never fold an
+/// unsupported operator, an overflowing expression or a division by zero.
+fn ConstFold mut @handed_constant(kids_of_decl []Node, init_at int, home str) -> Option[Node] {
+    ro e = kids_of_decl[init_at]
+    if e.kind_of() == NodeKind.Lit { return handed_literal(e) }
+    // A handed initializer has no typing channel here. Only substitute a new
+    // value when its natural type is exact. A conversion needs the owner's proof.
+    ro boolean = e.kind_of() == NodeKind.Name && is_bool_literal(expr_leaf_name(e))
+    ro expected = if boolean { BOOL_TYPE_NAME } else { INT_TYPE_NAME }
+    if !natural_const(kids_of_decl, init_at, expected) { return None }
+    if boolean {
+        return Some(branch(no_node(), NodeKind.Name, branch_children(e)))
+    }
+    ro value = @integer(e, home)?
+    mut kids = []Node.new()
+    if value < 0 {
+        kids.push(leaf(Token { kind: TokenKind.Minus, leading: "", text: "-" }))
+    } else {
+        // A nonnegative literal has a single token.
+    }
+    ro text = "${value}"
+    ro digits = if value < 0 { text[1..] } else { text }
+    kids.push(leaf(Token { kind: TokenKind.IntLit, leading: "", text: digits }))
+    Some(branch(no_node(), NodeKind.Lit, kids))
 }

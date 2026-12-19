@@ -41,7 +41,7 @@ import ../builtins.{HANDLER_CTOR, FORBID, is_safety_effect}
 import ../sem.{FnRow, raw_row}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
 import ../sem.{param_name_at, names_of_generics}
-import ../sem.{expr_leaf_name}
+import ../sem.{expr_leaf_name, type_path_end, qualified_type_decl}
 import ../sem.{repr_is_one_name}
 import ../types.{is_ty}
 
@@ -137,6 +137,15 @@ fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Nod
         match c {
             Leaf(t) => {
                 if t.kind == TokenKind.Assign { return None }
+                if t.kind == TokenKind.Ident {
+                    if @hidden_type_spelling(c) { return Some(c) }
+                    ro last = type_path_end(kids, i)
+                    if last > i {
+                        if qualified_type_decl(kids, i, last, @ctx.types, @ctx.defs).is_none() { return Some(c) }
+                        row_end = last + 1
+                        continue
+                    }
+                }
                 if t.kind == TokenKind.Ident && !@type_name_is_declared(t.text, tps) {
                     return Some(c)
                 } else {

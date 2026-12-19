@@ -1,0 +1,13 @@
+// EXPECT_STDOUT true true 60
+module standalone.p2500_std_alias
+
+import std.encoding.utf16 as units
+import std.encoding.utf16.{is_high_surrogate as high}
+import std.runtime.decimal.{DECIMAL_MAX_SHIFT as MAXIMUM}
+import std.concurrency.nvchan.{ChanRx as RxAlias}
+
+fn receive_tag(rx RxAlias[int]) -> int => 42
+
+fn main() Io -> () {
+    println("${units.is_high_surrogate(55296)} ${high(55296)} ${MAXIMUM}")
+}

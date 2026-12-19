@@ -315,7 +315,7 @@ fn share_marked_before(kids []Node, id NodeId) -> bool {
 /// `+` and the parentheses are separators and do not appear; `#impl()` and a
 /// bare `#impl` both give an empty list, which the checker refuses as a
 /// LANGUAGE error (D186 amendment 2026-09-18) rather than reading as "no gate".
-fn attr_arg_names(kids []Node) -> []str {
+export fn attr_arg_names(kids []Node) -> []str {
     mut out = []str.new()
     mut inside = false
     for c in kids {
