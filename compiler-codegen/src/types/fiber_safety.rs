@@ -633,7 +633,22 @@ fn place_root_is_self(root: &PlaceRoot) -> bool {
     matches!(root, PlaceRoot::SelfBare | PlaceRoot::SelfField(_))
 }
 
+// D423 R2: these operations lower to pure integer intrinsics. Require a
+// proven integer receiver, including blanket methods on integer type sets.
+fn integer_receiver(fd: &FnDecl, checker: &super::TypeCheckCtx) -> bool {
+    let Some(r) = &fd.receiver else { return false };
+    if let Some(g) = fd.generics.iter().find(|g| g.name == r.type_name) {
+        return g.bounds.iter().any(|b| {
+            let TypeRef::Named { path, generics, span, .. } = b else { return false };
+            path.len() == 1 && generics.is_empty()
+                && checker.typeset_all_scalar(&path[0], span.file_id, &mut HashSet::new())
+        });
+    }
+    super::ResolvedType::scalar_from_int_name(&r.type_name).is_some() || r.type_name == "byte"
+}
+
 struct PassBCtx<'a> {
+    integer_receiver: bool,
     resolved_callees: &'a HashMap<ExprId, Span>,
     fn_index: &'a HashMap<Span, &'a FnDecl>,
     guarded_params: &'a HashMap<Span, HashSet<usize>>,
@@ -1029,6 +1044,8 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                         // through ordinary functions -- was refused. A pure
                         // intrinsic is not a mutation, whatever its name;
                         // each new pure one belongs HERE, next to the others.
+                        None if ctx.integer_receiver && matches!(obj.kind, ExprKind::SelfAccess)
+                            && matches!(name.as_str(), "overflowing_add" | "overflowing_sub" | "overflowing_mul") => false,
                         _ if name == "offset" || name == "offset_from" || name == "compare_bytes" => false,
                         // Cross-module OR genuinely unresolved (indirect)
                         // target reached FROM a self/mut-param place:
@@ -1325,7 +1342,8 @@ fn facts_to_intra(facts: &FnFacts) -> Intra {
 /// in `module` and, iff `NOVA_DEBUG_FIBER_SAFETY=1`, prints the counters
 /// dump this phase's acceptance invariant reads (§4 of the p238-f1 brief:
 /// "число бирок == число функций+методов").
-pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap<Span, FnSafety> {
+pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Span, FnSafety> {
+    let resolved_callees = &*checker.resolved_callees.borrow();
     let fn_index = build_fn_index(module);
     if fn_index.is_empty() {
         return HashMap::new();
@@ -1344,6 +1362,7 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
         let param_types: HashMap<String, TypeRef> =
             fd.params.iter().map(|p: &Param| (p.name.clone(), p.ty.clone())).collect();
         let ctx = PassBCtx {
+            integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
             guarded_params: &guarded_params,
@@ -3483,14 +3502,15 @@ enum ClosureRef<'e> {
 /// parameter position. Mirrors [`check_seed_points`]'s per-`Item::Fn`/
 /// `Item::Test` outer loop and full-tree inner walk shape, adapted: no
 /// seed-specific collection step, every `Call` anywhere is a candidate.
-pub fn check_param_passing(
+pub(super) fn check_param_passing(
     module: &Module,
-    resolved_callees: &HashMap<ExprId, Span>,
+    checker: &super::TypeCheckCtx,
     resolved_types: &HashMap<ExprId, super::ResolvedType>,
     tags: &HashMap<Span, FnSafety>,
     required: &RequiredParams,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
+    let resolved_callees = &*checker.resolved_callees.borrow();
     if required.reasons.is_empty() {
         return;
     }
@@ -3504,6 +3524,7 @@ pub fn check_param_passing(
         let mut closure_lets: HashMap<String, &Expr> = HashMap::new();
         collect_closure_lets(fd, &mut closure_lets);
         let ctx = PassBCtx {
+            integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
             guarded_params: &guarded_params,
@@ -3534,6 +3555,7 @@ pub fn check_param_passing(
                 let mut closure_lets: HashMap<String, &Expr> = HashMap::new();
                 ccl_walk_block(&td.body, &mut closure_lets);
                 let ctx = PassBCtx {
+                    integer_receiver: false,
                     resolved_callees,
                     fn_index: &fn_index,
                     guarded_params: &guarded_params,

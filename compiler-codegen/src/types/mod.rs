@@ -2265,7 +2265,7 @@ fn check_module_impl(
         &mut env.lock_synchronous_callbacks,
         &mut errors,
     );
-    let fiber_safety_tags = fiber_safety::run(module, &type_check_ctx.resolved_callees.borrow());
+    let fiber_safety_tags = fiber_safety::run(module, &type_check_ctx);
     perf.mark("fiber_safety::run (238 Ф.1)");
     // Plan 238 Ф.2 (D446 "Ф.8-НОВАЯ" П.2, seeding-point enforcement): every
     // call reached inside a `spawn`/`detach`/`parallel for` body must
@@ -2288,7 +2288,7 @@ fn check_module_impl(
     perf.mark("fiber_safety::compute_required_params (238 Ф.3)");
     fiber_safety::check_param_passing(
         module,
-        &type_check_ctx.resolved_callees.borrow(),
+        &type_check_ctx,
         &type_check_ctx.resolved_types_buf.borrow(),
         &fiber_safety_tags,
         &fiber_required_params,

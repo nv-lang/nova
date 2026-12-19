@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.polaris_ints_boundary
+
+fn compute(x i64) -> i64 {
+    ro a = x.checked_sub(1) ?? 0
+    ro b = a.wrapping_mul(2)
+    b.saturating_add(3)
+}
+
+fn main() Io {
+    supervised {
+        spawn {
+            if compute(4) != 9 { panic("arithmetic") }
+        }
+    }
+    println("ok")
+}
