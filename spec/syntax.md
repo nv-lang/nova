@@ -328,7 +328,8 @@ A `loop` with no `break` targeting it has type `never`. With only bare
 exits it has type `()`. With value exits it has the common type of
 their expressions, as for `match` arms. Mixing bare and value exits
 raises `E_LOOP_BREAK_MIXED`. Incompatible values raise
-`E_LOOP_BREAK_TYPE_MISMATCH`.
+`E_LOOP_BREAK_TYPE_MISMATCH`. The diagnostic points to both `break`
+expressions so you can compare their result types.
 
 ### Matching in a condition
 
