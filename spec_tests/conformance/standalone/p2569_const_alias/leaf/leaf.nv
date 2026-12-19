@@ -1,5 +1,5 @@
 // no-marker: The importer selects both names from each module.
 module p2569_const_alias.leaf
 
-export const VALUE int = 42
-export const LABEL int = 7
+export const VALUE = 42
+export const LABEL = 7

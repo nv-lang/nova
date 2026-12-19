@@ -3,18 +3,18 @@
 module standalone.t672_consume_receiver_fields
 
 type Token consume { code int }
-fn Token consume @finish() -> int {
+fn Token consume @into_finish() -> int {
     ro code = @code
     consume @
     return code
 }
 type Packet consume { consume token Token }
-fn Packet consume @finish_packet() -> int {
- ro code = @token.finish()
+fn Packet consume @into_finish_packet() -> int {
+ ro code = @token.into_finish()
  consume @
  return code
 }
 fn main() Io -> () {
  consume p = Packet { token: Token { code: 42 } }
- println(p.finish_packet())
+ println(p.into_finish_packet())
 }

@@ -1,5 +1,5 @@
 // no-marker: The importer declares its own N.
 module p2569_const_private.leaf
 
-const N int = 19
+const N = 19
 export const ANSWER = N + 23

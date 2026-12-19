@@ -18,7 +18,7 @@ fn main() Io -> () {
     consume b = Pack672 { fuse: Fuse672 { id: 2 } }
     b.release()
     consume c = Pack672 { fuse: Fuse672 { id: 3 } }
-    consume d = c.extract()
+    consume d = c.into_extract()
     consume e = d.relay()
     e.hand_on()
     consume f = Fuse672 { id: 4 }
@@ -29,7 +29,7 @@ fn main() Io -> () {
 fn Fuse672 consume @relay() -> Fuse672 => @
 fn Fuse672 consume @hand_on() -> () { finish672(@) }
 fn finish672(consume f Fuse672) -> () { f.defuse() }
-fn Pack672 consume @extract() -> Fuse672 {
+fn Pack672 consume @into_extract() -> Fuse672 {
     consume f = @fuse
     consume @
     f
