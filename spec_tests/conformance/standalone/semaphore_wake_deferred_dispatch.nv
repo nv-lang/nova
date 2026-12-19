@@ -21,7 +21,7 @@
 //
 //   P: asks a permit of an empty semaphore and parks in its queue.
 //   W: the supervised body. Once P is in the queue (sem_waiter_count) it
-//      arms the door and releases a permit: release() finds P queued, wins
+//      arms the door and releases a permit: release_n(1) finds P queued, wins
 //      P's wake under s's lock and stands in the door's hold there. The
 //      door stays HELD until W's exit from under the lock is complete.
 //      (The door fires for a wake only: a release that finds nobody
@@ -52,8 +52,9 @@ import std.runtime.sync.{wake_hold_door_arrived, wake_hold_door_release}
 import std.time.duration
 
 fn waiter(mut s Semaphore, attempted AtomicBoolCell) -> () {
-    s.acquire()
+    consume permit = s.acquire()
     attempted.store(true)
+    permit.release()
 }
 
 fn controller(held AtomicBoolCell, arrived AtomicBoolCell) -> () {
@@ -100,6 +101,8 @@ fn main() {
         println("VIOLATION: the woken fiber ran under the lock that waked it")
     } else if !attempted.load() {
         println("VIOLATION: the woken waiter never ran after the release")
+    } else if s.available_permits() != 1 {
+        println("VIOLATION: expected one returned permit")
     } else {
         println("semaphore deferred dispatch ok")
     }
