@@ -37,10 +37,10 @@ module novac.check
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{SELF_TYPE, SUM_MARKER, ALIAS_MARKER, VALUE_MARKER, PROTOCOL_MARKER}
-import ../builtins.{HANDLER_CTOR}
+import ../builtins.{HANDLER_CTOR, FORBID, is_safety_effect}
 import ../sem.{FnRow, raw_row}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
-import ../sem.{param_name_at}
+import ../sem.{param_name_at, names_of_generics}
 import ../sem.{expr_leaf_name}
 import ../sem.{repr_is_one_name}
 import ../types.{is_ty}
@@ -121,9 +121,18 @@ fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Nod
         ro c = kids[i]
         if i < row_end { continue }
         if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.RParen {
-            mut j = i + 1
-            while j < kids.len() && kids[j].is_ident() { j += 1 }
-            if j < kids.len() && kids[j].kind_of() == NodeKind.LeafNode && leaf_kind(kids[j]) == TokenKind.Arrow { row_end = j }
+            for j in i + 1..kids.len() {
+                ro next = kids[j]
+                if next.is_ident() { continue }
+                if next.kind_of() == NodeKind.LeafNode && leaf_kind(next) == TokenKind.Arrow {
+                    row_end = j
+                } else {
+                    // The identifiers are not followed by a result arrow.
+                }
+                break
+            }
+        } else {
+            // Only a closed parameter list can introduce an effect row.
         }
         match c {
             Leaf(t) => {
@@ -362,6 +371,8 @@ fn Checker mut @report_if_decl_types_undeclared(kids []Node) -> () {
                 ro ck = branch_children(c)
                 if kind == NodeKind.Generics || kind == NodeKind.Param || kind == NodeKind.RetType {
                     @check_forbid_names(ck, kids)
+                } else {
+                    // Other declaration parts have no negative effect rows.
                 }
                 if kind == NodeKind.Recv {
                     // The receiver's type stands first in the group; its
@@ -485,28 +496,19 @@ fn Checker mut @check_forbid_names(kids []Node, decl []Node) -> () {
             continue
         }
         ro name = leaf_text(c)
-        if name == "forbid" {
+        if name == FORBID {
             negative = true
             continue
         }
-        if !negative || safety_builtin(name) || @ctx.effects.def_of(name).is_some() { continue }
-        mut param = false
+        if !negative || is_safety_effect(name) || @ctx.effects.def_of(name).is_some() { continue }
+        mut params = []str.new()
         for g in decl {
             if g.kind_of() != NodeKind.Generics { continue }
-            ro gk = branch_children(g)
-            for i in 1..gk.len() {
-                if !gk[i].is_ident() || leaf_text(gk[i]) != name { continue }
-                if i == 1 || leaf_kind(gk[i - 1]) == TokenKind.Comma { param = true }
-            }
+            // Keep row parameters here. generic_names filters them for runtime type arguments.
+            params.append(names_of_generics(branch_children(g)))
         }
-        if !param {
-            @report_first_leaf_kind([]Node.of(c), "unknown effect in `forbid`: `${name}` (D493)", DiagKind.UnknownForbid)
-        }
+        if tparam_slot(name, params).is_some() { continue }
+        @report_first_leaf_kind([]Node.of(c), "unknown effect in `forbid`: `${name}` (D493)",
+            DiagKind.UnknownForbid)
     }
 }
-
-fn safety_builtin(name str) -> bool =>
-    name == "Exclusive" || name == "SameThread" || name == "Fail" ||
-    name == "Io" || name == "Net" || name == "Db" || name == "Fs" ||
-    name == "Time" || name == "Random" || name == "Log" || name == "Trace" ||
-    name == "Ask" || name == "Alloc" || name == "Detach" || name == "Blocking"

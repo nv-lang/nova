@@ -205,7 +205,7 @@ fn Checker mut @type_module_value(init Node) -> () {
     if @out.len() != mark { return }
     // SILENT-OK: typing already recorded the value's type -- nothing to add.
     if is_ty(@chan.type_if_known(init.id_of())) { return }
-    ro t = @tail_type_of(init)
+    ro t = @tail_type_of(init, TypeRead.Tail)
     if is_ty(t) {
         @record(init, t)
     } else {

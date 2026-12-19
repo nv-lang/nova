@@ -365,7 +365,7 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
     ro bmark = @out.len()
     @type_tail_value(body)
     if @out.len() == bmark {
-        @judge_return(body, @tail_type_of(body))
+        @judge_return(body, @tail_type_of(body, TypeRead.Tail))
     } else {
         // Refused while typing: the walk already spoke.
     }
@@ -505,12 +505,12 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
                 if @out.len() > emark {
                     // SILENT-OK: the tail refused itself; the walk spoke.
                 } else if explicit_exit {
-                    @judge_return(body, @tail_type_of(body))
+                    @judge_return(body, @tail_type_of(body, TypeRead.Tail))
                 } else if unitish {
                     // Legacy implicit handler exits still run for effect only.
                     // Oracle 0.1.17 rejects normal completion of Fail (#2332).
                 } else {
-                    @judge_return(body, @tail_type_of(body))
+                    @judge_return(body, @tail_type_of(body, TypeRead.Tail))
                 }
             }
         }

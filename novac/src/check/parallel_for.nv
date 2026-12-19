@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: D71 and the supervised value and capture checks.
 // Role: type the iteration tail before selecting the result channel.
-// Used by: with_typing.nv.
-// Guarded by: spec_tests/conformance/standalone/p279_parallel.
+// Used by: with_typing.nv when checking a supervised loop.
+// Guarded by: acceptance tests for parallel iteration results (plan 279).
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../sem.{branch_children, iteration_of, slice_term_of, is_unit_ty, is_value_tail_kind}
+import ../sem.{branch_children, iteration_of, is_unit_ty, is_value_tail_kind}
 import ../types.{no_ty, is_ty}
-import ../builtins.{LITERAL_PUSH, EMPTY_CTOR}
 
+/// Type a child in its own return context and record its iteration result.
 fn Checker mut @type_iteration(st Node, body Node) -> () {
     ro before = @out.len()
     ro save = @ret_expect
@@ -32,16 +32,20 @@ fn Checker mut @type_iteration(st Node, body Node) -> () {
     if @out.len() != before { return }
     ro kids = branch_children(body)
     ro i = last_branch_of(kids)
-    mut ty = @ctx.prims.unit_id
-    if i >= 0 && !tail_is_stmt_only(kids[i]) {
-        ro t = @chan.type_if_known(kids[i].id_of())
-        if is_ty(t) { ty = t } else if is_value_tail_kind(kids[i].kind_of()) {
-            ty = type_of(kids[i], @ctx, @scope, @chan)
-        }
+    if i < 0 || tail_is_stmt_only(kids[i]) {
+        @record(body, @ctx.prims.unit_id)
+        return
     }
-    @record(body, ty)
+    ro tail_node = kids[i]
+    ro t = @tail_type_of(tail_node, TypeRead.Recorded)
+    if is_ty(t) || is_value_tail_kind(tail_node.kind_of()) {
+        @record(body, if is_ty(t) { t } else { @tail_type_of(tail_node, TypeRead.Expression) })
+    } else {
+        @record(body, @ctx.prims.unit_id)
+    }
 }
 
+/// Collect non-unit iteration results into a vector with both required operations.
 fn Checker mut @type_parallel_value(st Node) -> () {
     ro mark = @out.len()
     @type_supervised_stmt(st)
@@ -55,7 +59,7 @@ fn Checker mut @type_parallel_value(st Node) -> () {
         return
     }
     ro launch = iteration_of(st)
-    ro elem = @chan.type_if_known(branch_children(launch)[0].id_of())
+    ro elem = @tail_type_of(branch_children(launch)[0], TypeRead.Recorded)
     if !is_ty(elem) {
         @reject_first_leaf_of(kids, "a parallel for collection needs a value from each iteration")
         return
@@ -64,11 +68,11 @@ fn Checker mut @type_parallel_value(st Node) -> () {
         @record(st, elem)
         return
     }
-    ro vt = slice_term_of(elem, @ctx.types, @ctx.defs, @ctx.tys)
-    if !is_ty(vt) || !@vec_op_carried(vt, EMPTY_CTOR) || !@vec_op_carried(vt, LITERAL_PUSH) {
-        @report_first_leaf_of(kids, "outside the subset: parallel result vector operations are unavailable")
-        return
+    ro vt = @collection_vector(kids, elem, false)
+    if is_ty(vt) {
+        @record(launch, vt)
+        @record(st, vt)
+    } else {
+        // The vector check already reported the unavailable operation.
     }
-    @record(launch, vt)
-    @record(st, vt)
 }

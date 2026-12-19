@@ -211,6 +211,12 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
         elem_expect = if is_ty(elem_t) { elem_t } else { elem_expect }
         i += 1
     }
+    @collection_vector(kids, elem_t, spread_seen)
+}
+
+/// Array literals and parallel collections both construct an empty vector
+/// and append elements. Require the same two operations before lowering.
+fn Checker mut @collection_vector(kids []Node, elem_t TyId, spread_seen bool) -> TyId {
     ro lit_t = slice_term_of(elem_t, @ctx.types, @ctx.defs, @ctx.tys)
     if !is_ty(lit_t) {
         @report_first_leaf_of(kids, no_slice_head_msg())

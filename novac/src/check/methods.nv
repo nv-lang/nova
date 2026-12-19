@@ -432,7 +432,8 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
 /// cut is by SUBJECT, not by size: a method call's home is this file.
 fn Checker mut @type_method_call(e Node) -> () {
     ro kids = branch_children(e)
-    if kids.len() < 3 {
+    ro end = kids.len()
+    if end < 3 {
         @report_first_leaf_of(kids, "outside the subset: a method call needs a name after the dot")
         return
     }
@@ -443,8 +444,10 @@ fn Checker mut @type_method_call(e Node) -> () {
     // Same question one line earlier than the variant door, and for the same
     // reason it names: a type name is no bound value, so the name walk would
     // refuse it as unknown and say nothing about types (registry #1150).
+    // Module functions and callable fields both consume the free-call shape.
+    ro call = kids[2..end]
     // SILENT-OK: qualified_call recorded the free target or rejected the call.
-    if @qualified_call(e, kids) { return }
+    if @qualified_call(e, kids, call) { return }
     if @report_if_path_head_unknown(kids) { return }
     // AN EFFECT-OPERATION CALL is judged BEFORE the variant door below:
     // `Fs.read("p")` wears this shape with an EFFECT name as its head, and
@@ -496,7 +499,7 @@ fn Checker mut @type_method_call(e Node) -> () {
     // receiver is typed, so each argument meets its PARAMETER's type as its
     // expectation (part 7 of p274-carina-k1, arg_expect.nv); parameter zero is
     // the receiver, so the k-th written argument stands at parameter k + 1.
-    if @out.len() == rmark && @callable_field(e, kids) {
+    if @out.len() == rmark && @callable_field(e, kids, call) {
         // SILENT-OK: callable_field recorded a local call or reported its argument error.
         @value_expect = saved_expect
         return
@@ -645,7 +648,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     if !@effect_op_head(kids) { return false }
     ro head_name = expr_leaf_name(kids[0])
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:639",
+        "novac/src/check/methods.nv:650",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -653,7 +656,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:647",
+        "novac/src/check/methods.nv:658",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
@@ -789,8 +792,8 @@ fn args_read_poisoned(kids []Node, from int, scope Scope) -> bool {
 
 
 /// Receiver methods take precedence over a record field of the same name.
-fn Checker mut @callable_field(e Node, kids []Node) -> bool {
-    ro owner = type_of(kids[0], @ctx, @scope, @chan)
+fn Checker mut @callable_field(e Node, kids []Node, call []Node) -> bool {
+    ro owner = @tail_type_of(kids[0], TypeRead.Expression)
     if !is_ty(owner) { return false }
     ro name = leaf_text(kids[2])
     ro base = @field_owner(owner)
@@ -805,7 +808,5 @@ fn Checker mut @callable_field(e Node, kids []Node) -> bool {
     }
     @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, name)
     @record(kids[0], owner)
-    mut call = []Node.new()
-    for i in 2..kids.len() { call.push(kids[i]) }
     @type_callable_value(e, call, t, name)
 }

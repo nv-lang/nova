@@ -24,6 +24,7 @@
 
 module novac.check
 
+import ../diag.{ice_at}
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{is_arg_node, arg_expr_of, identity_slots, generic_names, CalleeTarget}
@@ -119,15 +120,17 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> b
     if e.kind_of() == NodeKind.MethodCall {
         for j in 0..arity {
             ro arg = call_arg_at(kids, 1, j)
-            if !type_admits(@ctx.tys, @ctx.tys.arg(t, j), type_of(arg, @ctx, @scope, @chan)) {
+            if !type_admits(@ctx.tys, @ctx.tys.arg(t, j), @tail_type_of(arg, TypeRead.Expression)) {
                 @reject_first_leaf_of(kids, "this argument does not match the callable field's signature")
                 return true
             }
         }
         @chan.field_calls.push(t)
-    } else {
+    } else if e.kind_of() == NodeKind.Call {
         @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(cname))
         @note_if_capture(e, cname)
+    } else {
+        ice_at("novac/src/check/local_call.nv:133", "check: expected a local or field call")
     }
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeLocal(t), []TyId.new(), identity_slots(arity))
     @record(e, @ctx.tys.arg(t, arity))

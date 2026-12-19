@@ -124,18 +124,23 @@ fn Checker mut @type_tail_value(e Node) -> () {
     @value_expect = saved_expect
 }
 
-/// The type of a value tail AFTER it was typed, for the return door: what the
-/// channel recorded when it recorded anything (a literal adapted to the return,
-/// a tail `if`/`match` folded to its agreed type), else the lattice's answer.
-/// Asked only when typing refused nothing (the caller's mark), for #902's reason.
-fn Checker @tail_type_of(e Node) -> TyId {
+/// Select the evidence available at the read site after a successful typing walk.
+#impl(Equal)
+type TypeRead enum
+    | Tail       /// Prefer context and use the declared result type for anonymous constructors.
+    | Expression /// Ask the lattice in the current lexical scope.
+    | Recorded   /// Read only the channel. The safety walk no longer has the lexical scope.
+
+/// A tail uses the recorded type first and falls back to the lattice only in a live scope.
+/// Callers must check their refusal mark before asking for an expression or a tail (#902).
+fn Checker @tail_type_of(e Node, mode TypeRead) -> TyId {
     ro rec = @chan.type_if_known(e.id_of())
-    if is_ty(rec) { return rec }
+    if mode == TypeRead.Recorded || (mode == TypeRead.Tail && is_ty(rec)) { return rec }
     // An ANONYMOUS constructor (`=> { n: 1 }` for `-> Bytes`) has no type of its
     // own: the language types it by its expectation, and the lattice, asked
     // about it, ices ("anonymous constructor without a spread"). Its type IS the
     // declared return; the field door judges its fields against that record.
-    if e.kind_of() == NodeKind.RecordCtor {
+    if mode == TypeRead.Tail && e.kind_of() == NodeKind.RecordCtor {
         ro ck = branch_children(e)
         if ck.len() > 0 && ck[0].kind_of() != NodeKind.Name { return @ret_expect }
         // A NAMED constructor (`Bytes { n: 1 }`) has its own type: the lattice answers.

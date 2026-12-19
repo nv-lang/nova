@@ -187,7 +187,7 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
             ro bmark = @out.len()
             @type_tail_value(body)
             if @out.len() == bmark {
-                r = @tail_type_of(body)
+                r = @tail_type_of(body, TypeRead.Tail)
                 if infer {
                     // INFER MODE DOES NOT JUDGE AGAINST THE CANDIDATE (E2-b3):
                     // the expectation the tail met is the SYMBOLIC composite
@@ -425,5 +425,7 @@ fn Checker mut @type_local_closure(e Node) -> () {
     if is_ty(result) {
         ro sig = @ctx.tys.fn_type([]TyId.of(result))
         @record(e, sig)
+    } else {
+        // The body failed to produce a type. Do not invent a signature.
     }
 }

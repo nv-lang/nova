@@ -176,7 +176,7 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
             // Not an expression tail: the subset walk already refused this form.
         }
         if @out.len() == rmark {
-            ro value = @tail_type_of(rv)
+            ro value = @tail_type_of(rv, TypeRead.Tail)
             if @ret_unit && is_ty(value) && value != @ctx.prims.unit_id && !is_never_ty(@ctx.tys, value) {
                 @reject_first_leaf_of(kids, "a unit function cannot return a value of type `${ty_source_name(@ctx, value)}` (D20)")
             } else {

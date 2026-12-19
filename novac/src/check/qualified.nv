@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: D29, D84 and the ordinary free-call checker.
 // Role: resolve relative module qualifiers before method dispatch.
-// Used by: methods.nv, decl_forms.nv.
-// Guarded by: spec_tests/conformance/standalone/p279_import.
+// Used by: methods.nv and decl_forms.nv before resolving local calls.
+// Guarded by: acceptance tests for relative imports and function values (plan 279).
 module novac.check
 
 import ../tree.{Node, NodeKind}
@@ -10,6 +10,7 @@ import ../sem.{leaf_text, expr_leaf_name, CallForm, raw_row, no_row, arg_expr_of
 import ../types.{no_ty, TyId, is_ty}
 import ../sem.{FnRow, CalleeTarget, ParamMode, identity_slots, branch_children}
 
+/// Check whether the final identifier names a loaded relative module.
 fn Checker @known_module_alias(kids []Node) -> bool {
     if kids.len() < 4 || !kids[kids.len() - 1].is_ident() { return false }
     ro alias_name = leaf_text(kids[kids.len() - 1])
@@ -19,7 +20,8 @@ fn Checker @known_module_alias(kids []Node) -> bool {
     false
 }
 
-fn Checker mut @qualified_call(e Node, kids []Node) -> bool {
+/// Type a qualified free call unless a local shadows the qualifier.
+fn Checker mut @qualified_call(e Node, kids []Node, args []Node) -> bool {
     if @ctx.fns.relative.len() == 0 || kids[0].kind_of() != NodeKind.Name { return false }
     ro prefix = expr_leaf_name(kids[0])
     if @scope.is_bound(prefix) { return false }
@@ -34,8 +36,6 @@ fn Checker mut @qualified_call(e Node, kids []Node) -> bool {
     }
     if home == "" { return false }
     ro name = leaf_text(kids[2])
-    mut args = []Node.new()
-    for i in 2..kids.len() { args.push(kids[i]) }
     ro mark = @out.len()
     ro saved = @value_expect
     @value_expect = no_ty()
@@ -49,7 +49,8 @@ fn Checker mut @qualified_call(e Node, kids []Node) -> bool {
         if !is_arg_node(a) { continue }
         ro want = if a.kind_of() == NodeKind.NamedArg { no_ty() } else { @param_expect(row, i, pre) }
         i += 1
-        if !@is_deferred_arg(a) { @type_arg_expecting(arg_expr_of(a), want) }
+        if @is_deferred_arg(a) { continue }
+        @type_arg_expecting(arg_expr_of(a), want)
     }
     @value_expect = saved
     if @out.len() != mark { return true }
@@ -58,7 +59,8 @@ fn Checker mut @qualified_call(e Node, kids []Node) -> bool {
     match @res.lookup_in(@ctx.fns, @ctx.tys, name, key, CallForm.FreeCall, home) {
         FnFound(target) => {
             @record_free_callee(e, args, target, key)
-            if @out.len() == mark { @type_deferred_args(args, 1, false, target, key) }
+            if @out.len() != mark { return true }
+            @type_deferred_args(args, 1, false, target, key)
         }
         FnUnknown => @reject_first_leaf_of(kids, "no matching exported function in the imported module (D29)")
         FnOverloaded(_) => @reject_first_leaf_of(kids, "ambiguous call in the imported module (D84)")
@@ -70,6 +72,7 @@ fn Checker mut @qualified_call(e Node, kids []Node) -> bool {
 /// ABI has no mode slots, so only ordinary read-only parameters can enter it.
 fn Checker mut @named_fn_value(e Node, name str) -> bool => @function_value(e, name, "")
 
+/// Check that the selected row belongs to the exported interface of the qualifier.
 fn Checker @imported_target(e Node, row FnRow) -> bool {
     if e.kind_of() != NodeKind.MethodCall { return false }
     ro prefix = expr_leaf_name(branch_children(e)[0])
@@ -81,20 +84,21 @@ fn Checker @imported_target(e Node, row FnRow) -> bool {
     false
 }
 
+/// Resolve a qualified name in value position and report ambiguous exports.
 fn Checker mut @qualified_value(e Node, kids []Node) -> bool {
     if @ctx.fns.relative.len() == 0 || kids[0].kind_of() != NodeKind.Name { return false }
     ro prefix = expr_leaf_name(kids[0])
     if @scope.is_bound(prefix) { return false }
     for m in @ctx.fns.relative {
         if m.qualifier != prefix { continue }
-        if !@function_value(e, leaf_text(kids[2]), m.home) {
-            @reject_first_leaf_of(kids, "expected a unique exported function value in the imported module (D29)")
-        }
+        if @function_value(e, leaf_text(kids[2]), m.home) { return true }
+        @reject_first_leaf_of(kids, "expected a unique exported function value in the imported module (D29)")
         return true
     }
     false
 }
 
+/// Record a unique concrete free function with a read-only closure signature.
 fn Checker mut @function_value(e Node, name str, home str) -> bool {
     mut row = @res.first_row_of(name)
     mut found = []FnRow.new()
@@ -103,10 +107,10 @@ fn Checker mut @function_value(e Node, name str, home str) -> bool {
         ro visible = if home == "" { @res.free_candidate(@ctx.fns, row) } else {
             fd.handed_from == home && @ctx.fns.safety[raw_row(row)].exported
         }
-        if !fd.has_recv && !is_ty(fd.owner) && visible {
-            found.push(row)
-        }
+        ro candidate = row
         row = @res.next_row_of(row)
+        if fd.has_recv || is_ty(fd.owner) || !visible { continue }
+        found.push(candidate)
     }
     if found.len() != 1 { return false }
     ro winner = found[0]

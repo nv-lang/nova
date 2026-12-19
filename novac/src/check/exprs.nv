@@ -37,7 +37,8 @@ import ../sem.{raw_crow}
 import ../sem.{variant_range_of, VariantRow, variant_named_in}
 import ../resolve.{FnLookup}
 import ../names.{NameTable, NamespaceId}
-import ../sem.{identity_slots, CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
+import ../sem.{identity_slots, CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names}
+import ../sem.{arm_body_at}
 import ../sem.{decl_of_ty}
 import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
@@ -522,7 +523,7 @@ fn Checker mut @type_expr(e Node) -> () {
                             @chan.record_const(e.id_of(), row)
                         }
                         None => ice_at(
-                            "novac/src/check/exprs.nv:524",
+                            "novac/src/check/exprs.nv:525",
                             "check: a constant typed by name that the registry does not carry")
                     }
                 } else {
@@ -593,9 +594,10 @@ fn Checker mut @type_expr(e Node) -> () {
             match kids[1] {
                 Leaf(t) => {
                     ro owner = @scope.type_of_name(RECV_BINDING)
-                    if @fres.has_field(@ctx.fields, @field_owner(owner), t.text) {
-                        @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, @field_owner(owner), t.text)
-                        @record(e, @field_under(owner, @fres.field_type(@ctx.fields, @field_owner(owner), t.text)))
+                    ro base = @field_owner(owner)
+                    if @fres.has_field(@ctx.fields, base, t.text) {
+                        @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
+                        @record(e, @field_under(owner, @fres.field_type(@ctx.fields, base, t.text)))
                     } else {
                         @refuse(t, "unknown field: this type has no field with this name")
                     }

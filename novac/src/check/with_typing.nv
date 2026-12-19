@@ -160,7 +160,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             // The contextual door answered; no second typing pass is needed.
         }
         if @out.len() == hmark {
-            ro hty = @tail_type_of(kids[hexpr_at])
+            ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
                 // A VALUE-TYPE kind is refused. The condition names the kinds
@@ -239,7 +239,7 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
     ro saved_split = @sup_split_depth
     @sup_split_depth = 0
     ro saved_depth = @sup_depth
-    if orphan { @sup_depth = 0 }
+    @sup_depth = if orphan { 0 } else { saved_depth }
     if parallel_child(st) {
         @type_iteration(st, sbody)
     } else {
@@ -259,12 +259,16 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
         if @scope.binds[c.bind_row].mode == ParamMode.ModeConsume || @is_owned_kind(kinds, c.type_id) {
             mut transferred = false
             for name in moved {
-                if @chan.binding_read(name.id_of()) == @chan.capture_binding(c) { transferred = true }
+                if @chan.binding_read(name.id_of()) != @chan.capture_binding(c) { continue }
+                transferred = true
+                break
             }
             if !transferred {
                 @report_first_leaf_kind(skids, "linear capture `${c.name}` requires explicit consume transfer", DiagKind.LinearCapture)
                 return
             }
+        } else {
+            // Ordinary captures need no explicit transfer.
         }
         if c.by_ref && !@is_mut_alias_safe(c.type_id) {
             ro reason = if orphan { "detach captures mutable binding `${c.name}` by reference across fibers" }
@@ -272,7 +276,7 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
             @report_first_leaf_kind(skids, reason, DiagKind.ConcurrentCapture)
             return
         } else if orphan && c.by_ref {
-            @report_first_leaf_of(skids, "outside the subset: detached references require a shared heap cell (D431)")
+            @report_first_leaf_of(skids, "outside the subset: detached references require a shared heap cell (E4, D431)")
             return
         } else {
             // A copy (`ro`), or a `mut` of a vouched type: it may cross.
