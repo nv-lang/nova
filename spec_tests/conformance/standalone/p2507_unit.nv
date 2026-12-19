@@ -1,4 +1,4 @@
-module conformance.p2507_unit
+module standalone.p2507_unit
 
 fn twice(n int) => n * 2
 fn empty() { return }

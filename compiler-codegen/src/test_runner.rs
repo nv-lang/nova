@@ -4320,6 +4320,22 @@ fn is_folder_module_dir(files: &[PathBuf]) -> bool {
     decls.iter().all(|d| d == first)
 }
 
+/// #2537: one independent module splits the entire conformance CU into
+/// single-file jobs. Check the real inputs without compiling the suite.
+#[test]
+fn conformance_root_is_one_folder_module() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec_tests/conformance");
+    let peers: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "nv"))
+        .collect();
+    assert!(
+        is_folder_module_dir(&peers),
+        "independent fixtures belong in spec_tests/conformance/standalone/"
+    );
+}
+
 /// Plan 169.1 Ф.8: хотя бы один peer содержит `test "` блок?
 /// Читаем тела файлов — вызывается только для подтверждённых folder-module
 /// (is_folder_module_dir уже прошёл), поэтому I/O здесь оправдан.

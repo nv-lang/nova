@@ -1,5 +1,5 @@
 // EXPECT_STDOUT 42
-module conformance.p279_named_value
+module standalone.p279_named_value
 
 fn inc(n int) -> int => n + 1
 fn apply_one(f fn(int) -> int) -> int => f(41)

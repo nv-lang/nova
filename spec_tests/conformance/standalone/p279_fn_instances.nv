@@ -1,5 +1,5 @@
 // EXPECT_STDOUT ok
-module conformance.p279_fn_instances
+module standalone.p279_fn_instances
 
 type Tasks {
     plain []fn() -> ()
