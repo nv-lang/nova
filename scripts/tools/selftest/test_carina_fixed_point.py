@@ -64,7 +64,7 @@ class FixedPoint(unittest.TestCase):
                         kwargs["stdout"].write(emit(args[0]))
                 return subprocess.CompletedProcess(cmd, 0)
 
-            with patch.dict("os.environ", {"NOVAC_UNIT": "1"}), patch("subprocess.run", runner):
+            with patch.dict("os.environ", {"NOVAC_UNIT": "1"}, clear=True), patch("subprocess.run", runner):
                 verified = build(root, seed, work)
             self.assertEqual(len(emitters), len(generations))
             self.assertEqual(len(set(emitters)), len(generations))
