@@ -19429,6 +19429,17 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<bool> {
+        self.overload_applicability_with_subst(callee, args, gs, scope, None)
+    }
+
+    fn overload_applicability_with_subst(
+        &self,
+        callee: &FnDecl,
+        args: &[CallArg],
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        subst: Option<&HashMap<String, TypeRef>>,
+    ) -> Option<bool> {
         let bindings = crate::argbind::bind_call_args(&callee.params, args).ok()?;
         let callee_gs = fn_generic_scope(callee);
         // #1451: a candidate is only being asked -- its `#coerce` verdicts must not
@@ -19441,15 +19452,22 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => continue,
             };
             let Some(param) = callee.params.get(pi) else { continue; };
+            let instantiated;
+            let ty = if let Some(subst) = subst {
+                instantiated = subst_typeref(&param.ty, subst);
+                &instantiated
+            } else {
+                &param.ty
+            };
             if param.is_variadic {
                 // №1014 (probe p38): a variadic element lands in the ELEMENT type
                 // of the packed `[]T` — judge it by the same door, applicability
                 // only (this loop is a candidate probe, it pushes no diagnostics;
                 // the definite site below does).
                 let Some(arg) = args.get(ai) else { continue; };
-                let Some((_, va)) = generic_args(&param.ty) else { continue; };
+                let Some((_, va)) = generic_args(ty) else { continue; };
                 let Some(elem) = va.first() else { continue; };
-                let against_c: &TypeRef = if arg.is_spread() { &param.ty } else { elem };
+                let against_c: &TypeRef = if arg.is_spread() { ty } else { elem };
                 if let Compat::Bad { .. } | Compat::Narrowing { .. } =
                     self.assignable(arg.expr(), against_c, gs, &callee_gs, scope)
                 {
@@ -19479,10 +19497,10 @@ impl<'a> TypeCheckCtx<'a> {
             // here — that helper's `typeref_equal` would never match a
             // generic candidate's OWN typevars against the caller's concrete
             // closure types, even on the CORRECT sibling.
-            if !self.closure_arg_arity_ok(&param.ty, arg.expr()) {
+            if !self.closure_arg_arity_ok(ty, arg.expr()) {
                 return Some(false);
             }
-            let compat = self.assignable(arg.expr(), &param.ty, gs, &callee_gs, scope);
+            let compat = self.assignable(arg.expr(), ty, gs, &callee_gs, scope);
             if matches!(compat, Compat::Bad { .. } | Compat::RecordLit { .. }) {
                 return Some(false);
             }
@@ -20270,6 +20288,7 @@ impl<'a> TypeCheckCtx<'a> {
                             }));
                         // #2479: call results must reach the fixed-array method gate.
                         matches!(self.spell_through_aliases(t), TypeRef::FixedArray(..))
+                            || self.blanket_method_names.contains_key(method_name)
                             || needs_check || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
@@ -20518,11 +20537,34 @@ impl<'a> TypeCheckCtx<'a> {
             .and_then(|d| self.methods_by_decl.get(&d))
             .filter(|(n, _)| n == type_name)
             .map(|(_, m)| m);
-        let Some(methods) = methods_of_recv.or_else(|| self.sig.method_table.get(type_name)) else {
-            return;
-        };
-        let Some(overloads) = methods.get(method_name) else {
-
+        let direct = methods_of_recv.or_else(|| self.sig.method_table.get(type_name))
+            .and_then(|methods| methods.get(method_name));
+        // #2550: bare receiver parameters are indexed under their own names.
+        // Keep concrete methods and intrinsics ahead of the blanket fallback.
+        let mut blankets = Vec::new();
+        if direct.is_none() && self.blanket_method_names.contains_key(method_name)
+            && !gs.contains_key(type_name)
+            && !self.record_fields_for(type_name).is_some_and(|fields|
+                fields.iter().any(|field| field.name == method_name))
+            && !crate::codegen::emit_c::CEmitter::primitive_instance_method_known(type_name, method_name)
+        {
+            for methods in self.sig.method_table.values() {
+                let Some(group) = methods.get(method_name) else { continue };
+                for &f in group {
+                    let Some(r) = &f.receiver else { continue };
+                    if !matches!(r.kind, ReceiverKind::Instance) { continue; }
+                    let Some(g) = f.generics.iter().find(|g| g.name == r.type_name) else { continue };
+                    if g.bounds.iter().any(|b| self.set_accepts(b, type_name, &mut HashSet::new()) == Some(false)) {
+                        continue;
+                    }
+                    blankets.push(f);
+                }
+            }
+        }
+        let Some(overloads) = direct.or_else(|| (!blankets.is_empty()).then_some(&blankets)) else {
+            if methods_of_recv.is_none() && !self.sig.method_table.contains_key(type_name) {
+                return;
+            }
             // [M-172.1-sync-extern-narrowing-migration] (U.1.3b, §6): для
             // SIG-COMPLETE builtin-типа (его ПОЛНЫЙ метод-набор приходит из
             // builtin_sig_modules — sync.nv externs) неизвестный метод — ЧИСТАЯ
@@ -20635,8 +20677,16 @@ impl<'a> TypeCheckCtx<'a> {
         // expression (E7001, the generic path's own closure-arg-return
         // inference only recognizes a bare `ClosureLight`).
         let mut compat_fns: Vec<&FnDecl> = Vec::new();
+        // D66: bind both spellings before probing each overload and reuse the
+        // same binding for the selected signature's argument diagnostics.
+        let blanket_subst = |f: &FnDecl| {
+            if blankets.is_empty() { return None; }
+            let r = f.receiver.as_ref()?;
+            Some(HashMap::from([(r.type_name.clone(), rt.clone()), ("Self".into(), rt.clone())]))
+        };
         for f in overloads {
-            match self.overload_applicability(f, args, gs, scope) {
+            let subst = blanket_subst(f);
+            match self.overload_applicability_with_subst(f, args, gs, scope, subst.as_ref()) {
                 Some(true) => {
                     any_arity = true;
                     compat_spans.push(f.span);
@@ -20832,11 +20882,10 @@ impl<'a> TypeCheckCtx<'a> {
         // non-primitive receivers (U.3.2) above; builtin `Vec`/user generics both covered.
         if let Some(sp) = chosen_span {
             if let Some(f) = overloads.iter().find(|o| o.span == sp) {
-                let mut subst = f.receiver.as_ref()
-                    .map(|r| build_recv_subst(r, &recv_ty))
-                    .unwrap_or_default();
-                // D119: brackets on an instance call bind the method's own
-                // parameters, independently of the receiver's type arguments.
+                let mut subst = blanket_subst(f).or_else(|| {
+                    f.receiver.as_ref().map(|r| build_recv_subst(r, &recv_ty))
+                }).unwrap_or_default();
+                // D119: brackets bind method parameters independently of the receiver.
                 for (g, ty) in f.generics.iter().zip(explicit.unwrap_or_default()) {
                     subst.insert(g.name.clone(), ty.clone());
                 }
