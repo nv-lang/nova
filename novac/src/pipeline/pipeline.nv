@@ -48,7 +48,7 @@ import ../check.{check, check_instance, derive_serialize_text, DerivedText}
 import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
-import ../sem.{Ctx, collect, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
+import ../sem.{Ctx, CheckOut, collect, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
 import ../sem.{EmbedTable}
 import ../types.{TyId}
 
@@ -575,7 +575,7 @@ export fn compile_with_embeds(text str, decls []Node, interop InteropTable, embe
     // and is refused by emit: two verdicts about one file, which is the shape
     // this compiler exists to stop repeating.
     mut reach = reachable(tree, ctx, chan)
-    ro (idiags, _) = instances_of(tree, src, ctx, reach, decls)
+    ro (idiags, _) = instances_of(tree, src, ctx, reach, decls, chan)
     derived_named(idiags, fr)
 }
 
@@ -686,7 +686,7 @@ fn decl_of_row(tree Node, ctx Ctx, row FnRow) -> Option[Node] {
 /// callees are known only once it is typed, so the walk is a WORKLIST: each
 /// such body grows the set (`Reach @grow`), and the loop runs until the set
 /// stops growing -- `Vec[Pt] @push` reaches `@reserve`, which reaches `@cap`.
-fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Node) -> ([]Diagnostic, []Instantiation) {
+fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Node, file_out CheckOut) -> ([]Diagnostic, []Instantiation) {
     mut diags = []Diagnostic.new()
     mut insts = []Instantiation.new()
     // Node ids are handed out per FILE and the root takes the last one, so the
@@ -697,8 +697,10 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
     // A FIXPOINT over rounds: a round types the instances the previous one
     // added (`done..upto`, the range evaluated once), and the set may grow
     // while it runs; the loop stops when a round adds nothing.
+    ro locals = file_decls(tree)
     mut done = 0
     while done < reach.instances().len() {
+        mut changed = false
         ro upto = reach.instances().len()
         for k in done..upto {
             ro it = reach.instances()[k]
@@ -716,7 +718,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
                     // such instance exists; so the set grows here, from the
                     // concrete channel, through the door a handed body takes.
                     if idiags.len() == 0 {
-                        ro _ = reach.grow(decl, ctx, ichan)
+                        changed = reach.grow(decl, ctx, ichan) || changed
                     } else {
                         // SILENT-OK: the body's refusals are the verdict; its callees are not walked.
                     }
@@ -730,12 +732,12 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
                     // broken invariant -- a call to a body novac does not compile
                     // is refused BY NAME in check.
                     ro decl = ctx.handed.decl_of(it.row) ?? ice_at(
-                        "novac/src/pipeline/pipeline.nv:732",
+                        "novac/src/pipeline/pipeline.nv:734",
                         "pipeline: an instance of a row with no body novac was handed")
                     ro t = ctx.handed.tree_of(it.row)
                     if t < 0 || t >= decls.len() {
                         ice_at(
-                            "novac/src/pipeline/pipeline.nv:737",
+                            "novac/src/pipeline/pipeline.nv:739",
                             "pipeline: a handed body names a declaration tree outside the decls")
                     } else {
                         // The tree the body was read from.
@@ -744,7 +746,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
                     // The ORIGINAL text, not a reserialized copy: a position is a
                     // slice's distance from the buffer it was cut from.
                     ro htext = ctx.interop.decl_text(t) ?? ice_at(
-                        "novac/src/pipeline/pipeline.nv:746",
+                        "novac/src/pipeline/pipeline.nv:748",
                         "pipeline: a handed body to instantiate, but the declarations were handed undescribed")
                     ro hname = ctx.interop.decl_name(t)
                     ro hsrc = SourceText { text: htext }
@@ -763,7 +765,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
                                                 message: "in the instance of `${ctx.fns.rows[raw_row(it.row)].name}`: ${d.message}" })
                     }
                     if idiags.len() == 0 {
-                        ro _ = reach.grow(decl, ctx, ichan)
+                        changed = reach.grow(decl, ctx, ichan) || changed
                     } else {
                         // SILENT-OK: the body's refusals are the verdict; its callees are not walked.
                     }
@@ -772,6 +774,11 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach, decls []Nod
                                                src_name: path_base(hname) })
                 }
             }
+        }
+        if changed {
+            reach.close_local(locals, ctx, file_out)
+        } else {
+            // No instance discovered another local callable.
         }
         done = upto
     }
@@ -802,7 +809,7 @@ export fn compile_to_c_with_embeds(text str, decls []Node, interop InteropTable,
     // WHICH callables exist is mono's decision, and it is taken once, here:
     // the emitter is handed the answer, not the collector (E2-b2).
     mut reach = reachable(tree, ctx, chan)
-    ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls)
+    ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls, chan)
     if idiags.len() > 0 {
         return (derived_named(idiags, fr), "")
     }
