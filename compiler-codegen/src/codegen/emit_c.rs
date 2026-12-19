@@ -26125,45 +26125,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Some((mangled, type_args_c))
     }
 
-    /// #2538: both generic call passes must type the callback under its
-    /// own parameters. A local from another function cannot supply them.
-    fn callback_result_c(&self, arg: &Expr, formal: &[TypeRef], subst: &[(String, Option<String>)]) -> String {
-        match &arg.kind {
-            ExprKind::ClosureLight { params, body } => {
-                let tail = match body {
-                    ClosureBody::Expr(e) => e.as_ref(),
-                    ClosureBody::Block(b) => match b.trailing.as_deref() {
-                        Some(e) => e,
-                        None => return String::new(),
-                    },
-                };
-                let mut saved = Vec::new();
-                for (p, ty) in params.iter().zip(formal) {
-                    let c = self.apply_type_subst_to_ref(ty, subst)
-                        .or_else(|| self.type_ref_to_c(ty).ok());
-                    if let Some(c) = c {
-                        let prev = self.closure_param_type_overrides.borrow_mut().insert(p.name.clone(), c);
-                        saved.push((p.name.clone(), prev));
-                    }
-                }
-                let result = self.infer_expr_c_type(tail);
-                let mut overrides = self.closure_param_type_overrides.borrow_mut();
-                for (name, prev) in saved.into_iter().rev() {
-                    match prev {
-                        Some(old) => { overrides.insert(name, old); }
-                        None => { overrides.remove(&name); }
-                    }
-                }
-                if result == "void*" { String::new() } else { result }
-            }
-            ExprKind::ClosureFull(sb) => sb.return_type.as_ref()
-                .and_then(|rt| self.type_ref_to_c(rt).ok())
-                .filter(|t| t != "void*")
-                .unwrap_or_default(),
-            _ => String::new(),
-        }
-    }
-
     /// Plan 48 Ф.0: resolve concrete type args for a generic fn call.
     /// Returns Vec<(param_name, c_type)> or Err with a helpful message (R5).
     /// Priority: turbofish > arg-type inference > return-type context.
