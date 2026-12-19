@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 42
+module none_comparison
+
+fn absent() -> Option[int] => None
+fn present() -> Option[int] => Some(0)
+fn counted() Io -> Option[int] {
+    println(7)
+    Some(0)
+}
+
+fn main() Io {
+    assert(absent() == None)
+    assert(None != present())
+    assert(None == absent())
+    assert(present() != None)
+    assert(!(present() == None))
+    assert(!(None != absent()))
+    assert(counted() != None)
+    println(42)
+}

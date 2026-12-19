@@ -377,6 +377,7 @@ export type FnTable {
     selections NameTable /// Most recent selected import by local spelling.
     selection_prev []int /// Previous selection with the same spelling by relative row.
     relative []RelativeModule /// explicit module qualifiers bound to declarations by the program
+    plain_call []bool /// True only for harvested declarations without unsafe or explicit effects.
     safety []SafetyContract /// D493, indexed by the same resolved FnRow
     params []ParamDef /// parameters of every callable -- type AND mode in one row, addressed by FnDef.param_off/param_cnt
     own_cnt int /// how many LEADING rows this file declared; the rest are signatures read from declarations
@@ -386,7 +387,8 @@ export type FnTable {
 
 /// An empty callable registry.
 export fn FnTable.new() -> FnTable =>
-    { rows: []FnDef.new(), safety: []SafetyContract.new(), relative: []RelativeModule.new(),
+    { rows: []FnDef.new(), safety: []SafetyContract.new(), plain_call: []bool.new(),
+      relative: []RelativeModule.new(),
       import_errors: []ImportIssue.new(),
       unavailable_exports: []int.new(), missing_exports: []RelativeModule.new(),
       private_aliases: NameTable.new(NamespaceId.NsDefs),
@@ -505,6 +507,7 @@ export fn FnTable mut @add(name str, ret_id TyId, has_recv bool, param_ids []Par
         @tbounds.push(if i < tparam_bounds.len() { tparam_bounds[i] } else { "" })
         @tlinear.push(false)
     }
+    @plain_call.push(false)
     @safety.push(safety_contract([]Node.new()))
     @rows.push(FnDef { name, ret_id, param_off: off, param_cnt: param_ids.len(), has_recv,
                         tparam_off: toff, tparam_cnt: tparam_names.len(), ret_ro, ret_self, handed_from,
@@ -873,4 +876,13 @@ export fn FnTable mut @resolve_result(row FnRow, resolved TyId) -> ()
 export type ImportIssue {
     site_id int /// Import node in the current unit.
     message str /// Explanation including the unresolved path.
+}
+
+/// An implicit conversion cannot supply an unsafe context or an effect.
+fn plain_signature(kids []Node) -> bool {
+    for k in kids {
+        if k.kind_of() == NodeKind.EffectItem { return false }
+        if k.kind_of() == NodeKind.LeafNode && leaf_kind(k) == TokenKind.KwUnsafe { return false }
+    }
+    true
 }

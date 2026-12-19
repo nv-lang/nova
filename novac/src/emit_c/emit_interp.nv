@@ -26,6 +26,8 @@ import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, is_value_record
 import ../sem.{c_method_symbol}
 import ../sem.{c_ident}
 import ../sem.{c_shell_display}
+import ../sem.{row_recv_by_pointer, is_place_expr, c_overload_symbol, c_type}
+import ../lower.{no_local}
 import ../builtins.{DISPLAY_METHOD}
 import ../types.{TyId}
 import ../tree.{Node, NodeKind, raw_node}
@@ -113,6 +115,15 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
                         }
                     }
                     ro row = iref.callable_row()
+                    // THE D410 FALLBACK: the row is the type's own `@to_str()`,
+                    // not a display -- the slot's value goes through it ONCE
+                    // and the `str` it answers into the builder. Told apart by
+                    // the row the checker recorded: a display row is recorded
+                    // only when the display route was taken.
+                    if @ctx.fns.rows[raw_row(row)].name != DISPLAY_METHOD {
+                        @emit_interp_to_str(c, slot_t, row, sb)
+                        continue
+                    }
                     // THE SUBSTITUTION COMES FROM THE CHANNEL, not from an
                     // empty vector: for a generic instance the symbol is
                     // spelled from its type arguments, and an empty one names
@@ -146,6 +157,68 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
     ro tmp = "_novac_istr_t${@fresh_uniq()}"
     @body.append("    nova_str ${tmp} = Nova_StringBuilder_consume_into_str(${sb});\n")
     tmp
+}
+
+/// THE D410 FALLBACK at emission: `<to_str>(recv)` appended to the slot's
+/// builder. The receiver is read ONCE -- wherever it is not read in place, it
+/// is laid down in a temporary first and the temporary's address is passed.
+///
+/// VALUE OR POINTER: asked of the row through the same door a written method
+/// call asks (`emit_args.nv`, the receiver slot) -- `row_recv_by_pointer`. A
+/// `value` record up to three words crosses by copy and the expression stands
+/// bare; a larger one, a `mut`-ruled one or a plain record crosses as it is,
+/// a pointer in C. This is the cell the oracle's own carrier hit
+/// (`[M-187-interp-to_str-fallback-valuerecord-recv]`): the by-value record
+/// reached a function that takes `NovaValue_X*`.
+///
+/// A PLACE (a name, a field of one, a node the lowering already spilled) has
+/// its address taken directly. Anything else -- a call's result, a record
+/// literal -- is a C rvalue: `&(rvalue)` is not C, so it is assigned to a
+/// temporary of its own type first (`c_type`), exactly what `spill_value_receiver`
+/// does for a written call. The lowering does not do it here: its walk stops at
+/// the interpolated literal (H2), so the slot's own constructions are this
+/// emitter's.
+///
+/// WHOSE SYMBOL: the fork a written call makes (`emit_expr.nv`, the method-call
+/// branch) -- a body of ours is named by `c_callable`, a row the shell emits by
+/// `c_overload_symbol` over the receiver's type. The checker asked the same
+/// fork before recording the row (`to_str_shape_ok`).
+fn Emitter mut @emit_interp_to_str(c Node, t TyId, row FnRow, sb str) -> () {
+    ro ours = @ctx.body_ours(row, []TyId.new())
+    ro sym = if ours { c_callable(@ctx, row, []TyId.new()) } else { c_overload_symbol(@ctx, row, t, []TyId.new()) }
+    ro by_ptr = row_recv_by_pointer(@ctx, row)
+    // IN A LOCAL ALREADY? The lowering's spill of this very node prints as
+    // the local's name (`@emit_expr`'s head), which is a place. A MOVE of an
+    // affine binding is NOT one, though its node is a name: `@emit_expr` wraps
+    // it in a flag set `(flag = 1, x)`, a C rvalue.
+    ro moved = @out.gone_binder(c.id_of()) >= 0
+    ro place = !moved && (is_place_expr(c) || @lo.ir.local_of_node(c.id_of()) != no_local())
+    mut tmp = ""
+    if by_ptr && !place {
+        tmp = "_novac_itr_t${@fresh_uniq()}"
+        @body.append("    ${c_type(@ctx, t)} ${tmp} = ")
+        @emit_expr(c)
+        @body.append(";\n")
+    } else {
+        // Read in place below: a by-copy receiver, or a place's address.
+    }
+    @body.append("    Nova_StringBuilder_method_append(${sb}, ${sym}(")
+    if by_ptr {
+        @body.append("(&")
+    } else {
+        // A by-copy receiver stands bare.
+    }
+    if tmp == "" {
+        @emit_expr(c)
+    } else {
+        @body.append(tmp)
+    }
+    if by_ptr {
+        @body.append(")")
+    } else {
+        // Nothing was opened.
+    }
+    @body.append("));\n")
 }
 
 /// THE SYNTHESIZED memberwise `@display` of a gated record, printed INTO the
@@ -185,7 +258,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
     @body.append("(\", .len=${escaped_byte_len(td.name) + 1}});\n")
     match field_range_of(td) {
         None => ice_at(
-            "novac/src/emit_c/emit_interp.nv:187",
+            "novac/src/emit_c/emit_interp.nv:260",
             "emit: a synthesized display for a type with no field rows -- the judge admits a record with at least one field")
         Some((first, cnt)) => {
             for i in 0..cnt {
@@ -197,7 +270,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
                 ro fd = @ctx.fields.rows[raw_frow(first) + i]
                 match prim_row_of(@ctx.tys, fd.type_id) {
                     None => ice_at(
-                        "novac/src/emit_c/emit_interp.nv:199",
+                        "novac/src/emit_c/emit_interp.nv:272",
                         "emit: a synthesized display over a non-primitive field -- the judge admits primitives only")
                     Some(row) => {
                         ro call = display_call_of(@ctx, row)
@@ -257,10 +330,10 @@ fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
             DisplayCall { head: c_shell_display(ctx, "16int_display_spec"), cast: "(nova_int)",
                           tail: "((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
-        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:260", "emit_c: a unit interpolation slot passed the checker")
-        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:261", "emit_c: an any interpolation slot passed the checker")
+        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:333", "emit_c: a unit interpolation slot passed the checker")
+        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:334", "emit_c: an any interpolation slot passed the checker")
         PfNever => ice_at(
-            "novac/src/emit_c/emit_interp.nv:262",
+            "novac/src/emit_c/emit_interp.nv:335",
             "emit_c: a never interpolation slot reached the display door -- the slot door prints it as a statement")
     }
 }

@@ -8,7 +8,9 @@
 // Role: layer 7 -- resolution of a method call. `calls.nv` is its sibling for a
 //       FREE call, and the split is the language's own: it keeps the two
 //       spellings apart, so resolution keeps them apart too.
-// Used by: typing.nv (the one caller, from the expression walk).
+// Used by: typing.nv (the one caller, from the expression walk); the D410
+//          `@to_str()` fallback of an interpolation slot (exprs.nv, after the
+//          two display routes declined).
 // Guarded by: check-novac-file-size.py (this file exists because typing.nv
 //             crossed a thousand lines), check-novac-no-cascade.sh, the pipeline
 //             module tests.
@@ -22,7 +24,8 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../lex.{Token}
 import ../types.{TyId, is_ty, no_ty}
-import ../builtins.{TypeKind, RESULT_SUM}
+import ../builtins.{TypeKind, RESULT_SUM, TO_STR_METHOD}
+import ../sem.{ParamMode}
 import ../diag.{ice_at}
 import ../names.{raw_decl}
 import ../resolve.{FnLookup}
@@ -227,6 +230,107 @@ fn Checker @only_row_on_receiver(name str, key []ArgSpec) -> Option[FnRow] {
     }
     if raw_row(found) < 0 { return None }
     Some(found)
+}
+
+/// The lookup key of an interpolation slot's `@to_str()` (D410): the slot's
+/// type as the receiver, and nothing else -- the fallback takes no argument.
+fn Checker @interp_to_str_key_of(t TyId) -> []ArgSpec {
+    mut key = []ArgSpec.new()
+    key.push(ArgSpec { type_id: t, cls: ArgClass.ArgRo, name: "", lit: LitArg.NotLit })
+    key
+}
+
+/// THE D410 FALLBACK OF A SLOT (amended 2026-07-14): the one `@to_str` row
+/// declared on the slot's own concrete type, or None.
+///
+/// Read through the name's chain rather than the resolver, because the question
+/// is not "which row fits a call" but "did the TYPE AUTHOR write a `to_str`":
+///
+///  * the receiver's declared type is the slot's type, EXACTLY. The bare-T
+///    blanket `fn[T] T @to_str() => "${@}"` has a type parameter there and does
+///    not count -- through it a slot would ask itself again;
+///  * a generic INSTANCE (`Box[int]`) answers None: its symbol is spelled from
+///    the type arguments (`c_instance_method`), and that spelling is the
+///    display branch's work, not this door's (274.7 B1b-3);
+///  * two rows on one type answer None. The oracle takes the first and the
+///    spec outranks it: no silent choice (D84).
+///
+/// The row's SHAPE is judged apart, by `@to_str_shape_ok`, so that a written
+/// `@to_str` of the wrong shape is refused by its own name and not as absent.
+fn Checker @interp_to_str_row(key []ArgSpec) -> Option[FnRow] {
+    if key.len() == 0 { return None }
+    ro t = key[0].type_id
+    if !is_ty(t) || @ctx.tys.kind_of(t) == TypeKind.TkApp { return None }
+    mut found = no_row()
+    mut r = @res.first_row_of(TO_STR_METHOD)
+    while raw_row(r) >= 0 {
+        ro here = r
+        r = @res.next_row_of(r)
+        ro fd = @ctx.fns.rows[raw_row(here)]
+        if !fd.has_recv || fd.param_cnt == 0 || fd.tparam_cnt != 0 { continue }
+        if @ctx.fns.params[fd.param_off].type_id != t { continue }
+        if raw_row(found) >= 0 { return None }
+        found = here
+    }
+    if raw_row(found) < 0 { return None }
+    Some(found)
+}
+
+/// Is this the `@to_str()` the fallback CALLS: a `ro @` receiver and nothing
+/// else, answering a `str`?
+///
+/// Each clause is a wrong program if emitted:
+///  * `-> str`: the result goes straight into the slot's builder. The oracle's
+///    emitter picks the first instance row of the name without reading its
+///    result type, and anything but `str` is a C type error there;
+///  * no parameter: the call passes the receiver alone;
+///  * `ro @`: a `mut`/`consume` receiver needs a mutable place or an owned
+///    value, and a slot's expression may be neither (`${mk()}`). The written
+///    call refuses exactly those receivers; the implicit one does not know how.
+fn Checker @to_str_shape_ok(row FnRow) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if fd.param_cnt != 1 || fd.ret_self { return false }
+    if fd.ret_id != @ctx.prims.str_id { return false }
+    ro p = @ctx.fns.params[fd.param_off]
+    if p.mode != ParamMode.ModeRo { return false }
+    // THE SYMBOL must exist to be called: a body of the program's is emitted
+    // here, a shell row is asked of the shell by the door a written call asks
+    // (`emit_expr.nv`, the method-call fork). A row whose symbol nobody carries
+    // is a link error after a green check.
+    if @ctx.body_ours(row, []TyId.new()) { return true }
+    @ctx.interop.has(c_overload_symbol(@ctx, row, p.type_id, []TyId.new()))
+}
+
+/// The LAST route of an interpolation slot (D410): the `@to_str() -> str` the
+/// slot's type wrote itself. Reached only after the written `@display` and the
+/// synthesized one both declined -- Display has the priority, here as in the
+/// oracle's emitter.
+///
+/// Answers FALSE only when the type wrote no `@to_str` at all: then the slot
+/// has no route and the CALLER refuses, by the one name it was refused before
+/// this route existed (`INTERP_TYPE_MSG`, still reported from one place). A
+/// row of the wrong shape is refused HERE, by its own name, and answers true --
+/// one cause, one diagnostic. A LANG error and not a subset debt: the oracle
+/// emits this call blindly, and the spec gives `@to_str` no other shape.
+///
+/// The call goes to the channel's IMPLICIT table, like the display's: the slot's
+/// value may itself be a call (`${mk()}`), so the node's `res` is taken. The
+/// substitution is empty and the binding is the receiver's one slot.
+fn Checker mut @type_interp_to_str(c Node, st TyId, ikids []Node) -> bool {
+    match @interp_to_str_row(@interp_to_str_key_of(st)) {
+        None => false
+        Some(row) => {
+            if !@ctx.fns.plain_call[raw_row(row)] { return false } // SILENT-OK: the caller refuses the slot.
+            if !@to_str_shape_ok(row) {
+                @reject_first_leaf_of(ikids, INTERP_TO_STR_MSG)
+                return true
+            }
+            @record(c, st)
+            @chan.record_implicit(c.id_of(), CalleeTarget.CalleeFn(row),
+                []TyId.new(), identity_slots(1))
+            true
+        }
+    }
 }
 
 /// Is this row a method of a DIFFERENT concrete type than the call's receiver?
@@ -651,7 +755,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     if !@effect_op_head(kids) { return false }
     ro head_name = expr_leaf_name(kids[0])
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:653",
+        "novac/src/check/methods.nv:757",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -659,7 +763,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:661",
+        "novac/src/check/methods.nv:765",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two

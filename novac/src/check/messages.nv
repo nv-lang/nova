@@ -125,6 +125,12 @@ const IMPL_REPEATED_MSG = "`#impl` is written once: several protocols go in ONE 
 
 const INTERP_TYPE_MSG = "outside the subset: an interpolation slot of a non-primitive type without its own `@display(mut f Fmt)` (`Option[T]`, a record that relies on `#impl(Display)`, a generic instance) is not compiled yet (274.7 B1b) -- every primitive family and every plain type with `@display` is"
 
+/// The slot found a concrete `@to_str` of its type (D410 fallback), but not in
+/// the one shape the fallback calls: a `ro @` receiver, no parameter, `-> str`.
+/// A refusal and not a cast: the oracle's emitter takes the first instance row
+/// of the name without reading its result type.
+const INTERP_TO_STR_MSG = "an interpolation slot falls back on `@to_str()` (D410) only when it is `@to_str() -> str` -- a `ro @` receiver, no parameter, a `str` result"
+
 /// The constant-initializer boundary of I1: substitution happens at the use
 /// site, and the hoist never ran there.
 /// D184's strict module-level partition, both directions over ONE predicate

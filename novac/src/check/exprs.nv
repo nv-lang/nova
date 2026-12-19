@@ -344,7 +344,7 @@ fn Checker mut @type_expr(e Node) -> () {
                                 @chan.record_implicit(c.id_of(),
                                     CalleeTarget.CalleeSynthDisplay(st),
                                     []TyId.new(), identity_slots(1))
-                            } else {
+                            } else if !@type_interp_to_str(c, st, ikids) {
                                 @report_first_leaf_of(ikids, INTERP_TYPE_MSG)
                                 return
                             }
@@ -807,23 +807,30 @@ fn Checker mut @type_expr(e Node) -> () {
         // a refusal in an EARLIER declaration must not stop this walk
         // (probe 2026-08-20) -- the question is about THIS expression.
         ro before = @out.len()
-        @type_expr(kids[0])
-        @type_expr(kids[2])
+        ro eq = is_equality(bin_op_of(leaf_kind(kids[1])))
+        ro reverse = eq && @is_none_operand(kids[0])
+        // Only a bare, unshadowed variant can move behind the other operand.
+        ro first = if reverse { kids[2] } else { kids[0] }
+        ro second = if reverse { kids[0] } else { kids[2] }
+        @type_expr(first)
+        ro against_none = reverse || (eq && @is_none_operand(second))
+        if !against_none {
+            @type_expr(second)
+        } else {
+            // The bare variant takes its type below, after the other operand.
+        }
         if @out.len() > before { return }
-        if @report_if_operator_needs_protocol(kids) { return }
-        // The OPERANDS' types are recorded too: equality on `str` is a method
-        // call, not a C operator, so the emitter must know what it compares —
-        // and it may only READ that, never work it out (the channel rule).
-        @record(kids[0], type_of(kids[0], @ctx, @scope, @chan))
+        if !against_none && @report_if_operator_needs_protocol(kids) { return }
+        ro first_ty = type_of(first, @ctx, @scope, @chan)
+        if against_none {
+            @type_none_comparison(e, first, second, first_ty)
+            // SILENT-OK: the comparison door records both operands and the result.
+            return
+        }
+        @record(kids[0], first_ty)
         @record(kids[2], type_of(kids[2], @ctx, @scope, @chan))
         @record(e, type_of(e, @ctx, @scope, @chan))
-        // AND THE DECISION ITSELF (274.4 §1): which callable
-        // this operator dispatches to, if it dispatches at all.
-        // Recorded here because after the checker nobody
-        // decides: the emitter reads the channel and prints.
-        // `str` equality is the one operator of the subset that
-        // lowers to a CALL; every other pair lowers to a C
-        // operator, and the ABSENCE of a callee says so.
+        // Only the checker resolves dispatch. Other operators keep their C form.
         @record_operator_callee(e, kids)
     } else if k == NodeKind.Index {
         // TYPED WHERE THE SCOPE IS (fix 2026-08-31). The element type comes

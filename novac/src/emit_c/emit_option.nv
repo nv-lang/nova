@@ -102,3 +102,12 @@ fn Emitter @option_some_test(inst TyId, tmp str) -> str {
         "${tmp}.tag == ${OPTION_SOME_TAG_C}"
     }
 }
+
+/// Emit the discriminant test around one evaluation, including a call.
+fn Emitter mut @emit_none_comparison(operand Node, negated bool) -> () {
+    ro inst = @out.type_of(operand.id_of())
+    @body.append("((")
+    @emit_expr(operand)
+    @body.append(if negated { @option_some_test(inst, ")") } else { @option_none_test(inst, ")") })
+    @body.append(")")
+}

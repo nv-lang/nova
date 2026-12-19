@@ -496,6 +496,12 @@ export const FMT_IMPL = "FmtCtx"
 /// this method its signature. A name of the language carrying a dead reference
 /// sends the next reader to a block that says the opposite.
 export const DISPLAY_METHOD = "display"
+/// The canonical "value to string" method (D410, amended 2026-07-14): a concrete
+/// `@to_str() -> str` is the LAST route of a bare interpolation slot, after the
+/// written `@display` and the synthesized one (D422 section 3). The bare-T
+/// blanket `fn[T] T @to_str() => "${@}"` is NOT that route -- it would ask the
+/// slot again.
+export const TO_STR_METHOD = "to_str"
 
 /// The `Display` protocol itself, by NAME -- what `#impl(Display)` opts into.
 ///

@@ -1,0 +1,20 @@
+// EXPECT_STDOUT verr(7)
+// EXPECT_STDOUT none
+module d410_value_to_str_slot
+
+type ValueError value { ro code int }
+fn ValueError @to_str() -> str => "verr(${@code})"
+
+type OutcomeSlot enum Present(ValueError) | Missing
+
+fn describe(slot OutcomeSlot) -> str {
+    match slot {
+        Present(err) => "${err}"
+        Missing => "none"
+    }
+}
+
+fn main() Io {
+    println(describe(Present(ValueError { code: 7 })))
+    println(describe(Missing))
+}
