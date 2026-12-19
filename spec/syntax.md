@@ -1540,8 +1540,8 @@ decreasing precedence. Parentheses group tests. For example,
 requires either system and the absence of the feature. All attributes
 must match when several apply (D99).
 
-> **Nova Oracle limitation.** The compiler can reject a second `#cfg` before a
-> function.
+Placing `#cfg(os.linux)` and `#cfg(feature.tls)` before the same
+function is equivalent to writing `#cfg(os.linux && feature.tls)`.
 
 The compiler checks declaration syntax even for an inactive function,
 but skips semantic checks of its body. Inactive functions do not

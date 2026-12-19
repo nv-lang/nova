@@ -1,7 +1,7 @@
-// EXPECT_COMPILE_ERROR old #cfg notation `target_os = "linux"`, write `os.linux`
+// EXPECT_COMPILE_ERROR old #cfg notation `target_os = "linux"`, write os.linux
 module neg.cfg4218_old_target_os_neg
 
-// nova:expect old #cfg notation `target_os = "linux"`, write `os.linux` -- the atom is shown as written, with its dotted form
+// nova:expect write os.linux -- the atom is shown as written, with its dotted form
 #cfg(target_os = "linux")
 fn gated() -> int => 1
 

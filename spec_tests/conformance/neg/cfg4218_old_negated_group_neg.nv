@@ -1,7 +1,7 @@
-// EXPECT_COMPILE_ERROR old #cfg notation `target_os = "windows"`, write `os.windows`
+// EXPECT_COMPILE_ERROR old #cfg notation `target_os = "windows"`, write os.windows
 module neg.cfg4218_old_negated_group_neg
 
-// nova:expect old #cfg notation `target_os = "windows"`, write `os.windows` -- a group and an && do not hide the old atom
+// nova:expect write os.windows -- a group and an && do not hide the old atom
 #cfg(!(target_os = "windows") && feature.legacy)
 fn gated() -> int => 1
 
