@@ -49729,7 +49729,7 @@ struct ConsumeCtx<'a> {
     reg: &'a ConsumeRegistry,
     checked_callback_bodies: &'a HashMap<Span, FnDecl>,
     checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
-    loop_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
+    resolved_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
     /// №598: приёмник ТЕКУЩЕГО метода — `(имя типа, объявлен ли consume)`.
     ///
     /// Нужен, чтобы поймать заимствующий метод, потребляющий СВОЙ ЖЕ
@@ -49940,7 +49940,7 @@ impl<'a> ConsumeCtx<'a> {
         variant_ctor_names: &'a HashSet<String>,
         checked_callback_bodies: &'a HashMap<Span, FnDecl>,
         checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
-        loop_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
+        resolved_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
     ) -> Self {
         ConsumeCtx {
             advice,
@@ -49948,7 +49948,7 @@ impl<'a> ConsumeCtx<'a> {
             reg,
             checked_callback_bodies,
             checked_slots,
-            loop_types,
+            resolved_types,
             self_recv: None,
             lin_reg,
             rebind_shadows,
@@ -50194,7 +50194,7 @@ impl<'a> ConsumeCtx<'a> {
             return Some(ty.clone());
         }
         if matches!(decl.value.kind, ExprKind::Loop { .. }) {
-            return TypeCheckCtx::resolved_to_typeref(self.loop_types.get(&decl.value.id)?, decl.value.span);
+            return TypeCheckCtx::resolved_to_typeref(self.resolved_types.get(&decl.value.id)?, decl.value.span);
         }
         turbofish_ctor_type_ref(&decl.value)
     }
@@ -52571,7 +52571,7 @@ fn check_consume(
     checked_slots: &HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    let loop_types = types.resolved_types_buf.borrow();
+    let resolved_types = types.resolved_types_buf.borrow();
     let mut reg = ConsumeRegistry::build(module, &types.colliding_type_names);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
     let mut lin_reg = LinearityRegistry::build(module);
@@ -52661,7 +52661,7 @@ fn check_consume(
                 let field_types = |name: &str| fields_for(f.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
                     &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
-                    checked_callback_bodies, checked_slots, &loop_types,
+                    checked_callback_bodies, checked_slots, &resolved_types,
                 );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
                 // effects, consulted by `check_obligations_at_exit` against
@@ -52807,6 +52807,12 @@ fn check_consume(
                         // FnBody-level trailing fluent-chain → mark chain root
                         // Consumed via the `is_fn_body_trailing` variant.
                         consume_walk_block_inner(&mut ctx, b, errors, true);
+                        // D45: a block with no result discards its tail.
+                        if !f.returns_receiver && matches!(f.return_type, None | Some(TypeRef::Unit(_))) {
+                            if let Some(t) = &b.trailing {
+                                check_discarded_temporary(&ctx, t, errors);
+                            }
+                        }
                         // Plan 100.1 (D133): exit-point checks.
                         let exit_span = b.span;
                         ctx.check_obligations_at_exit(exit_span, errors);
@@ -52843,7 +52849,7 @@ fn check_consume(
                 let field_types = |name: &str| fields_for(t.body.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
                     &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
-                    checked_callback_bodies, checked_slots, &loop_types,
+                    checked_callback_bodies, checked_slots, &resolved_types,
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
                 // Plan 100.1 (D133): exit-point checks for test scope.
@@ -53840,6 +53846,68 @@ fn channel_new_turbofish_elem(value: &Expr) -> Option<TypeRef> {
     None
 }
 
+// D133 / D432 §3: an anonymous result has no cleanup slot.
+// A fluent method returns its receiver. Follow the chain to distinguish
+// a fresh owner from an existing place (including a borrowed parameter).
+fn check_discarded_temporary(ctx: &ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic>) {
+    let tail = |b: &Block, errors: &mut Vec<Diagnostic>| {
+        if let Some(t) = &b.trailing {
+            check_discarded_temporary(ctx, t, errors);
+        }
+    };
+    match &e.kind {
+        ExprKind::Block(b) => return tail(b, errors),
+        ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+            tail(then, errors);
+            return match else_ {
+                Some(ElseBranch::Block(b)) => tail(b, errors),
+                Some(ElseBranch::If(next)) => check_discarded_temporary(ctx, next, errors),
+                None => (),
+            };
+        }
+        ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                match &arm.body {
+                    MatchArmBody::Expr(value) => check_discarded_temporary(ctx, value, errors),
+                    MatchArmBody::Block(b) => tail(b, errors),
+                }
+            }
+            return;
+        }
+        ExprKind::TupleLit(items) => {
+            for item in items {
+                check_discarded_temporary(ctx, item, errors);
+            }
+            return;
+        }
+        ExprKind::Call { .. } | ExprKind::RecordLit { .. } | ExprKind::Loop { .. } => {}
+        _ => return,
+    }
+    let ty = ctx.resolved_types.get(&e.id)
+        .and_then(|rt| TypeCheckCtx::resolved_to_typeref(rt, e.span))
+        .or_else(|| ctx.call_return_type_ref(e));
+    let Some(ty) = ty.filter(|t| ctx.lin_reg.type_is_consume(t, ctx.module)) else { return };
+    if let TypeRef::Named { path, .. } = ty.strip_modifiers() {
+        if let Some(owner) = path.last() {
+            let mut root = e;
+            while let ExprKind::Call { func, .. } = &root.kind {
+                let ExprKind::Member { obj, name } = &func.kind else { break };
+                if !ctx.reg.recv_returning.contains(&(owner.clone(), name.clone())) {
+                    break;
+                }
+                root = obj;
+            }
+            if !matches!(root.kind, ExprKind::Call { .. } | ExprKind::RecordLit { .. } | ExprKind::Loop { .. }) {
+                return;
+            }
+        }
+    }
+    errors.push(Diagnostic::new(
+        "[E_CONSUME_TEMPORARY_DISCARDED] discarded must-consume value -- bind it for cleanup or transfer ownership".to_string(),
+        e.span,
+    ));
+}
+
 fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic>) {
     match s {
         Stmt::Let(decl) => {
@@ -54255,7 +54323,10 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
         }
         // Plan 114.4 Ф.2: scope-local const — pass-through (no-op for now).
         Stmt::Const(_) => {}
-        Stmt::Expr(e) => consume_walk_expr(ctx, e, errors),
+        Stmt::Expr(e) => {
+            consume_walk_expr(ctx, e, errors);
+            check_discarded_temporary(ctx, e, errors);
+        }
         Stmt::Assign { target, op, value, .. } => {
             consume_walk_expr(ctx, value, errors);
             // Plan 201 (D188-амендмент): присваивание guarded-биндинга
