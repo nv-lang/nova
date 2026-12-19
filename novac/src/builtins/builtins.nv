@@ -862,7 +862,7 @@ export const BLOCKING_ATTR = "blocking"
 /// Statement keyword for an explicit failure payload.
 export const THROW_WORD = "throw"
 /// String payload spelling in an effect argument.
-export const STR_TYPE = "str"
+const STR_TYPE = "str"
 
 ro RESERVED_WORDS = []str.of("alias", BLOCKING_ATTR, "defer", "detach", "effect", "errdefer", "external",
     "false", "forbid", "interrupt", "lemma", "let", "loop", "okdefer", "parallel", "priv", "protocol",

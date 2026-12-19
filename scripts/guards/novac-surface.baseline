@@ -419,7 +419,7 @@
 #   and the self-build compiles it with Carina, so the name must live in the one
 #   builtins table. dist stays until Carina's own retraction cycle.
 # D31 / #2332: parse and check share INTERRUPT_WORD for explicit Fail exits.
-builtins 132
+builtins 135
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
@@ -651,7 +651,7 @@ parse 1
 # `pipeline/pipeline.nv` and `pipeline/program.nv` to remove inactive items before
 # collection/checking; `cfg_file_active` and `target_peer_active` are used by
 # `main.nv` while discovering declaration files and OS-suffixed peers.
-pipeline 21
+pipeline 22
 # 2026-08-28 (274.4 step 3): the field root gets the same cut. sem 171 -> 169:
 # has_field and field_type moved OUT to resolve (FieldIndex); resolve 11 -> 15:
 # FieldIndex, build, has_field, field_type.
@@ -1359,7 +1359,7 @@ resolve 29
 #   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
 #   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 428
+sem 440
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в
