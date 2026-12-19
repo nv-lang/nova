@@ -4,7 +4,8 @@ module consume_method_exit.pos_4
 // drop-glue -- a `@cleanup` field is not cleaned for its record, so the `consume` method
 // consumes it itself, D133). `@done` releases `@lock` and reads a plain field after it;
 // `@finish` hands `@lock` to its `@cleanup` called by name. The oracle compiles it, byte
-// for byte.
+// for byte. Each method reads the plain field, then ends the receiver with an explicit
+// `consume @` (D432, registry 221.1 No.672).
 
 type Lk consume {
     id int
@@ -16,6 +17,7 @@ fn Lk consume @cleanup(outcome ScopeOutcome) -> () {
 
 fn Lk consume @release() -> () {
     println("release ${@id}")
+    consume @
 }
 
 type Holder consume {
@@ -25,12 +27,16 @@ type Holder consume {
 
 fn Holder consume @done() -> int {
     @lock.release()
-    @n
+    ro n = @n
+    consume @
+    n
 }
 
 fn Holder consume @finish() -> int {
     @lock.cleanup(ScopeOutcome.Success)
-    @n + 10
+    ro n = @n
+    consume @
+    n + 10
 }
 
 fn main() {
