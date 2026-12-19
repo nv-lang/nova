@@ -261,10 +261,13 @@ fn Checker mut @check_stack_closures(n Node, fl RowFlow, local_only bool) -> () 
         ro id = @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1])))
         bound = id >= 0 && !fl.passed[id]
     } else {
-        // Only direct local bindings can keep a closure on the stack.
+        // No call-only local binding here.
     }
     for c in kids {
-        @check_stack_closures(c, fl, bound && c.kind_of() == NodeKind.ClosureLit)
+        // A direct handler literal is installed only for the dynamic extent of with (D31).
+        // The body is a Block, so this permission never reaches its closures.
+        ro scoped = bound || k == NodeKind.WithStmt
+        @check_stack_closures(c, fl, scoped && c.kind_of() == NodeKind.ClosureLit)
     }
 }
 
