@@ -36574,9 +36574,20 @@ struct PendingBounds<'a> {
     scope: GenericScope,
 }
 
+// D55/D496 and #1349: an explicit () can supply the unique Ok payload.
+// Keep looking through sibling paths for an actual fallthrough (#2545).
+fn accepts_unit_ok(ret: Option<&TypeRef>) -> bool {
+    matches!(ret.map(TypeRef::strip_modifiers),
+        Some(TypeRef::Named { path, generics, .. })
+            if path.last().is_some_and(|name| name == "Result")
+                && matches!(generics.as_slice(), [ok, err]
+                    if matches!(ok.strip_modifiers(), TypeRef::Unit(_))
+                        && !matches!(err.strip_modifiers(), TypeRef::Unit(_))))
+}
+
 // D55: an empty block is unit even with a record as the expected type.
 // A return or throw that exits the block cannot fall through to that unit.
-fn missing_block_result(b: &Block) -> Option<Span> {
+fn missing_block_result(b: &Block, unit_ok: bool) -> Option<Span> {
     for stmt in &b.stmts {
         match stmt {
             Stmt::Return { value: None, span } => return Some(*span),
@@ -36585,49 +36596,49 @@ fn missing_block_result(b: &Block) -> Option<Span> {
                 // compatibility. Statement loops have no inferred value.
                 return match e.kind {
                     ExprKind::For { .. } | ExprKind::While { .. } | ExprKind::WhileLet { .. }
-                    | ExprKind::Block(_) => missing_expr_result(e),
+                    | ExprKind::Block(_) => missing_expr_result(e, unit_ok),
                     _ => None,
                 };
             }
-            Stmt::Expr(e) if expr_diverges(e) => return missing_expr_result(e),
+            Stmt::Expr(e) if expr_diverges(e) => return missing_expr_result(e, unit_ok),
             _ if stmt_diverges(stmt) => return None,
             _ => {}
         }
     }
     match &b.trailing {
         None => Some(b.span),
-        Some(t) => missing_expr_result(t),
+        Some(t) => missing_expr_result(t, unit_ok),
     }
 }
 
-fn missing_expr_result(e: &Expr) -> Option<Span> {
+fn missing_expr_result(e: &Expr, unit_ok: bool) -> Option<Span> {
     match &e.kind {
-        ExprKind::Block(b) => missing_block_result(b),
+        ExprKind::Block(b) => missing_block_result(b, unit_ok),
         // A missing else and a zero-iteration statement loop have a
         // reachable unit exit, regardless of the body result.
         ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
             let Some(other) = else_ else { return Some(e.span) };
-            missing_block_result(then).or_else(|| match other {
-                ElseBranch::Block(b) => missing_block_result(b),
-                ElseBranch::If(e) => missing_expr_result(e),
+            missing_block_result(then, unit_ok).or_else(|| match other {
+                ElseBranch::Block(b) => missing_block_result(b, unit_ok),
+                ElseBranch::If(e) => missing_expr_result(e, unit_ok),
             })
         }
         ExprKind::Match { arms, .. } => arms.iter().find_map(|arm| match &arm.body {
-            MatchArmBody::Block(b) => missing_block_result(b),
-            MatchArmBody::Expr(e) => missing_expr_result(e),
+            MatchArmBody::Block(b) => missing_block_result(b, unit_ok),
+            MatchArmBody::Expr(e) => missing_expr_result(e, unit_ok),
         }),
         ExprKind::While { cond, body, .. }
             if matches!(cond.kind, ExprKind::BoolLit(true)) && !body.has_loop_break() => None,
-        ExprKind::For { .. } | ExprKind::While { .. } | ExprKind::WhileLet { .. }
-        | ExprKind::UnitLit => Some(e.span),
+        ExprKind::For { .. } | ExprKind::While { .. } | ExprKind::WhileLet { .. } => Some(e.span),
+        ExprKind::UnitLit if !unit_ok => Some(e.span),
         _ => None,
     }
 }
 
-fn missing_fn_result(body: &FnBody) -> Option<Span> {
+fn missing_fn_result(body: &FnBody, unit_ok: bool) -> Option<Span> {
     match body {
-        FnBody::Block(b) => missing_block_result(b),
-        FnBody::Expr(e) => missing_expr_result(e),
+        FnBody::Block(b) => missing_block_result(b, unit_ok),
+        FnBody::Expr(e) => missing_expr_result(e, unit_ok),
         FnBody::External => None,
     }
 }
@@ -37176,7 +37187,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         if !f.returns_receiver && f.return_type.is_some()
             && !matches!(&f.body, FnBody::Block(b) if b.trailing.is_none() && !block_diverges(b))
         {
-            self.check_body_result("function", f.return_type.as_ref(), missing_fn_result(&f.body), errors);
+            let ret = f.return_type.as_ref();
+            self.check_body_result("function", ret, missing_fn_result(&f.body, accepts_unit_ok(ret)), errors);
         }
         match &f.body {
             FnBody::Expr(e) => self.walk_expr(e, scope, errors),
@@ -37651,7 +37663,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 restore_scope_entries(scope, saved);
             }
             ExprKind::ClosureFull(sb) => {
-                self.check_body_result("callback", sb.return_type.as_ref(), missing_fn_result(&sb.body), errors);
+                let ret = sb.return_type.as_ref();
+                self.check_body_result("callback", ret, missing_fn_result(&sb.body, accepts_unit_ok(ret)), errors);
                 let mut saved: Vec<(String, Option<TypeRef>)> = Vec::new();
                 for p in &sb.params {
                     saved.push((p.name.clone(), scope.insert(p.name.clone(), p.ty.clone())));
@@ -39023,16 +39036,19 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     }
 
     fn check_callback_argument(&self, slot: &TypeRef, value: &Expr, errors: &mut Vec<Diagnostic>) {
+        if !matches!(value.kind, ExprKind::ClosureFull(_) | ExprKind::ClosureLight { .. } | ExprKind::Lambda { .. }) {
+            return;
+        }
+        let Some(TypeRef::Func { return_type, .. }) = self.callback_signature(slot) else { return };
+        let unit_ok = accepts_unit_ok(return_type.as_deref());
         let missing = match &value.kind {
-            ExprKind::ClosureFull(sb) if sb.return_type.is_none() => missing_fn_result(&sb.body),
-            ExprKind::ClosureLight { body: ClosureBody::Block(b), .. } => missing_block_result(b),
+            ExprKind::ClosureFull(sb) if sb.return_type.is_none() => missing_fn_result(&sb.body, unit_ok),
+            ExprKind::ClosureLight { body: ClosureBody::Block(b), .. } => missing_block_result(b, unit_ok),
             ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. }
-            | ExprKind::Lambda { body: e, .. } => missing_expr_result(e),
+            | ExprKind::Lambda { body: e, .. } => missing_expr_result(e, unit_ok),
             _ => return,
         };
-        if let Some(TypeRef::Func { return_type, .. }) = self.callback_signature(slot) {
-            self.check_body_result("callback", return_type.as_deref(), missing, errors);
-        }
+        self.check_body_result("callback", return_type.as_deref(), missing, errors);
     }
 
     fn check_trailing_slot(
@@ -39048,10 +39064,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             ));
             return false;
         };
+        let unit_ok = accepts_unit_ok(return_type.as_deref());
         let missing = match trailing {
-            crate::ast::Trailing::Block(b) => missing_block_result(b),
-            crate::ast::Trailing::Fn(sb) => missing_fn_result(&sb.body),
-            crate::ast::Trailing::LegacyBlockWithParams(tb) => missing_block_result(&tb.body),
+            crate::ast::Trailing::Block(b) => missing_block_result(b, unit_ok),
+            crate::ast::Trailing::Fn(sb) => missing_fn_result(&sb.body, unit_ok),
+            crate::ast::Trailing::LegacyBlockWithParams(tb) => missing_block_result(&tb.body, unit_ok),
         };
         self.check_body_result("callback", return_type.as_deref(), missing, errors);
         true
