@@ -11,6 +11,7 @@
 //   (5) пользовательский lock-free тип с авторским `#share`-vouch.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex, WaitGroup}
 // (4) авто-#share: все поля — immutable share-типы → тип share без аннотаций.
 type Config {
     threshold int

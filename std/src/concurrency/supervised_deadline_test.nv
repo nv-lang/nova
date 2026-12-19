@@ -30,6 +30,7 @@
 //      channels.h / net.c, which already did this correctly).
 
 module concurrency.supervised_deadline_test
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

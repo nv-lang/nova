@@ -1,4 +1,5 @@
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex, Once, RwLock, Semaphore}
 test "Mutex: explicit guard protects one update" {
     mut mu = Mutex.new()
     mut count = AtomicInt.new(0)

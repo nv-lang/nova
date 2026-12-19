@@ -9,6 +9,7 @@
 // the correct C code path is exercised.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicI32, AtomicI64, AtomicU64, MemOrdering}
 test "stress: AtomicI64 10000 fetch_add/sub — net zero" {
     mut a = AtomicI64.new(0)
     mut i = 0

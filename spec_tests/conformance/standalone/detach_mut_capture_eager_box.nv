@@ -29,7 +29,7 @@
 
 module spec_tests.conformance.standalone.detach_mut_capture_eager_box
 
-import std.runtime.sync.{CountDownLatch}
+import std.runtime.sync.{AtomicInt, CountDownLatch}
 
 // Shape 1 — the carrier: the parent mutates the captured atomic before the
 // detach, in a loop (pre-fix: `41`).

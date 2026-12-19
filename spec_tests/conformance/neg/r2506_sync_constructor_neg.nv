@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.r2506_sync_constructor_neg
+
+fn main() {
+    // nova:expect E_UNKNOWN_TYPE -- inferred receiver without a type annotation
+    ro lock = RwLock.new()
+}

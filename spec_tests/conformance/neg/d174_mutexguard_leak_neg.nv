@@ -1,9 +1,12 @@
-// EXPECT_COMPILE_ERROR D133
-// D174: MutexGuard — linear consume-тип; scope-exit без unlock =
-// забытый unlock, ловится статически (E_CONSUME_NOT_CONSUMED, класс D133).
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// D432 rev-2 form 2 and M-D174-5. A successful attempt transfers
+// one guard on every iteration. Bare bindings are tested in r2506_guard_cleanup.
 module neg.d174_mutexguard_leak_neg
+import std.runtime.sync.{Mutex}
 
 test "guard не потреблён на exit — компилятор ловит забытый unlock" {
     mut d174n_mu = Mutex.new()
-    consume d174n_g = d174n_mu.lock()
+    // nova:expect D133-not-consumed -- the iteration must consume the guard on every path
+    while Some(consume d174n_g) = d174n_mu.try_lock() {
+    }
 }

@@ -9,6 +9,7 @@
 // zero, so every resume of theirs counted again.
 // EXPECT_STDOUT first_run_once ok
 module first_run_once.first_run_once
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

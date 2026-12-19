@@ -7,6 +7,7 @@
 // EXPECT_TIMEOUT_MS 30000
 
 module standalone.mutexguard_invariant_balanced
+import std.runtime.sync.{AtomicInt, Mutex, WaitGroup}
 test "N fibers × K iters explicit guard: counter balanced, mutex exclusive" {
     mut mu = Mutex.new()
     mut counter = AtomicInt.new(0)

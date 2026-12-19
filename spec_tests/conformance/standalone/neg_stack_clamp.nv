@@ -20,6 +20,7 @@
 // EXPECT_STDERR exceeds max
 
 module standalone.neg_stack_clamp
+import std.runtime.sync.{AtomicInt}
 test "stack above max: clamped to 256MB, fiber still runs" {
     // Plan 173.3 (D415 §2): Atomic* вместо mut-захвата (E_CONCURRENT_MUT_CAPTURE).
     mut total = AtomicInt.new(0)

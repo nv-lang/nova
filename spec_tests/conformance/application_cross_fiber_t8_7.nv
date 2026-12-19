@@ -17,6 +17,7 @@
 //                inherited handler, not Level 3 fallback.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool}
 type Res3 {
     ro id int
 }

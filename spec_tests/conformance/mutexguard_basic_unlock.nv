@@ -4,6 +4,7 @@
 // `g.unlock()` satisfies it → no E_CONSUME_NOT_CONSUMED.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex}
 test "MutexGuard explicit unlock satisfies consume obligation" {
     mut mu = Mutex.new()
     consume g = mu.lock()

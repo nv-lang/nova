@@ -7,6 +7,7 @@
 // EXPECT_COMPILE_ERROR E_CAS_FAILURE_ORDER_INVALID
 
 module neg.plan207_cas_failure_order_acqrel_neg
+import std.runtime.sync.{AtomicI32, MemOrdering}
 
 fn bad() {
     mut a = AtomicI32.new(0)

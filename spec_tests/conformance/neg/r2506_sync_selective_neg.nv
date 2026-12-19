@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.r2506_sync_selective_neg
+import std.runtime.sync.{Mutex}
+
+fn main() {
+    ro lock = Mutex.new()
+    // nova:expect E_UNKNOWN_TYPE -- importing Mutex does not import AtomicInt
+    ro counter = AtomicInt.new(0)
+}

@@ -4,6 +4,7 @@
 // before being consumed. Tests that the consume obligation tracks correctly.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex, MutexGuard, RwLock, Semaphore}
 fn do_work_under_lock(consume g MutexGuard, mut counter AtomicInt) -> () {
     counter.fetch_add(1)
     g.unlock()  // consumed here

@@ -2,6 +2,7 @@
 // D172: Mutex.lock — #parks; запрещён в #realtime fn (callee guarantee:
 // никакого scheduler-взаимодействия внутри realtime-тела).
 module neg.d172_realtime_park_neg
+import std.runtime.sync.{Mutex, MutexGuard}
 
 // [реестр 221.1 №493] `-> MutexGuard` added: `m.lock()`'s real
 // return type (Mutex.lock() -> MutexGuard, std/runtime/sync.nv;

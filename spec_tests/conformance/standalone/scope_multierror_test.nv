@@ -13,6 +13,7 @@
 // Бежит ARMED на дефолтном worker-count (M:N — периметр семантики).
 
 module standalone.scope_multierror_test
+import std.runtime.sync.{AtomicInt}
 
 import std.concurrency.supervisor as sup
 // Plan 175.2 Ф.2-v4 (П6): (5).to_millis() used to resolve without an

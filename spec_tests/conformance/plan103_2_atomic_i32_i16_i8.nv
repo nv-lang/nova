@@ -4,6 +4,7 @@
 // initialize, and perform basic load/store/fetch_add correctly.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicI16, AtomicI32, AtomicI8}
 test "AtomicI32 new load store" {
     mut a = AtomicI32.new(10)
     assert(a.load() == 10)

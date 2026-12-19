@@ -3,6 +3,7 @@
 // из #realtime fn запрещён (sync-class распространяется по аннотациям,
 // не только по прямым вызовам примитивов).
 module neg.d172_realtime_via_fn_neg
+import std.runtime.sync.{Mutex}
 
 #parks
 fn parks_helper() {

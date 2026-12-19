@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR undefined identifier
+module neg.r2506_sync_fence_neg
+import std.runtime.sync.{MemOrdering}
+
+fn main() {
+    // nova:expect undefined identifier -- importing the argument type does not import fence
+    fence(MemOrdering.Release)
+}

@@ -10,6 +10,7 @@
 // companion, differing ONLY in the explicit `consume` move on `detach`.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 type DcamStream consume {
     id int,

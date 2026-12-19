@@ -6,6 +6,7 @@
 // consume-метода. Spec: spec/decisions/02-types.md D432. Part of the
 // SINGLE `spec_tests.conformance` folder-module.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 type D432Res consume { id int }
 

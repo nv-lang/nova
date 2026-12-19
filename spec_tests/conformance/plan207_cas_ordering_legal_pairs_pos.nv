@@ -5,6 +5,7 @@
 // the D425 амендмент: SeqCst/SeqCst, AcqRel/Acquire, Release/Relaxed.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicI32, AtomicI64, AtomicU32, MemOrdering}
 
 test "compare_exchange SeqCst/SeqCst — legal, no diagnostic" {
     mut a = AtomicI64.new(1)

@@ -23,6 +23,7 @@
 //      [M-on-timeout-closure-param-ty]).
 
 module concurrency.supervised_on_timeout_test
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

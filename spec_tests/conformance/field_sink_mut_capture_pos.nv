@@ -28,6 +28,7 @@
 // `fn() forbid Exclusive SameThread -> ()` (point «(г) поле», D4).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex}
 
 type S1aFieldSinkHandlerShare { mut on_error fn() forbid Exclusive SameThread -> () }
 

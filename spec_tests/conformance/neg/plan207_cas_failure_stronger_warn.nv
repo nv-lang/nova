@@ -8,6 +8,7 @@
 // EXPECT_COMPILE_WARNING W_CAS_FAILURE_STRONGER
 
 module neg.plan207_cas_failure_stronger_warn
+import std.runtime.sync.{AtomicI64, MemOrdering}
 
 test "compare_exchange with failure stronger than success — warns, still runs" {
     mut a = AtomicI64.new(41)

@@ -21,6 +21,7 @@
 //
 // Часть ЕДИНОГО folder-модуля `spec_tests.conformance`.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 type M456Half consume { id int }
 

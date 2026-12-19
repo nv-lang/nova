@@ -6,6 +6,7 @@
 // (parking Barrier/Condvar-rendezvous — runtime-корпус plan103_4).
 // Шаблоны сверены с nova_tests/plan103_4. Один folder-module `spec_tests.conformance`.
 module spec_tests.conformance
+import std.runtime.sync.{CountDownLatch, Semaphore}
 
 test "Semaphore: try_acquire (Option[Permit]) / счётчик разрешений (D170; R3-пара acquire/try_acquire)" {
     // auto-`@cleanup` РАЗВЁРНУТ обратно (обход снят): симптом №122

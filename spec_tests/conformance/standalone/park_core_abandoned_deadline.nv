@@ -35,7 +35,7 @@
 
 module standalone.park_core_abandoned_deadline
 
-import std.runtime.sync.{fiber_park_until, park_door_arm, park_door_take, fiber_wake_token, fiber_wake, AtomicBoolCell}
+import std.runtime.sync.{AtomicBoolCell, ParkOutcome, WakeToken, fiber_park_until, fiber_wake, fiber_wake_token, park_door_arm, park_door_take}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 

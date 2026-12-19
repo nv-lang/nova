@@ -1,7 +1,7 @@
 // EXPECT_COMPILE_WARNING W_REALTIME_TRY_LOCK_FOR_TIMER
 module standalone.r2501_realtime_lock_for_warn
 
-import std.runtime.sync.{Mutex}
+import std.runtime.sync.{Mutex, MutexGuard}
 import std.time.duration
 
 #realtime fn attempt(lock Mutex) -> Option[MutexGuard] {

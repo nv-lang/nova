@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // no-marker: three test blocks assert exactly one cleanup on transfer, failure and cancellation.
 module standalone.p299_cleanup
+import std.runtime.sync.{AtomicInt}
 
 import std.concurrency.nvchan.{Chan}
 

@@ -23,6 +23,7 @@
 // ARMED на дефолтном worker-count (весь смысл Ф.2/Ф.3 — M:N без костыля).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicInt}
 test "supervised: N одновременных детей с РАЗНЫМИ ошибками — well-formed retained re-throw" {
     ro n = 40
     for run in 0..5 {

@@ -19,6 +19,7 @@
 // EXPECT_TIMEOUT_MS 20000
 
 module standalone.m666_variant_ctor_moves_consume
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 

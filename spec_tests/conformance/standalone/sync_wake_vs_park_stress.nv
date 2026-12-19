@@ -22,7 +22,7 @@
 
 module standalone.sync_wake_vs_park_stress
 
-import std.runtime.sync.{Mutex, RwLock, Semaphore, CountDownLatch, WaitGroup, Barrier, AtomicBoolCell, AtomicIntCell, fiber_wake_token, fiber_wake, fiber_park_until}
+import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, Barrier, CountDownLatch, Mutex, ParkOutcome, RwLock, Semaphore, WaitGroup, WakeToken, fiber_park_until, fiber_wake, fiber_wake_token}
 import std.concurrency.nvchan.{Chan}
 
 // Iterations of the longest release delay; keeps the run under a minute.

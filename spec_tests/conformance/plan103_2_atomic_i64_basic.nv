@@ -4,6 +4,7 @@
 // fetch_add, fetch_sub, compare_exchange (default SeqCst ordering).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicI64}
 test "AtomicI64 new and load" {
     mut a = AtomicI64.new(42)
     assert(a.load() == 42)

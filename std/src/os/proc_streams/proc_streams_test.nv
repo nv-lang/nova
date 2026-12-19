@@ -19,7 +19,7 @@ module proc_streams.proc_streams_test
 import std.os.{Command, Child, ChildStdin, ChildStdout, ChildStderr, Stdio, Os, real_os, temp_dir}
 import std.io.{IoError, ErrorKind, read_to_end, write_all}
 import std.fs.{Path}
-import std.runtime.sync.{AtomicIntCell}
+import std.runtime.sync.{AtomicInt, AtomicIntCell}
 import std.time.duration
 
 // A 64-byte block: 63 visible characters + '\n'. `emit_cmd(n)` prints n of them.

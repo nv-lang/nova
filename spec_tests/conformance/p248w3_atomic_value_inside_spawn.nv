@@ -30,6 +30,7 @@
 // fixture.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicI64, AtomicInt}
 
 test "D447 wave 3: AtomicInt fetch_add from parallel-for fibers accumulates on ONE stack-resident cell" {
     mut counter = AtomicInt.new(0)

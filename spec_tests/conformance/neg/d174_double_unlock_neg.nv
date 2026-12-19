@@ -2,6 +2,7 @@
 // D174: double unlock — d174n_g.unlock() потребляет guard; второй вызов =
 // use-after-consume (E_CONSUMED_AFTER_USE, класс D131).
 module neg.d174_double_unlock_neg
+import std.runtime.sync.{Mutex}
 
 test "двойной unlock через guard — compile error" {
     mut d174n_mu = Mutex.new()

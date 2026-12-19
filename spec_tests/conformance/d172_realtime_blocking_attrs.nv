@@ -9,6 +9,7 @@
 // E_REALTIME_NESTED_SYNC_VIA_FN) — neg/d172_*.nv. Шаблоны сверены с
 // nova_tests/plan103_6. Один folder-module `spec_tests.conformance`.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicI64, Mutex, MutexGuard, OnceCell}
 
 // ── #realtime: только leaf-операции без scheduler-взаимодействия ──
 

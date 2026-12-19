@@ -39,6 +39,7 @@
 // window's scope — see PROGRESS-p240-detach.md.
 
 module standalone.m240_detach_box_while_loop_read_after
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 

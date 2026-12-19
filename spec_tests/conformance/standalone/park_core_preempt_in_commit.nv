@@ -34,7 +34,7 @@
 
 module standalone.park_core_preempt_in_commit
 
-import std.runtime.sync.{park_door_arm, park_door_take, fiber_park_until, AtomicBoolCell}
+import std.runtime.sync.{AtomicBoolCell, ParkOutcome, fiber_park_until, park_door_arm, park_door_take}
 import std.concurrency.nvchan.{Chan}
 
 type Report value {

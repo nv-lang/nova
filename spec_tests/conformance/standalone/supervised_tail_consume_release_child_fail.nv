@@ -17,6 +17,7 @@
 // one, or a release after the handler, fails the lines.
 
 module standalone.supervised_tail_consume_release_child_fail
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 

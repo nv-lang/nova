@@ -5,6 +5,7 @@
 // Subsequent callers: start_won() returns false (Once already DONE).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Once}
 test "start_won returns true for first caller, false after commit" {
     mut once = Once.new()
     mut body_ran = AtomicInt.new(0)

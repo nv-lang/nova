@@ -40,7 +40,7 @@
 
 module standalone.park_core_deferred_dispatch
 
-import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, park_door_arm, park_door_release, park_door_peek}
+import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, Mutex, WakeToken, park_door_arm, park_door_peek, park_door_release}
 import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration
 

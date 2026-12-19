@@ -14,6 +14,7 @@
 // `ScopeBinding.linear_pattern`, `types/mod.rs`). Ожидаемый фикс:
 // `detach consume stream { … }` (явный move владения).
 module neg.detach_consume_escape_neg
+import std.runtime.sync.{AtomicInt}
 
 type DcaeStream consume {
     id int,

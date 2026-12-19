@@ -10,6 +10,7 @@
 // Plan 83.11 Ф.3 (2026-06-08): armed M:N works — centralized driver eliminates cancel-timer race.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 test "consecutive wakes — both fibers run, no loss" {
     ro n = 100
     ro ch = Channel[int].new(1)

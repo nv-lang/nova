@@ -65,6 +65,7 @@
 // доставке уже нет.
 
 module concurrency.supervised_cancel_direct_body_test
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

@@ -24,7 +24,7 @@
 
 module standalone.masked_cancel_condvar_wait_for
 
-import std.runtime.sync.{Mutex, Condvar, AtomicBoolCell, mutex_waiter_count}
+import std.runtime.sync.{AtomicBoolCell, Condvar, Mutex, WaitResult, mutex_waiter_count}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 

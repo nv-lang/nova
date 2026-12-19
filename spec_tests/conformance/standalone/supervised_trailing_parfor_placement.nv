@@ -10,6 +10,7 @@
 // one sample from every iteration, so the test does not depend on sleep or
 // scheduling. After the scope returns, its monitor must have joined.
 module standalone.supervised_trailing_parfor_placement
+import std.runtime.sync.{AtomicInt}
 
 import std.concurrency.nvchan.{Chan}
 import std.time.duration

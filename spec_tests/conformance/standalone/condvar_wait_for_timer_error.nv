@@ -18,7 +18,7 @@
 
 module standalone.condvar_wait_for_timer_error
 
-import std.runtime.sync.{Mutex, Condvar}
+import std.runtime.sync.{Condvar, Mutex, WaitResult}
 import std.time.duration
 
 fn main() {

@@ -23,7 +23,7 @@
 
 module standalone.condvar_state_after_timeout
 
-import std.runtime.sync.{Mutex, Condvar, mutex_waiter_count}
+import std.runtime.sync.{Condvar, Mutex, WaitResult, mutex_waiter_count}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 

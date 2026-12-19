@@ -1,7 +1,7 @@
 // EXPECT_COMPILE_ERROR E_BLOCKING_SYNC_PARK
 module neg.r2501_blocking_write_for_neg
 
-import std.runtime.sync.{RwLock}
+import std.runtime.sync.{RwLock, WriteGuard}
 import std.time.duration
 
 #blocking fn attempt(lock RwLock) -> Option[WriteGuard] {

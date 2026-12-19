@@ -9,6 +9,7 @@
 // → clang error: "no member named 'count_ones' in 'Nova_AtomicInt'".
 
 module neg.plan103_2_atomic_isize_no_such_method_neg
+import std.runtime.sync.{AtomicInt}
 fn bad(a AtomicInt) -> int => a.count_ones()
 
 test "should not compile" {

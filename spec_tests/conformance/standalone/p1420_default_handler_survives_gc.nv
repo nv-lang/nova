@@ -44,6 +44,7 @@
 // `nova_chan_writer_send`), a separate defect filed next to №1420.
 
 module standalone.p1420_default_handler_survives_gc
+import std.runtime.sync.{AtomicInt}
 
 import std.fs.{Fs}
 import std.os.{Os}

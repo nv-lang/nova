@@ -12,6 +12,7 @@
 //
 
 module conformance.exclusive
+import std.runtime.sync.{Mutex}
 
 #share
 type SafeLog value { ro lock Mutex, mut items []str }

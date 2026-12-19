@@ -42,7 +42,7 @@
 
 module standalone.park_core_stale_slot_pointer
 
-import std.runtime.sync.{park_door_arm, park_door_take, park_door_peek, park_door_release, fiber_wake_token, fiber_park_until, WakeToken, AtomicBoolCell}
+import std.runtime.sync.{AtomicBoolCell, ParkOutcome, WakeToken, fiber_park_until, fiber_wake_token, park_door_arm, park_door_peek, park_door_release, park_door_take}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 

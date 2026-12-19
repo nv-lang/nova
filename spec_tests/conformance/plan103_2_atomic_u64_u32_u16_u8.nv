@@ -5,6 +5,7 @@
 // property tests).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicU16, AtomicU32, AtomicU64, AtomicU8}
 test "AtomicU64 new load store" {
     mut a = AtomicU64.new(1000)
     assert(a.load() == 1000)

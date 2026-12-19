@@ -1,0 +1,51 @@
+// EXPECT_STDOUT ok
+module standalone.r2506_guard_cleanup
+import std.runtime.sync.{Mutex, RwLock, Semaphore}
+
+// D432 rev-2. A bare binding registers cleanup. An explicit unlock
+// disarms it on just that path.
+fn leave_lock(mu Mutex, explicit bool) {
+    consume g = mu.lock()
+    assert(mu.is_locked())
+    if explicit {
+        g.unlock()
+        assert(!mu.is_locked())
+    }
+}
+
+fn leave_reader(rw RwLock) {
+    consume rg = rw.read()
+    assert(rw.reader_count() == 1)
+}
+
+fn leave_permit(mut sem Semaphore, explicit bool) {
+    consume p = sem.acquire()
+    assert(sem.available_permits() == 0)
+    if explicit { p.release() }
+}
+
+// M-D174-5 transfers the guard to the successful arm.
+fn main() Io {
+    ro mu = Mutex.new()
+    leave_lock(mu, false)
+    assert(!mu.is_locked())
+    leave_lock(mu, true)
+    assert(!mu.is_locked())
+    match mu.try_lock() {
+        Some(consume held) => held.unlock()
+        None => assert(false)
+    }
+    ro rw = RwLock.new()
+    leave_reader(rw)
+    assert(rw.reader_count() == 0)
+    match rw.try_write() {
+        Some(consume held) => held.unlock()
+        None => assert(false)
+    }
+    mut sem = Semaphore.new(1)
+    leave_permit(sem, false)
+    assert(sem.available_permits() == 1)
+    leave_permit(sem, true)
+    assert(sem.available_permits() == 1)
+    println("ok")
+}

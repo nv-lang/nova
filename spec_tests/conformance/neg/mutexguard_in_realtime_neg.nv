@@ -1,14 +1,12 @@
-// Plan 103.9 — MutexGuard not consumed in #realtime fn → D133 compile error.
-// Plan 113 migration: realtime { } → #realtime fn.
-//
-// Note: E_REALTIME_PARKS (lock() #parks forbidden in realtime) is also present
-// but D133-not-consumed fires first in the compiler's check order.
-//
-// EXPECT_COMPILE_ERROR D133
-
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// D432 rev-2 form 2 and M-D174-5. A successful attempt transfers
+// one guard on every iteration. Bare bindings are tested in r2506_guard_cleanup.
 module neg.mutexguard_in_realtime_neg
+import std.runtime.sync.{Mutex}
 #realtime fn _rt_check_guard_unconsumed(mut mu Mutex) {
-    consume _g = mu.lock()   // D133: _g not consumed at scope exit
+    // nova:expect D133-not-consumed -- the iteration must consume the guard on every path
+    while Some(consume g) = mu.try_lock() {
+    }
 }
 
 test "MutexGuard not consumed in #realtime fn → D133 compile error" {

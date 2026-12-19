@@ -9,6 +9,7 @@
 // используются в fiber-coordination patterns.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicInt, MemOrdering, fence}
 test "fence(SeqCst) внутри spawn body" {
     mut counter = AtomicInt.new(0)
     supervised {
