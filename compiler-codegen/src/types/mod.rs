@@ -38914,6 +38914,36 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         }
     }
 
+    // D43 uses the last formal as a callback slot, including named
+    // function types. Do not remove a data parameter during argument binding.
+    fn callback_signature(&self, ty: &TypeRef) -> Option<TypeRef> {
+        let ty = ty.strip_modifiers();
+        match ty {
+            TypeRef::Func { .. } => Some(ty.clone()),
+            TypeRef::Named { path, .. } => {
+                expand_fn_alias(ty, 0, |name| self.type_decls.get(name).copied())
+                    .or_else(|| self.fn_type_names.get(path.last()?).cloned())
+            }
+            _ => None,
+        }
+    }
+
+    fn check_trailing_slot(
+        &self,
+        slot: Option<&TypeRef>,
+        trailing: &crate::ast::Trailing,
+        errors: &mut Vec<Diagnostic>,
+    ) -> bool {
+        let Some(TypeRef::Func { .. }) = slot.and_then(|ty| self.callback_signature(ty)) else {
+            errors.push(Diagnostic::new(
+                "[E_TRAILING_NON_FUNCTION] a trailing argument requires a final function parameter (D43)",
+                trailing.span(),
+            ));
+            return false;
+        };
+        true
+    }
+
     /// Plan 46 (D102): проверить argument binding на call-site.
     /// Резолвит callee (free fn / static-method по Path), сопоставляет
     /// позиционные + именованные аргументы с параметрами через
@@ -38961,7 +38991,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 // fn's params raised a spurious `обязательный параметр не передан`.
                 // The closure call is validated via the var's fn-type / codegen,
                 // so skip the free-fn arg-check entirely when shadowed.
-                if scope.contains_key(name) { return; }
+                if let Some(local) = scope.get(name) {
+                    if let Some(t) = trailing {
+                        if let Some(TypeRef::Func { params, .. }) = self.callback_signature(local) {
+                            self.check_trailing_slot(params.last(), t, errors);
+                        }
+                    }
+                    return;
+                }
                 let Some(overloads) = self.sig.fn_decls.get(name) else { return; };
                 match overloads.as_slice() {
                     [single] => (&single.params, name.as_str()),
@@ -39002,7 +39039,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     let first = candidates.next();
                     if candidates.next().is_none() { first } else { None }
                 } else {
-                    self.resolve_instance_method(obj, method_name, scope, args.len())
+                    self.resolve_instance_method(obj, method_name, scope, args.len() + usize::from(trailing.is_some()))
                 };
                 match resolved {
                     Some(f) => (&f.params, method_name.as_str()),
@@ -39015,6 +39052,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // функциональный параметр. Bind'аем против params без него.
         // Также: если named-arg назван как trailing-bound param — это
         // double-bind (ловится ниже отдельно).
+        if let Some(t) = trailing {
+            if !self.check_trailing_slot(callee_params.last().map(|p| &p.ty), t, errors) {
+                return;
+            }
+        }
         let trailing_present = trailing.is_some();
         let effective_params: &[Param] = if trailing_present && !callee_params.is_empty() {
             // Проверка: named-arg для trailing-bound параметра — error.

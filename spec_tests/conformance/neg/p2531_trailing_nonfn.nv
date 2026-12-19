@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_TRAILING_NON_FUNCTION
+module neg.p2531_trailing_nonfn
+
+type Row2531 { n int }
+fn column2531(kids []int) -> int => kids.len()
+fn noSlot2531() -> int => 0
+fn Row2531 @width2531(w int) -> int => @n + w
+
+fn main() Io -> () {
+    // nova:expect E_TRAILING_NON_FUNCTION
+    ro a = column2531() { println("body"); 1 }
+    // nova:expect E_TRAILING_NON_FUNCTION
+    ro b = noSlot2531() { 2 }
+    ro row Row2531 = { n: 1 }
+    // nova:expect E_TRAILING_NON_FUNCTION
+    ro c = row.width2531() { 3 }
+}
