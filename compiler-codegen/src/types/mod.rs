@@ -10752,6 +10752,26 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// #2544: use the same method precedence and receiver substitution for
+    /// argument checking and the #1409 return-type channel.
+    fn field_closure_type(
+        &self,
+        obj: &Expr,
+        name: &str,
+        func: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<TypeRef> {
+        let mut peeled = self.infer_expr_type(obj, scope)?;
+        while let TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) = peeled {
+            peeled = *i;
+        }
+        let TypeRef::Named { path, .. } = &peeled else { return None };
+        if path.len() != 1 || self.method_overloads(&path[0], name).is_some() {
+            return None;
+        }
+        self.infer_expr_type(func, scope)
+    }
+
     /// Registry 221.1 #1409: the declared return of `obj.name(..)` when `name`
     /// is a record FIELD of fn type, not a method -- the guard and the answer of
     /// `infer_expr_type`'s field-call arm, for the channel producer in
@@ -10764,15 +10784,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         call_id: Option<crate::ast::ExprId>,
     ) -> Option<TypeRef> {
-        let mut peeled = self.infer_expr_type(obj, scope)?;
-        while let TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) = peeled {
-            peeled = *i;
-        }
-        let TypeRef::Named { path, .. } = &peeled else { return None };
-        if path.len() != 1 || self.method_overloads(&path[0], name).is_some() {
-            return None;
-        }
-        let fn_ty = self.infer_expr_type(func, scope)?;
+        let fn_ty = self.field_closure_type(obj, name, func, scope)?;
         if let Some(id) = call_id {
             if let Some(TypeRef::Func { params, param_isolation, return_isolated, .. }) =
                 self.peel_func_shape_depth(&fn_ty, 0)
@@ -21775,6 +21787,11 @@ impl<'a> TypeCheckCtx<'a> {
             // функция давала link-error (EXPECT_COMPILE_ERROR не ловил —
             // Plan 70.1 known-limitation); теперь — compile-error E7401.
             ExprKind::Member { obj, name } => {
+                if let Some(field_ty) = self.field_closure_type(obj, name, base, scope) {
+                    self.check_fn_value_call(
+                        name, Some(&field_ty), args, base.span, gs, scope, call_id, errors,
+                    );
+                }
                 // Plan 172.1 U.3.3-instance (§6 «каждая ошибка понятна» / §1 «C — не
                 // первичный чекер»): resolve `obj.method(args)` overloads in the checker
                 // so a category mismatch (str↔int) is a clean `[E_NO_MATCHING_OVERLOAD]`,

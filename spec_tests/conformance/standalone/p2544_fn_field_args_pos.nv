@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 42
+module standalone.p2544_fn_field_args_pos
+
+type Holder[T] { f fn(T) -> T }
+
+fn inc(x int) -> int => x + 1
+fn Holder[T] @apply(x T, trace bool = false) -> T => @f(x)
+
+fn main() Io -> () {
+    ro h Holder[int] = { f: inc }
+    println(h.apply(h.f(40), trace: false))
+}
