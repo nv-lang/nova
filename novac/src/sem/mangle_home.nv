@@ -22,7 +22,7 @@
 module novac.sem
 
 import ../names.{raw_decl, DeclId}
-import ../types.{TyId}
+import ../types.{TyId, is_ty}
 
 /// D381 -- THE BASE of a nominal type's C name: the declared name, or
 /// `<modpath>_<name>` when the name COLLIDES in the unit. The oracle's single
