@@ -207,6 +207,10 @@ paths to the intended slow files and enable their categories with `--full`.
 
 ## Fixed
 
+- If the runtime cannot queue an asynchronous file close, it closes the
+  descriptor synchronously. This also covers file input handed to a child
+  process. A close already accepted by the queue is never retried.
+
 - Types with the same name in different modules can declare the same instance
   method. Calls use the receiver's declaration, including calls directly on
   a variant of a type imported under an alias.
