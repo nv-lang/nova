@@ -1,3 +1,17 @@
+# Plan 279, D441/D493. The imported names and call sites are in the consumers below.
+# builtins -> parse and sem: DETACH_WORD, PARALLEL_WORD identify task introducers.
+# sem reads EFFECTS_WORD and FORBID to separate row parameters from runtime types,
+# EXCLUSIVE_EFFECT and SAME_THREAD_EFFECT to build marker sets. check reads FORBID,
+# DETACH_EFFECT and is_safety_effect to validate detach and negative effect rows.
+# resolve -> check: FieldIndex.field_ban reads field constraints by resolved owner,
+# FnIndex.lookup_in confines a qualified call to its defining module.
+# sem -> pipeline: RelativeModule associates the qualifier with its home.
+# sem -> check and emit_c: detached, parallel_scope, parallel_child and iteration_of
+# identify task boundaries and the iteration body from the same syntax tree.
+# sem -> resolve and check: SafetyMarks and no_marks represent a set and its identity.
+# sem -> check: SafetyContract carries function summaries, SafetyMarks.join_marks,
+# possible and conflicts propagate and test them, slot_forbids and result_forbids
+# read the respective bounds. FnTable.resolve_result completes an inferred signature.
 # Two interop ABI operations expose prototype ingestion and read-only receiver lookup across sem/emit_c.
 # scripts/guards/novac-surface.baseline — публичная поверхность каждого модуля novac
 # (план 274 §10.4; страж check-novac-surface.sh). Формат: <модуль> <число export-строк>.
@@ -405,7 +419,7 @@
 #   and the self-build compiles it with Carina, so the name must live in the one
 #   builtins table. dist stays until Carina's own retraction cycle.
 # D31 / #2332: parse and check share INTERRUPT_WORD for explicit Fail exits.
-builtins 124
+builtins 132
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
@@ -658,7 +672,7 @@ pipeline 21
 # 2026-10-05, task #2 (D133, registry 1719): resolve 26 -> 27: `FieldIndex @field_is_owned` -- is a
 #   field declared `consume`; asked by check/type_of.nv (the P14 class door), through the name chain
 #   like `@field_is_ro` and not by a scan of the rows (resolve-discipline).
-resolve 27
+resolve 29
 # sem 54 -> 56 (2026-08-18): наружу вышли ДВЕ двери параметра,
 # param_name_at и param_type_at. Имя и тип параметра больше не берутся
 # индексом pk[0]/pk[1]: индекс сдвигается, как только у параметра
@@ -1344,7 +1358,7 @@ resolve 27
 #   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
 #   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 414
+sem 428
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в
