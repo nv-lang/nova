@@ -1099,7 +1099,7 @@ bool nova_owner_notify(NovaOwnerTicket ticket) {
         if (ticket.wait && (ticket.slot != (uintptr_t)slot || !slot->armed ||
                             ticket.wait != slot->wait)) break;
         if (slot->bell) {
-            if (uv_async_send(slot->bell)) abort();
+            if (nova_wake_signal(slot->bell)) abort();
         } else nova_runtime_poke_bootstrap_driver();
         found = true;
         break;
