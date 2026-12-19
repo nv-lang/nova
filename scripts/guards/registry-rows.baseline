@@ -2721,8 +2721,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Row 2540 records the D30 generic naming question. No gaps changed.
 # Row 2541 records the D478 unit variant regression.
 # Rows 2542-2543 record Carina handler and function field regressions.
-rows=2451
-max=2543
+# Rows 2544-2546: callable fields, unit results and rejected close submission await CI.
+rows=2454
+max=2546
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
