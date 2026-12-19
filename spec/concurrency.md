@@ -177,6 +177,18 @@ Resumption and cleanup, including cancellation, preserve the owner. Without the
 required prohibition the compiler reports `E_FIBER_UNSAFE_CALL`.
 The switch `NOVA_FIBER_INDIRECT` and the diagnostic
 `E_FIBER_INDIRECT_CALL` have been retired. See the [marker rules](effects.md).
+
+Copying, wrapping, extracting or returning an existing handle preserves
+its origin. Different names, types or calls to an unknown factory do not
+prove independence. A structured group may use a proven isolated resource
+directly or through a resolved wrapper. From launch until guaranteed
+join, the child's accesses must be disjoint from those of siblings and
+the parent's continuation, including the tail expression (D414 §4).
+After join the caller may again use a live resource it still owns.
+Join does not restore moved values. Unknown origins, unproven isolation
+and opaque `Exclusive` calls without a contract prevent transfer.
+Capture checks, slot prohibitions, D503 and `SameThread` still apply.
+
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 In 0.1.19 `#os_thread fn work(x int) -> int { return x }` declares an
