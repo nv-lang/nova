@@ -1,0 +1,15 @@
+{
+  "tag": "carina-v0.2.4",
+  "reviewed_by": "Codex",
+  "about": "Nova — a programming language for the AI era. Algebraic effects make side effects visible in function signatures.",
+  "pages": {
+    "README.md": "52a1b1392509cdaa7e500839c2bee55bfd7d5b94",
+    "README.ru.md": "7f0f707282212c448c3ac5415adea8f265a12ccb",
+    "CONTRIBUTING.md": "71295dbc9cda0f6499d4976a9fd31358b0ed91c9",
+    "LICENSE": "7c91e84b65d7ea9f7514c4f7854e5e2fb5e8b29c",
+    "LICENSE-APACHE": "8874ec34daf669ef214c92f1c37133416fb01d26",
+    "LICENSE-MIT": "46b2b11af12b389373233f19cbeb3d0ae24df007",
+    "SECURITY.md": "64a5f571602cd54ece990266cf0718eaeea44d2f"
+  },
+  "decision": "Use the published main pages at 848533089 for this isolated alpha. Update both Carina download links. Keep the public Oracle, contribution, security and license text unchanged pending the separate Oracle release."
+}
