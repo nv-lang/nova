@@ -2,12 +2,9 @@ module consume_any_module.pos_2
 
 // A `consume` FIELD CONSUMED IN EVERY ARM (registry 221.1 #1723; D133: the field's
 // slot joins as a value does -- `Consumed` on every path is `Consumed`): an `if` with
-// an `else` and a `match`, each arm moving `@body` out once. The ORACLE refuses both
-// forms as a second use of the field (registry 221.1 #1744, oracle: its field state
-// does not fork at a branch; listed in novac/divergences.allow, plan 274.12); its run
-// is compared against the twin pos_3, which moves the field once before the branch.
-
-// NOVAC_TWIN pos_3.nv
+// an `else` and a `match`, each arm moving `@body` out once. Both compilers
+// now run this source directly. The control in pos_3 moves the field before
+// the branch. Nested field paths are a separate part of #1744.
 
 type Pad consume {
     n int
@@ -15,14 +12,18 @@ type Pad consume {
 }
 
 fn Pad consume @take(loud bool) -> str {
-    if loud { "!${@body.into_str()}" } else { @body.into_str() }
+    ro result = if loud { "!${@body.into_str()}" } else { @body.into_str() }
+    consume @
+    result
 }
 
 fn Pad consume @pick() -> str {
-    match @n {
+    ro result = match @n {
         0 => @body.into_str()
         _ => "${@n}:${@body.into_str()}"
     }
+    consume @
+    result
 }
 
 fn mk(n int, s str) -> Pad {
