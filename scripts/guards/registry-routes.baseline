@@ -1779,7 +1779,8 @@ no_caveat=0
 # 2551-2553: nested spawn and two blanket method C generation cases.
 # 2554-2555: compiler replacement cache and anonymous record emission.
 # 2556 reproduced on Oracle before D514. 2557 tracks Carina Result provenance.
-blockers=196
+# 2562: Oracle accepts incompatible primitive throw payloads.
+blockers=197
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
