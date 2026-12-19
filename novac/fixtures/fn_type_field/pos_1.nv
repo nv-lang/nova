@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module fn_type_field.pos_1
+
+// A function field has a callable layout and retains its parameter list.
+type FnHolder { f fn(int) -> int, n int }
+
+fn inc(x int) -> int => x + 1
+
+fn main() Io -> () {
+    ro h = FnHolder { f: inc, n: 41 }
+    println(h.f(h.n))
+}
