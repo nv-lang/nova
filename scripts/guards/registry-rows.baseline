@@ -2724,8 +2724,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2544-2546: callable fields, unit results and rejected close submission await CI.
 # 2547-2548: owner propagation and Exclusive boundary, both pending acceptance.
 # 2550: generic receiver arguments. 2549: handler cursor checks.
-rows=2458
-max=2550
+# 2551-2553: nested spawn and two blanket method C generation cases.
+rows=2461
+max=2553
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
