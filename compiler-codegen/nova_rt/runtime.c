@@ -1186,6 +1186,17 @@ static void dedicated_run(void *arg) {
     nova_gc_unregister_my_thread();
 }
 
+typedef struct {
+    uv_thread_t thread;
+    bool joined;
+} NovaDedicatedJoin;
+
+static void dedicated_join(void *arg) {
+    NovaDedicatedJoin *join = arg;
+    if (nova_runtime_current_worker_id() >= 0) abort();
+    join->joined = uv_thread_join(&join->thread) == 0;
+}
+
 void nova_os_thread_call(void (*body)(void *), void *args) {
     NovaFiberQueue *scope = _nova_active_scope;
     int slot = _nova_active_slot;
@@ -1204,15 +1215,24 @@ void nova_os_thread_call(void (*body)(void *), void *args) {
         call->ticket = nova_owner_arm(nova_owner_generation(_nova_fiber_base(caller)));
         nova_sched_register_pending(scope, slot, call->token, dedicated_stop);
     }
-    uv_thread_t thread;
-    int rc = uv_thread_create(&thread, dedicated_run, call);
+    NovaDedicatedJoin join = {0};
+    int rc = uv_thread_create(&join.thread, dedicated_run, call);
     if (caller) {
         if (!rc) nova_sched_park_until(scope, slot, dedicated_done, call);
         nova_sched_unregister_pending(scope, slot);
         nova_owner_disarm(call->ticket);
     }
     if (rc) NOVA_THROW("cannot create dedicated OS thread");
-    if (uv_thread_join(&thread)) abort();
+    /* Submit only after the child has drained its loop. Joining a live
+     * body in the pool could starve nested offloads. A queued join must
+     * survive cancellation, unlike an ordinary blocking operation. */
+    if (caller && nova_runtime_current_worker_id() >= 0) {
+        nova_blocking_offload_impl(_nova_active_scope, _nova_active_slot,
+                                    dedicated_join, &join, false);
+    } else {
+        dedicated_join(&join);
+    }
+    if (!join.joined) abort();
     if (caller) {
         NovaFiberQueue *cancelled = nova_sched_fiber_cancelled_scope();
         if (cancelled) nova_sched_wait_cancelled(cancelled);

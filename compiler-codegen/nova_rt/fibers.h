@@ -5919,8 +5919,8 @@ static NovaStopMode _nova_blocking_stop_cb(void* handle) {
  *
  * Wake-before-park race covered by park_until fast-path predicate check:
  * if done=true before park_until is reached, returns immediately. */
-static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
-                                          void (*fn)(void*), void* arg) {
+static inline void nova_blocking_offload_impl(NovaFiberQueue* scope, int slot,
+        void (*fn)(void*), void* arg, bool interruptible) {
     NovaBlockingState st = { .scope = scope, .slot = slot, .fn = fn, .arg = arg };
     st.waiter = mco_running();
     nova_abool_init(&st.done, false);
@@ -5966,12 +5966,17 @@ static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
 
     /* Register для cancel-wake (D93). uv_cancel is thread-safe for work
      * requests; works for both driver-loop and worker-loop paths. */
-    nova_sched_register_pending(scope, slot, &st.work, _nova_blocking_stop_cb);
+    if (interruptible) nova_sched_register_pending(scope, slot, &st.work, _nova_blocking_stop_cb);
     /* Plan 83.4.1: park-until — возвращается только когда after_work_cb
      * установил done=true. Fast-path predicate check handles wake-before-park
      * race (if done=true already, returns immediately without yielding). */
     nova_sched_park_until(scope, slot, _nova_blocking_is_done, &st);
-    nova_sched_unregister_pending(scope, slot);
+    if (interruptible) nova_sched_unregister_pending(scope, slot);
+}
+
+static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
+                                          void (*fn)(void*), void* arg) {
+    nova_blocking_offload_impl(scope, slot, fn, arg, true);
 }
 
 /* Plan 83.11 Ф.3: predicate для park_until — Acquire-load packed_state.
