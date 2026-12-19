@@ -127,13 +127,35 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> b
         }
         @chan.field_calls.push(t)
     } else if e.kind_of() == NodeKind.Call {
+        if !@judge_local_args(kids, t, arity) {
+            // SILENT-OK: the argument judge already reported the mismatch.
+            return true
+        }
         @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(cname))
         @note_if_capture(e, cname)
     } else {
-        ice_at("novac/src/check/local_call.nv:133", "check: expected a local or field call")
+        ice_at("novac/src/check/local_call.nv:137", "check: expected a local or field call")
     }
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeLocal(t), []TyId.new(), identity_slots(arity))
     @record(e, @ctx.tys.arg(t, arity))
     // SILENT-OK: the decision and the binding read are recorded above; this only answers the door.
     return true
+}
+
+/// Whether every typed argument of a local `f(...)` call fits its parameter --
+/// the position's own judge (`@judge_value_in`: D489 for a literal, D491's
+/// code for two numbers, E7301/D405 for any other pair). Typing an argument
+/// WITH an expectation only lends a literal its width; it never compares a
+/// typed value against the parameter, and a `str` at an `int` parameter used
+/// to leave the call clean and reach the emitter. `false` when an argument
+/// was refused -- the cause was said once, at the argument.
+fn Checker mut @judge_local_args(kids []Node, t TyId, arity int) -> bool {
+    ro before = @out.len()
+    for j in 0..arity {
+        @judge_value_in(call_arg_at(kids, 1, j), @ctx.tys.arg(t, j), "as argument ${j + 1}")
+        if @out.len() > before {
+            return false
+        }
+    }
+    true
 }

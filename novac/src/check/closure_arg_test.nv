@@ -145,6 +145,43 @@ test "local-call: arity is the value's signature, counted positionally" {
     assert(m.contains("signature takes 1"), m)
 }
 
+test "local-call: an argument is judged against the parameter's type (E7301)" {
+    // Typed WITH the parameter as its expectation, a `str` literal used to
+    // leave the call clean: expectation lends a literal its width, it does
+    // not compare. The position's judge names the pair.
+    ro src = "module m\n\nfn apply(f fn(int) -> int, s str) -> int => f(s)\n\nfn g() -> int => apply(|x| x + 1, \"a\")\n"
+    ro m = cam_first_msg(src)
+    assert(m.contains("a value of type `str` stands as argument 1, which is `int`"), m)
+    assert(m.contains("(E7301, D405)"), m)
+}
+
+test "local-call: a numeric value of another width is D491's refusal" {
+    ro src = "module m\n\nfn apply(f fn(int) -> int, x u8) -> int => f(x)\n\nfn g() -> int => apply(|x| x + 1, 7)\n"
+    ro m = cam_first_msg(src)
+    assert(m.contains("a value of type `u8` does not become `int` as argument 1"), m)
+    assert(m.contains("(D491, E_IMPLICIT_NARROWING)"), m)
+}
+
+test "local-call: the mismatching argument is named by its position" {
+    ro src = "module m\n\nfn apply(f fn(int, str) -> int, s str, x int) -> int => f(s, x)\n\nfn g() -> int => apply(|a, b| a + 1, \"a\", 2)\n"
+    ro m = cam_first_msg(src)
+    assert(m.contains("stands as argument 1, which is `int`"), m)
+    ro two = "module m\n\nfn apply(f fn(int, str) -> int, x int, y int) -> int => f(x, y)\n\nfn g() -> int => apply(|a, b| a + 1, 2, 3)\n"
+    ro m2 = cam_first_msg(two)
+    assert(m2.contains("stands as argument 2, which is `str`"), m2)
+}
+
+test "local-call: agreeing arguments, an int literal at a `u8` parameter and a closure stay clean" {
+    ro ok = "module m\n\nfn apply(f fn(int, str) -> int, x int, s str) -> int => f(x, s)\n\nfn g() -> int => apply(|a, b| a + 1, 2, \"a\")\n"
+    assert(cam_first_msg(ok) == "", cam_first_msg(ok))
+    // The literal takes its parameter's width (D489): judged, and admitted.
+    ro lit = "module m\n\nfn apply(f fn(u8) -> int) -> int => f(200)\n\nfn g() -> int => apply(|v| 1)\n"
+    assert(cam_first_msg(lit) == "", cam_first_msg(lit))
+    // A closure literal at a fn-typed parameter carries the parameter's own signature.
+    ro clos = "module m\n\nfn apply(f fn(fn(int) -> int) -> int, g fn(int) -> int) -> int => f(|x| g(x))\n\nfn g() -> int => apply(|h| h(3), |y| y * 2)\n"
+    assert(cam_first_msg(clos) == "", cam_first_msg(clos))
+}
+
 test "local-call: a named argument has no parameter name to bind (E4)" {
     ro src = "module m\n\nfn apply(f fn(int) -> int, x int) -> int => f(x: x)\n\nfn g() -> int => apply(|x| x, 1)\n"
     ro m = cam_first_msg(src)
