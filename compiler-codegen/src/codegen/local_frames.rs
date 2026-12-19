@@ -46,7 +46,11 @@ impl CEmitter {
     /// into one temp of the first branch's type -- CC-FAIL). Keyed by the node's id, so only THAT node takes it.
     pub(crate) fn mark_discard(&mut self, e: &crate::ast::Expr) {
         use crate::ast::ExprKind;
-        if e.id.is_set() && matches!(e.kind, ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. }) {
+        // #2555: an anonymous record has no layout to materialize when
+        // discarded. Named records and spreads keep their construction path.
+        let anonymous = matches!(&e.kind, ExprKind::RecordLit { type_name: None, fields, .. }
+            if !fields.iter().any(|f| f.is_spread));
+        if e.id.is_set() && (anonymous || matches!(e.kind, ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. })) {
             self.discard_id = Some(e.id);
         }
     }

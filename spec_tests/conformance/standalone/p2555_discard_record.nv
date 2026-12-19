@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 1|2|3|4|5|6|7|8|9|10
+// D55 rule 4, #2555: discarded anonymous records still evaluate fields
+// in source order. A surrounding return type is not their target.
+module standalone.p2555_discard_record
+
+type Box2555 { n int }
+
+fn stamp2555(i int) Io -> int {
+    print("${i}|")
+    i
+}
+
+fn value2555() Io -> Box2555 {
+    { other: stamp2555(8) }
+    { n: 10 }
+}
+
+fn main() Io -> () {
+    { x: 2 }
+    { a: stamp2555(1), b: { c: stamp2555(2) }, d: stamp2555(3) }
+    if true { { x: stamp2555(4) } } else { { y: stamp2555(99) } }
+    match true {
+        true => { { x: stamp2555(5) } }
+        false => { { y: stamp2555(99) } }
+    }
+    for i in [6, 7] { { item: stamp2555(i) } }
+    ro v = value2555()
+    ro named Box2555 = { n: stamp2555(9) }
+    println("${v.n}")
+}
