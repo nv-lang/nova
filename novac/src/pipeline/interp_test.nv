@@ -5,7 +5,7 @@
 // Role: acceptance tests of string INTERPOLATION in novac -- the chain (waves
 // I1+I2), every primitive family through its own runtime entry (274.7 B1a),
 // a declared type through its `@display(mut f Fmt)` (274.7 B1b-1), and the
-// refusals that fence the rest by name (u64, nested slots, a type without
+// refusals that fence the rest by name (nested slots, a type without
 // display).
 // Used by: check-novac-module-tests (the one batch runner); nothing imports it.
 // Guarded by: the same guards as every test file -- and it EXISTS because
@@ -85,13 +85,12 @@ fn main() {\n\
     assert(d3b.len() >= 1)
     assert(messages(d3b).contains("non-primitive type"), messages(d3b))
 
-    // The one primitive the runtime cannot display refuses by NAME of the
-    // missing function, rather than truncating through the int entry.
-    ro (d3c, _) = compile_to_c("fn idu(x u64) -> u64 => x\nfn main() {\n\
+    // Unsigned 64-bit slots must bypass the signed formatter.
+    ro (d3c, c3c) = compile_to_c("fn idu(x u64) -> u64 => x\nfn main() {\n\
  println(\"u \${idu(7)}\")\n\
 }", std)
-    assert(d3c.len() >= 1)
-    assert(messages(d3c).contains("uint_display_spec"), messages(d3c))
+    assert(d3c.len() == 0, messages(d3c))
+    assert(c3c.contains("Nova_StringBuilder_method_append(_novac_isb_t") && c3c.contains(", nova_uint_to_str("), c3c)
 
     // A nested interpolation (a live slot inside a slot's string) refuses
     // by name -- the lexer splits one level, and the I1 judge that used to

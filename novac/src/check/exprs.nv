@@ -396,11 +396,7 @@ fn Checker mut @type_expr(e Node) -> () {
                         }
                     }
                 }
-                Some(row) => {
-                    if row.family == PrimFamily.PfInt && !row.signed && row.bits == 64 {
-                        @report_first_leaf_of(ikids, INTERP_U64_MSG)
-                        return
-                    }
+                Some(_) => {
                     @record(c, st)
                 }
             }
@@ -523,7 +519,7 @@ fn Checker mut @type_expr(e Node) -> () {
                             @chan.record_const(e.id_of(), row)
                         }
                         None => ice_at(
-                            "novac/src/check/exprs.nv:525",
+                            "novac/src/check/exprs.nv:521",
                             "check: a constant typed by name that the registry does not carry")
                     }
                 } else {
