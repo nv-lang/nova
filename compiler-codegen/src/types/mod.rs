@@ -36577,7 +36577,23 @@ struct PendingBounds<'a> {
 // D55: an empty block is unit even with a record as the expected type.
 // A return or throw that exits the block cannot fall through to that unit.
 fn missing_block_result(b: &Block) -> Option<Span> {
-    if block_diverges(b) { return None; }
+    for stmt in &b.stmts {
+        match stmt {
+            Stmt::Return { value: None, span } => return Some(*span),
+            Stmt::Return { value: Some(e), .. } => {
+                // Ordinary explicit values already go through return
+                // compatibility. Statement loops have no inferred value.
+                return match e.kind {
+                    ExprKind::For { .. } | ExprKind::While { .. } | ExprKind::WhileLet { .. }
+                    | ExprKind::Block(_) => missing_expr_result(e),
+                    _ => None,
+                };
+            }
+            Stmt::Expr(e) if expr_diverges(e) => return missing_expr_result(e),
+            _ if stmt_diverges(stmt) => return None,
+            _ => {}
+        }
+    }
     match &b.trailing {
         None => Some(b.span),
         Some(t) => missing_expr_result(t),
@@ -36587,7 +36603,23 @@ fn missing_block_result(b: &Block) -> Option<Span> {
 fn missing_expr_result(e: &Expr) -> Option<Span> {
     match &e.kind {
         ExprKind::Block(b) => missing_block_result(b),
-        ExprKind::UnitLit => Some(e.span),
+        // A missing else and a zero-iteration statement loop have a
+        // reachable unit exit, regardless of the body result.
+        ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+            let Some(other) = else_ else { return Some(e.span) };
+            missing_block_result(then).or_else(|| match other {
+                ElseBranch::Block(b) => missing_block_result(b),
+                ElseBranch::If(e) => missing_expr_result(e),
+            })
+        }
+        ExprKind::Match { arms, .. } => arms.iter().find_map(|arm| match &arm.body {
+            MatchArmBody::Block(b) => missing_block_result(b),
+            MatchArmBody::Expr(e) => missing_expr_result(e),
+        }),
+        ExprKind::While { cond, body, .. }
+            if matches!(cond.kind, ExprKind::BoolLit(true)) && !body.has_loop_break() => None,
+        ExprKind::For { .. } | ExprKind::While { .. } | ExprKind::WhileLet { .. }
+        | ExprKind::UnitLit => Some(e.span),
         _ => None,
     }
 }
@@ -37139,6 +37171,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     }
 
     fn walk_fn_body(&self, f: &FnDecl, scope: &mut HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        // #714 already diagnoses a named block with no tail at all.
+        // #2534 also checks the paths through an existing tail.
+        if !f.returns_receiver && f.return_type.is_some()
+            && !matches!(&f.body, FnBody::Block(b) if b.trailing.is_none() && !block_diverges(b))
+        {
+            self.check_body_result("function", f.return_type.as_ref(), missing_fn_result(&f.body), errors);
+        }
         match &f.body {
             FnBody::Expr(e) => self.walk_expr(e, scope, errors),
             FnBody::Block(b) => self.walk_block(b, scope, errors),
@@ -37612,7 +37651,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 restore_scope_entries(scope, saved);
             }
             ExprKind::ClosureFull(sb) => {
-                self.check_callback_result(sb.return_type.as_ref(), missing_fn_result(&sb.body), errors);
+                self.check_body_result("callback", sb.return_type.as_ref(), missing_fn_result(&sb.body), errors);
                 let mut saved: Vec<(String, Option<TypeRef>)> = Vec::new();
                 for p in &sb.params {
                     saved.push((p.name.clone(), scope.insert(p.name.clone(), p.ty.clone())));
@@ -38956,7 +38995,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         }
     }
 
-    fn check_callback_result(&self, ret: Option<&TypeRef>, missing: Option<Span>, errors: &mut Vec<Diagnostic>) {
+    fn check_body_result(
+        &self,
+        kind: &str,
+        ret: Option<&TypeRef>,
+        missing: Option<Span>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
         let (Some(ret), Some(span)) = (ret, missing) else { return };
         match ret.strip_modifiers() {
             TypeRef::Unit(_) => return,
@@ -38972,7 +39017,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             _ => {}
         }
         errors.push(Diagnostic::new(format!(
-            "[E_MISSING_RETURN] callback must return `{}`, but its body yields `()`",
+            "[E_MISSING_RETURN] {kind} must return `{}`, but its body yields `()`",
             render_type_ref(ret)
         ), span));
     }
@@ -38986,7 +39031,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             _ => return,
         };
         if let Some(TypeRef::Func { return_type, .. }) = self.callback_signature(slot) {
-            self.check_callback_result(return_type.as_deref(), missing, errors);
+            self.check_body_result("callback", return_type.as_deref(), missing, errors);
         }
     }
 
@@ -39008,7 +39053,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             crate::ast::Trailing::Fn(sb) => missing_fn_result(&sb.body),
             crate::ast::Trailing::LegacyBlockWithParams(tb) => missing_block_result(&tb.body),
         };
-        self.check_callback_result(return_type.as_deref(), missing, errors);
+        self.check_body_result("callback", return_type.as_deref(), missing, errors);
         true
     }
 

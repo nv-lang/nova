@@ -1,0 +1,17 @@
+// EXPECT_STDOUT ok
+module standalone.p2534_value_paths
+
+type View2534 { label str }
+fn text2534(s str) -> View2534 => { label: s }
+fn choose2534(flag bool) -> View2534 {
+    if flag { return text2534("ok") } else { text2534("other") }
+}
+fn exit2534(flag bool) -> int {
+    if flag { return 42 }
+    while true {}
+}
+fn main() Io -> () {
+    assert(choose2534(false).label == "other")
+    assert(exit2534(true) == 42)
+    print(choose2534(true).label)
+}

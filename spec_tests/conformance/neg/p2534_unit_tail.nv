@@ -1,0 +1,39 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+module neg.p2534_unit_tail
+
+type View2534 { label str }
+fn text2534(s str) -> View2534 => { label: s }
+fn partial2534(n int) -> View2534 {
+    // nova:expect E_MISSING_RETURN
+    if n > 1 { text2534("big") }
+}
+fn each2534(n int) -> View2534 {
+    // nova:expect E_MISSING_RETURN
+    for i in 0..n { text2534("x") }
+}
+fn nested2534(flag bool) -> View2534 {
+    if flag { text2534("yes") } else {
+        // nova:expect E_MISSING_RETURN
+        if !flag { text2534("no") }
+    }
+}
+fn conditional2534(flag bool) -> int {
+    // nova:expect E_MISSING_RETURN
+    while flag { return 1 }
+}
+fn arrow2534(flag bool) -> int =>
+    // nova:expect E_MISSING_RETURN
+    if flag { 1 }
+fn explicit2534(n int) -> View2534 {
+    // nova:expect E_MISSING_RETURN
+    return for i in 0..n { text2534("x") }
+}
+fn bare2534() -> View2534 {
+    // nova:expect E_MISSING_RETURN
+    return
+}
+fn slot2534(f fn() -> View2534) -> View2534 => f()
+fn viaSlot2534() -> View2534 {
+    // nova:expect E_MISSING_RETURN
+    slot2534() { return }
+}
