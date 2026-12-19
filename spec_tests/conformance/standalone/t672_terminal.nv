@@ -1,0 +1,36 @@
+// EXPECT_STDOUT terminal ok
+module standalone.t672_terminal
+type Fuse672 consume { id int }
+fn Fuse672 consume @cleanup(_outcome ScopeOutcome) -> () { panic("unexpected cleanup") }
+fn Fuse672 consume @defuse() -> () { consume @ }
+fn Fuse672 consume @choose(stop bool) -> () {
+    if stop { consume @; return }
+    @defuse()
+}
+type Pack672 consume { consume fuse Fuse672 }
+fn Pack672 consume @release() -> () {
+    @fuse.defuse()
+    consume @
+}
+fn main() Io -> () {
+    consume a = Fuse672 { id: 1 }
+    a.choose(true)
+    consume b = Pack672 { fuse: Fuse672 { id: 2 } }
+    b.release()
+    consume c = Pack672 { fuse: Fuse672 { id: 3 } }
+    consume d = c.extract()
+    consume e = d.relay()
+    e.hand_on()
+    consume f = Fuse672 { id: 4 }
+    f.choose(false)
+    println("terminal ok")
+}
+
+fn Fuse672 consume @relay() -> Fuse672 => @
+fn Fuse672 consume @hand_on() -> () { finish672(@) }
+fn finish672(consume f Fuse672) -> () { f.defuse() }
+fn Pack672 consume @extract() -> Fuse672 {
+    consume f = @fuse
+    consume @
+    f
+}

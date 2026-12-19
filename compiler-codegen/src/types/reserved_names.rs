@@ -399,7 +399,7 @@ impl Walker {
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Defer { body, outcome_binding, span } => {
                 if let Some(o) = outcome_binding {
                     self.decl(o, *span, "binding");

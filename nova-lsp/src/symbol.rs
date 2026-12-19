@@ -782,7 +782,7 @@ fn find_ident_in_stmt(stmt: &Stmt, offset: usize) -> Option<String> {
         Stmt::Calc { steps, .. } => steps.iter().find_map(|s| {
             find_ident_in_expr(&s.expr, offset)
         }),
-        Stmt::Continue(_) => None,
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => None,
         _ => None,
     }
 }

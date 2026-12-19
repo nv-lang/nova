@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.t672_twice
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+// nova:expect D131
+fn Ticket consume @twice() -> () { consume @; consume @ }
+fn main() {}

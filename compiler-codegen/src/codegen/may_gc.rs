@@ -313,7 +313,7 @@ impl<'a> Analyzer<'a> {
                     self.walk_expr(cur, recv, scope, &st.expr);
                 }
             }
-            Stmt::Break { .. } | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
 

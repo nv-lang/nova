@@ -381,7 +381,7 @@ impl<'a> Rw<'a> {
                     self.expr(v);
                 }
             }
-            Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
             Stmt::Throw { value, .. } => self.expr(value),
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { type_annot, init, body, .. } => {

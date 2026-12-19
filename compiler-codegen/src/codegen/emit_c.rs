@@ -6018,7 +6018,7 @@ impl CEmitter {
             | Stmt::Calc { span, .. }
             | Stmt::Reveal { span, .. }
             | Stmt::ConsumeScope { span, .. } => *span,
-            Stmt::Break { span: s, .. } | Stmt::Continue(s) => *s,
+            Stmt::Break { span: s, .. } | Stmt::ConsumeReceiver(s) | Stmt::Continue(s) => *s,
             Stmt::TupleAssign { span, .. } => *span,
         }
     }
@@ -22342,7 +22342,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             // Ghost / proof statements — no runtime TypeRefs
             Stmt::Return { value: None, .. }
-            | Stmt::Break { .. } | Stmt::Continue(_)
+            | Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
             | Stmt::AssertStatic { .. } | Stmt::Assume { .. }
             | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         }
@@ -35411,6 +35411,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // originating Nova source as a /* SRC: ... */ comment.
         self.emit_source_annotation_for_stmt(stmt);
         match stmt {
+            Stmt::ConsumeReceiver(_) => {}
             // Plan 114.4 Ф.2: scope-local `const N = expr` — constexpr,
             // emit как block-scope C const declaration. Тип / значение
             // через emit_const_expr_typed (как для module-level const).

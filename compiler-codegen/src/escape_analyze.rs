@@ -633,7 +633,7 @@ fn ie_stmt(stmt: &Stmt, out: &mut HashSet<String>, sink: ArgSink) {
             ie_expr(value, heap_store, out, sink);
         }
         Stmt::Expr(e) => ie_expr(e, false, out, sink),
-        Stmt::Const(_) | Stmt::Break { .. } | Stmt::Continue(_) => {}
+        Stmt::Const(_) | Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => ie_expr(body, false, out, sink),
         Stmt::ConsumeScope { init, body, .. } => {
             ie_expr(init, false, out, sink);
@@ -1246,7 +1246,7 @@ impl<'a> EscapeCtx<'a> {
             }
             Stmt::Expr(e) => self.walk_expr(e),
             Stmt::Const(_) => {}
-            Stmt::Break { .. } | Stmt::Continue(_) => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 // Defer body executes on scope exit. Treat as normal walk —
                 // `&v` ставшее escape через capture inside defer body will
@@ -1664,7 +1664,7 @@ fn sret_stmt_builds_or_exits(stmt: &Stmt) -> bool {
             sret_expr_builds(init) || sret_block_builds(body)
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => sret_expr_builds(expr),
-        Stmt::Const(_) | Stmt::Break { .. } | Stmt::Continue(_) => false,
+        Stmt::Const(_) | Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => false,
         Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => false,
     }
 }

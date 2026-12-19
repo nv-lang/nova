@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.t672_after_field
+type Leaf672 consume { id int }
+fn Leaf672 consume @done() -> () { consume @ }
+type Envelope672 consume { consume leaf Leaf672 }
+fn Envelope672 consume @take() -> Envelope672 {
+    @leaf.done()
+    // nova:expect D131
+    @
+}
+fn main() {}

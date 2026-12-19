@@ -156,7 +156,7 @@ impl DesugarCtx {
                 if let Some(v) = value { self.desugar_expr(v); }
             }
             Stmt::Throw { value, .. } => self.desugar_expr(value),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.desugar_expr(body),
             // Plan 110 D188: desugar init + body block.
             Stmt::ConsumeScope { init, body, .. } => {

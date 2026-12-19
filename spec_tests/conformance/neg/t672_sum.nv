@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.t672_sum
+type Leaf672 consume { id int }
+fn Leaf672 consume @done() -> () { consume @ }
+type Sum672 consume enum Full672(Leaf672) | Empty672
+fn Sum672 consume @forget() -> () {
+    // nova:expect D133-not-consumed
+    consume @
+}
+fn main() {}

@@ -1,0 +1,3 @@
+module standalone.t672_peer
+
+type Peer672 consume { id int }

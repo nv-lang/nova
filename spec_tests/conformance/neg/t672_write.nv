@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.t672_write
+type Mut672 consume { mut id int }
+fn Mut672 consume @write() -> () {
+    consume @
+    // nova:expect D131
+    @id = 2
+}
+fn main() {}

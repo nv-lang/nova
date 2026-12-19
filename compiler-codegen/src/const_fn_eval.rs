@@ -2480,7 +2480,7 @@ fn walk_stmt(
             if let Some(v) = value { walk_expr(v, ev, errors); }
         }
         Stmt::Throw { value, .. } => walk_expr(value, ev, errors),
-        Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => {
             walk_expr(body, ev, errors);
         }
@@ -2935,7 +2935,7 @@ impl<'a, 'b> ValidateCtx<'a, 'b> {
                 if let Some(v) = value { self.visit_expr(v); }
             }
             Stmt::Throw { value, .. } => self.visit_expr(value),
-            Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.visit_expr(body);
             }

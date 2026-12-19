@@ -13221,6 +13221,13 @@ impl Parser {
     fn parse_stmt_or_expr(&mut self) -> Result<StmtOrExpr, Diagnostic> {
         let start = self.peek().span;
         match self.peek().kind {
+            TokenKind::KwConsume if matches!(self.peek_at(1).kind, TokenKind::At)
+                && matches!(self.peek_at(2).kind, TokenKind::Newline | TokenKind::Semicolon
+                    | TokenKind::RBrace | TokenKind::Eof) => {
+                self.bump();
+                let end = self.bump().span;
+                Ok(StmtOrExpr::Stmt(Stmt::ConsumeReceiver(start.merge(end))))
+            }
             TokenKind::KwLet => {
                 let l = self.parse_let_decl()?;
                 Ok(StmtOrExpr::Stmt(Stmt::Let(l)))

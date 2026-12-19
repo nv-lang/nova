@@ -2106,6 +2106,7 @@ impl Interpreter {
                 Some(e) => self.eval_expr_value(e, env)?,
                 None => Value::Unit,
             })),
+            Stmt::ConsumeReceiver(_) => Ok(Flow::Value(Value::Unit)),
             Stmt::Continue(_) => Ok(Flow::Continue),
             Stmt::Throw { value, .. } => {
                 let v = self.eval_expr_value(value, env)?;

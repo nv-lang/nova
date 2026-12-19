@@ -575,7 +575,7 @@ impl<'a> CollectCtx<'a> {
             }
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => self.visit_expr(value),
-            Stmt::Break { .. } | Stmt::Continue(_) => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.visit_expr(body);
             }
