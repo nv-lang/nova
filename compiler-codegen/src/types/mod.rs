@@ -5986,9 +5986,9 @@ impl<'a> TypeCheckCtx<'a> {
     /// Возвращает `None` — то есть «не судим» — во ВСЕХ спорных случаях,
     /// и список тут важнее самой функции:
     ///   * голый `Fail` без аргумента — по D65 принимает любую нагрузку;
-    ///   * `Fail[E]`, где `E` не разрешается в ОБЪЯВЛЕННЫЙ тип — это
+    ///   * `Fail[E]`, где `E` не примитив и не разрешается в ОБЪЯВЛЕННЫЙ тип — это
     ///     generic-параметр функции, сравнивать по имени нечего;
-    ///   * нагрузка не запись и не сумма (алиас, протокол) — форма, про
+    ///   * объявленная нагрузка не запись и не сумма (алиас, протокол) — форма, про
     ///     которую эта проверка ничего не знает, и молчание честнее.
     fn declared_fail_payload(&self, effects: &[TypeRef]) -> Option<TypeRef> {
         for e in effects {
@@ -6002,6 +6002,10 @@ impl<'a> TypeCheckCtx<'a> {
             let TypeRef::Named { path: p, generics: g, .. } = &generics[0] else {
                 return None;
             };
+            // Primitive types have no declaration in the module (#2562).
+            if p.len() == 1 && g.is_empty() && Self::is_primitive_type_name(&p[0]) {
+                return Some(generics[0].clone());
+            }
             let decl = self.types_get_here(p.last()?)?;
             return match decl.kind {
                 TypeDeclKind::Sum(_) => Some(generics[0].clone()),
@@ -6033,6 +6037,20 @@ impl<'a> TypeCheckCtx<'a> {
                            scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
         let Some(expected) = self.current_fail_payload.borrow().clone() else { return };
         let Some(declared) = Self::typeref_named_base(&expected) else { return };
+        if Self::is_primitive_type_name(declared) {
+            // D25/D65 require a direct match. Keep contextual literal checks
+            // (D489) and reject changes of an already typed number (D491).
+            let reason = match self.assignable_direct(value, &expected, gs, gs, scope) {
+                Compat::Bad { found } | Compat::Narrowing { from: found, .. } =>
+                    format!("found `{found}`"),
+                Compat::OutOfRange { msg } => msg,
+                _ => return,
+            };
+            errors.push(Diagnostic::new(format!(
+                "[E_THROW_TYPE_MISMATCH] throw requires `{declared}` for `Fail[{declared}]`, {reason}"
+            ), value.span));
+            return;
+        }
         if let Some(td) = self.sum_decl(&expected) {
             if let (TypeDeclKind::Sum(variants), ExprKind::RecordLit { type_name: Some(p), .. }) =
                 (&td.kind, &value.kind)
