@@ -12361,6 +12361,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Some(c)
     }
 
+    // #2533: value records also register their C layout in type_aliases.
+    // That entry is not a newtype constructor and must not intercept a
+    // same-named factory call, even when it takes exactly one argument.
+    fn newtype_cast_target(&self, name: &str) -> Option<&String> {
+        if self.value_record_names.contains(name) {
+            return None;
+        }
+        self.type_aliases.get(name)
+    }
+
     /// Is `name` declared as a free fn / builtin anywhere in this compile unit
     /// (by any of the maps the free-function arm of `emit_call` reads)?
     fn name_is_declared_free_fn(&self, name: &str) -> bool {
@@ -43998,7 +44008,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(name) = name_opt {
             let shadowed_by_variant = !is_turbofish && self.debt_find_variant_ctx(name, Some(args.len())).is_some();
             if !shadowed_by_variant {
-                if let Some(aliased_c) = self.type_aliases.get(name).cloned() {
+                if let Some(aliased_c) = self.newtype_cast_target(name).cloned() {
                     if args.len() == 1 {
                         let v = self.emit_expr(args[0].expr())?;
                         return Ok(format!("(({})({}))", aliased_c, v));
@@ -65284,7 +65294,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // newtype constructor — return type = aliased C type.
                         // Mirror emit_call newtype intercept (single-arg only).
                         if args.len() == 1 {
-                            if let Some(aliased_c) = self.type_aliases.get(name).cloned() {
+                            if let Some(aliased_c) = self.newtype_cast_target(name).cloned() {
                                 self.icr_trace("B10h_newtype_constructor");
                                 return aliased_c;
                             }
