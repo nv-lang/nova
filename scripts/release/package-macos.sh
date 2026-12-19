@@ -1,26 +1,32 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# scripts/release/package-macos.sh -- the macOS ARM64 archive of an Oracle
+# scripts/release/package-macos.sh -- the native macOS archive of an Oracle
 # release, the sibling of docker/release/package-linux.sh:
-#   nova-oracle-<version>-macos-arm64.tar.gz (+ .sha256)
-#   nova-oracle-<version>-macos-arm64.tar.gz/
-#     nova                      the compiler (ARM64, a static Boehm GC)
+#   nova-oracle-<version>-macos-<arch>.tar.gz (+ .sha256)
+#   nova-oracle-<version>-macos-<arch>/
+#     nova                      the compiler (native, a static Boehm GC)
 #     setup-env.sh              NOVA_* for this package, by relative paths
 #     std/  nova_rt/  gc/       what a program needs to compile on the user's machine
 #     THIRD-PARTY/              the licences of what is linked into user programs
 #
-# Arguments: <version> <output directory>
+# Arguments: <version> <output directory> [arm64|x86_64]
 # Environment: NOVA_BIN (default nova-cli/target/release/nova), GC_ROOT (the
 # Boehm GC built from the pinned submodule: lib/libgc.a, include/).
-# Run on macOS ARM64 only. The archive is verified before it is written:
+# Run on the target Mac. The architecture defaults to uname -m. Verification:
 # extracted into a scratch directory, its setup-env.sh sourced under a
 # PATH that has no Homebrew and no cargo, a project built in both
-# translation modes and run, the linked program inspected (ARM64 only,
+# translation modes and run, the linked program inspected (native architecture,
 # system libraries only, the collector inside, the deployment target).
 # Exit 2: nothing was packaged (a tool is missing, the platform is wrong).
 set -euo pipefail
 
 version=$1
+machine=$(uname -m)
+arch=${3-$machine}
+if [[ $(uname -s) != Darwin || $arch != "$machine" || ( $arch != arm64 && $arch != x86_64 ) ]]; then
+    echo "package-macos: expected native macOS arm64 or x86_64, requested $arch on $(uname -s) $machine" >&2
+    exit 2
+fi
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -37,10 +43,6 @@ missing=()
 for tool in tar gzip shasum lipo otool nm codesign sed; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
-if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
-    echo "package-macos: needs macOS ARM64, this is $(uname -s) $(uname -m)" >&2
-    exit 2
-fi
 if [ "${#missing[@]}" -ne 0 ]; then
     echo "package-macos: the machine lacks: ${missing[*]} (Xcode Command Line Tools)" >&2
     exit 2
@@ -48,7 +50,7 @@ fi
 [ -x "$binary" ] || { echo "package-macos: no compiler at $binary (NOVA_BIN)" >&2; exit 2; }
 [ -f "$gc_root/lib/libgc.a" ] || { echo "package-macos: no static collector at $gc_root/lib/libgc.a" >&2; exit 2; }
 
-name="nova-oracle-$version-macos-arm64"
+name="nova-oracle-$version-macos-$arch"
 package="$scratch/$name"
 mkdir -p "$package/gc/lib" "$package/gc/include" "$output"
 
@@ -82,8 +84,8 @@ done
 # ── the environment of the package, by relative paths ──────────────────────
 cat > "$package/setup-env.sh" <<'SETUP'
 #!/usr/bin/env bash
-# Nova Oracle <version> on macOS ARM64: needs the Xcode Command Line Tools
-# (clang). Source this file:  source /path/to/nova-oracle-<version>-macos-arm64/setup-env.sh
+# Nova Oracle <version> on macOS <arch>: needs the Xcode Command Line Tools
+# (clang). Source this file:  source /path/to/nova-oracle-<version>-macos-<arch>/setup-env.sh
 nova_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export PATH="$nova_root:$PATH"
 export NOVA_STD_PATH="$nova_root/std"
@@ -93,12 +95,13 @@ export NOVA_GC_LIB_DIR="$nova_root/gc/lib"
 export NOVA_GC_INCLUDE_DIR="$nova_root/gc/include"
 unset nova_root
 SETUP
-sed -i.bak "s/<version>/$version/g" "$package/setup-env.sh" && rm -f "$package/setup-env.sh.bak"
+sed -i.bak "s/<version>/$version/g; s/<arch>/$arch/g" "$package/setup-env.sh" && rm -f "$package/setup-env.sh.bak"
 chmod +x "$package/setup-env.sh"
 
 archive="$output/$name.tar.gz"
 COPYFILE_DISABLE=1 tar -C "$scratch" -czf "$archive" "$name"
-(cd "$output" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+(cd "$output" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" &&
+    shasum -a 256 -c "$name.tar.gz.sha256")
 
 # ── the archive is judged, not trusted: from its bytes, on this machine ────
 mkdir "$scratch/install" "$scratch/project"
@@ -127,9 +130,9 @@ verify() {
     local nova=$1 out=$2
     test "$("$nova" --version)" = "nova $version"
     "$nova" build hello.nv -o "$out"
+    lipo "$out" -verify_arch "$arch"
     test "$("./$out")" = "Hello, Nova!"
-    lipo "$out" -verify_arch arm64
-    # ARM64 only, and linked against the system alone: nothing of Homebrew,
+    # native architecture, and linked against the system alone: nothing of Homebrew,
     # nothing of the machine that packaged it.
     otool -L "$out" | tail -n +2 | grep -Ev '^[[:space:]]+/usr/lib/|^[[:space:]]+/System/' && {
         echo "package-macos: $out links outside the system" >&2; return 1; }
@@ -141,7 +144,8 @@ verify() {
     nm "$out" | awk '$3 == "_GC_malloc" && $2 ~ /^[Tt]$/ {found=1} END {exit !found}'
     return 0
 }
-lipo "$scratch/install/$name/nova" -verify_arch arm64
+lipo "$scratch/install/$name/nova" -verify_arch "$arch"
+lipo "$scratch/install/$name/gc/lib/libgc.a" -verify_arch "$arch"
 otool -L "$scratch/install/$name/nova" | grep -E 'homebrew|libgc' && {
     echo "package-macos: the compiler links Homebrew or the collector dynamically" >&2; exit 1; }
 # The Rust compiler drives the linker. Its output programs use the collector.
