@@ -34,11 +34,17 @@ export fn is_place_kind(k NodeKind) -> bool =>
     k == NodeKind.FieldAccess || k == NodeKind.Index || k == NodeKind.Paren
 
 
-/// Is entry `i` one the innermost `spawn consume` child owns (E12)? Only
+/// Only a block child has a lexical scope for its own bindings.
+fn spawn_has_block(st Node) -> bool {
+    ro kids = branch_children(st)
+    kids.len() >= 2 && kids[kids.len() - 1].kind_of() == NodeKind.Block
+}
+
+/// Is entry `i` one the innermost spawn child owns (E12)? Only
 /// such an entry may MOVE at depth > 0 -- it was born inside that body; a
 /// parent's entry keeps the depth rule.
 export fn spawn_child_owns(i int, fl ConsumeFlow) -> bool {
-    if fl.child_marks.len() == 0 { return false }
+    if fl.depth != fl.child_depth || fl.child_marks.len() == 0 { return false }
     i >= fl.child_marks[fl.child_marks.len() - 1]
 }
 
@@ -133,12 +139,15 @@ export fn Checker mut @flow_spawn_consume(st Node, mut fl ConsumeFlow) -> () {
     }
     fl.child_marks.push(mark)
     ro was_dead = fl.dead
+    ro parent_depth = fl.child_depth
     fl.depth += 1
+    fl.child_depth = fl.depth
     if body.kind_of() == NodeKind.Block {
         @flow_block(body, fl, false)
     } else {
         // No body block (the parser's marker): nothing to walk.
     }
+    fl.child_depth = parent_depth
     fl.depth -= 1
     fl.dead = was_dead
     ro _ = fl.child_marks.pop()

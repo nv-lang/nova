@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.d131_finalize_argument
+
+type Source { n int }
+type Target { n int }
+
+#coerce fn Source consume @into_target() -> Target => { n: @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn reuse() -> int {
+    consume s = Source { n: 8 }
+    ro _ = read_target(s)
+    // nova:expect D131 -- the inserted finalize call consumed s
+    s.n
+}
+
+test "implicit finalize in an argument consumes the source" {
+    ro _ = reuse()
+}

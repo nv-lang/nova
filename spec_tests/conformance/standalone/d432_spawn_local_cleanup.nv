@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT cleanup 2
+// EXPECT_STDOUT cleanup 1
+type Local consume { id int }
+fn Local.new(id int) -> Local => { id }
+fn Local consume @cleanup(_outcome ScopeOutcome) -> () {
+    println("cleanup ${@id}")
+}
+fn main() Io {
+    supervised {
+        spawn {
+            consume a = Local.new(1)
+            consume b = Local.new(2)
+            println(a.id + b.id)
+        }
+    }
+}

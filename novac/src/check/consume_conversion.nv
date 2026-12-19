@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D131 and D429: the implicit method consumes its own receiver.
+module novac.check
+
+import ../sem.{FnRow, raw_row, ParamMode}
+import ../types.{TyId, is_ty}
+
+/// The argument feeds the inserted call first, even if its result is borrowed.
+fn Checker @conversion_consumes(via FnRow) -> bool {
+    if raw_row(via) < 0 { return false }
+    ro fd = @ctx.fns.rows[raw_row(via)]
+    fd.has_recv && fd.param_cnt == 1 && @ctx.fns.params[fd.param_off].mode == ParamMode.ModeConsume
+}
+
+/// A finalizable binding may be left unused unless the type itself requires consumption.
+fn Checker @has_finalizer(t TyId) -> bool {
+    if !is_ty(t) { return false }
+    for p in @ctx.coerces {
+        if p.from_id == t && @conversion_consumes(p.via_row) { return true }
+    }
+    false
+}

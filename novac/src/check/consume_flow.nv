@@ -65,7 +65,8 @@ type ConsumeFlow {
     forced bool /// the expression walked next stands where the grammar forces a move (an arm's or a body's value, a `return`, a constructor argument)
     scope_call Node /// the call whose value is a statement's or a binding's own (D476 s2: a scope can embrace it), valid while `scope_ok`
     scope_ok bool /// `scope_call` names such a call
-    child_marks []int /// E12 (`spawn consume`): the first entry each enclosing spawn child owns -- a move of an entry at or past the innermost mark is the CHILD's own and legal at depth > 0; anything below it belongs to the parent and the depth rule stands
+    child_marks []int /// First binding owned by each spawn child.
+    child_depth int /// Depth of the current spawn body, zero outside a spawn.
     stopped bool /// a refusal stopped tracking this body: what follows is not judged
 }
 
@@ -236,7 +237,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
                            fn_export: exported,
                            depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []VarState.new(), brk_paths: 0,
                            cont: []VarState.new(), cont_paths: 0, forced: false, scope_call: f,
-                           scope_ok: false, child_marks: []int.new(), stopped: false,
+                           scope_ok: false, child_depth: 0, child_marks: []int.new(), stopped: false,
                            recv_end_here: false, recv_required: false, fields: 0 }
     @flow_begin_receiver(fd, fk[0], fl)
     ro first = if fd.has_recv { 1 } else { 0 }
@@ -300,6 +301,7 @@ fn Checker mut @flow_scope_end(mut fl ConsumeFlow, mark int, site Node) -> () {
     for i in past_fields(fl, mark)..fl.owned_ty.len() {
         if fl.nm[i] == "@" { continue }
         ro t = fl.owned_ty[i]
+        if !@is_owned_kind(fl.kinds, t) { continue }
         if fl.auto_at[i] >= 0 {
             @flow_settle_auto(fl, i)
             continue
@@ -557,9 +559,8 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
         @flow_scope_block(st, fl)
     } else if k == NodeKind.Unsafe {
         @flow_scope_block(unsafe_block_of(st), fl)
-    } else if k == NodeKind.SpawnStmt && spawn_consume_name_leaves(st).len() > 0 {
-        // `spawn consume ...` (E12): the listed bindings MOVE at this
-        // statement -- its own door, not the plain nested-body walk.
+    } else if k == NodeKind.SpawnStmt && spawn_has_block(st) {
+        // Both forms own their local bindings. Only explicit captures move at entry.
         @flow_spawn_consume(st, fl)
     } else if is_compound_kind(k) {
         @flow_nested(st, fl)
@@ -586,6 +587,12 @@ fn Checker mut @flow_bind(st Node, mut fl ConsumeFlow) -> () {
         // there is a scope D476 can embrace (its value lands in the binding).
         flow_open_scope(init, fl)
         @flow_expr(init, fl, false)
+        if bind_mode_at(kids) == ParamMode.ModeConsume && kids[1].kind_of() == NodeKind.LeafNode &&
+           @has_finalizer(it) {
+            flow_own(fl, leaf_text(kids[1]), it, kids[1])
+        } else {
+            // No consuming conversion to follow.
+        }
         fl.scope_ok = false
         return
     } else {
@@ -598,7 +605,7 @@ fn Checker mut @flow_bind(st Node, mut fl ConsumeFlow) -> () {
     } else {
         // The `consume` form: the obligation is visible here.
     }
-    if fl.depth > 0 {
+    if fl.depth > 0 && fl.depth != fl.child_depth {
         @flow_stop(st, "bound inside a `with`, a `spawn`, a handler or an assignment", fl)
         return
     } else if kids[1].kind_of() != NodeKind.LeafNode {
@@ -849,7 +856,9 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
         ro written = if is_method { at - 1 } else { at }
         ro arg = if is_method && at == 0 { kids[0] } else { call_arg_at(kids, from, written) }
         ro mode = if s < fd.param_cnt { @ctx.fns.params[fd.param_off + s].mode } else { ParamMode.ModeRo }
-        if chain && is_method && at == 0 {
+        if @conversion_consumes(slots[s].via_row) {
+            @flow_expr(arg, fl, true)
+        } else if chain && is_method && at == 0 {
             // The receiver of a `-> @` call whose value moves: it moves with it.
             @flow_expr(arg, fl, true)
         } else if mode != ParamMode.ModeConsume && @is_fresh_owned(arg, fl) {
