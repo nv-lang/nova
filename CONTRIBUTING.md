@@ -133,7 +133,7 @@ PR без подписей не пройдёт проверку CI.
 
 ## Опциональный pre-commit hook: `nova lint` (2026-07-10)
 
-CI проверяет `nova lint` на `std/` и `spec_tests/`, а также запускает самотест реестра правил (см.
+CI гейтит `nova lint` на `std/` и на самотест реестра правил (см.
 `.github/workflows/nova-lint.yml`). Чтобы ловить находки ДО коммита (а не
 после push в CI), в репозитории есть **opt-in** (не активирован по
 умолчанию) pre-commit hook `.githooks/pre-commit` — прогоняет `nova lint`

@@ -227,10 +227,10 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 | Пакет | Что это | Выпущено |
 |---|---|---|
-| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS-клиент/сервер на базе mbedTLS | [v0.3.7](https://github.com/nv-lang/nova-tls/tree/v0.3.7) |
-| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1-клиент и протокольное ядро; серверный фреймворк — в Polaris | [v0.3.6](https://github.com/nv-lang/nova-http/tree/v0.3.6) |
-| [nova-compress](https://github.com/nv-lang/nova-compress) | Кодеки `deflate` / `gzip` / `zlib` / Brotli | [v0.2.4](https://github.com/nv-lang/nova-compress/tree/v0.2.4) |
-| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — веб-фреймворк: маршрутизатор, экстракторы, middleware, аутентификация, websocket'ы | [v0.2.14](https://github.com/nv-lang/nova-polaris/tree/v0.2.14) |
+| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS-клиент/сервер на базе mbedTLS | [v0.2.1](https://github.com/nv-lang/nova-tls/tree/v0.2.1) |
+| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1-клиент и протокольное ядро; серверный фреймворк — в Polaris | [v0.2.1](https://github.com/nv-lang/nova-http/tree/v0.2.1) |
+| [nova-compress](https://github.com/nv-lang/nova-compress) | Кодеки `deflate` / `gzip` / `zlib` / Brotli | [v0.1.3](https://github.com/nv-lang/nova-compress/tree/v0.1.3) |
+| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — веб-фреймворк: маршрутизатор, экстракторы, middleware, аутентификация, websocket'ы | [v0.2.4](https://github.com/nv-lang/nova-polaris/tree/v0.2.4) |
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Числа произвольной точности на чистом Nova, без C-зависимостей | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-socks](https://github.com/nv-lang/nova-socks) | Клиент SOCKS5 на чистом Nova (CONNECT, аутентификация по имени и паролю) | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | Привязка DuckDB для Nova с нативными библиотеками | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
@@ -239,13 +239,13 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 ## Статус
 
-Oracle доступен для Windows и Linux на x86-64 и macOS на Apple Silicon (ARM64) и Intel (x86-64).
-Предварительные сборки Carina доступны для Windows и Linux. Синтаксис и API могут меняться между версиями.
+Оба компилятора публикуются как предварительные выпуски для Windows
+и Linux. Синтаксис и API могут меняться между версиями.
 
 | Компилятор | Для чего использовать | Выпуск |
 |---|---|---|
-| Oracle | Основной инструмент Nova. Используйте `nova check`, `nova build` и `nova test`. | [Oracle 0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) |
-| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3) |
+| Oracle | Основной инструмент Nova. Используйте `nova check`, `nova build` и `nova test`. | [Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) |
+| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.4](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
 
 Oracle реализован на Rust. Парсер, проверка типов, генерация C и среда
 выполнения находятся в [`compiler-codegen/`](compiler-codegen/). Команда
@@ -279,12 +279,12 @@ Oracle реализован на Rust. Парсер, проверка типов
 
 ## Установка
 
-1. Скачайте архив Oracle 0.1.19 для Windows x86-64, Linux x86-64 или macOS (ARM64 или x86-64) и
-   распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19)
+1. Скачайте архив Oracle 0.1.10 для Windows x86-64 или Linux x86-64 и
+   распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
 2. Откройте каталог распакованного архива. В Windows выполните
-   `. .\setup-env.ps1` в PowerShell. В Linux и macOS выполните
+   `. .\setup-env.ps1` в PowerShell. В Linux выполните
    `source ./setup-env.sh` в Bash.
-3. Выполните `nova --version`. Команда должна вывести `nova 0.1.19`.
+3. Выполните `nova --version`. Команда должна вывести `nova 0.1.10`.
 4. Для сборки программ установите C-компилятор. Подготовьте первую
    программу по [руководству быстрого старта](docs/guide/quickstart.md).
 
@@ -352,7 +352,7 @@ nova doc src/api.nv --test         # run doc-tests
 nova doc src/api.nv --check        # validate (broken links, missing summaries)
 ```
 
-Полный user guide: [nova doc](docs/guide/nova-cli.md#nova-doc).
+Полный user guide: [docs/nova-doc.md](docs/nova-doc.md).
 
 ## SMT-верификация + настройка Z3
 
