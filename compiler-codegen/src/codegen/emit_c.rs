@@ -9440,11 +9440,8 @@ impl CEmitter {
                     // (recv.type_name starts with "[]") are not user-defined generic types and
                     // never get monomorphized — register them with erased types instead.
                     let is_array_ext = recv.type_name.starts_with("[]");
-                    // Plan 101.1: bare-T receiver (`fn[T] T @method`) — type_name
-                    // = single-uppercase typevar. Register тоже for call-site
-                    // dispatch detection.
-                    let is_bare_typevar = recv.type_name.len() <= 2
-                        && recv.type_name.chars().all(|c| c.is_ascii_uppercase());
+                    // #2552: the declaration identifies a receiver variable regardless of spelling.
+                    let is_bare_typevar = f.generics.iter().any(|g| g.name == recv.type_name);
                     if !f.generics.is_empty() && !is_array_ext && !is_bare_typevar {
                         continue;
                     }
@@ -22653,11 +22650,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Полное обоснование (включая пойманную и исключённую ABI-регрессию
     /// SplitIter/VecIter для protocol-bound blanket'ов) — mono_method_registry.rs §№170.
     fn resolve_mono_recv_nova_name(&self, recv_type: &str) -> String {
-        if recv_type.len() <= 2 && recv_type.chars().all(|c| c.is_ascii_uppercase()) {
-            if let Some(c_ty) = self.subst_c(recv_type) {
-                if !c_ty.contains("Nova") && !c_ty.ends_with('*') {
-                    return Self::debt_nova_type_name_from_c(&c_ty);
-                }
+        if let Some(c_ty) = self.subst_c(recv_type) {
+            if !c_ty.contains("Nova") && !c_ty.ends_with('*') {
+                return Self::debt_nova_type_name_from_c(&c_ty);
             }
         }
         recv_type.to_string()
@@ -22757,14 +22752,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // add `*` so the function signature is `Nova_X* nova_self` (pointer),
                 // not `Nova_X nova_self` (value). Struct receivers are always passed
                 // by pointer in Nova's C backend.
-                if other.len() <= 2 && other.chars().all(|c| c.is_ascii_uppercase()) {
-                    if let Some(c_ty) = self.subst_c(other) {
-                        // Heap struct (`Nova_X`) must become a pointer (`Nova_X*`).
-                        if c_ty.starts_with("Nova_") && !c_ty.ends_with('*') {
-                            return format!("{}*", c_ty);
-                        }
-                        return c_ty;
+                if let Some(c_ty) = self.subst_c(other) {
+                    // Heap struct (`Nova_X`) must become a pointer (`Nova_X*`).
+                    if c_ty.starts_with("Nova_") && !c_ty.ends_with('*') {
+                        return format!("{}*", c_ty);
                     }
+                    return c_ty;
                 }
                 // Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: a
                 // NESTED slice receiver (`[][]T`, `[][][]T`, …, depth >= 2) is
@@ -49387,8 +49380,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // dispatch the facade correctly → leave them (byte-identical).
                             let has_blanket = self.mono_method_decls.iter().any(
                                 |((tvname, mname), fd)| mname == method
-                                    && tvname.len() <= 2
-                                    && tvname.chars().all(|c| c.is_ascii_uppercase())
                                     && fd.generics.iter()
                                         .find(|g| &g.name == tvname)
                                         .map(|g| g.bounds.is_empty())
@@ -49480,8 +49471,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let has_unconstrained_blanket = self.mono_method_decls.iter()
                         .any(|((tvname, mname), fd)| {
                             mname == method
-                                && tvname.len() <= 2
-                                && tvname.chars().all(|c| c.is_ascii_uppercase())
                                 && fd.generics.iter()
                                     .find(|g| &g.name == tvname)
                                     .map(|g| g.bounds.is_empty())
@@ -49504,8 +49493,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let has_typeset_blanket_for_primitive = self.mono_method_decls.iter()
                         .any(|((tvname, mname), fd)| {
                             mname == method
-                                && tvname.len() <= 2
-                                && tvname.chars().all(|c| c.is_ascii_uppercase())
                                 && fd.generics.iter()
                                     .find(|g| &g.name == tvname)
                                     .map(|g| g.bounds.iter().any(|bound| {
@@ -49533,13 +49520,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // actually-matching candidate was never tried). Sort for
                         // determinism (HashMap order is hash-seed-dependent).
                         let mut blanket_keys: Vec<(String, String)> = self.mono_method_decls
-                            .keys()
-                            .filter(|(tvname, mname)| {
-                                mname == method
-                                    && tvname.len() <= 2
-                                    && tvname.chars().all(|c| c.is_ascii_uppercase())
+                            .iter()
+                            .filter(|((tvname, mname), fd)| {
+                                mname == method && fd.generics.iter().any(|g| &g.name == tvname)
                             })
-                            .cloned()
+                            .map(|(key, _)| key.clone())
                             .collect();
                         blanket_keys.sort_by_key(|(tv, _)| (self.mono_method_decls.get(&(tv.clone(), method.to_string())).and_then(|fd| fd.generics.iter().find(|g| &g.name == tv)).map_or(false, |g| g.bounds.iter().any(|b| matches!(b, crate::ast::TypeRef::Named { path, .. } if path.last().map(|s| s.as_str()) == Some("Iter")))), tv.clone()));
                         for blanket_key in blanket_keys {
@@ -49594,7 +49579,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .or_else(|| fn_decl.generics.first());
                                         if let Some(recv_g) = recv_g {
                                             let mut type_subst: Vec<(String, String)> = Vec::new();
-                                            type_subst.push((recv_g.name.clone(), concrete_t.clone()));
+                                            // #2553: only the symbol drops the pointer. T in the
+                                            // signature and body needs the actual receiver representation.
+                                            type_subst.push((recv_g.name.clone(), recv_obj_ty.clone()));
                                             type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &recv_obj_ty));
                                             let mono_name = format!("Nova_{}_method_{}", concrete_t, method);
                                             let recv_type_key = tvname.clone();
@@ -49723,14 +49710,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Plan 101.1: bare-T receiver mono dispatch для `fn[T] T @method`.
                     // type_name = "T" (typevar), нет real Nova type. Resolve T из
                     // obj's actual type, mono-dispatch.
-                    if is_instance && type_name.len() <= 2
-                        && type_name.chars().all(|c| c.is_ascii_uppercase())
-                        && self.mono_method_decls.contains_key(&(type_name.clone(), method.to_string()))
-                    {
-                        let key = (type_name.clone(), method.to_string());
+                    let key = (type_name.clone(), method.to_string());
+                    let is_blanket = self.mono_method_decls.get(&key)
+                        .is_some_and(|fd| fd.generics.iter().any(|g| g.name == type_name));
+                    if is_instance && is_blanket {
                         if let Some(fn_decl) = self.mono_method_decls.get(&key).cloned() {
                             let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
-                            // Strip pointer; use as concrete T.
+                            // Strip the pointer only for the symbol, as in protocol dispatch above.
                             let concrete_t = obj_ty.trim_end_matches('*').trim().to_string();
                             if !concrete_t.is_empty() && concrete_t != "void" {
                                 let mut type_subst: Vec<(String, String)> = Vec::new();
@@ -49744,7 +49730,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     .find(|g| g.name == type_name)
                                     .or_else(|| fn_decl.generics.first());
                                 if let Some(recv_g) = recv_g {
-                                    type_subst.push((recv_g.name.clone(), concrete_t.clone()));
+                                    type_subst.push((recv_g.name.clone(), obj_ty.clone()));
                                     type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &obj_ty));
                                 }
                                 let mono_name = format!("Nova_{}_method_{}", concrete_t, method);
@@ -49992,10 +49978,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // legitimately dispatch by name here) and unknown/erased
                         // receivers. #2527: a concrete schema proves the receiver
                         // layout even when the type declares no methods at all.
-                        if !type_name.starts_with("[]")
-                            && !(type_name.len() <= 2
-                                && type_name.chars().all(|c| c.is_ascii_uppercase()))
-                        {
+                        if !type_name.starts_with("[]") && !is_blanket {
                             let recv_c = self.recv_c_type_materialized(obj).unwrap_or_default();
                             if let Some(stripped) = Self::debt_strip_value_or_nova_prefix_opt(&recv_c) {
                                 let no_ptr = stripped.trim_end_matches('*').trim();
@@ -65022,8 +65005,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 let sat = |g: &GenericParam| g.bounds.is_empty() || g.bounds.iter().all(|b| proto_name(b)
                                     .map(|p| recv_protos.map(|s| s.iter().any(|x| impl_spec_base_name(x) == p)).unwrap_or(false)).unwrap_or(false));
                                 let mut cands: Vec<(String, FnDecl)> = self.mono_method_decls.iter()
-                                    .filter(|((tv, mname), fd)| mname == mn_ref && tv.len() <= 2 && tv.chars().all(|c| c.is_ascii_uppercase())
-                                        && !fd.generics.is_empty() && fd.generics.iter().any(|g| !g.bounds.is_empty()))
+                                    .filter(|((tv, mname), fd)| mname == mn_ref
+                                        && fd.generics.iter().any(|g| &g.name == tv && !g.bounds.is_empty()))
                                     .map(|((tv, _), fd)| (tv.clone(), fd.clone())).collect();
                                 cands.sort_by_key(|(tv, fd)| (fd.generics.iter().find(|g| &g.name == tv)
                                     .map_or(false, |g| g.bounds.iter().any(|b| proto_name(b).as_deref() == Some("Iter"))), tv.clone()));
@@ -66395,8 +66378,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         {
                             if let Some((_, fd)) = self.mono_method_decls.iter().find(
                                 |((tvname, mname), fd)| mname == method
-                                    && tvname.len() <= 2
-                                    && tvname.chars().all(|c| c.is_ascii_uppercase())
                                     && fd.generics.iter()
                                         .find(|g| &g.name == tvname)
                                         .map(|g| g.bounds.is_empty())
@@ -66986,8 +66967,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let ExprKind::Member { obj, name } = &func.kind {
                     let has_blanket = self.mono_method_decls.iter().any(
                         |((tvname, mname), fd)| mname == name
-                            && tvname.len() <= 2
-                            && tvname.chars().all(|c| c.is_ascii_uppercase())
                             && fd.generics.iter()
                                 .find(|g| &g.name == tvname)
                                 .map(|g| g.bounds.is_empty())
