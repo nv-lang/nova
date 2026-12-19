@@ -17,7 +17,7 @@ fn install(unused fn() Store forbid Exclusive SameThread -> (), body fn() Store 
         invoke(body)
     }
 }
-fn main() {
+fn main() Io {
     // The first argument launches a child but is never invoked.
     install(fn() Store -> () {
         supervised { spawn { ro n = Store.read(0) } }

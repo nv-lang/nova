@@ -873,7 +873,7 @@ pub struct CEmitter {
     /// (`protocol Name { ... }` в expression-position). Stable IDs для
     /// synthetic ctx struct, free fn methods, vtable instance.
     protocol_lit_counter: usize,
-    /// Monotonic counter for spawn expressions — stable IDs for pre-scan matching
+    /// Unique ID for each emitted spawn entry and its file-scope prototype.
     spawn_counter: usize,
     /// Plan 83.3 Ф.4.2: monotonic counter for `blocking { }` extracted bodies.
     /// Emit-side only (no pre-scan) — forward-decl emitted into
@@ -10050,7 +10050,7 @@ impl CEmitter {
                 self.emit_fn_forward_decl(f)?;
             }
         }
-        // Plan 48: placeholder for mono function forward declarations (filled at end)
+        // Plan 48: placeholder for mono and spawn forward declarations (filled at end)
         self.mark_section("/*__MONO_FWD_DECLS__*/");
         // [M-172.1-option-eq-record-structural] (L1): placeholder for structural
         // `nova_opt_eq_<X>` functions (heap user sum/record payloads). Placed AFTER
@@ -16292,22 +16292,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let saved_var_boxed_spawn = std::mem::take(&mut self.var_boxed);
         let saved_exits_spawn = self.swap_exit_scopes(Default::default());
 
-        // Plan 48 Ф.4 ([M-mono-spawn-fwd-decls]): pre-scan `scan_expr_fwd`
-        // emits forward declarations for every spawn-body it sees in the
-        // ORIGINAL module AST, before fn definitions. Monomorphized fn
-        // bodies are synthesized during the mono-worklist drain, AFTER the
-        // pre-scan ran — so spawn-bodies emitted from inside a mono'd fn
-        // have no pre-scan'ed forward decl, and the mono'd fn would
-        // reference `_nova_spawn_N` undefined-identifier. Detect mono
-        // context via non-empty `current_type_subst` and push the missing
-        // forward decl into `mono_fwd_decls`, which gets spliced into the
-        // `/*__MONO_FWD_DECLS__*/` marker at the top of the C file (before
-        // any fn definition). Idempotent: each spawn_id is unique per
-        // counter, no risk of duplicates.
-        if !self.current_type_subst.is_empty() {
-            self.mono_fwd_decls.push_str(&format!(
-                "{}void {}(mco_coro* _co);\n", self.top_level_storage(), spawn_id));
-        }
+        // A callback, a specialization or a repeated bench body may emit
+        // entries invisible to the handler pre-scan. Declare the actual
+        // entry at file scope, before any function can enqueue it.
+        self.mono_fwd_decls.push_str(&format!(
+            "{}void {}(mco_coro* _co);\n", self.top_level_storage(), spawn_id));
 
         self.line(&format!("{}void {}(mco_coro* _co) {{", self.top_level_storage(), spawn_id));
         self.indent += 1;
@@ -18362,10 +18351,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    /// Pre-scan the module for HandlerLit and Spawn nodes; emit file-scope forward decls.
+    /// Pre-scan the module for HandlerLit nodes; emit file-scope forward decls.
     fn emit_handler_forward_decls(&mut self, module: &Module) -> Result<(), String> {
         let mut h_ctr = 0usize; // handler_counter
-        let mut s_ctr = 0usize; // spawn_counter
         // Scan order MUST match actual emit order: Fn (step 4) → Test (step 5) → Bench (step 5b).
         // Mixed order caused handler_counter desync when Tests precede Fns in module.items.
         let dead = compute_dead_decls(module);
@@ -18386,33 +18374,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         continue;
                     }
                 }
-                self.scan_fn_fwd(f, &mut h_ctr, &mut s_ctr)?;
+                self.scan_fn_fwd(f, &mut h_ctr)?;
             }
         }
         for item in &module.items {
             if let Item::Test(t) = item {
-                self.scan_block_fwd(&t.body, &mut h_ctr, &mut s_ctr)?;
+                self.scan_block_fwd(&t.body, &mut h_ctr)?;
             }
         }
         for item in &module.items {
             match item {
                 Item::Fn(_) | Item::Test(_) => {} // already processed above
-                // Plan 83.4.5.6 Ф.4 (2026-05-24): pre-scan bench bodies для
-                // spawn-fwd decls. Без этого `bench "..." { measure { supervised
-                // { parallel for ... } } }` падает на CC-FAIL — `_nova_spawn_N`
-                // undeclared (тело функции в deferred_impls после call site'а).
-                //
-                // CRITICAL: emit_bench эмитит `measure_body` **ТРИ РАЗА**
-                // (warmup loop + calibration + sample collection — см.
-                // emit_c.rs::emit_bench). Каждый emit инкрементит
-                // self.spawn_counter → 1 spawn в source даёт 3 spawn_ids в
-                // generated C. Pre-scan ДОЛЖЕН отражать ту же 3× expansion,
-                // иначе s_ctr/spawn_counter рассинхронизируются и fwd-decls
-                // не покрывают позднейшие spawn_ids. Setup/teardown
-                // эмитятся один раз — single scan каждый.
+                // Mirror handler emission in setup, warmup, calibration and sampling.
                 Item::Bench(b) => {
                     for stmt in &b.setup {
-                        self.scan_stmt_fwd(stmt, &mut h_ctr, &mut s_ctr)?;
+                        self.scan_stmt_fwd(stmt, &mut h_ctr)?;
                     }
                     // 3× measure_body — emit_bench warmup + calibration + sample.
                     // Plan 83.4.5.6 V1 limitation: triple-scan может вызвать
@@ -18421,22 +18397,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // если scan повторяется). V2: либо emit_bench refactor
                     // на 1×measure, либо scan-skip помечать generics.
                     for _ in 0..3 {
-                        self.scan_block_fwd(&b.measure_body, &mut h_ctr, &mut s_ctr)?;
+                        self.scan_block_fwd(&b.measure_body, &mut h_ctr)?;
                     }
                     for stmt in &b.teardown {
-                        self.scan_stmt_fwd(stmt, &mut h_ctr, &mut s_ctr)?;
+                        self.scan_stmt_fwd(stmt, &mut h_ctr)?;
                     }
                     for group in &b.groups {
                         for case in &group.cases {
                             for stmt in &case.setup {
-                                self.scan_stmt_fwd(stmt, &mut h_ctr, &mut s_ctr)?;
+                                self.scan_stmt_fwd(stmt, &mut h_ctr)?;
                             }
                             // 3× case.measure_body — same rationale.
                             for _ in 0..3 {
-                                self.scan_block_fwd(&case.measure_body, &mut h_ctr, &mut s_ctr)?;
+                                self.scan_block_fwd(&case.measure_body, &mut h_ctr)?;
                             }
                             for stmt in &case.teardown {
-                                self.scan_stmt_fwd(stmt, &mut h_ctr, &mut s_ctr)?;
+                                self.scan_stmt_fwd(stmt, &mut h_ctr)?;
                             }
                         }
                     }
@@ -18447,16 +18423,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(())
     }
 
-    fn scan_fn_fwd(&mut self, f: &FnDecl, h: &mut usize, s: &mut usize) -> Result<(), String> {
+    fn scan_fn_fwd(&mut self, f: &FnDecl, h: &mut usize) -> Result<(), String> {
         match &f.body {
-            FnBody::Expr(e) => self.scan_expr_fwd(e, h, s),
-            FnBody::Block(b) => self.scan_block_fwd(b, h, s),
+            FnBody::Expr(e) => self.scan_expr_fwd(e, h),
+            FnBody::Block(b) => self.scan_block_fwd(b, h),
             // D82: external fn — тела нет, scan'ить нечего.
             FnBody::External => Ok(()),
         }
     }
 
-    fn scan_expr_fwd(&mut self, expr: &Expr, h: &mut usize, s: &mut usize) -> Result<(), String> {
+    fn scan_expr_fwd(&mut self, expr: &Expr, h: &mut usize) -> Result<(), String> {
         match &expr.kind {
             ExprKind::HandlerLit { effect_name, methods } => {
                 let eff = effect_name.join("_");
@@ -18478,48 +18454,35 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         storage = self.top_level_storage(), ret = ret_ty, fn = fn_name, params = fn_params.join(", ")
                     ));
                     // Recurse в method body — могут содержать nested
-                    // HandlerLit/Spawn.
+                    // HandlerLit.
                     match &m.body {
-                        HandlerMethodBody::Expr(e) => self.scan_expr_fwd(e, h, s)?,
-                        HandlerMethodBody::Block(b) => self.scan_block_fwd(b, h, s)?,
+                        HandlerMethodBody::Expr(e) => self.scan_expr_fwd(e, h)?,
+                        HandlerMethodBody::Block(b) => self.scan_block_fwd(b, h)?,
                     }
                 }
             }
             // Plan 97.1 final hardening (D142): ProtocolLit emission
             // не использует handler_counter (отдельный protocol_lit_counter)
             // — здесь только **recurse** в method bodies для catch nested
-            // HandlerLit/Spawn. Forward-decl самих impl-функций эмитится
+            // HandlerLit. Forward-decl самих impl-функций эмитится
             // прямо в emit_protocol_lit в lambda_forward_decls (не нужен
             // pre-scan, IDs локально-monotonic).
             ExprKind::ProtocolLit { methods, .. } => {
                 for m in methods {
                     match &m.body {
-                        HandlerMethodBody::Expr(e) => self.scan_expr_fwd(e, h, s)?,
-                        HandlerMethodBody::Block(b) => self.scan_block_fwd(b, h, s)?,
+                        HandlerMethodBody::Expr(e) => self.scan_expr_fwd(e, h)?,
+                        HandlerMethodBody::Block(b) => self.scan_block_fwd(b, h)?,
                     }
                 }
             }
-            ExprKind::Spawn(body) => {
-                let spawn_id = format!("_nova_spawn_{}", *s);
-                *s += 1;
-                self.line(&format!("{}void {}(mco_coro* _co);", self.top_level_storage(), spawn_id));
-                // Plan 47: рекурсия в тело spawn'а — вложенные spawn'ы
-                // (`spawn { supervised { spawn {...} } }`) тоже нуждаются в
-                // [INV-TODO: №523] forward-decl, и `*s` counter обязан совпадать с emit'овским
-                // [INV-TODO: №523] — совпадение держится тем, что обе стороны
-                // читают один и тот же счётчик, но проверки на расхождение нет.
-                // (emit_spawn инкрементит spawn_counter, затем эмитит тело →
-                // depth-first). Без рекурсии scan/emit рассинхронизировались
-                // и вложенные entry-функции оставались undeclared.
-                self.scan_expr_fwd(body, h, s)?;
-            }
-            ExprKind::Block(b) => self.scan_block_fwd(b, h, s)?,
+            ExprKind::Spawn(body) => self.scan_expr_fwd(body, h)?,
+            ExprKind::Block(b) => self.scan_block_fwd(b, h)?,
             ExprKind::If { cond, then, else_ } => {
-                self.scan_expr_fwd(cond, h, s)?;
-                self.scan_block_fwd(then, h, s)?;
+                self.scan_expr_fwd(cond, h)?;
+                self.scan_block_fwd(then, h)?;
                 match else_.as_ref() {
-                    Some(ElseBranch::Block(b)) => self.scan_block_fwd(b, h, s)?,
-                    Some(ElseBranch::If(e)) => self.scan_expr_fwd(e, h, s)?,
+                    Some(ElseBranch::Block(b)) => self.scan_block_fwd(b, h)?,
+                    Some(ElseBranch::If(e)) => self.scan_expr_fwd(e, h)?,
                     None => {}
                 }
             }
@@ -18532,75 +18495,70 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some((_, lit_expr)) =
                         self.desugar_handler_lambda(&b.effect, &b.handler)?
                     {
-                        self.scan_expr_fwd(&lit_expr, h, s)?;
+                        self.scan_expr_fwd(&lit_expr, h)?;
                     } else {
-                        self.scan_expr_fwd(&b.handler, h, s)?;
+                        self.scan_expr_fwd(&b.handler, h)?;
                     }
                 }
-                self.scan_block_fwd(body, h, s)?;
+                self.scan_block_fwd(body, h)?;
             }
             ExprKind::Call { func, args, .. } => {
-                self.scan_expr_fwd(func, h, s)?;
-                for a in args { self.scan_expr_fwd(a.expr(), h, s)?; }
+                self.scan_expr_fwd(func, h)?;
+                for a in args { self.scan_expr_fwd(a.expr(), h)?; }
             }
             ExprKind::Binary { left, right, .. } => {
-                self.scan_expr_fwd(left, h, s)?;
-                self.scan_expr_fwd(right, h, s)?;
+                self.scan_expr_fwd(left, h)?;
+                self.scan_expr_fwd(right, h)?;
             }
             ExprKind::While { cond, body, .. } => {
-                self.scan_expr_fwd(cond, h, s)?;
-                self.scan_block_fwd(body, h, s)?;
+                self.scan_expr_fwd(cond, h)?;
+                self.scan_block_fwd(body, h)?;
             }
             ExprKind::For { iter, body, .. } => {
-                self.scan_expr_fwd(iter, h, s)?;
-                self.scan_block_fwd(body, h, s)?;
+                self.scan_expr_fwd(iter, h)?;
+                self.scan_block_fwd(body, h)?;
             }
             ExprKind::ParallelFor { iter, body, .. } => {
-                // Desugar mirrors supervised { for x in iter { spawn { body } } }
-                // — pre-scan reserves a spawn id for the implicit spawn.
-                self.scan_expr_fwd(iter, h, s)?;
-                self.scan_block_fwd(body, h, s)?;
-                let spawn_id = format!("_nova_spawn_{}", *s);
-                *s += 1;
-                self.line(&format!("{}void {}(mco_coro* _co);", self.top_level_storage(), spawn_id));
+                self.scan_expr_fwd(iter, h)?;
+                self.scan_block_fwd(body, h)?;
             }
             ExprKind::Loop { body, .. } => {
-                self.scan_block_fwd(body, h, s)?;
+                self.scan_block_fwd(body, h)?;
             }
             ExprKind::Match { scrutinee, arms } => {
-                self.scan_expr_fwd(scrutinee, h, s)?;
+                self.scan_expr_fwd(scrutinee, h)?;
                 for arm in arms {
                     match &arm.body {
-                        MatchArmBody::Expr(e) => self.scan_expr_fwd(e, h, s)?,
-                        MatchArmBody::Block(b) => self.scan_block_fwd(b, h, s)?,
+                        MatchArmBody::Expr(e) => self.scan_expr_fwd(e, h)?,
+                        MatchArmBody::Block(b) => self.scan_block_fwd(b, h)?,
                     }
                 }
             }
-            ExprKind::Unary { operand, .. } => self.scan_expr_fwd(operand, h, s)?,
-            ExprKind::Supervised { body, .. } => self.scan_block_fwd(body, h, s)?,
-            ExprKind::Detach(b) | ExprKind::Blocking(b) => self.scan_block_fwd(b, h, s)?,
+            ExprKind::Unary { operand, .. } => self.scan_expr_fwd(operand, h)?,
+            ExprKind::Supervised { body, .. } => self.scan_block_fwd(body, h)?,
+            ExprKind::Detach(b) | ExprKind::Blocking(b) => self.scan_block_fwd(b, h)?,
             _ => {}
         }
         Ok(())
     }
 
-    fn scan_block_fwd(&mut self, block: &Block, h: &mut usize, s: &mut usize) -> Result<(), String> {
+    fn scan_block_fwd(&mut self, block: &Block, h: &mut usize) -> Result<(), String> {
         for stmt in &block.stmts {
-            self.scan_stmt_fwd(stmt, h, s)?;
+            self.scan_stmt_fwd(stmt, h)?;
         }
         if let Some(t) = &block.trailing {
-            self.scan_expr_fwd(t, h, s)?;
+            self.scan_expr_fwd(t, h)?;
         }
         Ok(())
     }
 
-    fn scan_stmt_fwd(&mut self, stmt: &Stmt, h: &mut usize, s: &mut usize) -> Result<(), String> {
+    fn scan_stmt_fwd(&mut self, stmt: &Stmt, h: &mut usize) -> Result<(), String> {
         match stmt {
-            Stmt::Let(d) => self.scan_expr_fwd(&d.value, h, s),
-            Stmt::Expr(e) => self.scan_expr_fwd(e, h, s),
-            Stmt::Assign { value, .. } => self.scan_expr_fwd(value, h, s),
-            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.scan_expr_fwd(v, h, s),
-            Stmt::Throw { value, .. } => self.scan_expr_fwd(value, h, s),
+            Stmt::Let(d) => self.scan_expr_fwd(&d.value, h),
+            Stmt::Expr(e) => self.scan_expr_fwd(e, h),
+            Stmt::Assign { value, .. } => self.scan_expr_fwd(value, h),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.scan_expr_fwd(v, h),
+            Stmt::Throw { value, .. } => self.scan_expr_fwd(value, h),
             _ => Ok(()),
         }
     }
@@ -71470,6 +71428,26 @@ mod defer_emission_regression {
                 .expect_err("an invalid cleanup must fail module emission");
             assert!(error.contains("failed to emit defer body"), "{error}");
             assert!(error.contains("condition must be `bool`"), "{error}");
+        });
+    }
+}
+
+#[cfg(test)]
+mod spawn_entry_regression {
+    #[test]
+    fn callback_entries_are_declared_before_use_in_single_tu() {
+        crate::testing::on_compiler_stack(|| {
+            let module = crate::parser::parse(
+                "fn run(body fn() -> ()) { body() }\n\
+                 fn main() { run(fn() -> () { supervised { spawn { } } }) }\n",
+            ).expect("parse callback with a nested spawn");
+            let mut emitter = super::CEmitter::new();
+            emitter.multi_tu_enabled = false;
+            let (c, _) = emitter.emit_module(&module).expect("emit single translation unit");
+            let decl = "void _nova_spawn_0(mco_coro* _co);";
+            assert_eq!(c.matches(decl).count(), 1);
+            let enqueue = c.find(", _nova_spawn_0,").expect("enqueue the callback's child");
+            assert!(c.find(decl).unwrap() < enqueue);
         });
     }
 }
