@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2
+
+module standalone.p2563_default_nested
+
+type Content[T] protocol {
+    @content(x T) -> T { x }
+}
+#impl(Content[[]int])
+type Part { id int }
+
+fn main() Io -> () {
+    ro p = Part { id: 2 }
+    ro values = [2, 3]
+    ro out = p.content(values)
+    println(out[0])
+}

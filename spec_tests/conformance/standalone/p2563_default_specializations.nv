@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT first 7 second 9
+module standalone.p2563_default_specializations
+
+type Select[Key, Value] protocol {
+    @pick_value(k Key, v Value) -> Value { v }
+}
+
+#impl(Select[int, str])
+type TextPart value { id int }
+
+#impl(Select[str, int])
+type CountPart { id int }
+
+fn main() Io -> () {
+    ro text = TextPart { id: 1 }
+    ro count = CountPart { id: 2 }
+    ro first = text.pick_value(0, "first")
+    ro seven = count.pick_value("key", 7)
+    ro second = text.pick_value(1, "second")
+    ro nine = count.pick_value("other", 9)
+    println("${first} ${seven} ${second} ${nine}")
+}

@@ -13126,7 +13126,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // only the protocols a generic bound named, in the order the bound
         // names them (the registry itself is a hash map).
         let opted_in_protocols: Option<&HashSet<String>> = match &source {
-            DefaultSource::ImplGate => self.type_impl_protocols.get(t_name),
+            DefaultSource::ImplGate => self.default_impl_specs(t_name),
             DefaultSource::Any => None,
             DefaultSource::Bounds(_) => None,
         };
@@ -13138,7 +13138,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 DefaultSource::Any => true,
                 DefaultSource::Bounds(ps) => ps.iter().any(|p| p == proto_name.as_str()),
                 DefaultSource::ImplGate => match opted_in_protocols {
-                    Some(set) => set.contains(proto_name.as_str()),
+                    Some(set) => set.iter().any(|s| impl_spec_base_name(s) == proto_name.as_str()),
                     None => false,
                 },
             })
@@ -13222,7 +13222,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         c_names: &[String],
         bound_mode: bool,
     ) -> Option<String> {
-        for (idx, (_proto_name, m)) in candidates.iter().enumerate() {
+        for (idx, (proto_name, m)) in candidates.iter().enumerate() {
             let canonical_c_name = c_names[idx].as_str();
             // Snapshot mutable state. Если emission fails — rollback'аем
             // полностью, чтобы partial state не утёк в callers.
@@ -13265,8 +13265,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
 
-            // Resolve return type / param types через type_ref_to_c
-            // (Self уже резолвится через current_receiver_type per spec).
+            // #2563: resolve protocol arguments after the receiver and before the signature.
+            let binding_ok = bound_mode || self.bind_default_impl(t_name, proto_name);
             let ret_c_result = match &m.return_type {
                 Some(rt) => self.type_ref_to_c(rt),
                 None => Ok("nova_unit".to_string()),
@@ -13284,7 +13284,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 })
                 .collect();
 
-            let emission_ok = ret_c_result.is_ok()
+            let emission_ok = binding_ok && ret_c_result.is_ok()
                 && param_c_results.iter().all(|r| r.is_ok());
 
             if !emission_ok {

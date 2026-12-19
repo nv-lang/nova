@@ -19,7 +19,10 @@
 //! is `recv_by_copy`, the same one every method definition and call asks (a
 //! default body is called `ro`, as the call site has always assumed).
 
+use std::collections::{HashMap, HashSet};
+
 use crate::ast::TypeRef;
+use crate::parser::{impl_spec_base_name, parse_type_str};
 
 use super::CEmitter;
 
@@ -35,6 +38,67 @@ pub(super) enum DefaultSource {
 }
 
 impl CEmitter {
+    // #2563: #impl belongs to the declaration. Keep the concrete instance
+    // name for the generated symbol and cache, even when looking up Part[U].
+    pub(super) fn default_impl_specs(&self, name: &str) -> Option<&HashSet<String>> {
+        self.type_impl_protocols.get(name).or_else(|| {
+            if !Self::debt_contains_mono_sep(name) { return None; }
+            let instances = self.generic_type_instance_info.borrow();
+            let (base, _) = instances.get(&format!("Nova_{name}"))?;
+            self.type_impl_protocols.get(base)
+        })
+    }
+
+    /// The registry uses the protocol name, while #impl stores the entire
+    /// specialization. Parse it as a type so nested arguments stay intact.
+    fn default_impl_subst(
+        &self, type_name: &str, protocol: &str,
+    ) -> Option<HashMap<String, TypeRef>> {
+        let specs = self.default_impl_specs(type_name)?;
+        if specs.contains(protocol) {
+            return Some(HashMap::new());
+        }
+        let spec = specs.iter().find(|s| impl_spec_base_name(s) == protocol)?;
+        let (params, _) = self.protocol_method_registry.get(protocol)?;
+        let TypeRef::Named { generics, .. } = parse_type_str(spec).ok()? else { return None };
+        if params.len() != generics.len() { return None; }
+        Some(params.iter().cloned().zip(generics).collect())
+    }
+
+    // Lower a protocol type in the receiver's scope. Its generic arguments
+    // are already lowered, so do not reconstruct Nova types from C names.
+    fn default_type_c(&self, type_name: &str, ty: &TypeRef) -> Option<String> {
+        if !Self::debt_contains_mono_sep(type_name) { return self.type_ref_to_c(ty).ok(); }
+        let instance = self.generic_type_instance_info.borrow()
+            .get(&format!("Nova_{type_name}")).cloned();
+        let Some((base, args)) = instance else { return self.type_ref_to_c(ty).ok() };
+        let template = self.generic_type_templates.get(&base)?;
+        let bindings: Vec<_> = template.generics.iter().zip(&args)
+            .map(|(g, arg)| (g.name.clone(), self.arg_c(arg))).collect();
+        let saved = self.type_subst_overrides.borrow().clone();
+        self.type_subst_overrides.borrow_mut().extend(bindings);
+        let result = self.type_ref_to_c(ty).ok();
+        *self.type_subst_overrides.borrow_mut() = saved;
+        result
+    }
+
+    // Resolve all arguments before shadowing any receiver variables with
+    // the protocol's own parameters. The candidate scope restores the map.
+    pub(super) fn bind_default_impl(&mut self, type_name: &str, protocol: &str) -> bool {
+        let Some(args) = self.default_impl_subst(type_name, protocol) else {
+            // An ungated thunk can have no #impl. A malformed specialization
+            // must never borrow unrelated type variables from the caller.
+            return !self.default_impl_specs(type_name).is_some_and(|specs|
+                specs.iter().any(|spec| impl_spec_base_name(spec) == protocol));
+        };
+        let bindings = args.into_iter()
+            .map(|(name, ty)| self.default_type_c(type_name, &ty).map(|c| (name, Self::lift_c_name(c))))
+            .collect::<Option<Vec<_>>>();
+        let Some(bindings) = bindings else { return false };
+        self.current_type_subst.extend(bindings);
+        true
+    }
+
     /// Registry 221.1 №2364 (D183 + D186): the protocols a generic bound names
     /// for the receiver of a method call inside a monomorphized body.
     ///
@@ -177,8 +241,8 @@ impl CEmitter {
     /// №2364: the same lookup through a generic bound -- `protocols` is what
     /// `bound_protocols_of_receiver` found for the receiver.
     pub(super) fn default_method_ret_c(&self, type_name: &str, method: &str) -> Option<String> {
-        let opted = self.type_impl_protocols.get(type_name)?;
-        self.default_method_ret_c_in(type_name, method, |p| opted.contains(p))
+        self.default_impl_specs(type_name)?;
+        self.default_method_ret_c_in(type_name, method, |p| self.default_impl_subst(type_name, p))
     }
 
     pub(super) fn default_method_ret_c_bounded(
@@ -190,7 +254,7 @@ impl CEmitter {
         // In the order the bound names them -- the registry is a hash map, and
         // two bounds may carry a default of the same name with different types.
         bound_protocols.iter().find_map(|p| {
-            self.default_method_ret_c_in(type_name, method, |q| q == p.as_str())
+            self.default_method_ret_c_in(type_name, method, |q| (q == p.as_str()).then(HashMap::new))
         })
     }
 
@@ -198,21 +262,22 @@ impl CEmitter {
         &self,
         type_name: &str,
         method: &str,
-        from_protocol: impl Fn(&str) -> bool,
+        from_protocol: impl Fn(&str) -> Option<HashMap<String, TypeRef>>,
     ) -> Option<String> {
         let ret = self
             .protocol_method_registry
             .iter()
-            .filter(|(p, _)| from_protocol(p.as_str()))
-            .flat_map(|(_, (_, ms))| ms.iter())
-            .find(|m| m.name == method && m.default_body.is_some())
-            .map(|m| m.return_type.clone())?;
+            .find_map(|(p, (_, ms))| {
+                let m = ms.iter().find(|m| m.name == method && m.default_body.is_some())?;
+                let subst = from_protocol(p)?;
+                Some(m.return_type.as_ref().map(|t| crate::types::subst_typeref(t, &subst)))
+            })?;
         match ret {
             None => Some("nova_unit".to_string()),
             Some(TypeRef::Named { path, generics, span }) if path.len() == 1 && path[0] == "Self" && generics.is_empty() => self
                 .type_ref_to_c(&TypeRef::Named { path: vec![type_name.to_string()], generics, span })
                 .ok(),
-            Some(t) => self.type_ref_to_c(&t).ok(),
+            Some(t) => self.default_type_c(type_name, &t),
         }
     }
 
