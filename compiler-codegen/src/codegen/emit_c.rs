@@ -35614,6 +35614,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         inferred
                     }
                 };
+                // №2576: an UNANNOTATED binding of a named literal whose bare name
+                // the importer wrote through an import alias (`ro a = Request { .. }`
+                // for `left.{Packet as Request}`) has the type the literal was
+                // EMITTED with -- its own module's record -- not the bare name.
+                if let ExprKind::RecordLit { type_name: Some(p), .. } = &decl.value.kind {
+                    if p.len() == 1 && !p[0].contains("____") {
+                        // A heap record's binding is always a pointer.
+                        if ty_c == format!("Nova_{}*", p[0]) {
+                            if let Some(m) = self.type_ref_span_modules.get(&decl.value.span) {
+                                let base = self.qualify_type_base(&p[0], m);
+                                ty_c = format!("Nova_{base}*");
+                            }
+                        }
+                    }
+                }
                 // Plan 174.3 (D53): implicit upcast for `ro x any = <concrete>` —
                 // box the value into a `NovaAny` (void*). Explicit `<v> as any`
                 // already yields a void* (boxed by the As arm), so this only fires
@@ -35662,6 +35677,23 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let direct_typeless_record = matches!(
                     &decl.value.kind,
                     ExprKind::RecordLit { type_name: None, .. });
+                // №2576: the literal takes its target from the annotation, and
+                // the target's own reference record goes with it. `ro a U = { .. }`
+                // where `U` is an import alias (`left.{Packet as Request}`)
+                // names the left module's `Packet`; the literal itself was never
+                // rewritten, so by its own span it knows no module and reads as
+                // the first import of the name (#1416/#1543 wrote the bare name
+                // into it). Only a rewritten annotation carries a record.
+                if let (Some(TypeRef::Named { span: ty_span, .. }), ExprKind::RecordLit { .. }) =
+                    (&decl.ty, &decl.value.kind)
+                {
+                    // The literal's OWN record (a named `T { .. }` it wrote)
+                    // stays: the annotation only fills an absent one.
+                    let m = self.type_ref_span_modules.get(ty_span).cloned();
+                    if let Some(m) = m {
+                        self.type_ref_span_modules.entry(decl.value.span).or_insert(m);
+                    }
+                }
                 let saved_expected = self.expected_record_type.clone();
                 if decl.ty.is_some() && direct_typeless_record {
                     self.expected_record_type = Self::debt_struct_name_from_c_type(&ty_c);
@@ -56059,8 +56091,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // crash on first field access. No-op when neither collision map
             // has an entry for this name (byte-identical, mirrors
             // `ref_type_base`'s own no-op guarantee for the common case).
+            // №2576: by the WRITTEN reference (`qualified_base_at_ref`, №2495):
+            // a name the importer reaches through two import aliases
+            // (`left.{Packet as Request}`, `right.{Packet as Reply}`) is one
+            // name to `ref_type_base`, and both literals took the first
+            // import's module -- the second one then missed the split
+            // `record_schemas` row and got the same null stub.
             let struct_name = if name.len() == 1 {
-                self.ref_type_base(&struct_name, &[])
+                self.qualified_base_at_ref(&struct_name, at)
             } else {
                 struct_name
             };
@@ -67508,6 +67546,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let struct_name = if raw_name == "Self" {
                         self.current_receiver_type.clone().unwrap_or(raw_name)
                     } else { raw_name };
+                    // №2576: a bare name the importer wrote through an import alias
+                    // (`Packet as Request`) reads as its own module's record, as
+                    // its emission does; the bare name names no module.
+                    let struct_name = if name.len() == 1 && self.type_ref_span_modules.contains_key(&expr.span) {
+                        self.qualified_base_at_ref(&struct_name, expr.span)
+                    } else {
+                        struct_name
+                    };
                     // D406: qualified `TypeName.Variant { fields }` — path ["TypeName", "Variant"].
                     // join("_") gives "TypeName_Variant" which find_variant_compat won't find.
                     // Detect and look up the sum type directly.

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR record literal `Packet{ … }` does not initialise field: tag.
+module p279_import.data_alias_miss_field
+
+import ../data_alias.right.{Packet as Reply, LIMIT as MAX_REPLY}
+import ../data_alias_shared.left.{Packet as Request, LIMIT as MAX_REQUEST}
+
+fn main() Io -> () {
+    ro a = Request { size: MAX_REQUEST }
+    println("${a.size}")
+}

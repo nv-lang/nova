@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR cannot initialise field `size` of `Packet`
+module p279_import.data_alias_wrong_value
+
+import ../data_alias.right.{Packet as Reply, LIMIT as MAX_REPLY}
+import ../data_alias.left.{Packet as Request, LIMIT as MAX_REQUEST}
+
+fn main() Io -> () {
+    ro a Request = { size: "wide" }
+    println("${a.size}")
+}

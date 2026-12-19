@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT typed 31 mutable
+// No.2576: two modules declare `Packet` with the same field name and another
+// type; the importer reaches each through its own alias. Every binding names
+// its owner by a different door: a named literal of either owner under an
+// unannotated binding, a `mut` binding of an anonymous literal (owner
+// from the annotation), and both aliases as PARAMETER types, read inside
+// the function. Both import orders.
+module p279_import.data_alias_owner_swapped
+
+import ../data_alias.left.{Packet as Request, LIMIT as MAX_REQUEST}
+import ../data_alias_shared.right.{Packet as Reply, LIMIT as MAX_REPLY}
+
+fn tag(r Reply) -> str => r.size
+
+fn width(r Request) -> int => r.size
+
+fn main() Io -> () {
+    ro x = Reply { size: "typed" }
+    ro y = Request { size: MAX_REPLY }
+    mut z Reply = { size: "mutable" }
+    println("${tag(x)} ${width(y)} ${z.size}")
+}

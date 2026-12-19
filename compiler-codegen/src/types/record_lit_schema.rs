@@ -64,8 +64,14 @@ pub(super) fn missing_field_message(type_display: &str, missing: &[&str]) -> Str
 impl<'a> TypeCheckCtx<'a> {
     /// The schema of a declared type, as a record-literal target: a plain
     /// record (through aliases), never a `#from_fields` map type.
-    fn record_schema_of_type(&self, name: &str, args: &[TypeRef], depth: u8) -> Option<LitSchema<'a>> {
-        let td = self.types_get_here(name)?;
+    fn record_schema_of_type(
+        &self,
+        name: &str,
+        args: &[TypeRef],
+        at: Span,
+        depth: u8,
+    ) -> Option<LitSchema<'a>> {
+        let td = self.type_decl_at_ref(name, at)?;
         match &td.kind {
             TypeDeclKind::Record(fields) => {
                 if td.attrs.iter().any(|a| matches!(a, TypeAttr::FromFields)) {
@@ -94,7 +100,7 @@ impl<'a> TypeCheckCtx<'a> {
             TypeDeclKind::Alias(TypeRef::Named { path, generics, .. })
                 if depth < 8 && td.generics.is_empty() =>
             {
-                self.record_schema_of_type(path.last()?, generics, depth + 1)
+                self.record_schema_of_type(path.last()?, generics, at, depth + 1)
             }
             _ => None,
         }
@@ -119,11 +125,11 @@ impl<'a> TypeCheckCtx<'a> {
     /// `T { .. }`, `Sum.V { .. }`, `V { .. }`, `Self { .. }`. The second value
     /// says whether this door owns completeness: the plain named record has
     /// its own site (#1142, `walk_expr`), everything else is new here.
-    fn named_lit_schema(&self, path: &[String]) -> Option<(LitSchema<'a>, bool)> {
+    fn named_lit_schema(&self, path: &[String], at: Span) -> Option<(LitSchema<'a>, bool)> {
         let last = path.last()?;
         if last == "Self" {
             let recv = self.current_recv_type.borrow().clone()?;
-            return self.record_schema_of_type(&recv, &[], 0).map(|s| (s, true));
+            return self.record_schema_of_type(&recv, &[], Span::default(), 0).map(|s| (s, true));
         }
         if path.len() >= 2 {
             let owner = &path[path.len() - 2];
@@ -138,7 +144,7 @@ impl<'a> TypeCheckCtx<'a> {
         // `DecodeOutcome.Message`) falls through to the owner search -- a sum
         // cannot be record-built, so the variant schema is the only valid
         // reading.
-        if let Some(s) = self.record_schema_of_type(last, &[], 0) {
+        if let Some(s) = self.record_schema_of_type(last, &[], at, 0) {
             return Some((s, false));
         }
         // A bare record variant: the ONE sum declaring it (the owner search
@@ -284,7 +290,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some((schema, owns_missing)) = self.named_lit_schema(path) else { return };
+        let Some((schema, owns_missing)) = self.named_lit_schema(path, e.span) else { return };
         if e.id.is_set() {
             if let Some(decl) = path.last().filter(|name| !self.colliding_type_names.contains(*name))
                 .and_then(|name| self.types_get_here(name)).filter(|decl| decl.generics.is_empty())
@@ -379,8 +385,8 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<Compat> {
-        let TypeRef::Named { path, generics, .. } = expected.strip_modifiers() else { return None };
-        let schema = self.record_schema_of_type(path.last()?, generics, 0)?;
+        let TypeRef::Named { path, generics, span, .. } = expected.strip_modifiers() else { return None };
+        let schema = self.record_schema_of_type(path.last()?, generics, *span, 0)?;
         self.note_lock_initializers(expr.id, fields, &schema);
         let faults = self.record_lit_faults(fields, &schema, expr.span, true, expr_gs, exp_gs, scope);
         Some(if faults.is_empty() { Compat::Ok } else { Compat::RecordLit { faults } })

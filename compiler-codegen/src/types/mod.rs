@@ -6351,6 +6351,21 @@ impl<'a> TypeCheckCtx<'a> {
         matches.next().is_none().then_some(decl)
     }
 
+    /// Registry 221.1 №2576: the declaration a type name written AT `at` reads
+    /// as, for the doors that resolve by the reference's file. A name declared
+    /// in one file has one answer whatever the reference; a name two files
+    /// declare (`Packet` in two modules, both aliased into one importer) is
+    /// read at its own reference -- `fn_type_decl_at` keeps the import alias
+    /// -- and not by the importer's first matching import, which names the
+    /// same declaration for every alias of the name.
+    fn type_decl_at_ref(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
+        if self.colliding_type_names.contains(name) && at != Span::dummy() {
+            self.fn_type_decl_at(name, at)
+        } else {
+            self.types_get_for_file(name, at.file_id)
+        }
+    }
+
     /// Plan 162.1 Step 2: returns `true` if `name` is a known free function in
     /// either:
     /// (a) `fn_decls` (free functions already merged into this module),
@@ -9823,7 +9838,8 @@ impl<'a> TypeCheckCtx<'a> {
                         // RECORD of the same name decide the fields (the
                         // machines' `Row` beside the driver's `PgEvent.Row`).
                         if tn.len() == 1 {
-                            if let Some(td) = self.types_get_here(last) {
+                            // №2576: by the written reference, as the field door below.
+                            if let Some(td) = self.type_decl_at_ref(last, e.span) {
                             for f in fields {
                                 if f.is_spread { continue; }
                                 if td.assoc_consts.iter().any(|ac| ac.name == f.name) {
@@ -22977,7 +22993,7 @@ impl<'a> TypeCheckCtx<'a> {
         // itself still falls back to the SAME global map when the given
         // file has no local/group/import match, so this can only ever
         // sharpen resolution (never regress a case that worked before).
-        let Some(td) = self.types_get_for_file(tname, obj_tr_span.file_id) else { return; };
+        let Some(td) = self.type_decl_at_ref(tname, *obj_tr_span) else { return; };
         match &td.kind {
             TypeDeclKind::Record(fields) => {
                 if member_id.is_set() && !self.lock_associations.is_empty()
@@ -30041,7 +30057,7 @@ impl<'a> TypeCheckCtx<'a> {
                         return tys.get(ix).cloned();
                     }
                 }
-                if let TypeRef::Named { path, generics, .. } = &obj_tr {
+                if let TypeRef::Named { path, generics, span: obj_span } = &obj_tr {
                     if let Some(type_name) = path.last() {
                         // [M-198-f4c-1-privfile-type-not-discriminated]: same
                         // file-aware lookup as f3_check_member_ctx — `expr` is
@@ -30049,7 +30065,17 @@ impl<'a> TypeCheckCtx<'a> {
                         // use-site file, so a colliding `priv(file) type`
                         // yields ITS OWN file's field shape/types for
                         // inference (not whichever peer-file decl won `types`).
-                        if let Some(td) = self.types_get_for_file(type_name, expr.span.file_id) {
+                        // №2576: a name two files declare is read at the
+                        // RECEIVER TYPE's own reference (as `f3_check_member_ctx`
+                        // does): a parameter `r Reply` names its record by its
+                        // annotation, and `r.size` took the first import of the
+                        // bare name instead -- the field's type of another record.
+                        let decl = if self.colliding_type_names.contains(type_name) {
+                            self.type_decl_at_ref(type_name, *obj_span)
+                        } else {
+                            self.types_get_for_file(type_name, expr.span.file_id)
+                        };
+                        if let Some(td) = decl {
                             if let TypeDeclKind::Record(fields) = &td.kind {
                                 if td.generics.is_empty() && generics.is_empty() {
                                     return fields
