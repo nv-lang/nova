@@ -443,7 +443,7 @@ test "a static method on a GENERIC type is refused by name, never iced" {
     ro main_body = "fn main() { println(1) }"
     ro (record_diags, record_c) = compile_to_c("${declaration}${main_body}", std_decls())
     assert(record_diags.len() == 0)
-    assert(record_c.byte_len() > 0)
+    assert(record_c != "")
 
     ro receiver = "fn Pg"
     ro src = "${declaration}${receiver}[A].mk(a A) -> int => 1\n${main_body}"
