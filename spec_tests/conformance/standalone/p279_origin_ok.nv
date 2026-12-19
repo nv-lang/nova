@@ -12,11 +12,14 @@ extern "C" fn tolower(handle i32) SameThread -> i32
 
 fn relay(x i32) -> i32 => x
 
-fn read(x i32) -> i32 => tolower(relay(x))
+fn read(x i32) SameThread -> i32 => tolower(relay(x))
+
+fn invoke(f fn(i32) SameThread -> i32, x i32) -> i32 => f(x)
 
 fn main() Io -> () {
     ro a = abs(-65)
     ro b = toupper(97)
     ro _same = read(a)
+    if invoke(read, a) != 97 { panic("lost owner in callback") }
     println("${read(b)}")
 }

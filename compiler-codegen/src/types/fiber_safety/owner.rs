@@ -35,7 +35,110 @@ pub(super) fn dedicated(fd: &FnDecl) -> bool {
     matches!(fd.owner_contract, Some(OwnerContract::OsThread))
 }
 
+fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
+    f.decls.iter().enumerate().rev().find_map(|(i, d)| {
+        if d.name != name || d.span.end > pos || d.init.is_some_and(|e| pos < e.span.end) {
+            return None;
+        }
+        if !d.is_param
+            && f.scopes
+                .iter()
+                .any(|b| b.start <= d.span.start && d.span.end <= b.end && pos >= b.end)
+        {
+            return None;
+        }
+        Some(i)
+    })
+}
+
+// Build separate call edges for invoke(create, ...) and invoke(use, ...).
+// Specializations contain only resolved declaration identities. Recursive
+// calls therefore revisit finite keys instead of expanding a call stack.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Instance {
+    frame: usize,
+    bindings: Vec<(usize, Span)>,
+}
+
+impl Instance {
+    fn callable<'a>(&self, cx: &'a JudgeCtx<'a>, mut e: &'a Expr) -> Option<&'a FnDecl> {
+        let f = &cx.all[self.frame].frame;
+        loop {
+            if let Some(fd) = cx.resolved.get(&e.id).and_then(|k| cx.by_span.get(k)) {
+                return Some(fd);
+            }
+            let ExprKind::Ident(n) = &e.kind else {
+                return None;
+            };
+            if let Some(i) = binding(f, n, e.span.start) {
+                let d = &f.decls[i];
+                if d.is_param {
+                    let key = self.bindings.iter().find(|(j, _)| *j == i)?.1;
+                    return cx.by_span.get(&key).copied();
+                }
+                if d.mutable {
+                    return None;
+                }
+                e = d.init?;
+            } else {
+                let mut candidates = cx
+                    .fn_decls
+                    .get(n)?
+                    .iter()
+                    .copied()
+                    .filter(|fd| fd.receiver.is_none());
+                let fd = candidates.next()?;
+                return candidates.next().is_none().then_some(fd);
+            }
+        }
+    }
+
+    fn edges(&self, cx: &JudgeCtx<'_>) -> Vec<(ExprId, Instance)> {
+        let mut edges = Vec::new();
+        for site in &cx.all[self.frame].sites {
+            let Site::Call { call, func, .. } = site else {
+                continue;
+            };
+            let ExprKind::Call { args, .. } = &call.kind else {
+                continue;
+            };
+            let Some(fd) = cx
+                .resolved
+                .get(&call.id)
+                .and_then(|k| cx.by_span.get(k))
+                .copied()
+                .or_else(|| self.callable(cx, func))
+            else {
+                continue;
+            };
+            let Some(&frame) = cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) else {
+                continue;
+            };
+            let mut bindings = Vec::new();
+            for (i, arg) in args.iter().enumerate() {
+                let Some(j) = Pass::arg_index(fd, arg, i) else {
+                    continue;
+                };
+                if !fd
+                    .params
+                    .get(j)
+                    .is_some_and(|p| matches!(peel_ty(&p.ty), TypeRef::Func { .. }))
+                {
+                    continue;
+                }
+                if let Some(actual) = self.callable(cx, arg.expr()) {
+                    bindings.push((j, actual.span));
+                }
+            }
+            edges.push((call.id, Instance { frame, bindings }));
+        }
+        edges
+    }
+}
+
 struct Pass<'a> {
+    edges: &'a HashMap<ExprId, usize>,
+    instances: &'a [Instance],
     cx: &'a JudgeCtx<'a>,
     item: &'a Collected<'a>,
     summaries: &'a [Summary],
@@ -43,33 +146,16 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    fn binding(&self, name: &str, pos: usize) -> Option<usize> {
-        let f = &self.item.frame;
-        f.decls.iter().enumerate().rev().find_map(|(i, d)| {
-            if d.name != name || d.span.end > pos || d.init.is_some_and(|e| pos < e.span.end) {
-                return None;
-            }
-            if !d.is_param
-                && f.scopes
-                    .iter()
-                    .any(|b| b.start <= d.span.start && d.span.end <= b.end && pos >= b.end)
-            {
-                return None;
-            }
-            Some(i)
-        })
-    }
-
     fn read(&self, name: &str, pos: usize) -> Flow {
-        self.binding(name, pos)
+        binding(&self.item.frame, name, pos)
             .map(|i| self.locals[i].clone())
             .unwrap_or_default()
     }
 
     fn target(&self, e: &Expr) -> Option<(&FnDecl, &Summary)> {
-        let fd = *self.cx.by_span.get(self.cx.resolved.get(&e.id)?)?;
-        let i = self.cx.frame_of.get(&(std::ptr::from_ref(fd) as usize))?;
-        Some((fd, &self.summaries[*i]))
+        let i = *self.edges.get(&e.id)?;
+        let fd = self.cx.all[self.instances[i].frame].fd?;
+        Some((fd, &self.summaries[i]))
     }
 
     fn arg_index(fd: &FnDecl, arg: &CallArg, i: usize) -> Option<usize> {
@@ -107,6 +193,17 @@ impl Pass<'_> {
                         }
                     }
                 } else {
+                    // An opaque function cannot certify the identity of its
+                    // result, even if a proven handle was passed into it.
+                    if self
+                        .cx
+                        .resolved
+                        .get(&e.id)
+                        .and_then(|k| self.cx.by_span.get(k))
+                        .is_some_and(|fd| fd.is_external)
+                    {
+                        out.insert(Source::Free);
+                    }
                     // Constructors and unresolved carriers cannot erase a dependency.
                     for a in args {
                         out.extend(self.flow(a.expr()));
@@ -196,7 +293,7 @@ impl Pass<'_> {
         let ExprKind::Ident(n) = &base.kind else {
             return false;
         };
-        let Some(i) = self.binding(n, base.span.start) else {
+        let Some(i) = binding(&self.item.frame, n, base.span.start) else {
             return false;
         };
         let flow = self.flow(value);
@@ -359,19 +456,35 @@ pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) {
     if cx.affine.is_empty() {
         return;
     }
-    let n = cx.all.len();
-    let mut callers = vec![Vec::new(); n];
-    for (i, item) in cx.all.iter().enumerate() {
-        for s in &item.sites {
-            if let Site::Call { id, .. } = s {
-                if let Some(&fd) = cx.resolved.get(id).and_then(|k| cx.by_span.get(k)) {
-                    if let Some(&callee) = cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) {
-                        callers[callee].push(i);
-                    }
-                }
-            }
+    let mut instances: Vec<_> = (0..cx.all.len())
+        .map(|frame| Instance {
+            frame,
+            bindings: vec![],
+        })
+        .collect();
+    let mut index: HashMap<_, _> = instances
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, k)| (k, i))
+        .collect();
+    let mut edges = Vec::new();
+    let mut callers = vec![Vec::new(); instances.len()];
+    while edges.len() < instances.len() {
+        let i = edges.len();
+        let mut map = HashMap::new();
+        for (expr, key) in instances[i].edges(cx) {
+            let callee = *index.entry(key.clone()).or_insert_with(|| {
+                instances.push(key);
+                callers.push(Vec::new());
+                instances.len() - 1
+            });
+            callers[callee].push(i);
+            map.insert(expr, callee);
         }
+        edges.push(map);
     }
+    let n = instances.len();
     let mut summaries: Vec<_> = (0..n).map(|_| Summary::default()).collect();
     let mut queue: VecDeque<_> = (0..n).collect();
     let mut scheduled = vec![true; n];
@@ -379,8 +492,10 @@ pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) {
     while let Some(i) = queue.pop_front() {
         scheduled[i] = false;
         reports[i].clear();
-        let item = &cx.all[i];
+        let item = &cx.all[instances[i].frame];
         let mut pass = Pass {
+            edges: &edges[i],
+            instances: &instances,
             cx,
             item,
             summaries: &summaries,
@@ -397,5 +512,11 @@ pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) {
             }
         }
     }
-    errors.extend(reports.into_iter().flatten());
+    let mut seen = HashSet::new();
+    errors.extend(
+        reports
+            .into_iter()
+            .flatten()
+            .filter(|d| seen.insert(d.span)),
+    );
 }
