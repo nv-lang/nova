@@ -1,0 +1,15 @@
+module probe.attempt
+
+import std.runtime.sync.{Mutex}
+import std.time.duration
+
+#realtime fn attempt(lock Mutex) -> Option[MutexGuard] {
+    lock.lock_for(1.to_millis())
+}
+
+fn main() {
+    match attempt(Mutex.new()) {
+        Some(consume held) => held.unlock()
+        None => ()
+    }
+}
