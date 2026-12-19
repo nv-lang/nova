@@ -1,3 +1,4 @@
+// no-marker: the test blocks assert unit returns and inferred values directly
 module standalone.p2507_unit
 
 fn twice(n int) => n * 2
