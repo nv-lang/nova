@@ -13,16 +13,24 @@ type Pad consume {
     consume body StringBuilder
 }
 
-fn Pad consume @finish() -> str => @body.into_str()
+fn Pad consume @finish() -> str {
+    ro result = @body.into_str()
+    consume @
+    result
+}
 
 type Outer consume {
     consume inner Pad
     k int
 }
 
-fn Outer consume @close() -> str => @inner.finish()
+fn Outer consume @close() -> str {
+    ro result = @inner.finish()
+    consume @
+    result
+}
 
-fn Outer consume @twice() -> (str, str) => (@inner.body.into_str(), @inner.body.into_str()) // the one refusal: line 25
+fn Outer consume @twice() -> (str, str) => (@inner.body.into_str(), @inner.body.into_str()) // the one refusal: line 33
 
 fn main() {
     consume o = Outer { inner: Pad { n: 0, body: StringBuilder.new(cap: 8) }, k: 1 }

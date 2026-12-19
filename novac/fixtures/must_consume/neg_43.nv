@@ -14,6 +14,7 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println("commit ${@id}")
+    consume @
 }
 
 fn mk(n int) -> Option[int] {

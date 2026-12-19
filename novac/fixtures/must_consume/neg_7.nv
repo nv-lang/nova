@@ -13,6 +13,7 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println(@id)
+    consume @
 }
 
 fn hold[T](x T, n int) -> int {

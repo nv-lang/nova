@@ -5,7 +5,10 @@ module rebind_cname.neg_2
 
 type Tx consume { id int }
 
-fn Tx consume @commit() -> () { println(@id) }
+fn Tx consume @commit() -> () {
+    println(@id)
+    consume @
+}
 
 fn main() -> () {
     // nova:expect E_NOVAC_LANG

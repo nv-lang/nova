@@ -14,6 +14,7 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println("commit ${@id}")
+    consume @
 }
 
 fn ok(consume t Tx) -> bool {
