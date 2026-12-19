@@ -79,8 +79,10 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
     for k in 0..units.len() {
         dirs.push(unit_dir(units[k]))
     }
+    mut parsed = []Node.new()
     for k in 0..units.len() {
         ro tree = parse_unit(units[k].text, target_os: target_os)
+        parsed.push(tree)
         mods.push(module_dotted(tree))
         for d in import_dirs(tree, dirs[k]) {
             ro t = index_of(dirs, d)
@@ -101,6 +103,7 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
     visit_unit(entry, efrom, eto, state, topo)
     // `topo` lists a unit after everything it imports; the walk below goes from
     // its end -- the entry first.
+    ro shared = shared_program_types(parsed, topo)
     mut wanted = CNames.new()
     mut made = CNames.new()
     mut done = []bool.new()
@@ -120,7 +123,8 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         // A unit's `embed`s were read against its own directory (main.nv): it is
         // typed under that key, as `check_unit` types it.
         embeds.home = if u.files.len() > 0 { embed_dir_of(u.files[0].path) } else { "" }
-        ro fr = front(u.text, decls, interop, embeds, target_os: target_os)
+        mut fr = front(u.text, decls, interop, embeds, target_os: target_os)
+        fr.ctx.shared_types = shared
         ro { src, tree, ctx, .. } = fr
         ro (cdiags, chan) = check(tree, src, ctx)
         done[k] = true
@@ -159,9 +163,9 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
             if owner == k { continue }
             ro nm = c_callable(ctx, row, []TyId.new())
             if owner < 0 || state[owner] != 2 {
-                ice_at("novac/src/pipeline/program.nv:162", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
+                ice_at("novac/src/pipeline/program.nv:166", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
             } else if wanted.add(nm) && done[owner] {
-                ice_at("novac/src/pipeline/program.nv:164", "pipeline: `${nm}` of module `${mods[owner]}` is called from `${mods[k]}`, which comes after it in the import order -- a call the imports do not cover")
+                ice_at("novac/src/pipeline/program.nv:168", "pipeline: `${nm}` of module `${mods[owner]}` is called from `${mods[k]}`, which comes after it in the import order -- a call the imports do not cover")
             } else {
                 // Recorded for its owner, which is still to come.
             }
@@ -227,7 +231,7 @@ fn visit_unit(k int, efrom []int, eto []int, mut state []int, mut topo []int) ->
         if state[t] == 0 {
             visit_unit(t, efrom, eto, state, topo)
         } else if state[t] == 1 {
-            ice_at("novac/src/pipeline/program.nv:230", "pipeline: an import cycle between the program's modules")
+            ice_at("novac/src/pipeline/program.nv:234", "pipeline: an import cycle between the program's modules")
         } else {
             // Already placed: an import of a module reached before.
         }
@@ -346,4 +350,23 @@ fn relative_head(path str) -> str {
         break
     }
     hb
+}
+
+/// D381 counts declaring modules, including private declarations, before
+/// reachability asks for any C symbol. Each unit joins one module's files.
+fn shared_program_types(trees []Node, topo []int) -> CNames {
+    mut seen = CNames.new()
+    mut shared = CNames.new()
+    for k in topo {
+        mut local = CNames.new()
+        for d in file_decls(trees[k]) {
+            if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl { continue }
+            ro kids = branch_children(d)
+            if kids.len() < 2 || !kids[1].is_ident() { continue }
+            ro name = leaf_text(kids[1])
+            if !local.add(name) || seen.add(name) { continue }
+            ro _ = shared.add(name)
+        }
+    }
+    shared
 }

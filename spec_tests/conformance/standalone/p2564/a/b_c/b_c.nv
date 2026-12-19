@@ -1,0 +1,7 @@
+// no-marker: The parent fixture calls total without importing Count.
+module p2564.a.b_c
+export type Count { id int }
+export fn total() -> int {
+    ro x = Count { id: 27 }
+    x.id
+}

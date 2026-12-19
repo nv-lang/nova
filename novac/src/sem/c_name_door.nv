@@ -235,7 +235,7 @@ fn Ctx @c_name_fixed(name str) -> bool => @interop.carries(name)
 
 /// D381, THE OCCUPIED WALK: the C base of the nominal type `name` -- the bare
 /// name when the fixed table leaves it free, the module-qualified one when the
-/// shell already defines a struct under it. The candidates are walked in THIS
+/// shell owns the name or two program modules declare it. Candidates are walked in THIS
 /// order whatever was asked before them: the bare name first (a unit without a
 /// collision is byte-identical, D381 rejects always-qualify), the qualified one
 /// second. `module` is the type owner's path in C shape (`""` when it has
@@ -245,6 +245,19 @@ fn c_name_type_base(ctx Ctx, d DeclId) -> str
     requires is_decl(d) && raw_decl(d) < ctx.types.len(), "mangle: the C base of a declaration outside the registry"
 {
     ro td = ctx.types[raw_decl(d)]
+    if ctx.shared_types.has(td.name) {
+        ro home = if raw_decl(d) >= ctx.foreign_types_cnt {
+            ctx.module_path
+        } else {
+            handed_type_home(ctx, d, td.name) ?? ""
+        }
+        if raw_decl(d) < ctx.foreign_types_cnt && !ctx.interop.has_module(home) { return td.name }
+        consume path = StringBuilder.new(cap: 48)
+        append_symbol_path(path, home, td.name)
+        return path
+    } else {
+        // Only the shell can occupy the bare name in a single-owner program.
+    }
     if !ctx.c_name_struct_taken(td.name) { return td.name }
     match program_type_module(ctx, d) {
         Some(m) => "${c_module_part(m)}${td.name}"
@@ -288,3 +301,11 @@ export fn c_shell_display(ctx Ctx, entry str) -> str => ctx.c_name(c_key_method(
 
 /// The SCHEME of a display entry's name (c_name_door.nv dispatches here).
 fn shell_display_scheme(entry str) -> str => "nova_fn_7runtime14string_builder${entry}"
+
+/// Preserve the existing callable and instance ABI for unshared heads.
+/// Shared declarations use the same D381 identity as their struct bodies.
+fn program_head_name(ctx Ctx, t TyId) -> str {
+    ro name = decl_of_ty(ctx, t).name
+    if ctx.shared_types.has(name) { return type_base(ctx, t) }
+    name
+}

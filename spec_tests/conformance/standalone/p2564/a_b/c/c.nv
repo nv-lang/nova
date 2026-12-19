@@ -1,0 +1,7 @@
+// no-marker: The parent fixture calls amount without importing Count.
+module p2564.a_b.c
+export type Count { n int }
+export fn amount() -> int {
+    ro x = Count { n: 15 }
+    x.n
+}

@@ -783,6 +783,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     Ctx { target_os, types, foreign_types_cnt, tys, prims, defs, fields, variant_rows, variant_names, payload_types,
           payload_names, gates,
           fn_decl_rows, fns: own,
+          module_path: module_dotted(file), shared_types: CNames.new(),
           module_c: module_path_c(file), builtin_names, coerces, protos, effects: fx, consts,
           interop: InteropTable.new(), handed: HandedBodies.new(), embeds: EmbedTable.new(), fences: CNames.new() }
 }

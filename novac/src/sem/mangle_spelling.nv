@@ -170,7 +170,7 @@ fn family_by_pointer(ctx Ctx, t TyId) -> bool => decl_of_ty(ctx, t).name == RESU
 /// tags joined by `_and_` -- `Vec_of_nova_int`, `Pair_of_nova_int_and_nova_str`.
 fn instance_tag(ctx Ctx, t TyId, subst []TyId) -> str {
     consume s = StringBuilder.new(cap: 48)
-    s.append(decl_of_ty(ctx, t).name)
+    s.append(program_head_name(ctx, t))
     s.append("_of_")
     for i in 0..ctx.tys.arg_count(t) {
         if i > 0 {
@@ -229,10 +229,10 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
     match ctx.tys.kind_of(t) {
         TkPrim => prim_c_name(ctx.tys.prim_ordinal_of(t))
         // A record and a sum are named the same way: one case.
-        TkRecord | TkSum => decl_of_ty(ctx, t).name
+        TkRecord | TkSum => program_head_name(ctx, t)
         // The newtype's OWN name, never the representation's: `f(Row)` and
         // `f(int)` are two callables, and the C name is what keeps them apart.
-        TkNewtype => decl_of_ty(ctx, t).name
+        TkNewtype => program_head_name(ctx, t)
         // A tuple in a callable's C name spells as its D123 mono struct --
         // unique per component list and stable, so overloading by a tuple
         // RETURN type works the D84 way (step 4b). A tuple PARAMETER stays
