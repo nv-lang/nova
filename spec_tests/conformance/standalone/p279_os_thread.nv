@@ -24,6 +24,7 @@ fn nested(x int) Time -> int => leaf(x)
 fn main() Io Time -> () {
     supervised {
         spawn {
+            if leaf(41) != 42 { panic("direct entry rejected") }
             if nested(41) != 42 { panic("wrong result") }
         }
     }

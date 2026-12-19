@@ -6028,7 +6028,7 @@ impl<'a> Judge<'a> {
     fn decl_marked(&self, fd: &FnDecl) -> Marks {
         Marks {
             exclusive: fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("Exclusive")),
-            same_thread: self.cx.affine.contains(&fd.span),
+            same_thread: !owner::dedicated(fd) && self.cx.affine.contains(&fd.span),
         }
     }
 
