@@ -31,8 +31,15 @@ body this happens on each iteration, including exits through `break`
 and `continue`. Both exits have outcome `Success`.
 
 Automatic cleanup does not traverse fields or container elements or
-apply to discarded temporaries. No such rule is established for a
-`consume` receiver.
+apply to discarded temporaries. The receiver of a consuming method
+gets no automatic cleanup. For a must-consume type, transfer the receiver
+itself or end ownership on every path. The standalone statement
+`consume @` ends ownership without calling cleanup. It requires no
+`unsafe` and is valid only in a consuming method in the module that
+defines the type. This permission does not extend to closures or
+handler operations. First discharge all nested resource obligations.
+Afterwards the receiver and its fields are unavailable. The cleanup
+method itself ends ownership of the receiver and still owes its fields.
 
 The effects of inserted cleanup are direct effects of the function.
 Declare them explicitly on an `export fn`. If cleanup can fail, include

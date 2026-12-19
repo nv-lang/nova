@@ -204,6 +204,7 @@ parameters and consume-scope result bindings requires an effect-free
 `@cleanup`. [Cleanup conditions](runtime.md#memory-and-resource-ownership)
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D432](decisions/02-types.md#current-d432)
+The statement `consume @` adds no effects. Explicit release calls retain their own effects.
 
 If a function calls another function whose effects are unhandled, check
 the caller's effect list. By default, an undeclared ordinary transitive
