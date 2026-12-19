@@ -1,0 +1,43 @@
+// Registry 221.1 №2586 (D216 §5, plan 174.5 "everything through methods") — a method
+// a raw pointer does not have is a checker error (E_UNKNOWN_METHOD). A pointer answers
+// the operations of D216 and, through the one-level auto-deref, the methods of its
+// pointee. Before the fix `nova check` was green: on `*()` the emitter had no arm for
+// the name and wrote `NULL`, so `if p.is_null()` was constant false and a null pointer
+// printed "nonnull"; on `*u8` it wrote `p->is_null()` and only the C compiler refused.
+// Same on 0.1.18. Positive half: p2586_ptr_methods_pos.nv.
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+
+module neg.p2586_ptr_unknown_method_neg
+
+fn unit_pointer(p *()) {
+    // nova:expect E_UNKNOWN_METHOD -- a null test is `p == (0 as *())`
+    if p.is_null() { print("null") }
+    // nova:expect E_UNKNOWN_METHOD -- any other name is judged the same way
+    if p.zzz_no_such_method() { print("null") }
+}
+
+fn byte_pointer(p *u8) {
+    // nova:expect E_UNKNOWN_METHOD -- in a condition
+    if p.is_null() { print("null") }
+    // nova:expect E_UNKNOWN_METHOD -- as a value
+    ro zzz = p.zzz_no_such_method()
+    // nova:expect E_UNKNOWN_METHOD -- negated
+    if !p.is_null() { print("nonnull") }
+    print(zzz)
+}
+
+fn negated_unit(p *()) {
+    // nova:expect E_UNKNOWN_METHOD -- `!` does not hide the call
+    if !p.zzz_no_such_method() { print("nonnull") }
+}
+
+fn mutable_pointer(p *mut u8) {
+    // nova:expect E_UNKNOWN_METHOD -- the pointee modifier is not a new method set
+    ro isn = p.is_null()
+    print(isn)
+}
+
+test "unreachable — file must not compile" {
+    unit_pointer(0 as *())
+    assert(true)
+}
