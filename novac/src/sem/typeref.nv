@@ -24,7 +24,7 @@ module novac.sem
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME}
+import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID}
 import ../names.{DeclId, raw_decl}
 import ../types.{TyId, no_ty, is_ty, Interner}
 
@@ -385,7 +385,26 @@ export fn tparam_slot(name str, tps []str) -> Option[int] {
     None
 }
 
-/// The identifier NAMES a `Generics` node holds, in source order.
+/// Retain runtime entries and the separators between them, dropping effect rows.
+fn runtime_params(gk []Node) -> []Node {
+    // Row variables have no runtime type argument. Filter whole entries,
+    // preserving the same positions for names, bounds and linear modes.
+    mut out = []Node.new()
+    mut start = 1
+    for i in 1..gk.len() {
+        if !is_leaf_kind(gk[i], TokenKind.Comma) && !is_leaf_kind(gk[i], TokenKind.RBracket) { continue }
+        ro row = start + 1 < i && gk[start + 1].is_ident() &&
+            (leaf_text(gk[start + 1]) == EFFECTS_WORD || leaf_text(gk[start + 1]) == FORBID)
+        ro first = start
+        start = i + 1
+        if row || first >= i { continue }
+        ro from = if out.len() > 0 { first - 1 } else { first }
+        for j in from..i { out.push(gk[j]) }
+    }
+    out
+}
+
+/// Read runtime generic names in source order.
 ///
 /// ONE question with one answer, asked from both ends of the mapping: a
 /// declaration reads its type PARAMETERS with it (`fn f[T, U]` binds T to slot
@@ -395,24 +414,6 @@ export fn tparam_slot(name str, tps []str) -> Option[int] {
 ///
 /// Brackets and commas are leaves too (the tree is lossless), so only
 /// identifier leaves are names.
-fn runtime_params(gk []Node) -> []Node {
-    // Row variables have no runtime type argument. Filter whole entries,
-    // preserving the same positions for names, bounds and linear modes.
-    mut out = []Node.new()
-    mut start = 1
-    for i in 1..gk.len() {
-        if !is_leaf_kind(gk[i], TokenKind.Comma) && !is_leaf_kind(gk[i], TokenKind.RBracket) { continue }
-        ro row = start + 1 < i && gk[start + 1].is_ident() &&
-            (leaf_text(gk[start + 1]) == "effects" || leaf_text(gk[start + 1]) == "forbid")
-        if !row && start < i {
-            if out.len() > 0 { out.push(gk[start - 1]) }
-            for j in start..i { out.push(gk[j]) }
-        }
-        start = i + 1
-    }
-    out
-}
-
 export fn generic_names(kids []Node) -> []str {
     mut out = []str.new()
     for c in kids {
@@ -581,8 +582,7 @@ fn decl_ret_is_ro(fk []Node) -> bool {
 export fn ret_is_unit(rk []Node) -> bool {
     // Only the result head can spell unit. An empty parameter list or
     // nested unit inside a function result says nothing about that head.
-    mut at = 0
-    if rk.len() > 0 && is_leaf_kind(rk[0], TokenKind.Arrow) { at = 1 }
+    ro at = if rk.len() > 0 && is_leaf_kind(rk[0], TokenKind.Arrow) { 1 } else { 0 }
     at + 1 < rk.len() && is_leaf_kind(rk[at], TokenKind.LParen) &&
         is_leaf_kind(rk[at + 1], TokenKind.RParen)
 }

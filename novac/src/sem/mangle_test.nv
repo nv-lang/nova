@@ -200,11 +200,11 @@ test "a HANDED row is named by ITS module, not the calling file's -- one symbol 
 /// A generic RECORD head registered by hand -- the shape `harvest_types` builds
 /// for a handed-over `type Vec[T]`: a row that knows its arity, and a def that
 /// answers the name.
-fn seed_head(mut ctx Ctx, name str, arity int) -> DeclId {
-    ro id = DeclId(ctx.types.len())
-    ctx.defs.add(name, DefTarget.DefType(id))
-    ctx.types.push(TypeDef { kind: TypeKind.TkRecord, shape: RecordShape.Record, tparam_cnt: arity,
-                             ty_id: ctx.tys.record(id), name, gate_off: 0, gate_cnt: 0,
+fn Ctx mut @seed_head(name str, arity int) -> DeclId {
+    ro id = DeclId(@types.len())
+    @defs.add(name, DefTarget.DefType(id))
+    @types.push(TypeDef { kind: TypeKind.TkRecord, shape: RecordShape.Record, tparam_cnt: arity,
+                             ty_id: @tys.record(id), name, gate_off: 0, gate_cnt: 0,
                              copy_pinned: false,
                              must_consume: false, share: false, rows: TypeRows.NoRows })
     id
@@ -217,7 +217,7 @@ test "an INSTANCE is spelled the oracle's way -- interop named, measured off the
     // name: our emission is glued into that shell, so a second spelling of
     // `Vec[int]` would be a second struct.
     mut ctx = collect_types(empty_file())
-    ro vec = seed_head(ctx, "Vec", 1)
+    ro vec = ctx.seed_head("Vec", 1)
     ro of_int = ctx.tys.app(vec, []TyId.of(ctx.prims.int_id))
     assert(c_struct(ctx, of_int) == "Nova_Vec____nova_int")
     assert(c_type(ctx, of_int) == "Nova_Vec____nova_int*")
@@ -226,7 +226,7 @@ test "an INSTANCE is spelled the oracle's way -- interop named, measured off the
     assert(c_instance_ctor(ctx, of_int) == "Nova_Vec____nova_int_static_new")
     assert(c_instance_method(ctx, of_int, "push") == "Vec____nova_int_method_push")
     // A heap RECORD argument carries `_p`; a nested instance carries it too.
-    ro p_id = seed_head(ctx, "P", 0)
+    ro p_id = ctx.seed_head("P", 0)
     ro of_p = ctx.tys.app(vec, []TyId.of(ctx.tys.record(p_id)))
     assert(c_struct(ctx, of_p) == "Nova_Vec____Nova_P_p")
     ro of_of = ctx.tys.app(vec, []TyId.of(of_int))

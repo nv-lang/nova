@@ -824,7 +824,27 @@ export const WITH_WORD = "with"
 export const SUPERVISED_WORD = "supervised"
 /// `spawn { .. }`, read by spelling.
 export const SPAWN_WORD = "spawn"
+/// The D493 prohibition clause in a signature or row bound.
+export const FORBID = "forbid"
+/// Introduces a generic effect row without a prohibition.
+export const EFFECTS_WORD = "effects"
+/// D493 marker for exclusive access.
+export const EXCLUSIVE_EFFECT = "Exclusive"
+/// D493 marker for thread affinity.
+export const SAME_THREAD_EFFECT = "SameThread"
+/// Effect required by a detached task.
+export const DETACH_EFFECT = "Detach"
+
+/// Built-in names accepted in a D493 prohibition without a local declaration.
+export fn is_safety_effect(name str) -> bool =>
+    name == EXCLUSIVE_EFFECT || name == SAME_THREAD_EFFECT || name == FAIL_EFFECT ||
+    name == "Io" || name == "Net" || name == "Db" || name == "Fs" ||
+    name == "Time" || name == "Random" || name == "Log" || name == "Trace" ||
+    name == "Ask" || name == "Alloc" || name == DETACH_EFFECT || name == "Blocking"
+
+/// Introduces a detached task.
 export const DETACH_WORD = "detach"
+/// Introduces a parallel iteration scope.
 export const PARALLEL_WORD = "parallel"
 /// `defer { .. }` (D90) -- a KEYWORD since 2026-10-31 (task 134), but the
 /// word itself stays in the one registry: it entered RESERVED_WORDS before

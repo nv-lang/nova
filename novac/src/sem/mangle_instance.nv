@@ -391,13 +391,13 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice_at(
-            "novac/src/sem/mangle_instance.nv:392",
+            "novac/src/sem/mangle_instance.nv:393",
             "mangle: an EFFECT as an instance argument — an effect value reaches a generic instance only through a with-door bug (E4 wave)")
         TkParam => ice_at(
-            "novac/src/sem/mangle_instance.nv:395",
+            "novac/src/sem/mangle_instance.nv:396",
             "mangle: a type parameter as an instance argument — layout asked before substitution")
         TkInfer => ice_at(
-            "novac/src/sem/mangle_instance.nv:398",
+            "novac/src/sem/mangle_instance.nv:399",
             "mangle: an inference variable as an instance argument — a variable escaped its body")
     }
 }
