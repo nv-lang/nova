@@ -236,7 +236,8 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
                            fn_export: exported,
                            depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []VarState.new(), brk_paths: 0,
                            cont: []VarState.new(), cont_paths: 0, forced: false, scope_call: f,
-                           scope_ok: false, child_marks: []int.new(), stopped: false, recv_end_here: false, recv_required: false, fields: 0 }
+                           scope_ok: false, child_marks: []int.new(), stopped: false,
+                           recv_end_here: false, recv_required: false, fields: 0 }
     @flow_begin_receiver(fd, fk[0], fl)
     ro first = if fd.has_recv { 1 } else { 0 }
     for p in first..fd.param_cnt {

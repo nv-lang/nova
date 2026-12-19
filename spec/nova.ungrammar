@@ -222,6 +222,11 @@ ForStmt =
 ThrowStmt =
   'throw' Lit?
 
+// D432, #672: a standalone statement in a consuming method of the type's module.
+// Ownership and field obligations are checked separately from the token shape.
+ConsumeReceiver =
+  'consume' '@'
+
 RetStmt =
   'return' Expr?
 

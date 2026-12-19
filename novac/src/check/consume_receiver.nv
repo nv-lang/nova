@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: novac/src/check/consume_flow.nv — reuse ownership path state for the receiver.
+// Role: check the D133/D432 obligations of a consuming receiver and its fields.
+// Used by: check/consume_flow.nv when entering, walking and leaving a consuming method.
+// Guarded by: acceptance tests t672_consume_receiver_fields and the t672 negative cases.
+
 module novac.check
 
 import ../tree.{Node, NodeKind}
