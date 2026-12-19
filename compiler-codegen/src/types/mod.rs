@@ -20886,6 +20886,24 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 let callee_gs: GenericScope =
                     f.generics.iter().map(|g| (g.name.clone(), g.clone())).collect();
+                // #2556: a blanket receiver alone cannot determine a result
+                // such as U in T @select_value[U](value U) -> U. Publish the
+                // selected call's argument bindings even without a D88 seed.
+                let blanket_result = !blankets.is_empty() && any_compat && call_id.is_set()
+                    && f.generics.iter().any(|g| !subst.contains_key(&g.name))
+                    && f.return_type.as_ref().is_some_and(|ret| typeref_mentions_any(ret, &callee_gs));
+                if blanket_result {
+                    if let Ok(mapping) = crate::argbind::bind_call_args(&f.params, args) {
+                        for (p, slot) in f.params.iter().zip(&mapping) {
+                            let Some(arg) = slot.supplied(args) else { continue };
+                            if let Some(actual) = self.infer_expr_type(arg.expr(), scope) {
+                                let _ = crate::const_fn_trampoline::unify_type(
+                                    &p.ty, &actual, &callee_gs, &mut subst,
+                                );
+                            }
+                        }
+                    }
+                }
                 // D119 / D499: a parameter used only in the result cannot
                 // come from an argument. Try the binding annotation and D88
                 // defaults before diagnosing it, even for an unused result.
@@ -20924,7 +20942,7 @@ impl<'a> TypeCheckCtx<'a> {
                             return;
                         }
                     }
-                    if seeded {
+                    if seeded || blanket_result {
                         let names: Vec<_> = f.generics.iter().map(|g| g.name.clone()).collect();
                         let hints: Vec<_> = names.iter().filter_map(|n| subst.get(n).cloned()).collect();
                         if let (Some(recv), Some(ret)) = (&f.receiver, &f.return_type) {

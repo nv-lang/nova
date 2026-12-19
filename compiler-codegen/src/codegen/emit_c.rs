@@ -49558,7 +49558,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             // signature and body needs the actual receiver representation.
                                             type_subst.push((recv_g.name.clone(), recv_obj_ty.clone()));
                                             type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &recv_obj_ty));
-                                            let mono_name = format!("Nova_{}_method_{}", concrete_t, method);
+                                            let mono_name = self.specialize_blanket_inputs(
+                                                &fn_decl, args, &mut type_subst, &concrete_t, method, call_id)?;
                                             let recv_type_key = tvname.clone();
                                             self.register_mono_method_instance(
                                                 &fn_decl, type_subst, &mono_name, &recv_type_key);
@@ -49708,7 +49709,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     type_subst.push((recv_g.name.clone(), obj_ty.clone()));
                                     type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &obj_ty));
                                 }
-                                let mono_name = format!("Nova_{}_method_{}", concrete_t, method);
+                                let mono_name = self.specialize_blanket_inputs(
+                                    &fn_decl, args, &mut type_subst, &concrete_t, method, call_id)?;
                                 let recv_type = type_name.clone();
                                 self.register_mono_method_instance(
                                     &fn_decl, type_subst, &mono_name, &recv_type);
@@ -60224,6 +60226,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     #[allow(dead_code)]
     fn infer_mono_method_ret(&mut self, obj_ty: &str, method: &str) -> Option<String> {
         self.infer_mono_method_ret_with_args(obj_ty, method, &[])
+    }
+
+    /// #2556: different input types on the same receiver need different C
+    /// symbols. Reuse method inference with the receiver binding already set.
+    fn specialize_blanket_inputs(
+        &mut self, f: &FnDecl, args: &[CallArg], subst: &mut Vec<(String, String)>,
+        receiver: &str, method: &str, call_id: ExprId,
+    ) -> Result<String, String> {
+        let base = format!("Nova_{}_method_{}", receiver, method);
+        if !self.node_substs.contains_key(&call_id)
+            || f.generics.iter().all(|g| subst.iter().any(|(n, _)| n == &g.name)) {
+            return Ok(base);
+        }
+        let mut extra = self.resolve_method_level_subst(f, args, subst, method, call_id)?;
+        extra.retain(|(n, _)| !subst.iter().any(|(bound, _)| bound == n));
+        let name = Self::compute_mono_name(&base, &extra);
+        subst.extend(extra);
+        Ok(name)
     }
 
     /// Bindings of a blanket's bound typevars from the receiver `recv_c`, CHAINED

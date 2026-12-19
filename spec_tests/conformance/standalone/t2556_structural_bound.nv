@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 42
+module standalone.t2556_structural_bound
+type View protocol { @size() -> int }
+
+type Label { n int }
+type Panel { m int, x int }
+fn Label @size() -> int => @n
+fn Panel @size() -> int => @m
+fn[T View] T @select_value[U View](other T, mut x U) -> U => x
+fn main() Io -> () {
+    ro r = Label { n: 1 }
+    mut a = Panel { m: 42, x: 3 }
+    ro y = r.select_value(r, a)
+    println(y.size())
+}
