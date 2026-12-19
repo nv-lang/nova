@@ -78,7 +78,7 @@ language surface and APIs may change, and compatibility is not guaranteed.»
 Ветка `integrate/oracle-0.1.19`. В составе D92/D492 и исправления №2421–2427.
 В №2426 тип ресурса выводится из возвращающей ветви `match` или `if let`.
 Для итогового кандидата проверить на одном SHA пакеты Linux x86-64, Windows x86-64 и macOS ARM64.
-До тега повторить [проверку страниц GitHub](../dev/release-pages.md).
+Перед созданием тега `oracle-v0.1.19` повторить [проверку страниц GitHub](../dev/release-pages.md).
 В CI страж `check-binary-version.sh` распознаёт кандидата Oracle по точному
 имени ветки `integrate/oracle-0.1.19`. Ветки с суффиксом `-rcN` он сверяет
 с версией последнего опубликованного тега Oracle.
