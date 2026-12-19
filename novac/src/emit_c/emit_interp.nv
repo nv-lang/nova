@@ -26,7 +26,7 @@ import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, is_value_record
 import ../sem.{c_method_symbol}
 import ../sem.{c_ident}
 import ../sem.{c_shell_display}
-import ../builtins.{DISPLAY_METHOD}
+import ../builtins.{DISPLAY_METHOD, STRING_BUILDER_APPEND_C}
 import ../types.{TyId}
 import ../tree.{Node, NodeKind, raw_node}
 import ../lex.{TokenKind}
@@ -56,7 +56,7 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
             }
             ro piece = frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1)
             if piece != "" {
-                @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
+                @body.append("    ${STRING_BUILDER_APPEND_C}(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
                 @body.append(quoted_fragment_c_text(piece))
                 @body.append("\", .len=${escaped_byte_len(piece)}});\n")
             } else {
@@ -180,7 +180,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
     // 'Nova_Point *' is a pointer". The C compiler caught what a guess would
     // otherwise have shipped into the corpus run.
     ro arrow = if is_value_record(@ctx, st) { "." } else { "->" }
-    @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
+    @body.append("    ${STRING_BUILDER_APPEND_C}(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
     @body.append(td.name)
     @body.append("(\", .len=${escaped_byte_len(td.name) + 1}});\n")
     match field_range_of(td) {
@@ -190,7 +190,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
         Some((first, cnt)) => {
             for i in 0..cnt {
                 if i > 0 {
-                    @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\", \", .len=2});\n")
+                    @body.append("    ${STRING_BUILDER_APPEND_C}(${sb}, (nova_str){.ptr=(const uint8_t*)\", \", .len=2});\n")
                 } else {
                     // The first field is not preceded by a separator.
                 }
@@ -209,7 +209,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
             }
         }
     }
-    @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\")\", .len=1});\n")
+    @body.append("    ${STRING_BUILDER_APPEND_C}(${sb}, (nova_str){.ptr=(const uint8_t*)\")\", .len=1});\n")
 }
 
 /// The three pieces of one runtime display call: the mangled entry, the C cast
@@ -252,7 +252,7 @@ fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
         PfInt => {
             // Preserve the high bit by converting directly to decimal text.
             if !row.signed && row.bits == 64 {
-                return DisplayCall { head: "Nova_StringBuilder_method_append", cast: "nova_uint_to_str", tail: "" }
+                return DisplayCall { head: STRING_BUILDER_APPEND_C, cast: "nova_uint_to_str", tail: "" }
             }
             DisplayCall { head: c_shell_display(ctx, "16int_display_spec"), cast: "(nova_int)",
                           tail: "((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U)" }

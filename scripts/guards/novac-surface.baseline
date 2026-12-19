@@ -419,7 +419,11 @@
 #   and the self-build compiles it with Carina, so the name must live in the one
 #   builtins table. dist stays until Carina's own retraction cycle.
 # D31 / #2332: parse and check share INTERRUPT_WORD for explicit Fail exits.
-builtins 135
+# builtins 135 -> 136 (Oracle 0.1.19, D381). emit_c/emit_interp.nv uses
+# STRING_BUILDER_APPEND_C for literal fragments and full-width unsigned
+# values. The shell supplies this symbol even in units with no StringBuilder
+# declaration, so the emitter cannot derive it from a local type ID.
+builtins 136
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.

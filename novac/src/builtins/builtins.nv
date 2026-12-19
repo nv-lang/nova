@@ -600,6 +600,13 @@ export const INTERRUPT_WORD = "interrupt"
 /// emission 2026-09-05: `Nova_FmtCtx_static_bare(sb, 0, false)`). Interop.
 export const FMT_BARE_C = "Nova_FmtCtx_static_bare"
 
+/// The string builder's `append`, as the shell spells it (measured on the
+/// oracle's emission 2026-09-02: `Nova_StringBuilder_method_append(sb, ..)`) --
+/// what the interpolation emitter calls for every fragment and for a
+/// full-width unsigned slot. Interop: the shell's symbol, spelled as a FACT
+/// here, the one home of literal C names.
+export const STRING_BUILDER_APPEND_C = "Nova_StringBuilder_method_append"
+
 
 /// The SOURCE spelling of the unit type: `()`.
 ///
