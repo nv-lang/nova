@@ -5,7 +5,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Target {
+pub(super) enum Target {
     Body(usize, Option<Span>),
     Param(usize),
 }
@@ -17,7 +17,7 @@ struct Summary {
     invoked: HashMap<usize, HashSet<WithId>>,
 }
 
-fn enclosing(f: &Frame, span: Span) -> Option<Span> {
+pub(super) fn enclosing(f: &Frame, span: Span) -> Option<Span> {
     f.closures
         .iter()
         .map(|c| c.span)
@@ -25,7 +25,27 @@ fn enclosing(f: &Frame, span: Span) -> Option<Span> {
         .min_by_key(|s| s.end - s.start)
 }
 
-fn target<'a>(cx: &JudgeCtx<'a>, i: usize, mut e: &'a Expr) -> Option<Target> {
+// A bare function value need not have a resolved call span. Methods and
+// unrelated modules may share its spelling. Never guess between overloads.
+pub(super) fn local_function<'a>(
+    cx: &JudgeCtx<'a>,
+    name: &str,
+    span: Span,
+) -> Option<&'a &'a FnDecl> {
+    let functions = cx.fn_decls.get(name)?;
+    let mut local = functions
+        .iter()
+        .filter(|fd| fd.receiver.is_none() && fd.span.file_id == span.file_id);
+    if let Some(fd) = local.next() {
+        return local.next().is_none().then_some(fd);
+    }
+    let [fd] = functions.as_slice() else {
+        return None;
+    };
+    fd.receiver.is_none().then_some(fd)
+}
+
+pub(super) fn target<'a>(cx: &JudgeCtx<'a>, i: usize, mut e: &'a Expr) -> Option<Target> {
     let f = &cx.all[i].frame;
     loop {
         if is_closure_lit(e) || matches!(e.kind, ExprKind::HandlerLit { .. }) {
@@ -65,10 +85,7 @@ fn target<'a>(cx: &JudgeCtx<'a>, i: usize, mut e: &'a Expr) -> Option<Target> {
                 let ExprKind::Ident(name) = &e.kind else {
                     return None;
                 };
-                let [fd] = cx.fn_decls.get(name)?.as_slice() else {
-                    return None;
-                };
-                fd.receiver.is_none().then_some(fd)
+                local_function(cx, name, e.span)
             })?;
         let key = std::ptr::from_ref(*fd) as usize;
         return Some(Target::Body(*cx.frame_of.get(&key)?, None));
@@ -92,15 +109,20 @@ impl Summary {
     }
 }
 
-pub(super) fn inherited(cx: &JudgeCtx) -> HashSet<WithId> {
+pub(super) fn inherited(
+    cx: &JudgeCtx,
+    contexts: &mut HashMap<Target, HashSet<WithId>>,
+) -> HashSet<WithId> {
     // Restrict this pass to captured handlers. Explicit marker contracts
     // and owner transfer are checked independently by the existing judge.
     let mut captures = HashSet::new();
+    let mut any_handlers = false;
     for (i, item) in cx.all.iter().enumerate() {
         for site in &item.sites {
             let Site::Handler { handler, with } = site else {
                 continue;
             };
+            any_handlers = true;
             if let Some(Target::Body(_, Some(span))) = target(cx, i, handler) {
                 if item
                     .frame
@@ -113,7 +135,7 @@ pub(super) fn inherited(cx: &JudgeCtx) -> HashSet<WithId> {
             }
         }
     }
-    if captures.is_empty() || cx.all.iter().all(|item| item.frame.boundaries.is_empty()) {
+    if !any_handlers || cx.all.iter().all(|item| item.frame.boundaries.is_empty()) {
         return HashSet::new();
     }
     let mut summaries = HashMap::<Target, Summary>::new();
@@ -225,6 +247,33 @@ pub(super) fn inherited(cx: &JudgeCtx) -> HashSet<WithId> {
             }
         }
         if !changed {
+            // Bind handler environments at invocation, including through
+            // forwarders. Keep the existing capture verdict independent.
+            loop {
+                let mut grew = false;
+                for edge in &edges {
+                    let mut active = contexts.get(&edge.caller).cloned().unwrap_or_default();
+                    active.extend(edge.withs);
+                    let dest = contexts.entry(edge.callee).or_default();
+                    let n = dest.len();
+                    dest.extend(&active);
+                    grew |= dest.len() != n;
+                    if let Some(summary) = summaries.get(&edge.callee) {
+                        for (p, installed) in &summary.invoked {
+                            if let Some(t @ Target::Body(..)) = edge.actual.get(p) {
+                                let dest = contexts.entry(*t).or_default();
+                                let n = dest.len();
+                                dest.extend(&active);
+                                dest.extend(installed);
+                                grew |= dest.len() != n;
+                            }
+                        }
+                    }
+                }
+                if !grew {
+                    break;
+                }
+            }
             inherited.retain(|id| captures.contains(id));
             return inherited;
         }

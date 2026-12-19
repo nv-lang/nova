@@ -1997,7 +1997,8 @@ impl Parser {
         // стоять перед `external`). Дополнительный pass позже подберёт
         // attribute если он был между `external` и `fn`.
         let mut owner = None;
-        self.parse_owner_contract(&mut owner)?;
+        let mut exclusive = None;
+        while self.parse_safety_attr(&mut owner, &mut exclusive)? {}
         let pre_cancel_safe = self.parse_cancel_safe_attr();
         // Plan 214 (D429): pre-parse `#coerce` here too — mirrors
         // `pre_cancel_safe` exactly. Authors write `#coerce` on its own line
@@ -2080,7 +2081,7 @@ impl Parser {
         // Plan 91.12 Ф.-1 (D282): `extern "nova" fn` / `extern "C" fn` — canonical FFI syntax.
         // `external fn` keyword retracted (E_EXTERNAL_FN_RETRACTED): use `extern "nova" fn`.
         // `external type X` retracted (E_EXTERNAL_TYPE_RETRACTED); types/mod.rs enforces this.
-        self.parse_owner_contract(&mut owner)?;
+        while self.parse_safety_attr(&mut owner, &mut exclusive)? {}
         let (is_external, extern_abi) = if self.eat(&TokenKind::KwExternal).is_some() {
             // `external type X` — let parse proceed; types/mod.rs emits E_EXTERNAL_TYPE_RETRACTED.
             // `external fn` — hard error here.
@@ -2181,9 +2182,14 @@ impl Parser {
                 coerce_attr = true;
                 progressed = true;
             }
-            progressed |= self.parse_owner_contract(&mut owner)?;
+            progressed |= self.parse_safety_attr(&mut owner, &mut exclusive)?;
             self.reject_thread_affine()?;
             if !progressed { break; }
+        }
+        if let Some((_, _, span)) = &exclusive {
+            if !matches!(self.peek().kind, TokenKind::KwFn) {
+                return Err(Diagnostic::new("[E_EXCLUSIVE_CONTRACT] expected an extern function", *span));
+            }
         }
         if let Some((_, span)) = &owner {
             if !matches!(self.peek().kind, TokenKind::KwFn) {
@@ -2342,7 +2348,7 @@ impl Parser {
             ));
         }
         let parsed = match self.peek().kind {
-            TokenKind::KwFn => Item::Fn(self.parse_fn(owner, is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
+            TokenKind::KwFn => Item::Fn(self.parse_fn(owner, exclusive, is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
             TokenKind::KwType => {
                 let mut decl = self.parse_type_decl(is_export, is_external, type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?;
                 if coerce_attr {
@@ -2574,9 +2580,30 @@ impl Parser {
         Ok(if nogc { RealtimeAttr::RealtimeNogc } else { RealtimeAttr::Realtime })
     }
 
-    fn parse_owner_contract(&mut self, owner: &mut Option<(OwnerContract, Span)>) -> Result<bool, Diagnostic> {
+    fn parse_safety_attr(&mut self, owner: &mut Option<(OwnerContract, Span)>, exclusive: &mut Option<(bool, Vec<String>, Span)>) -> Result<bool, Diagnostic> {
         if matches!(self.peek().kind, TokenKind::Hash) {
             let TokenKind::Ident(name) = &self.peek_at(1).kind else { return Ok(false) };
+            if matches!(name.as_str(), "exclusive_use" | "exclusive_fresh") {
+                let fresh = name == "exclusive_fresh";
+                let span = self.peek().span;
+                if exclusive.is_some() {
+                    return Err(Diagnostic::new("[E_EXCLUSIVE_CONTRACT] only one access contract is allowed", span));
+                }
+                self.bump();
+                self.bump();
+                self.expect(&TokenKind::LParen)?;
+                let mut names = Vec::new();
+                if !matches!(self.peek().kind, TokenKind::RParen) {
+                    loop {
+                        names.push(self.parse_ident()?.0);
+                        if self.eat(&TokenKind::Comma).is_none() { break; }
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                *exclusive = Some((fresh, names, span));
+                self.skip_newlines();
+                return Ok(true);
+            }
             if !matches!(name.as_str(), "os_thread" | "owner_create" | "owner_use") {
                 return Ok(false);
             }
@@ -3916,7 +3943,7 @@ impl Parser {
 
     // ─── fn ──────────────────────────────────────────────────────────────
 
-    fn parse_fn(&mut self, owner: Option<(OwnerContract, Span)>, is_export: bool, is_external: bool, extern_abi: Option<String>, realtime_attr: RealtimeAttr, blocking_attr: bool, cancel_safe_attr: bool, coerce_attr: bool, impl_protocols: Vec<String>, contract_attrs: ContractAttrs, doc: Option<crate::ast::DocBlock>, doc_attrs: Vec<crate::ast::DocAttr>, file_private: bool) -> Result<FnDecl, Diagnostic> {
+    fn parse_fn(&mut self, owner: Option<(OwnerContract, Span)>, exclusive: Option<(bool, Vec<String>, Span)>, is_export: bool, is_external: bool, extern_abi: Option<String>, realtime_attr: RealtimeAttr, blocking_attr: bool, cancel_safe_attr: bool, coerce_attr: bool, impl_protocols: Vec<String>, contract_attrs: ContractAttrs, doc: Option<crate::ast::DocBlock>, doc_attrs: Vec<crate::ast::DocAttr>, file_private: bool) -> Result<FnDecl, Diagnostic> {
         let start = self.peek().span;
         self.expect(&TokenKind::KwFn)?;
 
@@ -4389,6 +4416,30 @@ impl Parser {
                 }
             }
         }
+        let exclusive_contract = if let Some((fresh, names, span)) = exclusive {
+            let invalid = |reason: &str| Diagnostic::new(format!("[E_EXCLUSIVE_CONTRACT] {reason}"), span);
+            if !is_external || !effects.iter().any(|e| matches!(e, TypeRef::Named { path, .. }
+                if path.len() == 1 && path[0] == "Exclusive")) {
+                return Err(invalid("access contracts require an extern function with Exclusive"));
+            }
+            if fresh && matches!(return_type, None | Some(TypeRef::Unit(_) | TypeRef::Tuple(..))) {
+                return Err(invalid("`#exclusive_fresh` requires one resource result"));
+            }
+            if !fresh && names.is_empty() {
+                return Err(invalid("`#exclusive_use` requires at least one resource parameter"));
+            }
+            let mut inputs = Vec::new();
+            for name in names {
+                let Some(i) = params.iter().position(|p| p.name == name) else {
+                    return Err(invalid("unknown resource parameter"));
+                };
+                if inputs.contains(&i) || params[i].is_variadic {
+                    return Err(invalid("resource parameters must be distinct and non-variadic"));
+                }
+                inputs.push(i);
+            }
+            Some(ExclusiveContract { inputs, fresh })
+        } else { None };
         Ok(FnDecl {
             return_isolated,
             doc,
@@ -4408,6 +4459,7 @@ impl Parser {
             span: start.merge(end_span),
             realtime_attr,
             blocking_attr,
+            exclusive_contract,
             owner_contract: owner.map(|(contract, _)| contract),
             cancel_safe_attr,
             // Plan 214 (D429): `#coerce` ведущий атрибут перед `fn`.

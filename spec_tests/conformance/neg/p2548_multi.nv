@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.p2548_multi
+
+#exclusive_fresh()
+extern "C" fn acquire() Exclusive -> int
+#exclusive_use(h)
+extern "C" fn touch(h int) Exclusive -> int
+type Ref value { ro h int }
+fn Ref.new(h int) -> Ref => { h }
+fn read(r Ref) -> int => touch(r.h)
+#exclusive_use(src, dst)
+extern "C" fn transfer(src int, dst int) Exclusive -> int
+fn move_data(a int, b int) -> int => transfer(a, b)
+fn main() {
+    ro a = acquire()
+    ro b = acquire()
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL
+        spawn { ro n = move_data(a, b) }
+        ro m = touch(b)
+    }
+}
