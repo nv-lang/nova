@@ -19,9 +19,8 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../lex.{TokenKind}
 import ../sem.{is_arg_node, arg_expr_of}
-import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
+import ../sem.{branch_children, leaf_text, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
 import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
 import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
 import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND, FnLookup}
@@ -184,18 +183,8 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
         // One static method of this arity: judged below, unchosen.
     }
     ro fd = @ctx.fns.rows[raw_row(row)]
-    // AN `unsafe fn` is called inside `unsafe { }` only, and the call is the
-    // operation that makes the block necessary (D216).
-    if @is_unsafe_row(row) {
-        if @unsafe_depth == 0 {
-            @reject_first_leaf_of(kids, UNSAFE_REQUIRED_MSG)
-            return true
-        } else {
-            @unsafe_ops += 1
-        }
-    } else {
-        // A safe static method: callable anywhere.
-    }
+    // SILENT-OK: call_context_ok has reported the missing unsafe context.
+    if !@call_context_ok(row, kids) { return true }
     // THE ROW IS JUDGED, chosen or alone (registry 1650): the arguments pass
     // the question every candidate of a lookup passes (`args_misfit`, the
     // resolver's own) -- binding, type, mode. One row of the name and arity
@@ -364,22 +353,15 @@ fn Checker mut @intern_record_layout(t TyId) -> () {
     }
 }
 
-/// Is this row an `unsafe fn` -- the keyword stands among the leaves of its
-/// declaration before the name? A row read from no declaration (a builtin, a
-/// constructor) is not.
-fn Checker @is_unsafe_row(row FnRow) -> bool {
-    ro decl = @ctx.handed.decl_of(row) ?? return false
-    decl_is_unsafe(branch_children(decl))
-}
-
-/// Do these declaration children write `unsafe` before `fn`?
-fn decl_is_unsafe(kids []Node) -> bool {
-    for c in kids {
-        if c.kind_of() != NodeKind.LeafNode { continue }
-        if leaf_kind(c) == TokenKind.KwUnsafe { return true }
-        if leaf_kind(c) == TokenKind.KwFn { return false }
+/// Check the resolved declaration, including methods supplied by the shell.
+fn Checker mut @call_context_ok(row FnRow, kids []Node) -> bool {
+    if !@ctx.fns.unsafe_call[raw_row(row)] { return true }
+    if @unsafe_depth == 0 {
+        @reject_first_leaf_of(kids, UNSAFE_REQUIRED_MSG)
+        return false
     }
-    false
+    @unsafe_ops += 1
+    true
 }
 
 /// Do the call's arguments fit the static method `row` -- or, refused here by
@@ -393,7 +375,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:395",
+                "novac/src/check/static_call.nv:377",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false

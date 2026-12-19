@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// D429: the read-only view belongs to the argument, after the receiver.
+type Reader { bias int }
+fn Reader @score(prefix int, data []u8) -> int => @bias + prefix + data.len()
+fn main() Io -> () {
+    ro reader = Reader { bias: 30 }
+    println(reader.score(9, "abc"))
+}

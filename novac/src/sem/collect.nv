@@ -745,6 +745,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
                 // A bodied declaration, or an extern of another ABI: no mark.
             }
             fns.mark_linear(generic_linear(fk))
+            fns.unsafe_call[fns.rows.len() - 1] = decl_is_unsafe(fk)
             fns.safety[fns.rows.len() - 1] = safety_contract(fk)
             ro frow = FnRow(fns.rows.len() - 1)
             defs.add(fname, DefTarget.DefFn(frow))

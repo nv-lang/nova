@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNSAFE_REQUIRED
+module neg.d216_unsafe_free_call
+
+unsafe fn first(s str) -> u8 => s.ptr().read_at(0)
+
+fn read_first() -> u8 {
+    // nova:expect E_UNSAFE_REQUIRED -- the resolved function is unsafe
+    first("*")
+}
+
+test "unsafe free function requires a caller context" {
+    ro _ = read_first()
+}

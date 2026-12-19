@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// D216: the call itself requires an unsafe context.
+unsafe fn first(s str) -> u8 => s.ptr().read_at(0)
+fn main() Io -> () {
+    ro x = unsafe { first("*") }
+    println(x as int)
+}

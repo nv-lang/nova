@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D429 R4-R7: one declared read-only view per argument after exact lookup.
+module novac.check
+
+import ../types.{is_ty}
+import ../resolve.{FnLookup}
+import ../sem.{FnRow, ArgSpec, ParamMode, no_row, raw_row}
+import ../sem.{coerce_shell_symbol, row_recv_by_pointer}
+
+import ../sem.{bind_fault, bind_slots, SlotBind, mode_admits, coerce_row}
+
+/// Try reading views only after the method has no exact match (D429 R5).
+fn Checker @method_view_lookup(name str, key []ArgSpec) -> FnLookup {
+    mut winner = no_row()
+    mut row = @res.first_row_of(name)
+    while raw_row(row) >= 0 {
+        ro here = row
+        row = @res.next_row_of(row)
+        ro fd = @ctx.fns.rows[raw_row(here)]
+        if !fd.has_recv || fd.tparam_cnt != 0 || is_ty(fd.owner) { continue }
+        if @ctx.target_os != "" && fd.target_state(@ctx.target_os) != 1 { continue }
+        if !@coerces_into(here, key) { continue }
+        if raw_row(winner) >= 0 { return FnLookup.FnOverloaded(winner) }
+        winner = here
+    }
+    if raw_row(winner) < 0 { return FnLookup.FnUnknown }
+    FnLookup.FnFound(winner)
+}
+
+/// A view borrows its input and may only feed a reading parameter.
+/// The argument emitter wraps a value directly, without taking its address.
+fn Checker @can_emit_view(via FnRow) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(via)]
+    if !fd.ret_ro || !@ctx.fns.plain_call[raw_row(via)] { return false }
+    if !fd.has_recv || fd.param_cnt != 1 || fd.tparam_cnt != 0 { return false }
+    if @ctx.fns.params[fd.param_off].mode != ParamMode.ModeRo { return false }
+    if row_recv_by_pointer(@ctx, via) { return false }
+    if @ctx.in_program(via) { return true }
+    @ctx.interop.has(coerce_shell_symbol(@ctx, via))
+}
+
+/// Does every position of this row take its argument -- as written, or through a
+/// declared pair? A candidate that needs a pair novac cannot EMIT is not a
+/// candidate: the inserted call names a C symbol, and novac emits no std body.
+fn Checker @coerces_into(row FnRow, key []ArgSpec) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if !fd.has_recv && !@ctx.fns.compiles_body(row) { return false }
+    match bind_fault(@ctx.fns.params, fd.param_off, fd.param_cnt, key) {
+        FaultNone => {}
+        FaultPositionalAfterNamed(_) => return false
+        FaultTooManyArgs(_) => return false
+        FaultPositionalDefaulted(_) => return false
+        // Same answer as its mirror above, and for the same reason: a call that
+        // does not BIND is not a candidate, whichever half of D102 it breaks.
+        FaultNamedRequired(_) => return false
+        FaultUnknownName(_) => return false
+        FaultDuplicate(_) => return false
+        FaultMissing(_) => return false
+    }
+    mut needs_pair = false
+    // THE SLOT index is the position in the binding; `sb.arg_row` is the ARGUMENT it
+    // holds, and with a named argument the two differ. Reading the parameter by
+    // the argument's index is the mistake this counter exists to prevent -- I
+    // made it here first (2026-08-23), and only the C compiler said so.
+    mut s = -1
+    for sb in bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key) {
+        s += 1
+        if sb.arg_row < 0 { continue }
+        ro want = @ctx.fns.params[fd.param_off + s].type_id
+        ro got = key[sb.arg_row].type_id
+        ro mode = @ctx.fns.params[fd.param_off + s].mode
+        if fd.has_recv && !mode_admits(mode, key[sb.arg_row].cls) { return false }
+        if want == got { continue }
+        if fd.has_recv && (s == 0 || mode != ParamMode.ModeRo) { return false }
+        if !is_ty(got) { return false }
+        match coerce_row(@ctx, got, want) {
+            Some(via) => {
+                ro allowed = if fd.has_recv { @can_emit_view(via) } else { @ctx.fns.compiles_body(via) }
+                if !allowed { return false }
+                needs_pair = true
+            }
+            None => return false
+        }
+    }
+    // A row that needs NO pair would have fitted the exact stage; reaching here
+    // without one means the arity matched and the types did too, which the exact
+    // stage already refused for a reason of its own. Saying so keeps this stage
+    // from quietly re-deciding what stage one decided.
+    needs_pair
+}
+
+/// The binding of the winning row, with each position's declared conversion in
+/// its own slot -- the decision the emitter reads (D429 R7 names the call).
+fn Checker @coerced_slots(row FnRow, key []ArgSpec) -> []SlotBind {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    mut out = []SlotBind.new()
+    mut s = -1
+    for sb in bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key) {
+        s += 1
+        if sb.arg_row < 0 {
+            out.push(sb)
+            continue
+        }
+        ro want = @ctx.fns.params[fd.param_off + s].type_id
+        ro got = key[sb.arg_row].type_id
+        if want == got {
+            out.push(sb)
+            continue
+        }
+        out.push(SlotBind { arg_row: sb.arg_row, via_row: coerce_row(@ctx, got, want) ?? no_row() })
+    }
+    out
+}

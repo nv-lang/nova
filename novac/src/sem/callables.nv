@@ -377,6 +377,7 @@ export type FnTable {
     selections NameTable /// Most recent selected import by local spelling.
     selection_prev []int /// Previous selection with the same spelling by relative row.
     relative []RelativeModule /// explicit module qualifiers bound to declarations by the program
+    unsafe_call []bool /// True for a declaration requiring an unsafe context (D216).
     plain_call []bool /// True only for harvested declarations without unsafe or explicit effects.
     safety []SafetyContract /// D493, indexed by the same resolved FnRow
     params []ParamDef /// parameters of every callable -- type AND mode in one row, addressed by FnDef.param_off/param_cnt
@@ -387,7 +388,7 @@ export type FnTable {
 
 /// An empty callable registry.
 export fn FnTable.new() -> FnTable =>
-    { rows: []FnDef.new(), safety: []SafetyContract.new(), plain_call: []bool.new(),
+    { rows: []FnDef.new(), safety: []SafetyContract.new(), plain_call: []bool.new(), unsafe_call: []bool.new(),
       relative: []RelativeModule.new(),
       import_errors: []ImportIssue.new(),
       unavailable_exports: []int.new(), missing_exports: []RelativeModule.new(),
@@ -507,6 +508,7 @@ export fn FnTable mut @add(name str, ret_id TyId, has_recv bool, param_ids []Par
         @tbounds.push(if i < tparam_bounds.len() { tparam_bounds[i] } else { "" })
         @tlinear.push(false)
     }
+    @unsafe_call.push(false)
     @plain_call.push(false)
     @safety.push(safety_contract([]Node.new()))
     @rows.push(FnDef { name, ret_id, param_off: off, param_cnt: param_ids.len(), has_recv,
@@ -876,6 +878,16 @@ export fn FnTable mut @resolve_result(row FnRow, resolved TyId) -> ()
 export type ImportIssue {
     site_id int /// Import node in the current unit.
     message str /// Explanation including the unresolved path.
+}
+
+/// Do these declaration children write `unsafe` before `fn`?
+export fn decl_is_unsafe(kids []Node) -> bool {
+    for c in kids {
+        if c.kind_of() != NodeKind.LeafNode { continue }
+        if leaf_kind(c) == TokenKind.KwUnsafe { return true }
+        if leaf_kind(c) == TokenKind.KwFn { return false }
+    }
+    false
 }
 
 /// An implicit conversion cannot supply an unsafe context or an effect.

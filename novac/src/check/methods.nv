@@ -139,7 +139,11 @@ fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId) -> () {
         // the binding, and its refusal needs it to name which rule failed.
         Leaf(t) => {
             ro key = @method_call_key(kids, recv_t)
-            @judge_method_lookup(e, t, key, @lookup_call(t.text, key, CallForm.MethodCall))
+            ro exact = @lookup_call(t.text, key, CallForm.MethodCall)
+            match exact {
+                FnUnknown => @judge_method_lookup(e, t, key, @method_view_lookup(t.text, key), true)
+                FnFound(_) | FnOverloaded(_) => @judge_method_lookup(e, t, key, exact, false)
+            }
         }
     }
 }
@@ -361,7 +365,7 @@ fn Checker @receiver_is_foreign(row FnRow, key []ArgSpec) -> bool {
 /// there is no symbol to call. Owner's decision 2026-08-20 -- refuse by name,
 /// and lower the corpus baseline in the same wave rather than emit C that
 /// cannot link.
-fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLookup) -> () {
+fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLookup, view bool) -> () {
     match found {
         // NOT FOUND may mean "no such method" or "this method, reached wrongly"
         // (wave 4): `@peek(nope: 1)` and `@peek(1)` both fit no row, and telling
@@ -369,6 +373,10 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
         // that is right there. The ladder names the rule it established.
         FnUnknown => @refuse_method_call(e, t, key)
         FnOverloaded(_) => {
+            if view {
+                @reject(t, "E_COERCE_AMBIGUOUS: more than one method fits through declared views (D429 R5)")
+                return
+            }
             if key_fully_typed(key) {
                 // A LANGUAGE refusal, not a subset limit: the oracle refuses
                 // this too -- by the spec's word if not yet by its own (#857).
@@ -389,6 +397,7 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
         FnFound(row) => {
             // The callee is decided: a bare `None` argument takes its parameter
             // -- unless deciding it was refused below (one cause, said once).
+            if !@call_context_ok(row, branch_children(e)) { return }
             ro rmark = @out.len()
             if @ctx.fns.rows[raw_row(row)].tparam_cnt > 0 {
                 @record_instance_method(e, t, row, key)
@@ -407,7 +416,8 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
                 // local (`@spill_value_receiver`, lower_hoist.nv) -- part 10 of
                 // p274-carina-k1; the subset refused it until then.
                 @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(),
-                    bind_slots(@ctx.fns.params, mfd.param_off, mfd.param_cnt, key))
+                    if view { @coerced_slots(row, key) } else {
+                            bind_slots(@ctx.fns.params, mfd.param_off, mfd.param_cnt, key) })
             } else {
                 // A HANDED method of a PLAIN type (274.7 B1b-1, 2026-09-05): callable
                 // when the shell carries its symbol -- the very rule the generic
@@ -431,7 +441,8 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
                     // program's (`@spill_value_receiver`, registry 2141; D488:
                     // the compiler opens the temporary slot itself).
                     @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(),
-                        bind_slots(@ctx.fns.params, mfd.param_off, mfd.param_cnt, key))
+                        if view { @coerced_slots(row, key) } else {
+                            bind_slots(@ctx.fns.params, mfd.param_off, mfd.param_cnt, key) })
                     @record(e, @ctx.fns.rows[raw_row(row)].ret_id)
                 } else {
                     ro reason = if callable {
@@ -755,7 +766,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     if !@effect_op_head(kids) { return false }
     ro head_name = expr_leaf_name(kids[0])
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:757",
+        "novac/src/check/methods.nv:768",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -763,7 +774,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:765",
+        "novac/src/check/methods.nv:776",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
