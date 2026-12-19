@@ -14,6 +14,7 @@
 // `seed` is caller-ignored for live — the network is the randomness.
 
 module app
+import std.runtime.sync.{AtomicBool}
 
 import ../domain.{Source, SourceData, AggError, TaskStatus, TaskResult, Report}
 import std.net.{SocketAddr, TcpStream, resolve}

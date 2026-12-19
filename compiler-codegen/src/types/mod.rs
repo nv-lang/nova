@@ -4840,6 +4840,8 @@ struct TypeCheckCtx<'a> {
     /// file, and the recursion bound of `const A = B` (`const_names.rs`).
     module_values: HashMap<String, Vec<const_names::ModuleValue<'a>>>,
     module_value_files: HashMap<crate::diag::FileId, &'a [String]>,
+    /// Source identity of the imported standard synchronization module.
+    runtime_sync_file: Option<crate::diag::FileId>,
     /// Registry 221.1 №2347: per READING file, the item names its own direct
     /// imports make visible (`PeerFile::imported_item_names`, selective lists
     /// and re-exports applied) -- what NameResCtx reads too; never merged
@@ -5912,6 +5914,7 @@ impl<'a> TypeCheckCtx<'a> {
             untyped_static_ctor_calls: std::cell::RefCell::new(HashSet::new()),
             module_values: const_names::collect_module_values(module),
             module_value_files: module.peer_files.iter().map(|p| (p.file_id, p.module_name.as_slice())).collect(),
+            runtime_sync_file: module.runtime_sync_file,
             file_imported_names: module.peer_files.iter().map(|p| (p.file_id, p.imported_item_names.clone())).collect(),
             module_value_depth: std::cell::Cell::new(0),
             coerce_owned_candidates: std::cell::RefCell::new(HashMap::new()),
@@ -9208,6 +9211,15 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    // #2506: a selective or transitive import can put sync in the merged
+    // unit without making its names visible to the reader. Check written
+    // references only. Inferred guard types still carry their methods.
+    fn hidden_sync_type(&self, name: &str, at: Span) -> bool {
+        let Some(sync) = self.runtime_sync_file else { return false };
+        self.fn_type_decl_at(name, at).is_some_and(|td|
+            td.span.file_id == sync && !self.type_in_scope_of(td, at.file_id))
+    }
+
     /// Ф.2: рекурсивная проверка арности одного TypeRef-дерева.
     fn walk_typeref(
         &self,
@@ -9256,6 +9268,10 @@ impl<'a> TypeCheckCtx<'a> {
                 // NovaOpt_X struct, не pointer).
                 // generic-параметр в scope — абстрактное имя, не тип.
                 if gs.contains_key(name) {
+                    return;
+                }
+                if self.hidden_sync_type(name, *span) {
+                    errors.push(Self::unknown_annotation_type_diag(name, *span));
                     return;
                 }
                 // Plan 134: встроенный тип `ptr` (и его C-имя `nova_ptr`) удалён.
@@ -10063,10 +10079,22 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
+            ExprKind::Path(parts) => {
+                if let Some(head) = parts.first() {
+                    if !gs.contains_key(head) && self.hidden_sync_type(head, e.span) {
+                        errors.push(Self::unknown_annotation_type_diag(head, e.span));
+                    }
+                }
+            }
+            ExprKind::Ident(name) if !gs.contains_key(name) && self.hidden_sync_type(name, e.span)
+                && self.visible_variant_sums(name, None, e.span.file_id).is_empty() =>
+            {
+                errors.push(Self::unknown_annotation_type_diag(name, e.span));
+            }
             ExprKind::IntLit(_) | ExprKind::FloatLit(_) | ExprKind::BoolLit(_)
             | ExprKind::StrLit(_) | ExprKind::CharLit(_) | ExprKind::UnitLit
             | ExprKind::HexBlobLit(_) | ExprKind::NullPtrLit
-            | ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::SelfAccess => {}
+            | ExprKind::Ident(_) | ExprKind::SelfAccess => {}
         }
     }
 
@@ -12302,6 +12330,22 @@ impl<'a> TypeCheckCtx<'a> {
         // ровно «где этот код написан». Замер до: 101 чтение
         // шло без файла, две трети из них — через этот обход.
         let _file_scope = self.enter_file(e.span.file_id);
+        // #2506: the atomic intrinsics also recognise unqualified ordering
+        // variants. Their spelling alone cannot introduce the library enum.
+        if let Some(variant) = mem_ordering_variant(e) {
+            let bare = matches!(e.kind, ExprKind::Ident(_));
+            let name = if bare { variant } else { "MemOrdering" };
+            if !scope.contains_key(name) && !self.has_visible_module_value(name, e.span)
+                && !gs.contains_key(name)
+                && if bare {
+                    self.visible_variant_sums(variant, None, e.span.file_id).is_empty()
+                } else {
+                    self.types_get_here(name).is_none()
+                }
+            {
+                errors.push(Self::unknown_annotation_type_diag("MemOrdering", e.span));
+            }
+        }
         // Plan 172.1 U.4.4(b): annotate this Ident's resolved type into the checker channel
         // (lifted into `ModuleEnv.resolved_types` → read AUTHORITATIVELY by codegen instead of
         // re-deriving in `infer_expr_c_type`, §0/§1). This is the scope-aware producer the
@@ -20578,17 +20622,9 @@ impl<'a> TypeCheckCtx<'a> {
             if methods_of_recv.is_none() && !self.sig.method_table.contains_key(type_name) {
                 return;
             }
-            // [M-172.1-sync-extern-narrowing-migration] (U.1.3b, §6): для
-            // SIG-COMPLETE builtin-типа (его ПОЛНЫЙ метод-набор приходит из
-            // builtin_sig_modules — sync.nv externs) неизвестный метод — ЧИСТАЯ
-            // checker-ошибка, а не P67-паника codegen'а глубже (паника in-process
-            // убивает весь прогон раннера; §6 «C — не первичный чекер»).
-            // Для остальных типов — прежний graceful no-op (их метод-набор в
-            // sig-таблицах неполон: C-runtime-only методы, протоколы, blanket'ы).
-            // Полнота = ПОЛНЫЙ метод-набор типа приходит из builtin_sig_modules
-            // (у extern-типов вроде AtomicU64 нет Item::Type — только extern fns
-            // с receiver'ом; свидетель полноты — наличие таких fns).
-            //
+            // #2506: sync methods still form a complete set for E7320.
+            // Their declarations now come from the resolved import. Match
+            // the defining file so a user's namesake stays independent.
             // [M-char-blanket-shadowed-by-sig-complete] (2026-07-17, стоп-волна
             // fix-runtime-lint-debt-регресс): "SIG-COMPLETE" — неправда для
             // примитива, у которого ЕСТЬ bare-T blanket (`fn[T] T @m`, D145) —
@@ -20623,7 +20659,9 @@ impl<'a> TypeCheckCtx<'a> {
             // `char @to_stringbuilder()`) shadows `char.eq()`/`char.lt()`/etc the
             // SAME way it shadowed `char.to_str()` — same guard pattern, third
             // channel added for symmetry with the early gate.
-            if sig_complete_builtin
+            let sync_receiver = self.runtime_sync_file.is_some_and(|file|
+                self.types_get_here(type_name).is_some_and(|td| td.span.file_id == file));
+            if (sig_complete_builtin || sync_receiver)
                 && !self.prefix_generic_method_exists(rt, method_name)
                 && !crate::codegen::emit_c::CEmitter::primitive_instance_method_known(
                     type_name, method_name,
@@ -21871,6 +21909,20 @@ impl<'a> TypeCheckCtx<'a> {
                     self.check_fn_value_call(
                         name, Some(&field_ty), args, base.span, gs, scope, call_id, errors,
                     );
+                }
+                // #1918 also applies to Type[T].method(). Here the parser
+                // produces a Member over a TurboFish instead of a Path.
+                if let ExprKind::TurboFish { base, .. } = &obj.kind {
+                    if let ExprKind::Ident(head) = &base.kind {
+                        if head.starts_with(char::is_uppercase)
+                            && !is_intrinsic_namespace(head)
+                            && !self.sig.fn_decls.contains_key(head)
+                            && self.path_call_receiver_is_unknown(head, gs, scope)
+                        {
+                            errors.push(Self::unknown_annotation_type_diag(head, base.span));
+                            return;
+                        }
+                    }
                 }
                 // Plan 172.1 U.3.3-instance (§6 «каждая ошибка понятна» / §1 «C — не
                 // первичный чекер»): resolve `obj.method(args)` overloads in the checker
@@ -30566,8 +30618,7 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     // [M-172.1-d174-sync-consume-registry] (Gap B checker-side): STATIC
                     // method return on a CONCRETE non-generic KNOWN type — `Mutex.new()` →
-                    // `Mutex`, `Once.new()` → `Once` (sync builtin decls merged via
-                    // builtin_sig_modules). Требуется, чтобы `mut mu = Mutex.new()` попал в
+                    // `Mutex`, `Once.new()` → `Once` (from the resolved sync import). Требуется, чтобы `mut mu = Mutex.new()` попал в
                     // scope → `mu.lock()` резолвится → `consume g` типизирован через КАНАЛ
                     // (fail-path эмиссия defer-тел читает канал, не var_types-тайминг).
                     // Консервативно: single-overload static, non-generic тип, конкретный
@@ -40878,8 +40929,7 @@ struct CapabilityCtx<'a> {
     /// `spawn`/`parallel for` должен резолвить имя захваченного типа в его
     /// TypeDecl, чтобы рекурсивно определить share-ность полей. Тот же
     /// merge-паттерн, что `TypeCheckCtx::build` (module.items + registry-only
-    /// builtin-модули типа sync.nv — иначе `Mutex`/`RwLock`/etc, у которых
-    /// TypeDecl приходит ТОЛЬКО через `builtin_sig_modules()`, не резолвятся).
+    /// builtin-модули).
     type_decls: HashMap<String, &'a TypeDecl>,
 }
 
@@ -41069,8 +41119,7 @@ impl<'a> CapabilityCtx<'a> {
         let mut effect_decls: HashMap<String, &TypeDecl> = HashMap::new();
         // Plan 173.3 (D415 §2): type_decls for the `#share` predicate —
         // module-declared types first, then registry-only builtin modules
-        // (sync.nv's Mutex/RwLock/Semaphore/WaitGroup/Once/ReentrantMutex,
-        // `or_insert` so a module-declared type wins), mirroring
+        // (`or_insert` so a module-declared type wins), mirroring
         // `TypeCheckCtx::build`'s merge (§0 single source pattern).
         let mut type_decls: HashMap<String, &TypeDecl> = HashMap::new();
         for item in &module.items {
@@ -44166,12 +44215,6 @@ impl NameResCtx {
             // name-matches как capability data — не builtins source,
             // не conflicts.
             //
-            // Plan 103.1 Ф.6: `fence` — memory fence free function
-            // (std/runtime/sync.nv). Lowercase free fn → нужен в builtins
-            // иначе type-checker флагает «undefined identifier» для тестов
-            // без `import std.runtime.sync`. Dispatch: ExternalRegistry
-            // → nova_fn_fence (free_fn_c_name ExternalRegistry-first path).
-            "fence",
             // [panic-assert-intrinsic] (2026-07-11): `panic`/`assert`
             // (Plan 194 A4: `debug_assert` retracted) — ALWAYS-available
             // compiler intrinsics, resolved in ANY module including
@@ -48154,33 +48197,9 @@ impl LinearityRegistry {
                             .entry(recv.type_name.clone())
                             .or_default()
                             .push(fd.name.clone());
-                        // [M-cleanup-permit-lost-in-folder-cu] (реестр 221.1
-                        // №122) investigation note (§0 honesty, NOT applied):
-                        // this `absorb_external` sibling (embedded/builtin
-                        // `.nv` sources, `ExternalRegistry::builtin_modules()`)
-                        // structurally lacks the `cleanup_pure_types` check the
-                        // LOCAL-module loop above (`build`) has always had for
-                        // the SAME `Item::Fn` shape — looked like a live
-                        // asymmetry bug and a plausible root cause for the
-                        // stuck-`available_permits()` symptom. REJECTED after
-                        // the mega-CU gate: `neg/permit_leak_neg.nv` (+5
-                        // sibling guard-leak neg tests, deliberately no
-                        // explicit `import`, `// EXPECT_COMPILE_ERROR D133`)
-                        // encode the OPPOSITE as INTENDED behavior — a
-                        // `Permit`/`MutexGuard`/etc. reached ONLY through this
-                        // builtin/implicit path must stay strict-linear
-                        // (D131), not affine-auto-cleanup — so mirroring the
-                        // local loop's check here is NOT simply "closing an
-                        // asymmetry", it silently defeats those tests' whole
-                        // point (6 NEG-NO-ERROR in the mega-CU gate). Left
-                        // un-fixed; the window's own repro attempt against the
-                        // real ~1053-peer `spec_tests/conformance` folder-CU
-                        // (where `d174_sync_consume_guards.nv` DOES explicitly
-                        // `import std.runtime.sync`, feeding `Permit` into
-                        // `module.items` as a literal `Item` and so through
-                        // the LOCAL loop instead) did not reproduce the
-                        // original №122 symptom either — root cause remains
-                        // OPEN, flagged for the next window.
+                        // [M-cleanup-permit-lost-in-folder-cu] #122: sync
+                        // guards now enter through the module loop (#2506).
+                        // It sees both consume methods and D432 cleanup rows.
                     }
                 }
             }

@@ -34,15 +34,6 @@ pub fn builtin_sig_modules() -> &'static Vec<Module> {
             ExternalRegistry::STRING_BUILDER_SRC,
             ExternalRegistry::WRITE_BUFFER_SRC,
             ExternalRegistry::READ_BUFFER_SRC,
-            // Plan 172.1 [M-172.1-d174-sync-consume-registry] (2026-07-02): sync —
-            // чекер обязан знать guard-типы (Mutex/MutexGuard/Permit/…) и их
-            // method-сигнатуры, чтобы (a) типизировать `mut mu = Mutex.new()` /
-            // `consume g = mu.lock()` через КАНАЛ (иначе fail-path эмиссия
-            // defer-тел бьётся в P67-пробы на нетипизированном `g`), (b) guard-
-            // consume кредитовался из .nv-деклараций. sync.nv самодостаточен
-            // (0 import'ов). NET по-прежнему excluded (транзитивный
-            // net_last_error, §10 — отдельный срез).
-            ExternalRegistry::SYNC_SRC,
         ]
         .iter()
         .enumerate()
@@ -144,8 +135,6 @@ impl ExternalRegistry {
         include_str!("../../../std/src/runtime/read_buffer.nv");
     pub const CHAR_SRC: &'static str =
         include_str!("../../../std/src/runtime/char/core.nv");
-    pub const SYNC_SRC: &'static str =
-        include_str!("../../../std/src/runtime/sync.nv");
     // Plan 118.1 Ф.1: byte-level memory intrinsics для FFI / driver work.
     pub const RAW_MEM_SRC: &'static str =
         include_str!("../../../std/src/runtime/raw_mem.nv");
@@ -183,13 +172,9 @@ impl ExternalRegistry {
     pub const NUMERIC_SRC: &'static str =
         include_str!("../../../std/src/runtime/numeric.nv");
 
-    /// Парсит per-type .nv файлы (string_builder/write_buffer/read_buffer/
-    /// char/sync) и строит unified registry. Вызывается один раз при
-    /// инициализации CEmitter.
-    ///
-    /// Plan 13 Ф.8: builtins.nv декомпозирован — теперь 5 источников.
-    /// Все embedded в binary через include_str!.
-    /// Plan 83.12: добавлены 3 источника std/net (addr, tcp, udp).
+    /// Build the registry for sources supplied without an import.
+    /// #2506: runtime.sync enters only via the resolved module. This keeps
+    /// extern methods and Nova wrappers in the same visibility scope.
     pub fn load_builtins() -> Result<Self, String> {
         let mut reg = Self::default();
         // Plan 172.1 U.1.3a: `char.nv` УБРАН из этого захардкоженного списка —
@@ -210,7 +195,7 @@ impl ExternalRegistry {
         // удалением снабжения) выполнено для cstr. Без import → чистая «undefined».
         //
         // Оставшиеся 8 файлов — БИБЛИОТЕЧНЫЕ; их удаление — продолжение U.1.3b
-        // (sync/net требуют Gap A ✅ + Gap B primitive/U.4.3 tuple ПЕРЕД удалением,
+        // (net требует Gap A ✅ + Gap B primitive/U.4.3 tuple ПЕРЕД удалением,
         // [M-172.1-U1-lib-import-needs-U4]; net — ещё транзитивный net_last_error).
         for module in Self::builtin_modules() {
             reg.merge_from_module(module)?;
@@ -230,7 +215,6 @@ impl ExternalRegistry {
             ("string_builder.nv", Self::STRING_BUILDER_SRC),
             ("write_buffer.nv",   Self::WRITE_BUFFER_SRC),
             ("read_buffer.nv",    Self::READ_BUFFER_SRC),
-            ("sync.nv",           Self::SYNC_SRC),
             // Plan 118.1 Ф.1: RawMem intrinsics.
             ("raw_mem.nv",        Self::RAW_MEM_SRC),
             // Plan 83.12: net stdlib.

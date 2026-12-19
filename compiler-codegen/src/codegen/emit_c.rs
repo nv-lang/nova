@@ -1427,7 +1427,7 @@ pub struct CEmitter {
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_callees: std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
     // D172 also applies when the public sync method wraps a private raw extern.
-    sync_wrappers: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
+    sync_methods: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
     /// D500 direct arguments proven by the type checker.
     pub fixed_views: std::collections::HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
@@ -3182,7 +3182,7 @@ impl CEmitter {
             pattern_variant_types: std::collections::HashMap::new(),
             fixed_views: Default::default(),
             resolved_callees: std::collections::HashMap::new(),
-            sync_wrappers: HashMap::new(),
+            sync_methods: HashMap::new(),
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
             resolved_variant_ctors: std::collections::HashMap::new(),
@@ -6087,9 +6087,9 @@ impl CEmitter {
         if let Some(file) = module.runtime_sync_file {
             for item in &module.items {
                 if let Item::Fn(f) = item {
-                    if f.span.file_id == file && !f.is_external {
+                    if f.span.file_id == file {
                         if let (Some(receiver), Some(class)) = (&f.receiver, f.sync_class) {
-                            self.sync_wrappers.insert(f.span, (receiver.type_name.clone(), class));
+                            self.sync_methods.insert(f.span, (receiver.type_name.clone(), class));
                         }
                     }
                 }
@@ -7778,30 +7778,6 @@ impl CEmitter {
         // stays shut for the reason that matters: no `record_schemas` entry for
         // `str` is created, and none is needed, because the role is about
         // methods and not about fields.
-
-        // Plan 103.1 Ф.6: Pre-register MemOrdering in sum_schemas +
-        // sum_schema_registry so test files can use `Relaxed`/`Acquire`/etc.
-        // as unqualified variant names without `import std.runtime.sync`.
-        // MemOrdering variants are unique — no collision with user types.
-        // Coordinated with NOVA_TAG_MemOrdering_* in sync_primitives.h.
-        {
-            let mem_variants = ["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"];
-            if !self.sum_schemas.contains_key("MemOrdering") {
-                let mut mem_schema: HashMap<String, Vec<String>> = HashMap::new();
-                for v in &mem_variants {
-                    mem_schema.insert(v.to_string(), Vec::new());
-                }
-                let variant_order: Vec<String> = mem_variants.iter().map(|s| s.to_string()).collect();
-                self.sum_schema_registry.register_user_sum(
-                    "MemOrdering",
-                    &mem_schema,
-                    "Nova_MemOrdering",
-                    super::sum_schema_registry::SumAbi::PointerErrorLike,
-                    &variant_order,
-                );
-                self.sum_schemas.insert("MemOrdering".to_string(), mem_schema);
-            }
-        }
 
         // Plan 78 Ф.2 (2026-05-22): хардкод pre-populate `sum_schemas
         // ["RuntimeError"]` + `record_variant_field_*` для IndexOutOfBounds
@@ -44337,7 +44313,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if self.in_realtime || self.in_blocking {
                     use crate::ast::SyncClass;
                     if let Some((ty, class)) = self.resolved_callees.get(&call_id)
-                        .and_then(|id| self.sync_wrappers.get(id))
+                        .and_then(|id| self.sync_methods.get(id))
                     {
                         if *class == SyncClass::Parks {
                             let (code, context) = if self.in_realtime {

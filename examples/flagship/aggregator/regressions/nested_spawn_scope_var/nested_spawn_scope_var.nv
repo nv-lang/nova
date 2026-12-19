@@ -4,6 +4,7 @@
 // внутри fiber-функции внешнего spawn. Fix: `emit_spawn` теперь всегда
 // пробрасывает активный scope queue через неявное ctx-поле.
 module regressions.nested_spawn_scope_var
+import std.runtime.sync.{AtomicInt}
 
 test "M-187 spawn nested lexically inside another spawn (one supervised) compiles and runs" {
     mut outer_ran = AtomicInt.new(0)

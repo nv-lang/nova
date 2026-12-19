@@ -146,26 +146,8 @@ fn build_fn_index(module: &Module) -> HashMap<FnId, &FnDecl> {
             idx.insert(fd.span, fd);
         }
     }
-    // Ф.2: mirrors `build_type_decls`'s registry merge below (same file,
-    // same established pattern) — registry-only builtin modules
-    // (`sync.nv`'s Atomic*/Mutex/RwLock/Semaphore/... among them) are NOT
-    // literally `import`ed into `module.items` the way a regular `.nv`
-    // file's own declarations are: `external_registry::builtin_sig_
-    // modules()` is a SEPARATE resolution channel that `resolved_callees`
-    // itself already consults (a call to `AtomicInt.fetch_add` resolves
-    // and type-checks fine), but a plain `module.items` walk never sees
-    // these declarations. Without this merge, EVERY method on an
-    // `Atomic*`/`Mutex`/`CancelToken`/... type is invisible to `fn_index`
-    // — measured live gap: `AtomicInt.fetch_add` inside a `spawn` body
-    // reported "belongs to a DIFFERENT compile unit" even checking
-    // `std/src` itself, where nothing is actually cross-package. Registry
-    // entries are keyed by their OWN stable declaration `Span` (the
-    // registry's content is loaded once, not re-parsed per compile unit),
-    // so this merge is safe to repeat on every `run()`/`check_seed_
-    // points()` call — `or_insert` leaves a real, module-declared `fn` of
-    // the same span untouched (can't happen in practice, spans are
-    // per-file-unique, but matches `build_type_decls`'s own precedence
-    // convention for consistency).
+    // Mirror build_type_decls for registry-only signatures. Imported sync
+    // methods already entered through module.items above (#2506).
     for ext_mod in crate::codegen::external_registry::builtin_sig_modules() {
         for item in &ext_mod.items {
             if let Item::Fn(fd) = item {
@@ -178,8 +160,7 @@ fn build_fn_index(module: &Module) -> HashMap<FnId, &FnDecl> {
 
 fn build_type_decls(module: &Module) -> HashMap<String, &TypeDecl> {
     // Mirrors `CapabilityCtx::build`'s merge exactly (types/mod.rs): module-
-    // declared types first, registry-only builtin modules (sync.nv's
-    // Mutex/RwLock/Semaphore/... among them) fill in via `or_insert` so a
+    // declared types first, registry-only builtin modules fill in via `or_insert` so a
     // module-declared type of the same name wins.
     let mut type_decls: HashMap<String, &TypeDecl> = HashMap::new();
     for item in &module.items {

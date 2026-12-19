@@ -17,6 +17,7 @@
 // with a refcount close — no duplicate C read/write API.
 
 module std.net
+import std.runtime.sync.{AtomicInt}
 
 import std.io.{IoError}
 

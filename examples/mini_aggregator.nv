@@ -12,6 +12,7 @@
 //   на 120-мс бюджете, а не дожиты до конца (сумма задержек была бы 1300 мс).
 
 module nova_examples.mini_aggregator
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 
