@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D441 §3(c), D493. The callback contract does not cover the installed handler.
+module standalone.exclusive_handler_callback_safe
+
+type Store effect {
+    read(h int) -> int
+}
+fn install(unused fn() Store forbid Exclusive SameThread -> (), body fn() Store forbid Exclusive SameThread -> ()) Exclusive -> () {
+    mut cursor = 0
+    with Store = effect Store {
+        read(x) -> int {
+            cursor += 1
+            cursor
+        }
+    } {
+        invoke(body)
+    }
+}
+fn main() {
+    // The first argument launches a child but is never invoked.
+    install(fn() Store -> () {
+        supervised { spawn { ro n = Store.read(0) } }
+    }, fn() Store -> () {
+        ro n = Store.read(0)
+        if n != 1 { panic("cursor") }
+    })
+    // The same forwarder runs a parallel callback under an immutable handler.
+    ro offset = 1
+    with Store = effect Store {
+        read(x) -> int { x + offset }
+    } {
+        invoke(fn() Store -> () {
+            supervised {
+                spawn { ro n = Store.read(0) }
+                ro m = Store.read(0)
+            }
+        })
+    }
+    println("ok")
+}
+fn invoke(body fn() Store forbid Exclusive SameThread -> ()) Store -> () {
+    body()
+}
