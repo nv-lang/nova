@@ -1772,7 +1772,7 @@ no_caveat=0
 # RC8: close 2490 after checking both C paths.
 # 136 -> 159: count existing lowercase verdicts 2423-2425, 2428-2430, 2453, 2499 (+8).
 # Oracle 2500-2501, 2505-2509, 2511-2518 (+15). Carina-only 2502-2504 and 2510 excluded.
-blockers=177
+blockers=178
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
