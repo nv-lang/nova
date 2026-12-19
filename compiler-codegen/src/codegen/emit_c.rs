@@ -69531,6 +69531,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 '\n' => out.push_str("\\n"),
                 '\r' => out.push_str("\\r"),
                 '\t' => out.push_str("\\t"),
+                // Three octal digits leave a following digit outside the escape.
+                '\0' => out.push_str("\\000"),
                 c    => out.push(c),
             }
         }
@@ -69540,6 +69542,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
 #[cfg(test)]
 mod mangle_tests;
+
+#[cfg(test)]
+mod c_literal_tests {
+    use super::CEmitter;
+
+    #[test]
+    fn interned_string_escapes_nul_before_an_octal_digit() {
+        let mut emitter = CEmitter::new();
+        let symbol = emitter.intern_str_literal("a\u{0}7b");
+        let generated = emitter.render_interned_str_literals();
+        assert!(!generated.as_bytes().contains(&0));
+        assert!(generated.contains(&format!(r#"{symbol}_buf[] = "a\0007b";"#)));
+        assert!(generated.contains(".len = 4"));
+    }
+}
 
 #[cfg(test)]
 mod novares_late_payload_tests {

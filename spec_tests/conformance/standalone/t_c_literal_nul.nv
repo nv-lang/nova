@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 4 "a\07b"
+module standalone.t_c_literal_nul
+
+fn main() Io -> () {
+    ro s = "a\07b"
+    ro quoted = "${s:?}"
+    assert(s.byte_len() == 4)
+    assert(quoted == "\"a\\07b\"")
+    println("${s.byte_len()} ${quoted}")
+}
