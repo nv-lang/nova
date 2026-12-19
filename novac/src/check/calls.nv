@@ -570,6 +570,7 @@ fn Checker mut @record_free_callee(e Node, kids []Node, row FnRow, key []ArgSpec
         @reject_first_leaf_of(kids, "undefined identifier `${vfd.name}`: it is declared in module `${vfd.handed_from}` and this file does not import it -- a name of another module is visible only through `import <module>.{${vfd.name}}` (D29)")
         return
     }
+    if vfd.extern_c && !@extern_call_allowed(row, kids) { return }
     // A HANDED free function (wave W6): its body is std's, so the call is emitted
     // as the shell's symbol -- and the shell has to carry it, or the refusal
     // names the true reason (the row exists now; "not a callable" was the wrong
@@ -920,7 +921,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:922",
+        "novac/src/check/calls.nv:923",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

@@ -50,6 +50,22 @@ import ../names.{DeclId, no_decl, is_decl}
 export type ReprSpec value {
     under_decl DeclId /// the representation's DECLARATION -- this door has no type table, and a name resolves to a declaration first (wave B8)
     is_alias bool /// `type Row alias int` -- the same type under a second name
+    is_ptr bool /// `type CDbHandle *()`, `type Buf *u8`, `type MutBuf *mut int` (D214): a newtype over a POINTER. `under_decl` is not set: a pointer declares nothing, and its term is interned by `fill_newtype_term`
+}
+
+/// D214 accepts a pointer to a named type or unit, with optional outer parentheses.
+/// Check the entire representation so aliases, generics and extra components stay distinct.
+export fn is_ptr_repr_tail(kids []Node) -> bool {
+    if kids.len() < 4 || !kids[1].is_ident() { return false }
+    ro parens = is_leaf_kind(kids[2], TokenKind.LParen)
+    ro last = if parens { kids.len() - 1 } else { kids.len() }
+    if parens && !is_leaf_kind(kids[last], TokenKind.RParen) { return false }
+    ro star = if parens { 3 } else { 2 }
+    if star + 1 >= last || !is_leaf_kind(kids[star], TokenKind.Star) { return false }
+    ro at = if is_leaf_kind(kids[star + 1], TokenKind.KwMut) { star + 2 } else { star + 1 }
+    if at >= last { return false }
+    if kids[at].is_ident() { return at + 1 == last }
+    at + 2 == last && is_leaf_kind(kids[at], TokenKind.LParen) && is_leaf_kind(kids[at + 1], TokenKind.RParen)
 }
 
 /// WHAT a `type` declaration IS, read from the TREE alone.
@@ -72,6 +88,9 @@ export type DeclShape enum
 export fn shape_of_decl(decl Node) -> DeclShape {
     mut seen_name = false
     mut tail_ident = false
+    // `type CDbHandle *()` and `type Hnd(*())`: a pointer tail IS a newtype
+    // (D214), read before the loop can call its punctuation a record's trivia.
+    if is_ptr_repr_tail(branch_children(decl)) { return DeclShape.ShapeNewtype }
     for c in branch_children(decl) {
         if c.kind_of() == NodeKind.Field { return DeclShape.ShapeRecord }
         if !c.is_ident() { continue }
@@ -175,6 +194,10 @@ export fn shape_of_record_decl(decl Node) -> RecordShape {
 /// back "this is not a form of the language" -- about a form the language has
 /// and the oracle compiles.
 export fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
+    // A POINTER is read as the representation (D214).
+    if is_ptr_repr_tail(branch_children(decl)) {
+        return Some(ReprSpec { under_decl: no_decl(), is_alias: false, is_ptr: true })
+    }
     // A COMPOSITE representation is not read at all (registry 1514): its
     // first identifier is not the type it names, and check refuses it.
     if !repr_is_one_name(branch_children(decl)) { return None }
@@ -216,7 +239,7 @@ export fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
         }
     }
     if !is_decl(under) { return None }
-    Some(ReprSpec { under_decl: under, is_alias: marks_alias })
+    Some(ReprSpec { under_decl: under, is_alias: marks_alias, is_ptr: false })
 }
 
 /// Is the representation a type declaration writes ONE name (`type Row int`,

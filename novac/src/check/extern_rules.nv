@@ -16,7 +16,7 @@ import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind, PrimFamily, BuiltinType}
 import ../sem.{declares_receiver, generic_names, prim_row_of, representation_of, extern_abi_at}
 import ../sem.{leaf_kind, leaf_text, branch_children}
-import ../sem.{FnRow, raw_row}
+import ../sem.{FnRow, raw_row, decl_of_ty}
 import ../types.{TyId, is_ty}
 
 /// An `extern "ABI" fn` declaration: READ by the parser since 2026-10-20,
@@ -204,4 +204,33 @@ fn Checker @c_abi_ty(t TyId, ret bool) -> bool {
         }
         None => false
     }
+}
+
+/// D424 checks the declared type, before erasing a nominal handle to its C representation.
+fn Checker @raw_ffi_type(t TyId) -> bool {
+    if !is_ty(t) { return false }
+    ro kind = @ctx.tys.kind_of(t)
+    if kind == TypeKind.TkPtr { return true }
+    kind == TypeKind.TkNewtype && decl_of_ty(@ctx, t).name == "CStr"
+}
+
+/// The extern ABI gate already excludes tuples and arrays by value.
+fn Checker @extern_needs_unsafe(row FnRow) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if @raw_ffi_type(fd.ret_id) { return true }
+    for i in 0..fd.param_cnt {
+        if @raw_ffi_type(@ctx.fns.params[fd.param_off + i].type_id) { return true }
+    }
+    false
+}
+
+/// A raw extern call justifies its enclosing unsafe block even for a pointer return alone.
+fn Checker mut @extern_call_allowed(row FnRow, kids []Node) -> bool {
+    if !@extern_needs_unsafe(row) { return true }
+    if @unsafe_depth == 0 {
+        @reject_first_leaf_of(kids, UNSAFE_REQUIRED_MSG)
+        return false
+    }
+    @unsafe_ops += 1
+    true
 }

@@ -42,7 +42,7 @@ import ../types.{TyId, no_ty, is_ty}
 /// A declaration slot that names no type: the parameter or field is refused
 /// with the caller's wording, and the type FORMS the subset cannot read yet
 /// are told apart from a missing type entirely.
-fn Checker mut @report_if_missing_type(kids []Node, msg str) -> () {
+fn Checker mut @report_if_missing_type(kids []Node, msg str, in_extern bool = false) -> () {
     // The TYPE is located by the shared door, not by index: a parameter may
     // carry a leading MODE leaf (`fn take(consume v int)`), and `kids[1]`
     // then reads the NAME as the type. Same class as the method-declaration
@@ -52,6 +52,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str) -> () {
     // BRANCH here -- `if Some(...)` says that, where a two-armed match had to
     // spell an arm that does nothing (owner 2026-08-22).
     if Some(at) = param_type_at(kids) {
+        if in_extern && kids[at].kind_of() == NodeKind.LeafNode && leaf_kind(kids[at]) == TokenKind.Star { return }
         // A slot at 0 or 1 means no MODE leaf stands before the type, and
         // then the ordinary path below answers as well.
         if at > 1 {
@@ -229,7 +230,7 @@ fn Checker mut @report_typed_local(children []Node, tname str, known bool) -> ()
 
 /// The SHAPE of a declared return type: `-> []int`, `-> Vec[T]`, `-> (a, b)`,
 /// and function results are read by the signature door. Reject unsupported heads.
-fn Checker mut @report_if_return_form(kids []Node) -> () {
+fn Checker mut @report_if_return_form(kids []Node, in_extern bool) -> () {
     if kids.len() < 2 { return }
     // THE UNIT IS NOT A TUPLE. `-> ()` and `-> (a, b)` both start with `(`, and
     // lumping them together refused the form novac's OWN source is written in --
@@ -256,7 +257,7 @@ fn Checker mut @report_if_return_form(kids []Node) -> () {
             // and `Vec[T]` stopped with B2 -- so LParen passes through here,
             // and an unreadable spelling is named at the point of use.
             ro is_form = t.kind == TokenKind.LBracket ||
-                t.kind == TokenKind.Star ||
+                (t.kind == TokenKind.Star && !in_extern) ||
                 t.kind == TokenKind.KwRo ||
                 t.kind == TokenKind.KwMut
             if !is_form { return }

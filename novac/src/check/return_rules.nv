@@ -20,7 +20,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../sem.{FnRow, raw_row, branch_children, ty_source_name, prim_row_of, LitArg}
-import ../sem.{Ctx, expr_leaf_name, is_value_record, ret_is_unit, is_never_ty}
+import ../sem.{carrier_of, Ctx, expr_leaf_name, is_value_record, ret_is_unit, is_never_ty}
 import ../sem.{coerce_row, coerce_shell_symbol, mode_admits}
 import ../builtins.{TypeKind, RECV_BINDING}
 
@@ -33,6 +33,9 @@ import ../builtins.{TypeKind, RECV_BINDING}
 /// THIS file's own signature is not compiled yet -- its C spelling inside an
 /// instance or a tuple name is not measured on the shell.
 fn Checker mut @report_if_return_unread(fkids []Node, rid TyId) -> () {
+    // A direct pointer -- and a NEWTYPE over one (`-> CDbHandle`, D214): its
+    // carrier is the pointer, and it returns through the pointer ABI.
+    if is_ty(rid) && @ctx.tys.kind_of(carrier_of(@ctx, rid)) == TypeKind.TkPtr { return }
     if is_ty(rid) && !@holds_ptr(rid) { return }
     // A HANDED body this unit instantiates (274.11 E.10 step 4c-2: std's
     // `alloc_buf[T] -> *mut T`) is std's signature, not this file's: the

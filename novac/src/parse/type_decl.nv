@@ -282,6 +282,17 @@ fn Cursor mut @type_decl() -> Node {
             @push_if(kids, TokenKind.Comma)
         }
         @push_expected(kids, TokenKind.RBrace)
+    } else if @peek() == TokenKind.LParen && @peek(skip: 1) == TokenKind.Star {
+        // A single positional POINTER is the representation of a NEWTYPE:
+        // `type Hnd(*())`, the opaque handle's parenthesised spelling (D214,
+        // D52 tuple newtype), and `type Buf(*u8)` beside the bare `type Buf *u8`.
+        // The pointer goes through the one type door; the delimiters are kept,
+        // so the declaration reads `[type Hnd ( * ( ) )]` and source positions
+        // stay lossless. Named record fields (`type Pair(x int, y int)`) and a
+        // single positional NON-pointer are not this branch.
+        kids.push(@take())
+        kids.append(@type_ref())
+        @push_expected(kids, TokenKind.RParen)
     } else if @peek() == TokenKind.LParen {
         // THE PARENTHESISED RECORD FORM (D215): `type Pair(x int, y int)` and
         // `type Complex(re f64 = 0.0)`. It is a record whose fields are written

@@ -93,7 +93,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                      arg_pos bool = false, index_pos bool = false,
                      arm_pos bool = false, handler_param bool = false,
                      handler_pos bool = false, if_branch bool = false,
-                     if_tail bool = false, scrut_pos bool = false, closure_pos bool = false) -> () {
+                     if_tail bool = false, scrut_pos bool = false, closure_pos bool = false,
+                     extern_sig bool = false) -> () {
     match n {
         Leaf(t) => @report_if_error_token(t)
         Branch { kind, children, .. } => {
@@ -300,7 +301,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // judged by nobody: `fn make() -> []int => 1` was ACCEPTED
                     // while the body returns an int literal (2026-08-17).
                     @report_if_qualifier_misplaced(children, "result")
-                    @report_if_return_form(children)
+                    @report_if_return_form(children, extern_sig)
                 }
                 TupleExpr => {
                     // COMPILED since B15 step 4a: the walk descends into the
@@ -455,7 +456,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         // No default, or one the subset takes.
                     }
                     @report_if_qualifier_misplaced(children, "parameter")
-                    @report_if_missing_type(children, "outside the E1 subset: parameter must declare a type")
+                    @report_if_missing_type(children, "outside the E1 subset: parameter must declare a type",
+                                            in_extern: extern_sig)
                     }
                 }
                 RecordCtor => {
@@ -902,6 +904,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             // A TAIL `if` of a value body or an arm body is a value too: the
             // block's tail slot (`tail_at`) walks it with `arm_pos`, and the
             // statement spelling (`IfStmt`) is the one a block tail parses to.
+            ro ffi = kind == NodeKind.FnDecl && @extern_kw_at(children).is_some()
             ro value_if = (kind == NodeKind.IfExpr && (init_pos || arg_pos || arm_pos)) ||
                           (kind == NodeKind.IfStmt && arm_pos)
             mut at = 0
@@ -918,7 +921,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 // it would call `(a..b)[i]` a slice of itself. `@type_index`
                 // reads the same three slots, and the two agree by counting
                 // the same way rather than by remembering each other.
-                @walk(c, stmt_pos: kind == NodeKind.Block,
+                @walk(c, stmt_pos: kind == NodeKind.Block, extern_sig: ffi,
                       // AN ORDINARY ELEMENT OF `[a, b]` IS AN ARGUMENT
                       // POSITION TOO (registry #TBD): `.of(...)`'s own
                       // arguments already were (`of_lparen_at >= 0`); a

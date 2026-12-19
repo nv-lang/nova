@@ -147,3 +147,36 @@ test "a HANDED extern C fn of std is called by its literal name; the shell is no
     assert(extern_proto_line(c1, "probe_host_os") != "", c1)
     assert(c1.contains("probe_host_os()"), c1)
 }
+
+test "D214: bare and parenthesised handles keep the pointer ABI" {
+    ro text = "module extern_c.ptr\ntype Db *()\ntype Buf *u8\ntype Cell(*mut int)\ntype Token(*())\nextern \"C\" fn borrow(db Db, b Buf, c Cell) -> Token\nfn main() { ro x = borrow(Db(0 as *()), Buf(0 as *u8), Cell(0 as *mut int)) }"
+    ro (diags, c) = compile_to_c_with_embeds(text, []Node.new(), InteropTable.new(),
+                                             "extern_c_test.nv", EmbedTable.new())
+    assert(diags.len() == 0, messages(diags))
+    ro proto = extern_proto_line(c, "borrow")
+    assert(proto == "extern void* borrow(void* db, const nova_byte* b, nova_int* c);", proto)
+}
+
+test "D424: both sides of a raw extern signature require unsafe" {
+    ro arg = "module extern_c.arg\nextern \"C\" fn take(p *u8) -> int\nfn main() { ro x = take(0 as *u8) }"
+    ro ret = "module extern_c.ret\nextern \"C\" fn give() -> *mut int\nfn main() { ro p = give() }"
+    ro cstr = "module extern_c.string\ntype CStr(*u8)\nextern \"C\" fn take(s CStr) -> int\nfn main() { ro x = take(CStr(0 as *u8)) }"
+    for text in []str.of(arg, ret, cstr) {
+        ro fr = front(text, []Node.new(), InteropTable.new(), EmbedTable.new())
+        ro (diags, _) = check(fr.tree, fr.src, fr.ctx)
+        assert(diags.len() == 1, messages(diags))
+        assert(messages(diags).contains("E_UNSAFE_REQUIRED"), messages(diags))
+    }
+}
+
+test "D424: raw calls justify unsafe and opaque handles alone do not" {
+    ro raw = "module extern_c.raw\nextern \"C\" fn give() -> *mut int\nextern \"C\" fn take(x *mut int) -> int\nfn main() { ro x = unsafe { take(give()) } }"
+    ro (ds, _) = compile_to_c_with_embeds(raw, []Node.new(), InteropTable.new(),
+                                         "extern_c_test.nv", EmbedTable.new())
+    assert(ds.len() == 0, messages(ds))
+    ro handle = "module opaque\ntype Hnd *()\nextern \"C\" fn give() -> Hnd\nfn main() { ro h = unsafe { give() } }"
+    ro fr = front(handle, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro (diags, _) = check(fr.tree, fr.src, fr.ctx)
+    assert(diags.len() == 1, messages(diags))
+    assert(messages(diags).contains("E_UNSAFE_UNUSED"), messages(diags))
+}

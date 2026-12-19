@@ -42,7 +42,7 @@ import ../sem.{FnRow, raw_row}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
 import ../sem.{param_name_at, names_of_generics}
 import ../sem.{expr_leaf_name, type_path_end, qualified_type_decl}
-import ../sem.{repr_is_one_name}
+import ../sem.{repr_is_one_name, is_ptr_repr_tail}
 import ../types.{is_ty}
 
 /// The KEY PHRASE of the refusal. The holder pins this and nothing longer: a
@@ -419,6 +419,8 @@ const COMPOSITE_REPR_MSG = "outside the subset: a newtype or an alias over a com
 /// protocol answer "not one name" for their bodies and are not asked.
 fn Checker mut @report_if_composite_repr(kids []Node) -> () {
     if has_err_child(kids) || kids.len() < 2 || repr_is_one_name(kids) { return }
+    // `type CDbHandle *()` and `type Hnd(*())` are newtypes novac reads (D214).
+    if is_ptr_repr_tail(kids) { return }
     for c in kids {
         if c.kind_of() != NodeKind.LeafNode && c.kind_of() != NodeKind.Generics { return }
     }

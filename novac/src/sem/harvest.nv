@@ -946,7 +946,22 @@ fn handed_default(slot Option[Node]) -> Option[Node] {
 fn fill_newtype_term(c Node, owner DeclId, mut types []TypeDef, defs DefTable, mut tys Interner) -> () {
     if types[raw_decl(owner)].kind != TypeKind.TkNewtype || is_ty(types[raw_decl(owner)].ty_id) { return }
     if Some(spec) = repr_of_decl(c, defs) {
-        if raw_decl(spec.under_decl) < types.len() && is_ty(ty_of_row(types, spec.under_decl)) {
+        if spec.is_ptr {
+            // A newtype over a POINTER (D214): the tail is read by the one
+            // reference door every signature position uses, so `*()`, `*u8` and
+            // `*mut T` intern here exactly as they do in a parameter.
+            ro nk = branch_children(c)
+            ro star_at = if is_leaf_kind(nk[2], TokenKind.LParen) { 3 } else { 2 }
+            ro term = ty_of_type_ref(nk, star_at, no_ty(), []str.new(), []TyId.new(), types, defs, tys)
+            if is_ty(term) {
+                mut row = types[raw_decl(owner)]
+                row.ty_id = tys.newtype(owner, term)
+                types[raw_decl(owner)] = row
+            } else {
+                // An unreadable pointee: the row keeps no term, and every use
+                // is judged where it stands.
+            }
+        } else if raw_decl(spec.under_decl) < types.len() && is_ty(ty_of_row(types, spec.under_decl)) {
             mut row = types[raw_decl(owner)]
             row.ty_id = tys.newtype(owner, ty_of_row(types, spec.under_decl))
             types[raw_decl(owner)] = row
