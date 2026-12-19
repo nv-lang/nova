@@ -22979,7 +22979,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         type_name.to_string()
     }
 
-    fn params_c(&self, f: &FnDecl) -> Result<String, String> {
+    fn param_declarations(&self, f: &FnDecl) -> Result<Vec<String>, String> {
         let mut parts = Vec::new();
         // Instance methods receive the receiver as the first parameter.
         // Primitives by value (D35 v2), records/sums by pointer.
@@ -23031,6 +23031,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // name `p.name`, unaffected).
             parts.push(format!("{} {}", ty_c, Self::mangle_field_name(&p.name)));
         }
+        Ok(parts)
+    }
+
+    fn params_c(&self, f: &FnDecl) -> Result<String, String> {
+        let parts = self.param_declarations(f)?;
         if parts.is_empty() {
             Ok("void".into())
         } else {
@@ -31230,6 +31235,50 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.local_fn_returns = saved.3.returns;
     }
 
+    // Keep the public signature and all ABI decisions in one place. The
+    // synchronous join bounds the lifetime of the argument record.
+    fn emit_os_thread_wrapper(&mut self, f: &FnDecl, ret: &str, name: &str, params: &str)
+        -> Result<String, String>
+    {
+        let body = format!("_nova_os_body_{name}");
+        let context = format!("_nova_os_ctx_{name}");
+        let entry = format!("_nova_os_start_{name}");
+        let mut names = Vec::new();
+        if matches!(&f.receiver, Some(r) if matches!(r.kind, ReceiverKind::Instance)) {
+            names.push("nova_self".to_string());
+        }
+        names.extend(f.params.iter().map(|p| Self::mangle_field_name(&p.name).to_string()));
+        let fields = self.param_declarations(f)?;
+        self.line(&format!("{}{} {body}({params});", self.top_level_storage(), ret));
+        self.line("typedef struct {");
+        for field in &fields {
+            self.line(&format!("    {field};"));
+        }
+        if ret != "void" {
+            self.line(&format!("    {ret} _nova_os_result;"));
+        } else if fields.is_empty() {
+            self.line("    char _nova_reserved;");
+        }
+        self.line(&format!("}} {context};"));
+        self.line(&format!("static void {entry}(void *raw) {{"));
+        self.line(&format!("    {context} *ctx = ({context} *)raw;"));
+        let args = names.iter().map(|n| format!("ctx->{n}")).collect::<Vec<_>>().join(", ");
+        let assign = if ret == "void" { "" } else { "ctx->_nova_os_result = " };
+        self.line(&format!("    {assign}{body}({args});"));
+        self.line("}");
+        self.line(&format!("{}{} {name}({params}) {{", self.top_level_storage(), ret));
+        self.line(&format!("    {context} _nova_call = {{0}};"));
+        for n in names {
+            self.line(&format!("    _nova_call.{n} = {n};"));
+        }
+        self.line(&format!("    nova_os_thread_call({entry}, &_nova_call);"));
+        if ret != "void" {
+            self.line("    return _nova_call._nova_os_result;");
+        }
+        self.line("}");
+        Ok(body)
+    }
+
     fn emit_fn(&mut self, f: &FnDecl) -> Result<(), String> {
         // [race-198 class-closure]: см. override_maps_scope_enter doc.
         let ovr_saved = self.override_maps_scope_enter();
@@ -31695,6 +31744,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             params
         };
+        let mangled = if matches!(f.owner_contract, Some(crate::ast::OwnerContract::OsThread)) {
+            self.emit_os_thread_wrapper(f, &ret, &mangled, &params)?
+        } else { mangled };
         self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret, mangled, params));
         self.indent = 1;
         // Plan 44.7: preemption safepoint. First statement of every Nova
@@ -55593,6 +55645,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// отдельный вопрос и отдельный механизм (плана 172.14 §3,
     /// `EscapeResult::ident_escapes`), здесь не дублируется.
     fn sret_fn_eligible(&self, f: &FnDecl, ret_c: &str) -> bool {
+        // A second direct body would bypass the structured entry.
+        if matches!(f.owner_contract, Some(crate::ast::OwnerContract::OsThread)) { return false; }
         // Фаза I — обязанность. По типу.
         if !Self::sret_phase1_type_admits_out(ret_c) {
             return false;
