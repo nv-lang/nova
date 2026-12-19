@@ -17,7 +17,6 @@
 //! bare name).
 
 use crate::ast::{AssocConst, ConstDecl, Expr, Item, Module};
-use std::collections::HashSet;
 use super::emit_c::CEmitter;
 
 impl CEmitter {
@@ -42,9 +41,8 @@ impl CEmitter {
         }
         for a in &assoc { nodes.push((a.1.span.file_id, format!("{}.{}", a.0, a.1.name), &a.1.value, Err(a))); }
         let deps: Vec<(String, String, Vec<String>)> = nodes.iter().map(|(fid, k, v, _)| {
-            let mut f = HashSet::new();
-            crate::free_idents::collect_truly_free_idents(v, &mut HashSet::new(), &mut f);
-            (self.init_dep_sym(*fid, k), String::new(), f.iter().map(|r| self.init_dep_sym(*fid, r)).collect())
+            let key = self.init_dep_sym(*fid, k);
+            (key, String::new(), self.const_dependencies(*fid, v))
         }).collect();
         for i in Self::topo_sort_const_inits(&deps) {
             match nodes[i].3 { Ok(c) => self.emit_const_decl(c)?, Err((tn, ac)) => self.emit_assoc_const_entry(tn, ac)? }

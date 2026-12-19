@@ -1140,7 +1140,7 @@ pub struct CEmitter {
     /// TypeDecl its DEFINING module (`t.span.file_id → module`) at emission, and
     /// the current-file context for reference-site qualification. Built from
     /// `peer_files` in `emit_module`.
-    emit_file_module: HashMap<crate::diag::FileId, Vec<String>>,
+    pub(super) emit_file_module: HashMap<crate::diag::FileId, Vec<String>>,
     method_visibility: crate::sig_registry::MethodVisibility,
     /// [M-sync-crossmodule…] Per-file resolution of a COLLIDING simple name to
     /// its defining module AS VISIBLE in that file (`(file_id, name) → module`).
@@ -2078,25 +2078,8 @@ pub struct CEmitter {
     pub(super) file_const_values: HashMap<String, (String, FileConstValue)>,
     /// >0 while a SCOPE-local const is rendered: no folding there (`const_fold.rs`).
     pub(super) file_const_fold_depth: u32,
-    /// [fix №151] name → qualified C base for the MOST RECENTLY processed
-    /// declaration of that (colliding) name (`emit_const_decl` overwrites this
-    /// entry every time it processes a same-name colliding export const).
-    /// Mirrors — deliberately — the SAME "last-processed-wins" characteristic
-    /// `var_types` (keyed flatly by bare source name, Ident type-inference)
-    /// already has for a same-name collision: a genuinely AMBIGUOUS reference
-    /// (a file importing BOTH colliding candidates unqualified, e.g.
-    /// `mcrepro/step4.nv`) has no clean disambiguation signal available at
-    /// this layer (the resolved-type channel does not carry per-const import
-    /// identity yet), so reference-site resolution reads THIS map — built
-    /// from the SAME processing order that decided `var_types[name]`'s final
-    /// type — guaranteeing the read's C TYPE and its C SYMBOL stay consistent
-    /// (eliminating the C-level redefinition/type-mismatch), even though
-    /// WHICH candidate wins a genuine same-file dual-import ambiguity remains
-    /// processing-order-dependent — not a new behavior, only extended
-    /// consistently from type-inference to symbol-selection. A real fix
-    /// (checker-side ambiguity diagnostic or a resolved-const-identity
-    /// channel) is a followup, not attempted here (see report).
-    const_qualified_by_name: HashMap<String, String>,
+    /// #2569: declaration keys by reading file and rewritten alias use.
+    pub(super) const_owners: super::const_owner::ConstOwners,
     qualified_const_module: HashMap<(crate::diag::FileId, String, String), Vec<String>>,
     /// Plan 170 (D307): file-private FREE-FN C-name mangling. Same per-file
     /// resolution model as `private_const_c_names`: `((file_id, source_name)
@@ -3367,7 +3350,7 @@ impl CEmitter {
             colliding_const_names: HashSet::new(),
             file_const_values: HashMap::new(),
             file_const_fold_depth: 0,
-            const_qualified_by_name: HashMap::new(),
+            const_owners: Default::default(),
             qualified_const_module: HashMap::new(),
             file_priv_fn_c_names: HashMap::new(),
             file_priv_free_fn_decls: HashMap::new(),
@@ -8978,6 +8961,7 @@ impl CEmitter {
         };
         let user_fn_keys: HashSet<String> = user_fn_spans.iter()
             .map(|(k, _)| k.clone()).collect();
+        self.index_const_owners(module);
         // #2569: D29 shadowing suppresses a merged duplicate only when it
         // would define the same symbol. A dependency's private const still
         // has readers in its own module even if the entry declares that name.
@@ -9997,9 +9981,7 @@ impl CEmitter {
         } }
         let deps: Vec<(String, String, Vec<String>)> = nodes.iter().map(|(k, v, l, a)| {
             let fid = l.map_or_else(|| a.map_or(v.span.file_id, |(_, ac)| ac.span.file_id), |l| l.span.file_id);
-            let mut f = HashSet::new();
-            crate::free_idents::collect_truly_free_idents(v, &mut HashSet::new(), &mut f);
-            (self.init_dep_sym(fid, k), String::new(), f.iter().map(|r| self.init_dep_sym(fid, r)).collect())
+            (self.init_dep_sym(fid, k), String::new(), self.const_dependencies(fid, v))
         }).collect();
         for i in Self::topo_sort_const_inits(&deps) {
             let (key, value, bare, assoc) = (&nodes[i].0, nodes[i].1, nodes[i].2, nodes[i].3);
@@ -11421,7 +11403,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     // ---- const declarations ----
 
     /// The definition key before C identifier escaping or lazy storage wrapping.
-    fn const_decl_key(&self, c: &ConstDecl) -> String {
+    pub(super) fn const_decl_key(&self, c: &ConstDecl) -> String {
         if let Some(key) = self.private_const_c_names.get(&(c.span.file_id, c.name.clone())) {
             return key.clone();
         }
@@ -11440,8 +11422,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.infer_expr_c_type(&c.value)
         };
         let c_name = self.const_decl_key(c);
-        if c.is_export && self.colliding_const_names.contains(&c.name) {
-            self.const_qualified_by_name.insert(c.name.clone(), c_name.clone());
+        if c.is_export {
+            self.const_owners.types.insert(c_name.clone(), ty_c.clone());
         }
         if let Some(units) = self.program_units.as_mut().filter(|_| !c.is_export) {
             let symbol = if c_name == c.name { Self::mangle_field_name(&c_name) } else { c_name.clone() };
@@ -11604,31 +11586,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    /// Registry 221.1 #1549: THE C identifier of a read of `name` in `file_id` that is
-    /// not a local -- a module const, wherever it is read: a body (`emit_expr`) or the
-    /// initialiser of another const (`emit_const_expr`). Three steps, in the order the
-    /// definition (`emit_const_decl`) names the symbol: the module-private /
-    /// file-keyed qualified name (Plan 91.12); a colliding `export const`'s qualified
-    /// name (#151); else the name through the C-name door (#1440/#1446), which is
-    /// how an unqualified definition is emitted (#1498). The const initialiser used
-    /// to stop after step one and emit the bare name -- `DAY_MS` against `nv_DAY_MS`.
-    pub(super) fn const_ref_c_name(&self, file_id: crate::diag::FileId, name: &str) -> String {
-        if let Some(mangled) = self.private_const_c_names.get(&(file_id, name.to_string())) {
-            return mangled.clone();
-        }
-        if self.colliding_const_names.contains(name) {
-            if let Some(mangled) = self.const_qualified_by_name.get(name) {
-                return mangled.clone();
-            }
-        }
-        Self::mangle_field_name(name)
+    /// #1549, #2569: one symbol for a read in a body, a static initializer
+    /// and the fold table. Only unqualified definitions need C escaping.
+    pub(super) fn const_ref_c_name(&self, at: Span, name: &str) -> String {
+        let key = self.alias_const_key(at, name).map(str::to_owned)
+            .unwrap_or_else(|| self.init_dep_sym(at.file_id, name));
+        if key == name { Self::mangle_field_name(name) } else { key }
     }
 
     /// D184 amend: the init-order key of a read `r` in `file_id` -- the C symbol it resolves to (`Type.NAME` ->
     /// `Type_NAME`), so two modules' same-named `ro`s are two nodes, as in the checker's graph (#1158 class).
     pub(crate) fn init_dep_sym(&self, file_id: crate::diag::FileId, r: &str) -> String {
         if r.contains('.') { return r.replace('.', "_"); }
-        self.private_const_c_names.get(&(file_id, r.to_string())).or_else(|| self.const_qualified_by_name.get(r)).cloned().unwrap_or_else(|| r.to_string())
+        let key = (file_id, r.to_owned());
+        self.private_const_c_names.get(&key).or_else(|| self.const_owners.by_file.get(&key))
+            .cloned().unwrap_or(key.1)
     }
 
     pub(crate) fn emit_lazy_const(&mut self, name: &str, c_name: &str, ty_c: &str, value: &Expr) -> Result<(), String> {
@@ -11757,10 +11729,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // before-me" edge. Over-approximates (collects ALL free idents, not
         // just other consts) — filtered down against the final `lazy_consts`
         // set once every module has been processed.
-        let mut free_idents = HashSet::new();
-        crate::free_idents::collect_truly_free_idents(value, &mut HashSet::new(), &mut free_idents);
-        // Keyed by C symbol, deps resolved in the initializer's file (#1396 review: same-named `ro`s of two modules).
-        let deps = free_idents.iter().map(|r| self.init_dep_sym(value.span.file_id, r)).collect();
+        let deps = self.const_dependencies(value.span.file_id, value);
         self.pending_const_inits.push((c_name.to_string(), body, deps));
         Ok(())
     }
@@ -12108,7 +12077,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ExprKind::Ident(name) => match self.fold_const_ident(expr) {
                 // №TBD (MSVC port): a recorded file-scope const reads as its literal.
                 Some(lit) => Ok(lit),
-                None => Ok(self.const_ref_c_name(expr.span.file_id, name)),
+                None => Ok(self.const_ref_c_name(expr.span, name)),
             },
             // [M-d200-assoc-const-composite-value]: constructor-call RHS
             // (`= StatusCode.mk(200)`) is NOT extended to constexpr — a call
@@ -23606,12 +23575,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// ЛООКАП КАНАЛА СТОИТ ПОСЛЕ ФАЙЛОВОГО, А НЕ ВМЕСТО НЕГО, и это
     /// странглер-фиг, а не осторожничанье: всё, что резолвится сегодня,
     /// резолвится БАЙТ-В-БАЙТ так же, а канал спрашивается только на
-    /// промахе — то есть ровно там, где сегодня выходит голое имя. Тот же
-    /// порядок уже стоит у констант: `private_const_c_names` по файлу, затем
-    /// `const_qualified_by_name` вторым фолбэком, и лишь потом голое умолчание.
-    /// Отличие от констант в пользу этого места: там вторая карта по ГОЛОМУ
-    /// ИМЕНИ (и честно названный предел в докстроке), здесь — точный callee по
-    /// `ExprId` этого вызова, то есть без такого предела вовсе.
+    /// промахе — то есть ровно там, где сегодня выходит голое имя.
     ///
     /// ПРОМАХ КАНАЛА — НЕ ОШИБКА и не замалчивание: чекер пишет туда
     /// только однозначно резолвнутые вызовы; многооверлоадные имена сюда вообще
@@ -38678,6 +38642,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // -> bare) and [#1158] "is THIS const lazy" both live in `lazy_const_sym`.
                 // #1397: a LOCAL of the same name (param, closure param, `ro`/`mut`, pattern) is not the module
                 // value nor the free fn -- all three lookups below used to answer by name alone (4 for 11).
+                if let Some(key) = self.alias_const_key(expr.span, name) {
+                    if self.lazy_const_syms.contains(key) {
+                        return Ok(format!("_nova_const_{key}_value"));
+                    }
+                    return Ok(self.const_ref_c_name(expr.span, name));
+                }
                 if self.is_local_read(name) { return Ok(Self::mangle_field_name(name)); }
                 if let Some(qualifier) = self.lazy_const_sym(expr.span.file_id, name) {
                     return Ok(format!("_nova_const_{}_value", qualifier));
@@ -38693,7 +38663,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // A module const, or (the universal fallthrough) a real local -- one door
                 // with the const initialiser's reference (`const_ref_c_name`, #1549).
                 // A same-named LOCAL is caught above (#1397).
-                Ok(self.const_ref_c_name(expr.span.file_id, name))
+                Ok(self.const_ref_c_name(expr.span, name))
             }
             ExprKind::Path(parts) => {
                 // Plan 38: numeric type constants — `int.MAX`, `f64.NAN`, etc.
@@ -66760,6 +66730,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
+        if let ExprKind::Ident(name) = &expr.kind {
+            if let Some(ty) = self.selected_const_type(expr.span, name) {
+                return ty.clone();
+            }
+        }
         // D216 bulk memory operations of a raw pointer (plan 174.5): the
         // intrinsic's own result type, judged before every name-keyed dispatch
         // below. A pointer to a record has the C spelling of the record's own

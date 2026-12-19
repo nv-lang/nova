@@ -118,7 +118,7 @@ pub(crate) fn aliases_where(module: &Module, keep: &dyn Fn(&str) -> bool) -> Fil
 /// Does `imp`, written in `importer`, name the module of file `target`? By the
 /// declared module name, by the file system for a relative import, and by the
 /// path suffix for a package import (the checker's W6 rule, №705).
-fn import_names_file(imp: &Import, importer: &PeerFile, target: &PeerFile) -> bool {
+pub(crate) fn import_names_file(imp: &Import, importer: &PeerFile, target: &PeerFile) -> bool {
     if imp.path.is_empty() {
         return false;
     }

@@ -120,7 +120,7 @@ impl CEmitter {
             // definition was emitted earlier -- a C identifier read before its
             // declaration would not compile either).
             ExprKind::Ident(name) => {
-                let sym = self.const_ref_c_name(expr.span.file_id, name);
+                let sym = self.const_ref_c_name(expr.span, name);
                 match self.file_const_values.get(&sym)? {
                     (t, v) if t == ty_c => Some(v.clone()),
                     _ => None,
@@ -140,7 +140,7 @@ impl CEmitter {
             ExprKind::Ident(name) => name,
             _ => return None,
         };
-        let sym = self.const_ref_c_name(expr.span.file_id, name);
+        let sym = self.const_ref_c_name(expr.span, name);
         let (ty, v) = self.file_const_values.get(&sym)?;
         Some(v.literal(ty))
     }
@@ -190,7 +190,7 @@ mod tests {
     /// `emit_const_decl` does on its static path).
     /// The C identifier a bare read of `name` resolves to (the definition's own).
     fn e_sym(name: &str) -> String {
-        CEmitter::new().const_ref_c_name(Span::dummy().file_id, name)
+        CEmitter::new().const_ref_c_name(Span::dummy(), name)
     }
 
     fn with_const(name: &str, ty_c: &str, value: Expr) -> CEmitter {

@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 42 17 25 7 text
+module standalone.p2569_const_alias
+
+import ./leaf.{VALUE as left, LABEL as number}
+import ./other.{VALUE as right, LABEL as text}
+
+const DIFFERENCE = left - right
+
+fn main() Io -> () {
+    println("${left} ${right} ${DIFFERENCE} ${number} ${text}")
+}

@@ -1,0 +1,5 @@
+// no-marker: The importer selects both names from each module.
+module p2569_const_alias.other
+
+export const VALUE int = 17
+export const LABEL str = "text"

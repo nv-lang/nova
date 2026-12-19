@@ -33,11 +33,25 @@ pub fn frame_reads(params: &[&str], walk: impl FnOnce(&mut HashSet<String>, &mut
     (BOUND_READS.with(|r| r.borrow_mut().take()).unwrap_or_default(), free)
 }
 
+/// Ordinary consumers need only spellings. Initialization ordering also needs
+/// the use site because two selective aliases can rewrite to the same spelling.
+pub trait FreeReads {
+    fn read(&mut self, name: String, at: Option<crate::diag::Span>);
+}
+
+impl FreeReads for HashSet<String> {
+    fn read(&mut self, name: String, _: Option<crate::diag::Span>) { self.insert(name); }
+}
+
+impl FreeReads for Vec<(String, Option<crate::diag::Span>)> {
+    fn read(&mut self, name: String, at: Option<crate::diag::Span>) { self.push((name, at)); }
+}
+
 // A shorthand field reads the same name as an explicit identifier, but
 // has no expression ID of its own. Never attribute it to the whole literal.
-fn record_read(name: &str, id: Option<ExprId>, bound: &HashSet<String>, out: &mut HashSet<String>) {
+fn record_read(name: &str, expr: Option<&Expr>, bound: &HashSet<String>, out: &mut impl FreeReads) {
     if !bound.contains(name) {
-        out.insert(name.to_owned());
+        out.read(name.to_owned(), expr.map(|e| e.span));
         return;
     }
     BOUND_READS.with(|r| {
@@ -45,7 +59,7 @@ fn record_read(name: &str, id: Option<ExprId>, bound: &HashSet<String>, out: &mu
             set.insert(name.to_owned());
         }
     });
-    if let Some(id) = id {
+    if let Some(id) = expr.map(|e| e.id) {
         BOUND_READ_IDS.with(|r| {
             if let Some(set) = r.borrow_mut().as_mut() {
                 set.insert(id);
@@ -79,12 +93,12 @@ fn record_read(name: &str, id: Option<ExprId>, bound: &HashSet<String>, out: &mu
 pub fn collect_truly_free_idents(
     expr: &Expr,
     bound: &mut HashSet<String>,
-    out: &mut HashSet<String>,
+    out: &mut impl FreeReads,
 ) {
     match &expr.kind {
-        ExprKind::SelfAccess => { out.insert("@".to_string()); }
-        ExprKind::Ident(n) => record_read(n, Some(expr.id), bound, out),
-        ExprKind::Path(parts) if parts.len() == 2 => { out.insert(format!("{}.{}", parts[0], parts[1])); } // D184 amend: `Type.NAME` read
+        ExprKind::SelfAccess => { out.read("@".to_string(), None); }
+        ExprKind::Ident(n) => record_read(n, Some(expr), bound, out),
+        ExprKind::Path(parts) if parts.len() == 2 => { out.read(format!("{}.{}", parts[0], parts[1]), None); } // D184 amend: `Type.NAME` read
         ExprKind::Binary { left, right, .. } => {
             collect_truly_free_idents(left, bound, out);
             collect_truly_free_idents(right, bound, out);
@@ -375,7 +389,7 @@ pub fn collect_truly_free_idents(
 pub fn collect_truly_free_idents_block(
     block: &Block,
     bound: &mut HashSet<String>,
-    out: &mut HashSet<String>,
+    out: &mut impl FreeReads,
 ) {
     // Lexical scope: each `let x = ...` binds `x` for SUBSEQUENT stmts/trailing.
     // We collect inserted names and pop them all on block exit (block-local).
