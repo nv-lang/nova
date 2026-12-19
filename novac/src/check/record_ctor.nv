@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D60: a spread copies the whole record, including its type arguments.
+
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../types.{TyId, is_ty}
+import ../sem.{Ctx, branch_children, ty_source_name}
+
+/// A spread source of another type in a record construction (D60 rules 1 and 5).
+fn ctor_spread_type_msg(ctx Ctx, from TyId, to TyId) -> str {
+    ro f = ty_source_name(ctx, from)
+    ro t = ty_source_name(ctx, to)
+    "a spread source of type `${f}` is spread into a construction of `${t}` -- `...src` copies a record of strictly the same type, another structure or another instance alike (D60 rules 1 and 5); spread a `${t}`, or name every field"
+}
+
+/// An anonymous constructor can take its binding type even with a spread.
+fn ctor_takes_written_type(e Node) -> bool {
+    ro kids = branch_children(e)
+    if kids.len() == 0 { return false }
+    if kids[0].kind_of() == NodeKind.Name { return false }
+    true
+}
+
+/// Type the source of one `...src` and hold it to the constructed type: D60
+/// rules 1 and 5 -- in the MVP the source is STRICTLY the target's type. Until
+/// this door the source was typed and never compared: the emitter copies the
+/// whole C struct (`*tmp = *src`), so two types that share a layout read as
+/// one, and two that do not met the C compiler instead of the checker.
+/// Silent for a type the subset cannot compare yet -- a type parameter (the
+/// instance judges its own body), an unresolved inference, a refused source.
+fn Checker mut @judge_ctor_spread(src Node, target TyId) -> () {
+    ro mark = @out.len()
+    @type_expr(src)
+    if @out.len() > mark {
+        // SILENT-OK: the source's own door refused it, by name; one cause.
+        return
+    }
+    // The channel first: an anonymous constructor has no type of its own and
+    // the lattice ices on it -- it was typed against its position already.
+    // SILENT-OK for a source that names no type: nothing to compare.
+    ro rec = @tail_type_of(src, TypeRead.Recorded)
+    if !is_ty(rec) && src.kind_of() == NodeKind.RecordCtor { return }
+    ro from = if is_ty(rec) { rec } else { @tail_type_of(src, TypeRead.Expression) }
+    // SILENT-OK below for a side the door cannot compare: an unreadable type,
+    // a parameter (the instance judges its own body), an inference variable.
+    if !is_ty(from) || !is_ty(target) { return }
+    ro have = @concrete(from)
+    ro want = @concrete(target)
+    if !is_ty(have) || !is_ty(want) { return }
+    if !@ctx.tys.is_concrete(have) || !@ctx.tys.is_concrete(want) { return }
+    if have == want { return }
+    // SILENT-OK above for the same type -- the same declaration under the same
+    // arguments: the copy the emitter writes is between one C type. Here it is
+    // another structure, or another instance of the same one.
+    @reject_first_leaf_of([]Node.of(src), ctor_spread_type_msg(@ctx, have, want))
+}

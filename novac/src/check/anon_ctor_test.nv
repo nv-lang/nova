@@ -59,3 +59,11 @@ test "anonymous constructor: settled by its position's expectation, refused by n
     ro spread = "module m\n\ntype Pt value {\n    a f64\n}\n\nfn f() -> f64 {\n    ro p = Pt { a: 1.5 }\n    ro q = { ...p, a: 2.5 }\n    q.a\n}\n"
     assert(diagnose(spread) == 0, "a spread-carrying anonymous construction keeps the lattice as its type source -- got: ${diagnose_first_msg(spread)}")
 }
+
+test "D60 checks the spread source even when all fields are overwritten" {
+    ro src = "module m\n\ntype Box[T] { item T }\nfn f(s Box[str]) -> int {\n    ro b Box[int] = { ...s, item: 1 }\n    b.item\n}\n"
+    ro msg = diagnose_first_msg(src)
+    assert(diagnose(src) == 1, msg)
+    assert(msg.contains("a spread source of type `Box[str]`"), msg)
+    assert(msg.contains("construction of `Box[int]`"), msg)
+}

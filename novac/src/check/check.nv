@@ -700,7 +700,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // A RECORD CONSTRUCTOR under a declared type is not
                     // this form: the oracle refuses `ro p Pt = Pt { .. }` as a
                     // redundant prefix and takes `= { .. }` by the annotation
-                    // -- only a constructor without its own source takes that expectation.
+                    // -- only a constructor naming no type takes that expectation.
                     // A VIEW QUALIFIER (`ro x ro T`, `mut x ro T`) is judged by
                     // the old door below: the redundant form is a language
                     // error at its own token (registry 1458).
@@ -708,7 +708,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     ro view = children.len() > 4 && children[2].kind_of() == NodeKind.LeafNode &&
                         leaf_kind(children[2]) == TokenKind.KwRo
                     ro typed = children.len() > 4 && !view && (init_k != NodeKind.RecordCtor ||
-                        ctor_is_srcless(children[children.len() - 1]))
+                        ctor_takes_written_type(children[children.len() - 1]))
                     if typed && children[2].is_ident() && @hidden_type_spelling(children[2]) {
                         @reject_first_leaf_of(children, "original type name is not visible after a renamed import (D29)")
                         return

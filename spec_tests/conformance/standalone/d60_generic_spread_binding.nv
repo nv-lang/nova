@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 41 42 17
+module standalone.d60_generic_spread_binding
+
+type Parcel[T] { priv item T, priv stamp int }
+
+fn main() Io -> () {
+    ro a Parcel[int] = { item: 41, stamp: 17 }
+    ro b Parcel[int] = { ...a, item: 42 }
+    println("${a.item} ${b.item} ${b.stamp}")
+}

@@ -264,6 +264,7 @@ export type CheckOut {
     local_effects []str /// D441 local schemas whose native dispatchers this unit owns
     pool_rows []FnRow /// Checked scalar calls dispatched to the runtime pool.
     direct_cleanup_blocks []NodeId /// D90 leading outputs before a single literal return
+    record_types []TyId /// Concrete record layouts required by constructors in this body.
     error_types []TyId /// Concrete error layouts required by throw sites and handlers.
     dedicated_rows []FnRow /// D441 direct entries with an isolated invocation frame
     selected_fns []FnRow /// callable rows admitted by the checker's one target-filtered FnIndex
@@ -350,7 +351,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
     }
     CheckOut { entry: no_row(), local_effects: []str.new(), pool_rows: []FnRow.new(),
                direct_cleanup_blocks: []NodeId.new(), dedicated_rows: []FnRow.new(), error_types: []TyId.new(),
-               selected_fns: []FnRow.new(), types, res, implicit, subst_args: []TyId.new(),
+               record_types: []TyId.new(), selected_fns: []FnRow.new(), types, res, implicit, subst_args: []TyId.new(),
                arg_slots: []SlotBind.new(), contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
@@ -364,7 +365,6 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                wanted: []CalleeRef.new(),
                vec_ops: NameTable.new(NamespaceId.NsCallables) }
 }
-
 
 /// An instance the language calls IMPLICITLY -- `Vec[Pt] @push` behind a
 /// literal, `@index` behind `xs[i]` -- recorded so mono makes it (274.11 E.10
