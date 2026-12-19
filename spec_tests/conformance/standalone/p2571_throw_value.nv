@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT start made 42
+module standalone.p2571_throw_value
+
+type Failure value {
+    ro code int
+    ro detail int
+}
+
+fn payload() Io -> Failure {
+    print("made ")
+    Failure{ code: 40, detail: 2 }
+}
+
+fn raise() Io Fail[Failure] -> int => throw payload()
+
+fn choose(fail bool) Io Fail[Failure] -> int => if fail { raise() } else { 7 }
+
+fn main() Io -> () {
+    with Fail[Failure] = |err| {
+        println(err.code + err.detail)
+        interrupt ()
+    } {
+        print("start ")
+        if choose(false) != 7 { panic("wrong branch") }
+        ro _n = choose(true)
+        panic("missing throw")
+    }
+}

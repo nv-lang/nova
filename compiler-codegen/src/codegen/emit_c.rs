@@ -41655,18 +41655,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let is_primitive = Self::primitive_type_id(&val_ty).is_some();
                     let payload_expr = if val_ty.ends_with('*') {
                         format!("({})", v)
-                    } else if is_primitive {
-                        // Plan 145.1 — portable heap-box примитива в throw-КАК-ВЫРАЖЕНИИ
-                        // (MSVC C2059): scalar compound literal + nova_box_value (memcpy)
-                        // вместо GNU statement-expression. (Stmt::Throw уже portable —
-                        // hoisted temp; здесь throw условный, hoist небезопасен.)
-                        format!("nova_box_value(&({ty}){{ ({val}) }}, sizeof({ty}))", ty = val_ty, val = v)
                     } else {
-                        // value-record throw-как-выражение — редкий; stmt-expr остаётся
-                        // (compound-literal member-init не годится для multi-field struct).
-                        // Plan 145.2 residual `[M-145-msvc-remaining-stmt-expr]`.
+                        // A C11 one-element array initializes the whole value, even
+                        // for multi-field records. Keep evaluation inside the selected
+                        // expression and copy once into the existing heap payload.
                         format!(
-                            "({{ {ty}* _p = ({ty}*)nova_alloc(sizeof({ty})); *_p = ({val}); _p; }})",
+                            "({ty}*)nova_box_value(({ty}[1]){{ ({val}) }}, sizeof({ty}))",
                             ty = val_ty, val = v
                         )
                     };
