@@ -53,7 +53,7 @@ fn stopped(hits AtomicIntCell) Stop2526 -> () {
     Stop2526.stop()
 }
 
-fn main() {
+fn main() Io {
     ro a = AtomicIntCell.new(0)
     ro b = AtomicIntCell.new(0)
     ro c = AtomicIntCell.new(0)
