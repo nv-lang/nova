@@ -2728,8 +2728,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2554-2555: compiler replacement cache and anonymous record emission.
 # 2556: plan 301 structural method result inference, pending D514 acceptance.
 # 2556 reproduced on Oracle before D514. 2557 tracks Carina Result provenance.
-rows=2465
-max=2557
+# 2558-2559: Carina diagnostic locations and specialization dependencies.
+rows=2467
+max=2559
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
