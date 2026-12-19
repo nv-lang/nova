@@ -49594,7 +49594,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             .or_else(|| fn_decl.generics.first());
                                         if let Some(recv_g) = recv_g {
                                             let mut type_subst: Vec<(String, String)> = Vec::new();
-                                            type_subst.push((recv_g.name.clone(), concrete_t.clone()));
+                                            // #2553: only the symbol drops the pointer. T in the
+                                            // signature and body needs the actual receiver representation.
+                                            type_subst.push((recv_g.name.clone(), recv_obj_ty.clone()));
                                             type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &recv_obj_ty));
                                             let mono_name = format!("Nova_{}_method_{}", concrete_t, method);
                                             let recv_type_key = tvname.clone();
@@ -49730,7 +49732,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let key = (type_name.clone(), method.to_string());
                         if let Some(fn_decl) = self.mono_method_decls.get(&key).cloned() {
                             let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
-                            // Strip pointer; use as concrete T.
+                            // Strip the pointer only for the symbol, as in protocol dispatch above.
                             let concrete_t = obj_ty.trim_end_matches('*').trim().to_string();
                             if !concrete_t.is_empty() && concrete_t != "void" {
                                 let mut type_subst: Vec<(String, String)> = Vec::new();
@@ -49744,7 +49746,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     .find(|g| g.name == type_name)
                                     .or_else(|| fn_decl.generics.first());
                                 if let Some(recv_g) = recv_g {
-                                    type_subst.push((recv_g.name.clone(), concrete_t.clone()));
+                                    type_subst.push((recv_g.name.clone(), obj_ty.clone()));
                                     type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &obj_ty));
                                 }
                                 let mono_name = format!("Nova_{}_method_{}", concrete_t, method);
