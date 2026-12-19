@@ -8978,24 +8978,24 @@ impl CEmitter {
         };
         let user_fn_keys: HashSet<String> = user_fn_spans.iter()
             .map(|(k, _)| k.clone()).collect();
-        // Plan 62.F.bis Ф.2 (2026-05-18): same shadow-skip для Const items.
-        // Без этого `const PRELUDE_VERSION = 99` в user-коде + prelude's own
-        // `PRELUDE_VERSION` → C-level redefinition (CC-FAIL). User wins,
-        // merged duplicate skipped.
-        let user_const_spans: std::collections::HashSet<(String, crate::diag::Span)> = {
-            let mut s = std::collections::HashSet::new();
-            for pf in &module.peer_files {
-                if !pf.is_entry_module { continue; }
-                for it in &pf.items_here {
-                    if let Item::Const(cd) = it {
-                        s.insert((cd.name.clone(), cd.span));
-                    }
+        // #2569: D29 shadowing suppresses a merged duplicate only when it
+        // would define the same symbol. A dependency's private const still
+        // has readers in its own module even if the entry declares that name.
+        let mut entry_consts = HashSet::new();
+        let mut entry_spans = HashSet::new();
+        for pf in module.peer_files.iter().filter(|pf| pf.is_entry_module) {
+            for item in &pf.items_here {
+                if let Item::Const(c) = item {
+                    entry_consts.insert(self.const_decl_key(c));
+                    entry_spans.insert(c.span);
                 }
             }
-            s
-        };
-        let user_const_names: HashSet<String> = user_const_spans.iter()
-            .map(|(n, _)| n.clone()).collect();
+        }
+        let shadowed_consts: HashSet<_> = module.items.iter().filter_map(|item| {
+            let Item::Const(c) = item else { return None };
+            (!entry_spans.contains(&c.span) && entry_consts.contains(&self.const_decl_key(c)))
+                .then_some(c.span)
+        }).collect();
         // Helper: is this Type item the merged (non-user) duplicate of a
         // name the user has also declared? Skip if so.
         // [M-http-module-test-block-p67] / [M-sync-crossmodule-samename-type-collision]
@@ -9069,10 +9069,7 @@ impl CEmitter {
             if !user_fn_keys.contains(&key) { return false; }
             !user_fn_spans.contains(&(key, f.span))
         };
-        let should_skip_const = |c: &ConstDecl| -> bool {
-            if !user_const_names.contains(&c.name) { return false; }
-            !user_const_spans.contains(&(c.name.clone(), c.span))
-        };
+        let should_skip_const = |c: &ConstDecl| shadowed_consts.contains(&c.span);
         // Plan 81 Ф.7.2 + Plan 159 Ф.1: compiler-level reachability DCE —
         // monomorphic free functions AND module-level consts / ro-globals
         // unreachable from any root are not emitted (forward decl + body, or
@@ -11423,37 +11420,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     // ---- const declarations ----
 
+    /// The definition key before C identifier escaping or lazy storage wrapping.
+    fn const_decl_key(&self, c: &ConstDecl) -> String {
+        if let Some(key) = self.private_const_c_names.get(&(c.span.file_id, c.name.clone())) {
+            return key.clone();
+        }
+        if c.is_export && self.colliding_const_names.contains(&c.name) {
+            if let Some(path) = self.emit_file_module.get(&c.span.file_id).filter(|p| !p.is_empty()) {
+                return format!("Nova_const_{}_{}", path.join("_"), c.name);
+            }
+        }
+        c.name.clone()
+    }
+
     pub(crate) fn emit_const_decl(&mut self, c: &ConstDecl) -> Result<(), String> {
         let ty_c = if let Some(ty) = &c.ty {
             self.type_ref_to_c(ty)? // [M-const-decl-ty] declared type comes from AST TypeRef; checker doesn't write ConstDecl type to resolved_types channel yet
         } else {
             self.infer_expr_c_type(&c.value)
         };
-        // Plan 91.12 (D126 retract followup): для module-private consts
-        // используем mangled C name из `private_const_c_names` (источник —
-        // pre-pass в emit_module). Ключ — (file_id из span декларации,
-        // source name). Exported consts → имя как есть, ЕСЛИ bare-имя не
-        // коллидирует с export const'ом ДРУГОГО модуля (см. ниже).
-        //
-        // [fix M-samename-export-const-cross-module-c-symbol-collision,
-        // реестр 221.1 №151]: a colliding `export const` gets THE SAME
-        // `Nova_const_<modpath>_<name>` qualifier the non-export axis above
-        // uses — `colliding_const_names`/`const_qualified_by_name` field docs
-        // explain the reference-side resolution + its known ambiguous-dual-
-        // import limit. Byte-identical when non-colliding.
-        let c_name = self.private_const_c_names
-            .get(&(c.span.file_id, c.name.clone()))
-            .cloned()
-            .unwrap_or_else(|| {
-                if c.is_export && self.colliding_const_names.contains(&c.name) {
-                    if let Some(modpath) = self.emit_file_module.get(&c.span.file_id) {
-                        if !modpath.is_empty() {
-                            return format!("Nova_const_{}_{}", modpath.join("_"), c.name);
-                        }
-                    }
-                }
-                c.name.clone() // #1498: the KEY readers look up (lazy: `_nova_const_<key>_value` already shields it); a bare C global goes through the door below
-            });
+        let c_name = self.const_decl_key(c);
         if c.is_export && self.colliding_const_names.contains(&c.name) {
             self.const_qualified_by_name.insert(c.name.clone(), c_name.clone());
         }
