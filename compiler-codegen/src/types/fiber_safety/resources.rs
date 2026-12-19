@@ -453,16 +453,19 @@ impl<'a> Analysis<'a> {
     }
 }
 
+/// Return isolated calls and pending resource diagnostics. The row judge
+/// suppresses a pending diagnostic only if it reports Exclusive at that site.
+/// A SameThread refusal leaves the independent resource diagnostic intact.
 pub(super) fn check(
     cx: &JudgeCtx,
     contexts: &HashMap<Target, HashSet<Span>>,
-    errors: &mut Vec<crate::diag::Diagnostic>,
-) -> HashSet<ExprId> {
+) -> (HashSet<ExprId>, Vec<crate::diag::Diagnostic>) {
     let mut isolated = HashSet::new();
+    let mut pending = Vec::new();
     if !cx.all.iter().any(|c| !c.frame.boundaries.is_empty())
         || !cx.by_span.values().any(|fd| marked(fd))
     {
-        return isolated;
+        return (isolated, pending);
     }
     let mut a = Analysis {
         cx,
@@ -594,10 +597,13 @@ pub(super) fn check(
                 });
             if safe && call.id.is_set() {
                 isolated.insert(call.id);
-            } else if !cx.targets.get(&func.id).is_some_and(|fd| marked(fd)) {
-                errors.push(crate::diag::Diagnostic::new(format!("[E_FIBER_UNSAFE_CALL] {bd} cannot prove exclusive access to this resource until join"),func.span));
+            } else {
+                pending.push(crate::diag::Diagnostic::new(
+                    format!("[E_FIBER_UNSAFE_CALL] {bd} cannot prove exclusive access to this resource until join"),
+                    func.span,
+                ));
             }
         }
     }
-    isolated
+    (isolated, pending)
 }

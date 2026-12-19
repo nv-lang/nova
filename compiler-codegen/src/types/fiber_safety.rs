@@ -5390,6 +5390,8 @@ struct Judge<'a> {
     marked: std::cell::RefCell<HashMap<Span, Marks>>,
     marking: std::cell::RefCell<Vec<Span>>,
     judged_handlers: HashSet<WithId>,
+    // Sites refused because the value's row carries `Exclusive`.
+    row_exclusive: HashSet<Span>,
     errors: Vec<crate::diag::Diagnostic>,
 }
 
@@ -6265,6 +6267,7 @@ fn for_frame(&self, ci: usize) -> Judge<'a> {
         marked: std::cell::RefCell::new(HashMap::new()),
         marking: std::cell::RefCell::new(Vec::new()),
         judged_handlers: HashSet::new(),
+        row_exclusive: HashSet::new(),
         errors: Vec::new(),
     }
 }
@@ -6287,25 +6290,37 @@ fn returned_row(&self) -> RetVerdict {
     // ── Э3.в: refusals ─────────────────────────────────────────────────
 
     fn refuse_boundary(&mut self, row: &Row, site: Span, bd: &str, callee: &str) {
-        let msg = match row {
+        // The second element says which cause the text reports: only the
+        // `Exclusive` one repeats the resource refusal of the same site.
+        let (msg, reports_exclusive) = match row {
             Row::Slot { proven: true, .. } => return,
             Row::Exact { marked } if *marked == Marks::default() => return,
-            Row::Exact { marked } if marked.same_thread => format!(
-                "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body requires `SameThread` (D493). The boundary does not guarantee the owner thread."
+            Row::Exact { marked } if marked.same_thread => (
+                format!(
+                    "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body requires `SameThread` (D493). The boundary does not guarantee the owner thread."
+                ),
+                false,
             ),
-            Row::Exact { .. } => format!(
-                "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
-                 carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08): \
-                 it holds an alias that needs exclusive access, and under M:N \
-                 scheduling this fiber may run concurrently with the frame that owns it. The author \
-                 does not write the marker: it is inferred where a closure is created over such an \
-                 alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
+            Row::Exact { .. } => (
+                format!(
+                    "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
+                     carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08): \
+                     it holds an alias that needs exclusive access, and under M:N \
+                     scheduling this fiber may run concurrently with the frame that owns it. The author \
+                     does not write the marker: it is inferred where a closure is created over such an \
+                     alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
+                ),
+                true,
             ),
-            Row::Slot { proven: false, param: Some(p), missing, .. } => format!(
-                "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body is `Undecided`: the row lacks `forbid {}` (D493). The boundary requires every marker to be forbidden.",
-                forbid_text(missing)
+            Row::Slot { proven: false, param: Some(p), missing, .. } => (
+                format!(
+                    "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body is `Undecided`: the row lacks `forbid {}` (D493). The boundary requires every marker to be forbidden.",
+                    forbid_text(missing)
+                ),
+                false,
             ),
-            Row::Slot { proven: false, missing, what, param: None } => format!(
+            Row::Slot { proven: false, missing, what, param: None } => (
+                format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value is read \
                  from {what}, and that row has no `forbid {}` (D493 §2, amendment of \
                  2026-12-08): for a marker effect a slot proves the marker absent \
@@ -6317,8 +6332,15 @@ fn returned_row(&self) -> RetVerdict {
                 if missing.len() > 1 { " — every marker effect of the table, not one of them" } else { "" },
                 missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
                 forbid_text(missing)
+                ),
+                false,
             ),
         };
+        // `SameThread` and an unproven slot are other causes: their site
+        // keeps the resource refusal of the same call (No. 2577).
+        if reports_exclusive {
+            self.row_exclusive.insert(site);
+        }
         // Plan 279 Э3.г, Д4–Д5: the cure is a proposal, not an edit — it
         // changes a foreign signature (the choice between `forbid Exclusive`
         // and a row variable is the author's).
@@ -6726,6 +6748,7 @@ pub fn check_exclusive(
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
     // The values the row refused in this module, by the site of the refusal.
     let mut refused_sites: HashSet<Span> = HashSet::new();
+    let mut row_exclusive_sites: HashSet<Span> = HashSet::new();
     for item in &module.items {
         let mut col = match item {
             Item::Fn(fd) => {
@@ -6816,7 +6839,8 @@ pub fn check_exclusive(
     cx.launches = owner::check(&cx, errors);
     let mut contexts = HashMap::new();
     let inherited = callbacks::inherited(&cx, &mut contexts);
-    cx.isolated = resources::check(&cx, &contexts, errors);
+    let (isolated, pending) = resources::check(&cx, &contexts);
+    cx.isolated = isolated;
     // Type fields are module-level: their `forbid` is checked once below.
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
@@ -6828,9 +6852,11 @@ pub fn check_exclusive(
             marked: std::cell::RefCell::new(HashMap::new()),
             marking: std::cell::RefCell::new(Vec::new()),
             judged_handlers: HashSet::new(),
+            row_exclusive: HashSet::new(),
             errors: Vec::new(),
         };
         judge.run(&collected[ci].sites);
+        row_exclusive_sites.extend(judge.row_exclusive.iter().copied());
         // D441 §3(c): the invoked callback can share an installed handler
         // even when the callback's own captures satisfy every forbid.
         for site in &collected[ci].sites {
@@ -6866,6 +6892,10 @@ pub fn check_exclusive(
     // the only report (a direct capture of data in a boundary body, a
     // closure passed where no contract forbids the marker), and
     // `E_LINEAR_CAPTURE_IN_FIBER` is linearity, not a marker — both stay.
+    // D493 (#2577): a resource refusal of a site the row judge has refused
+    // for the same cause (the value's row carries `Exclusive`) is that cause
+    // reported twice; the row's exact one stays. A refusal for another cause
+    // (`SameThread`, an unproven slot) is independent and keeps its neighbour.
     if !refused_sites.is_empty() {
         errors.retain(|d| {
             !(matches!(
@@ -6876,6 +6906,7 @@ pub fn check_exclusive(
             ) && refused_sites.contains(&d.span))
         });
     }
+    errors.extend(pending.into_iter().filter(|d| !row_exclusive_sites.contains(&d.span)));
 }
 
 #[cfg(test)]
@@ -7152,5 +7183,84 @@ mod exclusive_tests {
         forbid_refs(&ty, &mut out);
         let names: Vec<&str> = out.iter().filter_map(|(_, f)| effect_name(f)).collect();
         assert_eq!(names, vec!["Exclusive", "Db"]);
+    }
+}
+/// #2577, D493: the resource pass and the row judge refuse one call site.
+/// Only a row that carries `Exclusive` repeats the resource cause; the row
+/// that answers `SameThread` (or is an unproven slot) is another cause, and
+/// the resource refusal of the same site stays.
+#[cfg(test)]
+mod boundary_cause_tests {
+    use super::*;
+    use crate::lexer::lex;
+    use crate::parser::Parser;
+
+    const STACK: usize = 16 * 1024 * 1024;
+
+    // The judge walks a module without the resolution maps the type checker
+    // fills in (an empty map answers "unknown", and the walk goes deep); a
+    // test thread's default stack is too small for it.
+    fn refusals(src: &'static str) -> (usize, usize, usize) {
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || {
+                let mut p = Parser::new(lex(src).unwrap());
+                let module = p.parse_module().unwrap();
+                let mut errors = Vec::new();
+                check_exclusive(&module, &HashMap::new(), &HashMap::new(), &mut errors);
+                let fiber: Vec<_> = errors
+                    .iter()
+                    .filter(|d| d.message.starts_with("[E_FIBER_UNSAFE_CALL]"))
+                    .map(|d| d.message.as_str())
+                    .collect();
+                let count = |needle: &str| fiber.iter().filter(|m| m.contains(needle)).count();
+                (
+                    count("requires `SameThread`"),
+                    count("carries the marker effect `Exclusive`"),
+                    count("cannot prove exclusive access"),
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    // `SameThread` + `Exclusive`: the judge says `SameThread`, the resource
+    // refusal of the same site is kept.
+    #[test]
+    fn same_thread_and_exclusive_keeps_the_resource_refusal() {
+        let (same, exclusive, resource) = refusals(
+            "
+            fn both() SameThread Exclusive -> () {}
+            fn main() {
+                ro task2 = both
+                supervised { spawn { task2() } }
+            }
+            ",
+        );
+        assert_eq!(
+            (same, exclusive, resource),
+            (1, 0, 1),
+            "one refusal per cause"
+        );
+    }
+
+    // One `Exclusive`: the row's exact refusal is the one, no double.
+    #[test]
+    fn exclusive_alone_is_reported_once() {
+        let (same, exclusive, resource) = refusals(
+            "
+            fn task() Exclusive -> () {}
+            fn main() {
+                ro f = task
+                supervised { spawn { f() } }
+            }
+            ",
+        );
+        assert_eq!(
+            (same, exclusive, resource),
+            (0, 1, 0),
+            "no double of one cause"
+        );
     }
 }

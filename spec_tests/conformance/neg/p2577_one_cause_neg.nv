@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// №2577, D493 (0.1.19, №2548): one cause — one refusal at a fiber boundary. The resource pass and the row judge refuse
+// the same call site when the value's row carries `Exclusive`; only the
+// row's exact diagnostic stays. A call through an unmarked wrapper that
+// reaches an opaque `Exclusive` has no row refusal, so the resource
+// diagnostic is the one reported (D493: an opaque `Exclusive` without a
+// contract is rejected at the transfer).
+//
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.p2577_one_cause_neg
+
+// Written marker, no resource contract, no accounted operation: opaque.
+fn marked() Exclusive -> () {}
+
+// The wrapper declares no marker; its call carries the actual operation.
+fn relay() -> () { marked() }
+
+fn main() {
+    ro task = marked
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the row of `task` carries `Exclusive`: reported once, by the row
+        spawn { task() }
+    }
+    supervised {
+        // nova:expect cannot prove exclusive access -- the unmarked wrapper reaches the opaque operation
+        spawn { relay() }
+    }
+}

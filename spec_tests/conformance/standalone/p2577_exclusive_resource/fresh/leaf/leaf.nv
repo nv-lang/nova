@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
+module fresh.leaf
+
+// `p2577_shim.h` (this package's `[ffi]` shim) supplies the bodies. Each
+// call of `p2577_acquire` returns a new object; 0 means the pool is full.
+#exclusive_fresh()
+extern "C" fn p2577_acquire() Exclusive -> int
+
+#exclusive_use(h)
+extern "C" fn p2577_release(h int) Exclusive -> int
+
+export fn relay() -> bool {
+    ro h = p2577_acquire()
+    // The success is checked before the object is used.
+    if h == 0 { false } else { p2577_release(h) == 0 }
+}

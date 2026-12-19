@@ -1,9 +1,23 @@
-// EXPECT_STDOUT ok
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// №2577, D493 (0.1.19, №2548). Before #2548 this fixture expected the
+// program to run: the third amendment of 2026-12-08 was read as "a wrapper
+// that declares no marker passes the boundary". D493 keeps the first half
+// (the wrapper declares no marker) and adds the second: its call carries
+// the requirements of the actual operations, and an opaque `Exclusive`
+// without a contract is rejected at the transfer. The sequential half of
+// the amendment is covered by `wrapper`; a wrapper in a spawn body over a
+// proven fresh resource is `standalone/p2577_exclusive_resource/fresh`.
+//
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 module p279_import.sequence
 
 import ./leaf
 
 fn main() Io -> () {
-    supervised { spawn { leaf.relay() } }
+    supervised {
+        // nova:expect cannot prove exclusive access -- the unmarked wrapper reaches the opaque `marked`
+        spawn { leaf.relay() }
+    }
     print("ok")
 }

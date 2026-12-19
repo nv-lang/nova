@@ -1,0 +1,26 @@
+# nova.toml — scoped FFI manifest for No. 2577 (D493, resource-scoped Exclusive).
+#
+# Force-includes the header-only `p2577_shim.h` shim so the fixtures have
+# real, portable linkable extern targets with a trusted access contract:
+#   - `fresh/p2577_fresh_pos.nv` — an unmarked cross-module wrapper in two
+#     spawn bodies, each over its own fresh resource (allowed).
+#   - `overlap/p2577_overlap_neg.nv` — the same wrapper over a resource
+#     shared with the parent continuation (refused).
+# Scoped here, like `d424_rawptr_unsafe`, so the shim does not leak into the
+# main merged conformance CU.
+
+[package]
+name = "p2577_exclusive_resource"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Exclusive fresh resource fixtures (No. 2577, D493)"
+
+[lib]
+src = "."
+
+[dependencies]
+
+[ffi]
+c_shims      = ["p2577_shim.h"]
+include_dirs = []
+libs         = []
