@@ -57818,39 +57818,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 }
                             } else {
                                 let raw = self.sum_match_payload_field(&scr, &scr_ty, &type_name, &variant_name, &format!("_{i}"));
-                                // If sub-pattern is an Option variant, the payload is a boxed pointer
-                                let sub_is_opt_variant = matches!(p, Pattern::Variant { path, .. } if path.last().map_or(false, |n| n == "Some" || n == "None"));
-                                // Plan 59 Ф.7.5 D3: mono `NovaRes_<n>` несёт
-                                // payload по значению — если Ok/Err-тип сам
-                                // `NovaOpt_<n>`, field — inline Option-value
-                                // (`.tag`), не boxed pointer. Register тип в
-                                // var_types → recursive pattern_cond возьмёт
-                                // value-форму (как is_opt ветка).
-                                let mono_inner = self.novares_ok_err(&scr_ty)
-                                    .map(|(ok_c, err_c)| {
-                                        if variant_name == "Ok" { ok_c }
-                                        else { err_c }
-                                    })
+                                // D3, #2590: recursive variant tests need the concrete
+                                // inline Option or nested Result type of the payload.
+                                let is_option = matches!(p, Pattern::Variant { path, .. }
+                                    if matches!(path.last().map(String::as_str), Some("Some" | "None")));
+                                let payload = self.novares_ok_err(&scr_ty)
+                                    .map(|(ok, err)| if variant_name == "Ok" { ok } else { err })
                                     .or_else(|| self.value_sum_pattern_field(&type_name, &variant_name, i));
-                                // #2590: the next variant test reads the payload as
-                                // its own scrutinee. Keep its concrete Result schema.
-                                if let Some(inner) = mono_inner.as_ref().filter(|t|
-                                    matches!(p, Pattern::Variant { .. }) && self.novares_ok_err(t).is_some()
-                                ) {
-                                    self.var_types.insert(raw.clone(), inner.clone());
+                                if let Some(inner) = payload.filter(|ty| {
+                                    (is_option && ty.starts_with("NovaOpt_"))
+                                        || (matches!(p, Pattern::Variant { .. }) && self.novares_ok_err(ty).is_some())
+                                }) {
+                                    self.var_types.insert(raw.clone(), inner);
                                     tmp_registrations.push(raw.clone());
-                                }
-                                if sub_is_opt_variant {
-                                    if let Some(inner_c) = mono_inner
-                                        .filter(|t| t.starts_with("NovaOpt_"))
-                                    {
-                                        self.var_types.insert(
-                                            raw.clone(), inner_c);
-                                        tmp_registrations.push(raw.clone());
-                                        raw
-                                    } else {
-                                        format!("((NovaOpt_nova_int*)({}))", raw)
-                                    }
+                                    raw
+                                } else if is_option {
+                                    format!("((NovaOpt_nova_int*)({}))", raw)
                                 } else {
                                     raw
                                 }
