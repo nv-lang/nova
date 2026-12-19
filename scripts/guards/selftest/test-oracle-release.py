@@ -15,7 +15,7 @@
 # скачивает SHA256SUMS черновика и реально судит ассеты. Скрипт реально
 # кладёт байты во временный каталог, реально считает sha256 и реально
 # отправляет их в подставной API, где они и хранятся. Проверяются свойства:
-#   СБОРКА ЧЕРНОВИКА: оба архива и исходники в одном черновике; SHA256SUMS
+#   СБОРКА ЧЕРНОВИКА: четыре архива и исходники в одном черновике; SHA256SUMS
 #     посчитан по байтам, которые ЛЕЖАТ на сервере; prerelease сохранён;
 #     черновик с устаревшими ассетами переиспользуется, ассеты заменяются.
 #   ПУБЛИКАЦИЯ: только по зелёному стражу; красный страж -- публикация не
@@ -111,6 +111,7 @@ TAG = "oracle-v" + VER
 FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
          "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
          "nova-oracle-%s-macos-arm64.tar.gz" % VER: b"macos archive bytes\x00\x04",
+         "nova-oracle-%s-macos-x86_64.tar.gz" % VER: b"macos intel archive bytes",
          "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
 NOTES = ("# Nova Oracle %s (alpha)\n\n## Fixed\n\n" % VER +
          "- An interrupted operation now completes its cleanup before the scope exits.\n\n" +
@@ -315,6 +316,9 @@ def stage(tmp):
     directory.mkdir(exist_ok=True)
     for name, data in FILES.items():
         (directory / name).write_bytes(data)
+        if "-macos-" in name:
+            (directory / (name + ".sha256")).write_bytes(
+                ("%s  %s\n" % (hashlib.sha256(data).hexdigest(), name)).encode("ascii"))
     return directory
 
 
@@ -330,7 +334,7 @@ WAIT = ["wait", "--repo", REPO, "--sha", SHA]
 
 
 def case(title, argv, expect_rc, needle, gh, tmp=None, in_text=None, staged=True, **overrides):
-    """One run of the chain. `tmp` is staged with the three archives unless told not to."""
+    """One run of the chain. `tmp` is staged with the five archives unless told not to."""
     saved = with_stubs(gh, **overrides)
     try:
         if tmp is None:
@@ -396,7 +400,7 @@ def expect_still_draft(title, gh, gh_ok=True):
 print("== сборка черновика ==")
 gh = GitHub(); fresh_runs(gh)
 tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
-rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with all 4 archives", gh, tmp)
+rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with all 5 archives", gh, tmp)
 rel = release_of(gh)
 if rc == 0 and rel and rel["draft"] is False and rel["prerelease"] is True and \
         rel["name"] == "Nova Oracle %s (alpha)" % VER and rel["body"] == NOTES.split("\n", 1)[1].strip() and \
@@ -404,8 +408,8 @@ if rc == 0 and rel and rel["draft"] is False and rel["prerelease"] is True and \
     ok("опубликован один релиз: prerelease сохранён, три платформы + исходники и SHA256SUMS")
 else:
     bad("релиз не таков, как ожидалось: %s %s" % (rel and (rel["draft"], rel["prerelease"]), names(gh)))
-want = sorted("%s  %s" % (hashlib.sha256(data).hexdigest(), name) for name, data in FILES.items())
-if sorted(sums_lines(gh)) == want:
+want = ["%s  %s" % (hashlib.sha256(data).hexdigest(), name) for name, data in FILES.items()]
+if sums_lines(gh) == want:
     ok("SHA256SUMS посчитан по байтам, которые лежат на сервере")
 else:
     bad("SHA256SUMS расходится с байтами на сервере: %s" % sums_lines(gh))
@@ -460,6 +464,18 @@ else:
     bad("workflow может выполнить старый helper из тега")
 
 
+downloads = [step for step in workflow.split("      - name: ")
+             if "uses: actions/download-artifact@" in step]
+for arch in ("arm64", "x86_64"):
+    required = {"name: macos-%s-${{ github.event.workflow_run.head_sha }}" % arch,
+                "run-id: ${{ steps.runs.outputs.macos }}",
+                "path: dist/macos-" + arch}
+    if sum(required <= {line.strip() for line in step.splitlines()} for step in downloads) == 1:
+        ok("macOS %s скачивается по SHA из общего прогона" % arch)
+    else:
+        bad("неверный источник артефакта macOS %s" % arch)
+
+
 gh = GitHub(); fresh_runs(gh)
 case("без --publish черновик не публикуется", ATTACH, 0, "publication not requested", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
 if release_of(gh) and release_of(gh)["draft"]:
@@ -474,7 +490,7 @@ stale = [{"id": 7, "name": name, "state": "uploaded"} for name in list(FILES) + 
 gh.releases.append({"id": gh.next_id, "tag_name": TAG, "draft": True, "prerelease": True, "assets": stale,
                     "upload_url": "https://uploads.github.com/repos/%s/releases/%d/assets{?name,label}" % (REPO, gh.next_id)})
 case("черновик с устаревшими ассетами переиспользуется", ATTACH + ["--publish"], 0, "reusing draft release", gh, str(tmp))
-if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 5 and len(gh.releases) == 1:
+if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 6 and len(gh.releases) == 1:
     ok("устаревшие ассеты заменены, второго черновика нет")
 else:
     bad("устаревшие ассеты не заменены: %s; черновиков %d" % (names(gh), len(gh.releases)))
@@ -602,7 +618,7 @@ if not any(l.startswith("POST") for l in gh.log):
 else:
     bad("после упавшего соседа были запросы: %s" % gh.log)
 
-# Третья платформа (macOS ARM64, с Oracle 0.1.19): её упавший прогон -- стоп цепочки.
+# Третья платформа (macOS ARM64 и x86_64, с Oracle 0.1.19): её упавший прогон -- стоп цепочки.
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
 gh.run(chain.MACOS_WORKFLOW, "completed", "failure")
 case("упал macOS-прогон", WAIT, 1, "oracle-release-macos.yml run", gh)
@@ -644,16 +660,39 @@ if not gh.releases:
 else:
     bad("без архива создан черновик")
 
-# Все, кроме архива macOS: черновик не создаётся -- релиз без третьей платформы не релиз.
-gh = GitHub(); fresh_runs(gh)
-tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
-directory = stage(tmp)
-(directory / ("nova-oracle-%s-macos-arm64.tar.gz" % VER)).unlink()
-case("нет архива macOS", ATTACH, 1, "nova-oracle-%s-macos-arm64.tar.gz" % VER, gh, tmp, staged=False)
-if not gh.releases:
-    ok("без архива macOS черновик не создаётся")
-else:
-    bad("без архива macOS создан черновик")
+for arch, other in (("arm64", "x86_64"), ("x86_64", "arm64")):
+    name = "nova-oracle-%s-macos-%s.tar.gz" % (VER, arch)
+    peer = name.replace(arch, other)
+    for fault in ("missing archive", "missing checksum", "wrong filename", "corrupt archive",
+                  "corrupt checksum", "duplicate architecture"):
+        gh = GitHub()
+        tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
+        directory = stage(tmp)
+        archive = directory / name
+        checksum = directory / (name + ".sha256")
+        error = "missing or invalid macOS checksum"
+        if fault == "missing archive":
+            archive.unlink()
+            error = "archive(s) missing or empty"
+        elif fault == "missing checksum":
+            checksum.unlink()
+        elif fault == "wrong filename":
+            checksum.write_bytes(checksum.read_bytes().replace(name.encode(), peer.encode()))
+        elif fault == "corrupt archive":
+            archive.write_bytes(b"damaged")
+        elif fault == "corrupt checksum":
+            checksum.write_bytes(b"0" * 64 + checksum.read_bytes()[64:])
+        else:
+            archive.write_bytes(FILES[peer])
+            checksum.write_bytes((directory / (peer + ".sha256")).read_bytes().replace(
+                peer.encode(), name.encode()))
+            error = "identical macOS archives"
+        title = "macOS %s: %s" % (arch, fault)
+        case(title, ATTACH + ["--publish"], 1, error, gh, tmp, staged=False)
+        if gh.log or gh.releases:
+            bad("%s: были запросы до проверки архивов" % title)
+        else:
+            ok("%s: остановка до обращения к GitHub" % title)
 
 gh = GitHub(); fresh_runs(gh)
 gh.refuse[("POST", "/releases")] = (403, '{"message":"Resource not accessible by integration"}')
