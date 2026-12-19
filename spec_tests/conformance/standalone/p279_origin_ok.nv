@@ -1,0 +1,25 @@
+// EXPECT_STDOUT 97
+module standalone.p279_origin_ok
+
+#owner_create(main)
+extern "C" fn abs(x i32) SameThread -> i32
+
+#owner_create(current)
+extern "C" fn toupper(x i32) SameThread -> i32
+
+#owner_use(handle)
+extern "C" fn tolower(handle i32) SameThread -> i32
+
+fn relay(x i32) -> i32 => x
+
+fn read(x i32) SameThread -> i32 => tolower(relay(x))
+
+fn invoke(f fn(i32) SameThread -> i32, x i32) -> i32 => f(x)
+
+fn main() Io -> () {
+    ro a = abs(-65)
+    ro b = toupper(97)
+    ro _same = read(a)
+    if invoke(read, a) != 97 { panic("lost owner in callback") }
+    println("${read(b)}")
+}

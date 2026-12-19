@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] `#os_thread` requires
+module p279_contract.pool
+
+// nova:expect E_OWNER_CONTRACT -- invalid owner declaration
+#os_thread
+#blocking
+fn work() -> int => 42

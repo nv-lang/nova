@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E_OWNER_PROOF
+module p279_origin.handler
+type Counter effect {
+    fn read() -> int
+}
+
+#os_thread
+fn work() Counter -> int => Counter.read()
+
+fn relay() Counter -> int => work()
+
+#owner_create(main)
+extern "C" fn abs(x i32) SameThread -> i32
+
+fn main() -> () {
+    ro handle = abs(42)
+    // nova:expect E_OWNER_PROOF -- a handler runs on the dedicated thread
+    with Counter = effect Counter {
+        read() -> int => handle as int
+    } {
+        ro _value = relay()
+    }
+}

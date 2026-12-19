@@ -91,6 +91,8 @@
 // across that boundary. This is a REAL, measured, reportable cost — not a
 // silent gap — see the PROGRESS doc's numbers.
 
+mod owner;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
@@ -3985,6 +3987,7 @@ enum Role {
 }
 
 struct Use {
+    boundary: Option<&'static str>,
     name: String,
     span: Span,
     role: Role,
@@ -4078,6 +4081,9 @@ struct Frame<'a> {
     /// The values of the frame's own `return`s (and of its trailing
     /// expressions), for what the fn returns.
     returns: Vec<&'a Expr>,
+    scopes: Vec<Span>,
+    values: Vec<&'a Expr>,
+    sends: Vec<&'a Expr>,
 }
 
 // ── Sites: what the collector hands the judge, in source order ────────────
@@ -4089,6 +4095,8 @@ enum Site<'a> {
     LocalAssign { target: &'a Expr, value: &'a Expr },
     Call {
         id: ExprId,
+        call: &'a Expr,
+        withs: Vec<WithId>,
         func: &'a Expr,
         args: Vec<&'a Expr>,
         /// The row of a trailing `fn(..) { .. }` closure, by its span.
@@ -4756,6 +4764,9 @@ impl<'a> Collector<'a> {
                 generics,
                 receiver_type,
                 returns: Vec::new(),
+                scopes: Vec::new(),
+                values: Vec::new(),
+                sends: Vec::new(),
             },
             sites: Vec::new(),
             // D172 offloads the entire function body to the blocking pool.
@@ -4839,6 +4850,7 @@ impl<'a> Collector<'a> {
     }
 
     fn block(&mut self, b: &'a Block, ic: usize) {
+        self.frame.scopes.push(b.span);
         for s in &b.stmts {
             self.stmt(s, ic);
         }
@@ -4976,9 +4988,12 @@ impl<'a> Collector<'a> {
         // `Role::Return` is the frame's own: a `return` written in a nested
         // body hands its value to that body, not out of the frame.
         let role = if role == Role::Return && ic != 0 { Role::Read } else { role };
+        if role != Role::Call && matches!(e.kind, ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::Member { .. }) {
+            self.frame.values.push(e);
+        }
         match &e.kind {
             ExprKind::Ident(name) => {
-                self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic });
+                self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic, boundary: self.bd });
             }
             ExprKind::ClosureLight { body, .. } => {
                 self.note_closure_expr(e, None, None, role);
@@ -5036,6 +5051,8 @@ impl<'a> Collector<'a> {
                 };
                 self.sites.push(Site::Call {
                     id: e.id,
+                    call: e,
+                    withs: self.withs_stack.clone(),
                     func,
                     args: args.iter().map(|a| a.expr()).collect(),
                     trailing_fn,
@@ -5167,6 +5184,7 @@ impl<'a> Collector<'a> {
                             self.expr(chan, Role::Read, ic);
                         }
                         SelectOp::Send { chan, value } => {
+                            self.frame.sends.push(value);
                             self.expr(chan, Role::Read, ic);
                             self.expr(value, Role::Read, ic);
                         }
@@ -5318,6 +5336,7 @@ struct JudgeCtx<'a> {
     resolved: &'a HashMap<ExprId, Span>,
     by_span: HashMap<Span, &'a FnDecl>,
     affine: HashSet<Span>,
+    launches: HashSet<ExprId>,
     all: &'a [Collected<'a>],
     /// A named fn's declaration, by address, to its collected frame.
     frame_of: HashMap<usize, usize>,
@@ -6009,7 +6028,7 @@ impl<'a> Judge<'a> {
     fn decl_marked(&self, fd: &FnDecl) -> Marks {
         Marks {
             exclusive: fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("Exclusive")),
-            same_thread: self.cx.affine.contains(&fd.span),
+            same_thread: !owner::dedicated(fd) && self.cx.affine.contains(&fd.span),
         }
     }
 
@@ -6455,10 +6474,28 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
+    fn check_installed(&mut self, sites: &[Site<'a>], withs: &[WithId]) {
+        for w in withs {
+            if let Some(Site::Handler { handler, with }) =
+                sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
+            {
+                self.judge_handler(handler, *with);
+            }
+        }
+    }
+
     fn run(&mut self, sites: &[Site<'a>]) {
         // A local annotation and a return type are contracts too. The
         // incoming value must be checked before its visible row changes.
         let frame = self.f;
+        for value in &frame.values {
+            let target = self.cx.resolved.get(&value.id).and_then(|k| self.cx.by_span.get(k)).copied()
+                .or_else(|| self.callee_decl(value, None));
+            if target.is_some_and(owner::dedicated) {
+                self.errors.push(crate::diag::Diagnostic::new(
+                    "[E_OWNER_PROOF] direct calls only for an `#os_thread` entry (D441)", value.span));
+            }
+        }
         for decl in &frame.decls {
             if let (Some(ty), Some(init)) = (&decl.ty, decl.init) {
                 self.check_slot_store(ty, &frame.generics, init, "the local slot");
@@ -6481,15 +6518,7 @@ fn returned_row(&self) -> RetVerdict {
         }
         for site in sites {
             match site {
-                Site::Boundary { withs } => {
-                    for w in withs {
-                        if let Some(Site::Handler { handler, with }) =
-                            sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
-                        {
-                            self.judge_handler(handler, *with);
-                        }
-                    }
-                }
+                Site::Boundary { withs } => self.check_installed(sites, withs),
                 Site::Handler { .. } => {}
                 Site::LocalAssign { target, value } => {
                     if let Some(ty) = self.expr_type(target, 0) {
@@ -6510,7 +6539,10 @@ fn returned_row(&self) -> RetVerdict {
                     let target = format!("field `{field}` of `{base}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
                 }
-                Site::Call { func, args, trailing_fn, bd, member, .. } => {
+                Site::Call { id, withs, func, args, trailing_fn, bd, member, .. } => {
+                    if self.cx.launches.contains(id) {
+                        self.check_installed(sites, withs);
+                    }
                     if let Some((obj, name)) = member {
                         if *name == "send" {
                             if let Some(v) = args.first() {
@@ -6533,8 +6565,11 @@ fn returned_row(&self) -> RetVerdict {
                     }
                     // Arguments cross into the pool even when the caller
                     // itself runs on main. The body is judged at definition.
-                    let offload = self.cx.targets.get(&func.id).is_some_and(|fd| fd.blocking_attr);
-                    if let Some(bd) = bd.or(offload.then_some("#blocking")) {
+                    let offload = self.cx.targets.get(&func.id).and_then(|fd| {
+                        if owner::dedicated(fd) { Some("#os_thread") }
+                        else { fd.blocking_attr.then_some("#blocking") }
+                    });
+                    if let Some(bd) = bd.or(offload) {
                         // Plan 279 П29 (the old S1a field-sink check is gone,
                         // D493 amendment item 4): the row of a slot is judged
                         // where it is READ in the body of a boundary, whatever
@@ -6632,6 +6667,7 @@ pub fn check_exclusive(
                         col.frame.returns.push(e);
                         col.expr(e, Role::Return, 0);
                     }
+                    FnBody::External if owner::marked(fd) => {}
                     FnBody::External => continue,
                 }
                 col
@@ -6679,7 +6715,9 @@ pub fn check_exclusive(
         for fd in by_span.values() {
             super::own_fiber_calls(fd, &mut |e| {
                 if let Some(&callee) = resolved.get(&e.id) {
-                    callers.entry(callee).or_default().push(fd.span);
+                    if !by_span.get(&callee).is_some_and(|fd| owner::dedicated(fd)) {
+                        callers.entry(callee).or_default().push(fd.span);
+                    }
                 }
             });
         }
@@ -6690,7 +6728,8 @@ pub fn check_exclusive(
             }
         }
     }
-    let cx = JudgeCtx {
+    let mut cx = JudgeCtx {
+        launches: HashSet::new(),
         resolved,
         by_span,
         targets,
@@ -6703,6 +6742,7 @@ pub fn check_exclusive(
         verdicts: std::cell::RefCell::new(HashMap::new()),
         judging: std::cell::RefCell::new(Vec::new()),
     };
+    cx.launches = owner::check(&cx, errors);
     // Type fields are module-level: their `forbid` is checked once below.
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
@@ -6747,6 +6787,7 @@ pub fn check_exclusive(
                 d.message.as_str(),
                 m if m.starts_with("[E_CONCURRENT_MUT_CAPTURE]")
                     || m.starts_with("[E_HANDLER_MUT_CAPTURE_IN_FIBER]")
+                    || m.starts_with("[E_OWNER_PROOF] transfer across owners")
             ) && refused_sites.contains(&d.span))
         });
     }

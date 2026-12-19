@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cleanup
+// EXPECT_STDOUT cleanup
+// EXPECT_STDOUT joined
+module standalone.p279_oscancel
+
+import std.time.duration
+
+#os_thread
+fn wait_here() Io Time -> () {
+    defer {
+        println("cleanup")
+    }
+    3000.to_millis().sleep()
+    panic("cancel missed")
+}
+
+fn main() Io Time -> () {
+    ro token = CancelToken.new()
+    supervised(cancel: token) {
+        spawn {
+            100.to_millis().sleep()
+            token.cancel()
+        }
+        wait_here()
+        panic("successful prefix")
+    }
+    with Fail[TimeoutError] = |_e| {
+        interrupt ()
+    } {
+        supervised(timeout: 100.to_millis()) {
+            wait_here()
+            panic("timeout missed")
+        }
+    }
+    println("joined")
+}

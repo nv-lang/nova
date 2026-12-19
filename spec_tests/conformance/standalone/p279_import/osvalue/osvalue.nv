@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] direct
+module p279_import.osvalue
+
+import ./leaf as other
+
+fn relay(x int) -> int => x + 2
+fn main() -> () {
+    ro _local = relay
+    // nova:expect E_OWNER_PROOF -- the resolved import is a dedicated entry
+    ro _import = other.relay
+}

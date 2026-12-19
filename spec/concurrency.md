@@ -179,6 +179,16 @@ The switch `NOVA_FIBER_INDIRECT` and the diagnostic
 `E_FIBER_INDIRECT_CALL` have been retired. See the [marker rules](effects.md).
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
+In 0.1.19 `#os_thread fn work(x int) -> int { return x }` declares an
+entry with a Nova body. Each direct call `work(42)` starts a fresh OS
+thread with a distinct owner. A resolved import or alias is valid.
+Taking the function as a value, calling it indirectly or combining it
+with `extern`, `#blocking` or `#realtime` is invalid. D493 checks arguments,
+captures and the result. The entry does not inherit the caller's owner.
+The caller suspends without blocking a worker while the dedicated thread
+runs and cleans up. Cancellation reaches the child. The caller observes
+a result, failure or cancellation only after the thread joins.
+
 The check examines what closures capture and values that contain
 those closures. If a closure captures mutable state without synchronization,
 it belongs to one fiber. This rule also applies if the closure crosses

@@ -266,6 +266,25 @@ that forbids only `Exclusive` can accept a value carrying only `SameThread`.
 Crossing a boundary without an owner guarantee requires proof that both
 markers are absent, for example `[E forbid Exclusive SameThread]`.
 
+`SameThread` alone does not select the main thread. In 0.1.19 an `extern`
+with this marker, no resource and no other proven source requires the main
+thread. The entry point `main` establishes that context.
+
+An `extern` with `SameThread` may carry one trusted FFI contract.
+
+* `#owner_create(main)` requires proof of the main thread before the call.
+  `#owner_create(current)` requires an already pinned context. In either
+  case the sole result is a new resource owned by the calling thread.
+* `#owner_use(handle)` names the formal resource parameter. Its established
+  owner must match the calling thread, including during cleanup.
+
+The compiler checks the declaration and every transfer path. The binding
+author must verify that the C body honours the contract. Ordinary data
+remains unrestricted. A type, `consume`, an effect, a cast or a pointer
+wrapper cannot establish the owner of an opaque result. Returning an
+existing resource preserves its owner. An operation requiring an owner
+rejects unknown or ambiguous provenance.
+
 A forbid is written without a comma before `forbid`: in a function
 type's row, `fn() Net Time forbid Exclusive -> ServerResponse`. A forbid
 belongs to the slot's declaration: a row written in full, or a bound on

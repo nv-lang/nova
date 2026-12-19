@@ -2496,10 +2496,18 @@ typedef struct {
 
 void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
 void nova_owner_leave(void);
+void nova_os_thread_call(void (*body)(void *), void *args);
 void nova_owner_assert_current(int generation);
 NovaOwnerTicket nova_owner_arm(int generation);
 void nova_owner_disarm(NovaOwnerTicket ticket);
 bool nova_owner_notify(NovaOwnerTicket ticket);
+
+/* Publish the immutable generation before the root is made runnable.
+ * Its acquire reader also sees the initialized context. The independent
+ * park word continues to carry the resumer CAS and wake token. */
+static inline void nova_owner_publish_generation(NovaSpawnCtxBase *base, int generation) {
+    nova_aint_store(&base->_nova_fiber_state, generation);
+}
 
 static inline int nova_owner_generation(NovaSpawnCtxBase *base) {
     return base ? nova_aint_load(&base->_nova_fiber_state) : 0;
@@ -4473,10 +4481,9 @@ static inline void nova_supervised_process_decisions(NovaFiberQueue* q) {
  * "составить цепочку" и "бросить" структурно не может её потерять/подменить
  * — компилятору/ревьюеру нечего инспектировать вручную.
  *
- * Диспетчеризует на explicit-suppressed вариант throw-пути по `kind`
- * (единственный вызывающий — хвост `nova_supervised_run_impl` ниже, где
- * kind уже классифицирован: USER_TYPED cross-worker / PANIC / USER-иначе). */
-static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind kind,
+ * Supervised scopes and dedicated joins share dispatch by kind. The latter
+ * already has a length-delimited message that need not be NUL-terminated. */
+static inline void nova_rethrow_scope_message(nova_str msg, NovaThrowKind kind,
                                            void* payload, NovaTypeId tid,
                                            NovaErrorChain* suppressed,
                                            const NovaThrowSite* site,
@@ -4489,7 +4496,6 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
         _nova_throw_site  = *site;
         if (trace) _nova_throw_trace = *trace;
     }
-    nova_str msg = nova_str_from_cstr(err_cstr);
     if (kind == NOVA_THROW_USER_TYPED) {
         nova_throw_typed_ex(msg, payload, tid, suppressed);
         return;  /* unreachable */
@@ -4501,6 +4507,15 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
     /* D414: a child string throw reaches its matching Fail only here,
      * just like the typed path above. Cleanup landings defer dispatch. */
     nova_fail_string_ex(msg, suppressed);
+}
+
+static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind kind,
+                                           void* payload, NovaTypeId tid,
+                                           NovaErrorChain* suppressed,
+                                           const NovaThrowSite* site,
+                                           const NovaThrowTrace* trace) {
+    nova_rethrow_scope_message(nova_str_from_cstr(err_cstr), kind, payload, tid,
+                               suppressed, site, trace);
 }
 
 /* Re-throw a scope's primary error out of the scope WITH its kind, its
@@ -5918,8 +5933,8 @@ static NovaStopMode _nova_blocking_stop_cb(void* handle) {
  *
  * Wake-before-park race covered by park_until fast-path predicate check:
  * if done=true before park_until is reached, returns immediately. */
-static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
-                                          void (*fn)(void*), void* arg) {
+static inline void nova_blocking_offload_impl(NovaFiberQueue* scope, int slot,
+        void (*fn)(void*), void* arg, bool interruptible) {
     NovaBlockingState st = { .scope = scope, .slot = slot, .fn = fn, .arg = arg };
     st.waiter = mco_running();
     nova_abool_init(&st.done, false);
@@ -5965,12 +5980,17 @@ static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
 
     /* Register для cancel-wake (D93). uv_cancel is thread-safe for work
      * requests; works for both driver-loop and worker-loop paths. */
-    nova_sched_register_pending(scope, slot, &st.work, _nova_blocking_stop_cb);
+    if (interruptible) nova_sched_register_pending(scope, slot, &st.work, _nova_blocking_stop_cb);
     /* Plan 83.4.1: park-until — возвращается только когда after_work_cb
      * установил done=true. Fast-path predicate check handles wake-before-park
      * race (if done=true already, returns immediately without yielding). */
     nova_sched_park_until(scope, slot, _nova_blocking_is_done, &st);
-    nova_sched_unregister_pending(scope, slot);
+    if (interruptible) nova_sched_unregister_pending(scope, slot);
+}
+
+static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
+                                          void (*fn)(void*), void* arg) {
+    nova_blocking_offload_impl(scope, slot, fn, arg, true);
 }
 
 /* Plan 83.11 Ф.3: predicate для park_until — Acquire-load packed_state.

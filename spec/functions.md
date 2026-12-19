@@ -102,6 +102,9 @@ value's type, the row specifies a minimum under
 minimum rule has one exception: a function value passes only from a
 slot that forbids both `Exclusive` and `SameThread` (D493).
 
+An `#os_thread` entry allows direct calls only. A function value cannot
+represent it. Returning a resource preserves its owner (D493, D441).
+
 A full closure does not inherit the enclosing function’s effects.
 A handler inside the body can handle an operation. A handler active
 only when the closure is created does not cover a later call.

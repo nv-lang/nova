@@ -520,6 +520,15 @@ pub enum DocAttr {
     DefaultHandler(Option<String>),
 }
 
+/// D441/D493: independent of the parameterless SameThread effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerContract {
+    OsThread,
+    CreateMain,
+    CreateCurrent,
+    Use(String),
+}
+
 /// Функция: и свободная, и метод (через `receiver`).
 ///
 /// Plan 123 baseline-fix (2026-06-02): `Default` derive — enables test
@@ -569,6 +578,7 @@ pub struct FnDecl {
     /// Plan 113 (D172): `#blocking` attribute перед `fn`.
     /// Runtime threadpool offload — callers wrap fn in uv_queue_work, fiber parks.
     pub blocking_attr: bool,
+    pub owner_contract: Option<OwnerContract>,
     /// Plan 154.1 (D268): `#impl(P1 + P2 + ...)` ведущий атрибут на МЕТОД-декларации
     /// (`fn T @m`) — opt-in объявление, что метод реализует метод протокола(ов) P.
     /// Checker валидирует подпись против P + привязывает P к receiver-типу

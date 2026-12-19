@@ -203,8 +203,8 @@ int nova_loop_defer_call(uv_loop_t* loop,
  * its own), so a function defined in runtime.c would be an undefined symbol
  * there. The body is the one call and nothing else: it is as async-signal-
  * safe as uv_async_send itself. */
-static inline void nova_wake_signal(uv_async_t* h) {
-    uv_async_send(h);
+static inline int nova_wake_signal(uv_async_t* h) {
+    return uv_async_send(h);
 }
 
 #ifdef __cplusplus

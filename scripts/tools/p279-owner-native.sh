@@ -16,7 +16,7 @@ for fault in none owner wait slot route; do
         owner) sed -i 's/if (slot->generation != ticket.generation) continue;/if (false) continue;/' "$work/nova_rt/runtime.c" ;;
         wait) sed -i 's/ticket.wait != slot->wait/false/' "$work/nova_rt/runtime.c" ;;
         slot) sed -i 's/ticket.slot != (uintptr_t)slot/false/' "$work/nova_rt/runtime.c" ;;
-        route) sed -i 's/if (uv_async_send(slot->bell)) abort();/nova_runtime_signal_main();/' "$work/nova_rt/runtime.c" ;;
+        route) sed -i 's/if (nova_wake_signal(slot->bell)) abort();/nova_runtime_signal_main();/' "$work/nova_rt/runtime.c" ;;
     esac
     clang -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -D_GNU_SOURCE \
         -DNOVA_USE_LIBUV=1 -DNOVA_GC_BOEHM -DGC_THREADS -I "$work" -I /usr/include/gc \

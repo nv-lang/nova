@@ -1041,7 +1041,7 @@ void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread) {
     slot->wait = 0;
     slot->next = owners;
     owners = slot;
-    nova_aint_init(&root->_nova_fiber_state, slot->generation);
+    nova_owner_publish_generation(root, slot->generation);
     uv_mutex_unlock(&owner_mu);
 }
 
@@ -1099,13 +1099,159 @@ bool nova_owner_notify(NovaOwnerTicket ticket) {
         if (ticket.wait && (ticket.slot != (uintptr_t)slot || !slot->armed ||
                             ticket.wait != slot->wait)) break;
         if (slot->bell) {
-            if (uv_async_send(slot->bell)) abort();
+            if (nova_wake_signal(slot->bell)) abort();
         } else nova_runtime_poke_bootstrap_driver();
         found = true;
         break;
     }
     uv_mutex_unlock(&owner_mu);
     return found;
+}
+
+/* D441. A dedicated call has a private root, cancellation scope and loop.
+ * Its caller stays parked until cleanup has finished, including when a
+ * cancel wins the race against thread creation or wake publication. */
+typedef struct {
+    NovaSpawnCtxBase root;
+    void (*body)(void *);
+    void *args;
+    NovaEffectSnapshot effects;
+    NovaFailFrame failure;
+    NovaThrowSite site;
+    NovaThrowTrace trace;
+    NovaCancelToken *token;
+    NovaOwnerTicket ticket;
+    mco_coro *caller;
+    nova_atomic_bool done;
+    bool failed;
+} NovaDedicatedCall;
+
+static void dedicated_entry(mco_coro *co) {
+    NovaDedicatedCall *call = mco_get_user_data(co);
+    nova_fail_push(&call->failure);
+    call->failure.dispatch_boundary = 1;
+    if (!setjmp(call->failure.jmp)) {
+        call->body(call->args);
+    } else {
+        call->site = _nova_throw_site;
+        call->trace = _nova_throw_trace;
+        call->failed = true;
+    }
+    nova_fail_pop();
+}
+
+static void dedicated_publish(void *arg) {
+    NovaDedicatedCall *call = arg;
+    nova_abool_store(&call->done, true);
+}
+
+static nova_bool dedicated_done(void *arg) {
+    NovaDedicatedCall *call = arg;
+    return nova_abool_load(&call->done);
+}
+
+static NovaStopMode dedicated_stop(void *arg) {
+    nova_cancel_token_cancel((NovaCancelToken *)arg);
+    return NOVA_STOP_ASYNC;
+}
+
+static void dedicated_run(void *arg) {
+    NovaDedicatedCall *call = arg;
+    nova_gc_register_my_thread();
+#if NOVA_FIBER_ARENA_ENABLED
+    nova_fiber_arena_register_native_stack();
+    nova_fiber_arena_init();
+#endif
+    uv_loop_t loop;
+    if (uv_loop_init(&loop)) abort();
+    _nova_current_loop = &loop;
+    nova_register_effect_storage(nova_forbid_top_slot());
+    nova_register_effect_storage((void**)&_nova_handler_Fail);
+    void (*reg)(void) = __atomic_load_n(&_nova_register_effects_fn, __ATOMIC_ACQUIRE);
+    if (reg) reg();
+    nova_effect_snapshot_restore(&call->effects);
+
+    NovaFiberQueue q;
+    nova_scope_init(&q);
+    nova_owner_enter(&call->root, false);
+    nova_cancel_token_bind(call->token, &q);
+    nova_fiber_spawn_into(&q, dedicated_entry, call);
+    nova_supervised_run_cancel(&q, call->token);
+    nova_owner_leave();
+    uv_run(&loop, UV_RUN_DEFAULT);
+    if (uv_loop_close(&loop)) abort();
+    _nova_current_loop = NULL;
+    nova_effect_roots_retract();
+#if NOVA_FIBER_ARENA_ENABLED
+    nova_fiber_arena_unregister_native_stack();
+    nova_fiber_arena_thread_exit();
+#endif
+    nova_goready_publish_to(call->ticket, call->caller, dedicated_publish, call);
+    nova_gc_unregister_my_thread();
+}
+
+typedef struct {
+    uv_thread_t thread;
+    bool joined;
+} NovaDedicatedJoin;
+
+static void dedicated_join(void *arg) {
+    NovaDedicatedJoin *join = arg;
+    if (nova_runtime_current_worker_id() >= 0) abort();
+    join->joined = uv_thread_join(&join->thread) == 0;
+}
+
+void nova_os_thread_call(void (*body)(void *), void *args) {
+    NovaFiberQueue *scope = _nova_active_scope;
+    int slot = _nova_active_slot;
+    mco_coro *caller = mco_running();
+    NovaDedicatedCall *call = nova_alloc(sizeof(*call));
+    call->root._nova_worker_slot = call->root._nova_parent_slot = -1;
+    call->caller = caller;
+    call->body = body;
+    call->args = args;
+    call->token = nova_cancel_token_new();
+    nova_abool_init(&call->done, false);
+    nova_effect_snapshot_save(&call->effects);
+    int mark = 0;
+    if (caller) {
+        mark = nova_sched_wait_mark(scope, slot);
+        call->ticket = nova_owner_arm(nova_owner_generation(_nova_fiber_base(caller)));
+        nova_sched_register_pending(scope, slot, call->token, dedicated_stop);
+    }
+    NovaDedicatedJoin join = {0};
+    int rc = uv_thread_create(&join.thread, dedicated_run, call);
+    if (caller) {
+        if (!rc) nova_sched_park_until(scope, slot, dedicated_done, call);
+        nova_sched_unregister_pending(scope, slot);
+        nova_owner_disarm(call->ticket);
+    }
+    if (rc) NOVA_THROW("cannot create dedicated OS thread");
+    /* Submit only after the child has drained its loop. Joining a live
+     * body in the pool could starve nested offloads. A queued join must
+     * survive cancellation, unlike an ordinary blocking operation. */
+    if (caller && nova_runtime_current_worker_id() >= 0) {
+        nova_blocking_offload_impl(_nova_active_scope, _nova_active_slot,
+                                    dedicated_join, &join, false);
+    } else {
+        dedicated_join(&join);
+    }
+    if (!join.joined) abort();
+    if (caller) {
+        NovaFiberQueue *cancelled = nova_sched_fiber_cancelled_scope();
+        if (cancelled) nova_sched_wait_cancelled(cancelled);
+        nova_sched_wait_interrupt_note(scope, slot, mark);
+    }
+    if (call->failed) {
+        NovaFailFrame *f = &call->failure;
+        if (f->error_kind == NOVA_THROW_CANCEL) {
+            nova_throw_cancel_reason(f->error_msg, f->error_reason_ptr);
+        } else {
+            nova_rethrow_scope_message(f->error_msg, f->error_kind, f->error_user_payload,
+                                       f->error_user_type_id, f->error_suppressed,
+                                       &call->site, &call->trace);
+        }
+    }
 }
 
 /* ── Plan 83.6: per-worker SpawnCtx pool implementation ─────────── */

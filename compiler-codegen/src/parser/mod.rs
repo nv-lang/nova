@@ -1996,6 +1996,8 @@ impl Parser {
         // form `#cancel_safe\nexternal fn ...` работала (attribute может
         // стоять перед `external`). Дополнительный pass позже подберёт
         // attribute если он был между `external` и `fn`.
+        let mut owner = None;
+        self.parse_owner_contract(&mut owner)?;
         let pre_cancel_safe = self.parse_cancel_safe_attr();
         // Plan 214 (D429): pre-parse `#coerce` here too — mirrors
         // `pre_cancel_safe` exactly. Authors write `#coerce` on its own line
@@ -2078,6 +2080,7 @@ impl Parser {
         // Plan 91.12 Ф.-1 (D282): `extern "nova" fn` / `extern "C" fn` — canonical FFI syntax.
         // `external fn` keyword retracted (E_EXTERNAL_FN_RETRACTED): use `extern "nova" fn`.
         // `external type X` retracted (E_EXTERNAL_TYPE_RETRACTED); types/mod.rs enforces this.
+        self.parse_owner_contract(&mut owner)?;
         let (is_external, extern_abi) = if self.eat(&TokenKind::KwExternal).is_some() {
             // `external type X` — let parse proceed; types/mod.rs emits E_EXTERNAL_TYPE_RETRACTED.
             // `external fn` — hard error here.
@@ -2178,8 +2181,14 @@ impl Parser {
                 coerce_attr = true;
                 progressed = true;
             }
+            progressed |= self.parse_owner_contract(&mut owner)?;
             self.reject_thread_affine()?;
             if !progressed { break; }
+        }
+        if let Some((_, span)) = &owner {
+            if !matches!(self.peek().kind, TokenKind::KwFn) {
+                return Err(Diagnostic::new("[E_OWNER_CONTRACT] expected a function declaration", *span));
+            }
         }
         if !matches!(realtime_attr, RealtimeAttr::None)
             && !matches!(self.peek().kind, TokenKind::KwFn)
@@ -2333,7 +2342,7 @@ impl Parser {
             ));
         }
         let parsed = match self.peek().kind {
-            TokenKind::KwFn => Item::Fn(self.parse_fn(is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
+            TokenKind::KwFn => Item::Fn(self.parse_fn(owner, is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
             TokenKind::KwType => {
                 let mut decl = self.parse_type_decl(is_export, is_external, type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?;
                 if coerce_attr {
@@ -2563,6 +2572,40 @@ impl Parser {
         // Skip newline после атрибута, чтобы `fn` шёл на следующей строке.
         self.skip_newlines();
         Ok(if nogc { RealtimeAttr::RealtimeNogc } else { RealtimeAttr::Realtime })
+    }
+
+    fn parse_owner_contract(&mut self, owner: &mut Option<(OwnerContract, Span)>) -> Result<bool, Diagnostic> {
+        if matches!(self.peek().kind, TokenKind::Hash) {
+            let TokenKind::Ident(name) = &self.peek_at(1).kind else { return Ok(false) };
+            if !matches!(name.as_str(), "os_thread" | "owner_create" | "owner_use") {
+                return Ok(false);
+            }
+            if let Some((_, first)) = owner {
+                return Err(Diagnostic::new("[E_OWNER_CONTRACT] only one owner contract is allowed", *first));
+            }
+            let name = name.clone();
+            let span = self.peek().span;
+            self.bump();
+            self.bump();
+            let contract = if name == "os_thread" {
+                OwnerContract::OsThread
+            } else {
+                self.expect(&TokenKind::LParen)?;
+                let (arg, _) = self.parse_ident()?;
+                self.expect(&TokenKind::RParen)?;
+                match (name.as_str(), arg.as_str()) {
+                    ("owner_use", _) => OwnerContract::Use(arg),
+                    (_, "main") => OwnerContract::CreateMain,
+                    (_, "current") => OwnerContract::CreateCurrent,
+                    _ => return Err(Diagnostic::new(
+                        "[E_OWNER_CONTRACT] expected `#owner_create(main)` or `#owner_create(current)`", span)),
+                }
+            };
+            *owner = Some((contract, span));
+            self.skip_newlines();
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Plan 113 (D172): parse `#blocking` attribute перед fn-declaration.
@@ -3873,7 +3916,7 @@ impl Parser {
 
     // ─── fn ──────────────────────────────────────────────────────────────
 
-    fn parse_fn(&mut self, is_export: bool, is_external: bool, extern_abi: Option<String>, realtime_attr: RealtimeAttr, blocking_attr: bool, cancel_safe_attr: bool, coerce_attr: bool, impl_protocols: Vec<String>, contract_attrs: ContractAttrs, doc: Option<crate::ast::DocBlock>, doc_attrs: Vec<crate::ast::DocAttr>, file_private: bool) -> Result<FnDecl, Diagnostic> {
+    fn parse_fn(&mut self, owner: Option<(OwnerContract, Span)>, is_export: bool, is_external: bool, extern_abi: Option<String>, realtime_attr: RealtimeAttr, blocking_attr: bool, cancel_safe_attr: bool, coerce_attr: bool, impl_protocols: Vec<String>, contract_attrs: ContractAttrs, doc: Option<crate::ast::DocBlock>, doc_attrs: Vec<crate::ast::DocAttr>, file_private: bool) -> Result<FnDecl, Diagnostic> {
         let start = self.peek().span;
         self.expect(&TokenKind::KwFn)?;
 
@@ -4322,6 +4365,30 @@ impl Parser {
         };
         // Plan 51 Ф.2: `=>`-тело — record-литерал ⇒ тип ровно один раз.
         Self::check_record_lit_type_once(&return_type, receiver.as_ref(), &body)?;
+        if let Some((contract, span)) = &owner {
+            let invalid = |reason: &str| Diagnostic::new(format!("[E_OWNER_CONTRACT] {reason}"), *span);
+            if matches!(contract, OwnerContract::OsThread) {
+                if name == "main" && receiver.is_none() {
+                    return Err(invalid("main is the process entry and cannot be an `#os_thread` entry"));
+                }
+                if is_external || blocking_attr || !matches!(realtime_attr, RealtimeAttr::None) {
+                    return Err(invalid("`#os_thread` requires a Nova body without `#blocking` or `#realtime`"));
+                }
+            } else {
+                if !is_external || !effects.iter().any(|e| matches!(e, TypeRef::Named { path, .. }
+                    if path.len() == 1 && path[0] == "SameThread")) {
+                    return Err(invalid("owner contracts require an extern function with SameThread"));
+                }
+                match contract {
+                    OwnerContract::Use(param) if !params.iter().any(|p| &p.name == param) =>
+                        return Err(invalid("`#owner_use` must name a resource parameter")),
+                    OwnerContract::CreateMain | OwnerContract::CreateCurrent
+                        if matches!(return_type, None | Some(TypeRef::Unit(_) | TypeRef::Tuple(..))) =>
+                        return Err(invalid("`#owner_create` requires a single resource result")),
+                    _ => {}
+                }
+            }
+        }
         Ok(FnDecl {
             return_isolated,
             doc,
@@ -4341,6 +4408,7 @@ impl Parser {
             span: start.merge(end_span),
             realtime_attr,
             blocking_attr,
+            owner_contract: owner.map(|(contract, _)| contract),
             cancel_safe_attr,
             // Plan 214 (D429): `#coerce` ведущий атрибут перед `fn`.
             coerce_attr,
