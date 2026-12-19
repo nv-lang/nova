@@ -32,11 +32,27 @@ sed 's/module probe/module mutant/' "$work/probe.nv" | \
 for name in probe cancel mutant; do
     "$nova" build --strict-effects "$work/$name.nv" -o "$work/$name"
 done
+run_owner_case() {
+    local name=$1 rc=0
+    timeout -k 2 10 "$work/$name" >"$work/log" 2>&1 || rc=$?
+    case $rc in
+        124|137|143)
+            echo "$name ($NOVA_MAXPROCS workers) timed out after 10s, no verdict" >&2
+            exit 124 ;;
+    esac
+    if [[ $name == mutant ]]; then
+        if (( rc != 0 )) && grep -q 'panic: wrong entry' "$work/log"; then return 0; fi
+    elif (( rc == 0 )) && [[ $(<"$work/log") == "$2" ]]; then
+        return 0
+    fi
+    echo "$name ($NOVA_MAXPROCS workers) failed with status $rc" >&2
+    cat "$work/log" >&2
+    exit 1
+}
 for workers in 1 4; do
     export NOVA_MAXPROCS=$workers
     echo "Dedicated owner checks on $workers worker(s)"
-    [[ $(timeout -k 2 10 "$work/probe") == 42 ]]
-    [[ $(timeout -k 2 10 "$work/cancel") == $'cleanup\ncleanup\njoined' ]]
-    if timeout -k 2 10 "$work/mutant" >"$work/log" 2>&1; then exit 1; fi
-    grep -q 'panic: wrong entry' "$work/log"
+    run_owner_case probe 42
+    run_owner_case cancel $'cleanup\ncleanup\njoined'
+    run_owner_case mutant
 done
