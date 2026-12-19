@@ -22724,7 +22724,29 @@ impl<'a> TypeCheckCtx<'a> {
             }
             return;
         }
-        let Some(obj_tr) = self.infer_expr_type(obj, scope) else { return; };
+        let inferred = self.infer_expr_type(obj, scope);
+        // #2535: a sum has no fields of its payload. As in #1456, use
+        // the checker channel for receivers not typed by local inference.
+        if !is_call_func {
+            let fallback = if inferred.is_none() && obj.id.is_set() {
+                self.resolved_types_buf.borrow().get(&obj.id)
+                    .and_then(|rt| Self::resolved_to_typeref(rt, obj.span))
+            } else {
+                None
+            };
+            if let Some(TypeRef::Named { path, .. }) =
+                inferred.as_ref().or(fallback.as_ref()).map(|t| t.strip_modifiers())
+            {
+                if let Some(sum) = path.last().filter(|n| matches!(n.as_str(), "Option" | "Result")) {
+                    errors.push(Diagnostic::new(
+                        format!("[E7320] no field `{name}` on type `{sum}` -- match the variant before accessing its payload"),
+                        span,
+                    ));
+                    return;
+                }
+            }
+        }
+        let Some(obj_tr) = inferred else { return; };
         // Plan 118 D216 §5: auto-deref one level для typed pointer `*T` —
         // permissive в type-checker (skip f3 not-found error so codegen может
         // attempt arrow `p->field`). Full proper auto-deref resolution
