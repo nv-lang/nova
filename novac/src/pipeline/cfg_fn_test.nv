@@ -208,7 +208,7 @@ test "cfg target reaches selected generic instantiation and emitted body" {
     ro wrows = functions_in(windows.tree)
     ro wroute = decl_fn_row(wrows[0], windows.ctx) ?? no_row()
     mut wreach = reachable(windows.tree, windows.ctx, wout)
-    ro (wiags, winst) = instances_of(windows.tree, windows.src, windows.ctx, wreach, []Node.new())
+    ro (wiags, winst) = instances_of(windows.tree, windows.src, windows.ctx, wreach, []Node.new(), wout)
     assert(wiags.len() == 0, messages(wiags))
     assert(winst.len() == 1 && winst[0].row == wroute)
     ro (wemit_diags, wc) = compile_to_c_with_embeds(text, []Node.new(), InteropTable.new(),
@@ -225,7 +225,7 @@ test "cfg target reaches selected generic instantiation and emitted body" {
     ro lrows = functions_in(linux.tree)
     ro lroute = decl_fn_row(lrows[1], linux.ctx) ?? no_row()
     mut lreach = reachable(linux.tree, linux.ctx, lout)
-    ro (liags, linst) = instances_of(linux.tree, linux.src, linux.ctx, lreach, []Node.new())
+    ro (liags, linst) = instances_of(linux.tree, linux.src, linux.ctx, lreach, []Node.new(), lout)
     assert(liags.len() == 0, messages(liags))
     assert(linst.len() == 1 && linst[0].row == lroute)
     ro (lemit_diags, lc) = compile_to_c_with_embeds(text, []Node.new(), InteropTable.new(),

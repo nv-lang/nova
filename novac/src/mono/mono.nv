@@ -52,6 +52,7 @@ export type Instance value {
 /// element is an `Instance`; a flag on the row could not tell `id[int]` from
 /// `id[str]`, which is the whole point of E2-b2.
 export type Reach {
+    walked []bool /// rows whose file-channel calls have already been visited
     seen []bool /// indexed by fn row; true = a NON-generic callable reached from a root
     inst []Instance /// generic callables reached, one element per substitution
     subst []TyId /// flat pool of substitution arguments, addressed by Instance
@@ -129,11 +130,13 @@ export fn reachable_in_program(file Node, ctx Ctx, out CheckOut, wanted CNames) 
 /// The walk behind both doors: `in_program` decides whether a unit without an
 /// entry point has roots at all.
 fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) -> Reach {
+    mut walked = []bool.new()
     mut seen = []bool.new()
     // One flag per callable row: the COUNT is the whole loop, so the cursor
     // was carrying no information (owner 2026-08-22).
     for _ in 0..ctx.fns.rows.len() {
         seen.push(false)
+        walked.push(false)
     }
     mut inst = []Instance.new()
     mut subst = []TyId.new()
@@ -159,7 +162,7 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
         // point and is reached from the others: its walk goes on.
         None => {
             if !in_program {
-                return Reach { seen, inst, subst, ptypes }
+                return Reach { walked, seen, inst, subst, ptypes }
             } else {
                 // Rooted above, by what the other units call.
             }
@@ -213,6 +216,15 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
             // Not a module value: the fixpoint below judges it.
         }
     }
+    mut reach = Reach { walked, seen, inst, subst, ptypes }
+    reach.close_local(decls_of_file, ctx, out)
+    reach
+}
+
+/// Specialization can discover a new ordinary local method. Its body
+/// belongs to the file channel, not the instance that first called it.
+/// Follow these edges to closure before deciding the worklist is empty.
+export fn Reach mut @close_local(decls_of_file []Node, ctx Ctx, out CheckOut) -> () {
     mut grew = true
     while grew {
         grew = false
@@ -223,8 +235,9 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
                 // file: there is nothing to walk from.
                 None => continue
                 Some(row) => {
+                    if raw_row(row) >= @walked.len() || @walked[raw_row(row)] { continue }
                     if !has_selected_fn(out, row) { continue }
-                    if raw_row(row) >= seen.len() {
+                    if raw_row(row) >= @seen.len() {
                         continue
                     } else {
                         // The row addresses the flag vector, so it can be read.
@@ -234,13 +247,14 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
                     // enters `seen` (it is not emitted as one function), so
                     // without the second half its body's callees would never
                     // be walked and whatever it calls would go unemitted.
-                    ro reached = seen[raw_row(row)] || has_row_instance(inst, row)
+                    ro reached = @seen[raw_row(row)] || has_row_instance(@inst, row)
                     if !reached {
                         continue
                     } else {
                         // Reached: its callees are worth walking.
                     }
-                    if mark_callees(c, ctx, out, seen, inst, subst, ptypes) {
+                    @walked[raw_row(row)] = true
+                    if mark_callees(c, ctx, out, @seen, @inst, @subst, @ptypes) {
                         grew = true
                     } else {
                         // This body added nothing new this round; the loop
@@ -250,8 +264,6 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
             }
         }
     }
-
-    Reach { seen, inst, subst, ptypes }
 }
 
 /// True when the callable row was selected for this unit

@@ -133,7 +133,7 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
             // Accepted: its reachable set and instances follow.
         }
         mut reach = reachable_in_program(tree, ctx, chan, wanted)
-        ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls)
+        ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls, chan)
         if idiags.len() > 0 {
             for d in derived_named(idiags, fr) {
                 diags.push(named_by_file(u, d))
