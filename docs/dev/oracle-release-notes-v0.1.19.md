@@ -207,6 +207,11 @@ paths to the intended slow files and enable their categories with `--full`.
 ## Fixed
 
 - A child that sleeps inside a parallel loop launched by a detached task wakes on its worker even when only one worker is available.
+- Nested `Result` constructors and patterns use the type of each payload. Returning a resource through `Err(Ok(resource))` transfers ownership to the caller without running cleanup at the return site.
+- If the native compiler writes a warning to standard error and the build failure to standard output, the CLI now shows both messages.
+- Record literals and field reads on parameters use the declaration selected by the import alias when two modules define records with the same name.
+- Generic methods that accept a sum type now wrap eligible arguments in the selected variant. For example, inserting a string into a map of JSON values evaluates the argument once and stores a JSON string.
+- A single violation of an `Exclusive` requirement at a fiber boundary produces one diagnostic. An independent thread ownership violation at the same call still gets its own diagnostic.
 - A selectively imported function keeps its identity when a local type has the same original name.
 
 - If the runtime cannot queue an asynchronous file close, it closes the
