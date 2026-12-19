@@ -105,6 +105,10 @@ slot that forbids both `Exclusive` and `SameThread` (D493).
 An `#os_thread` entry allows direct calls only. A function value cannot
 represent it. Returning a resource preserves its owner (D493, D441).
 
+A sequential wrapper need not declare `Exclusive`. The compiler tracks the
+resources used by its calls through callbacks and handlers at the point
+of invocation. See [resource access contracts](effects.md) (D493).
+
 A full closure does not inherit the enclosing function’s effects.
 A handler inside the body can handle an operation. A handler active
 only when the closure is created does not cover a later call.

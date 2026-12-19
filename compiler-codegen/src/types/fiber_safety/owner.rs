@@ -133,7 +133,7 @@ pub(super) fn note_catch<'a>(
     });
 }
 
-fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
+pub(super) fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
     f.decls.iter().enumerate().rev().find_map(|(i, d)| {
         if d.name != name || d.span.end > pos || d.init.is_some_and(|e| pos < e.span.end) {
             return None;

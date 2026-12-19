@@ -255,6 +255,33 @@ from a fiber boundary, a function slot still accepts any value whose
 row contains the slot's effects, marker or not (D448). To restrict
 ordinary effect operations while a block runs, use a `forbid` block.
 
+**Exclusive resource access (0.1.19, #2548).** The compiler tracks the
+resources used by an `Exclusive` call separately from its effect row.
+A sequential wrapper need not declare the marker. Its calls still carry
+the requirements of the operations it performs, including methods,
+invoked callbacks and the handlers active when an operation runs.
+Handler captures are checked independently.
+
+An `extern` with `Exclusive` may have one trusted access contract.
+`#exclusive_use(conn)` or `#exclusive_use(src, dst)` lists all protected
+formal parameters without duplicates. `#exclusive_fresh(db)` also
+guarantees that every valid result is a fresh independent resource.
+Creation requires a single result and permits an empty list
+(`#exclusive_fresh()`). The binding author must ensure the list is
+complete, guarantee freshness, prevent hidden retention and check success
+before use. Neither attribute establishes thread ownership.
+
+Copying, wrapping, extracting or returning an existing handle preserves
+its origin. Different names, types or calls to an unknown factory do not
+prove independence. A structured group may use a proven isolated resource
+directly or through a resolved wrapper. From launch until guaranteed
+join, the child's accesses must be disjoint from those of siblings and
+the parent's continuation, including the tail expression (D414 §4).
+After join the caller may again use a live resource it still owns.
+Join does not restore moved values. Unknown origins, unproven isolation
+and opaque `Exclusive` calls without a contract prevent transfer.
+Capture checks, slot prohibitions, D503 and `SameThread` still apply.
+
 The independent marker `SameThread` requires the same OS thread. Write
 it without arguments in an effect row or a prohibition. The compiler
 infers the owner separately and preserves it through calls, captures,

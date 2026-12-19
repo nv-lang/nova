@@ -92,6 +92,7 @@
 // silent gap — see the PROGRESS doc's numbers.
 
 mod callbacks;
+mod resources;
 mod owner;
 
 use std::collections::{HashMap, HashSet};
@@ -4080,6 +4081,8 @@ struct Frame<'a> {
     decls: Vec<Decl<'a>>,
     closures: Vec<ClosureInfo>,
     boundaries: Vec<Span>,
+    groups: Vec<Span>,
+    loops: Vec<Span>,
     uses: Vec<Use>,
     generics: Vec<GenericParam>,
     receiver_type: Option<TypeRef>,
@@ -4769,6 +4772,8 @@ impl<'a> Collector<'a> {
                 decls,
                 closures: Vec::new(),
                 boundaries: Vec::new(),
+                groups: Vec::new(),
+                loops: Vec::new(),
                 uses: Vec::new(),
                 generics,
                 receiver_type,
@@ -5003,6 +5008,12 @@ impl<'a> Collector<'a> {
     }
 
     fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        match &e.kind {
+            ExprKind::For { .. } | ExprKind::Loop { .. } | ExprKind::While { .. }
+            | ExprKind::WhileLet { .. } => self.frame.loops.push(e.span),
+            ExprKind::Supervised { body, .. } => self.frame.groups.push(body.span),
+            _ => {}
+        }
         // `Role::Return` is the frame's own: a `return` written in a nested
         // body hands its value to that body, not out of the frame.
         let role = if role == Role::Return && ic != 0 { Role::Read } else { role };
@@ -5361,6 +5372,7 @@ struct JudgeCtx<'a> {
     resolved: &'a HashMap<ExprId, Span>,
     by_span: HashMap<Span, &'a FnDecl>,
     affine: HashSet<Span>,
+    isolated: HashSet<ExprId>,
     launches: HashSet<ExprId>,
     all: &'a [Collected<'a>],
     /// A named fn's declaration, by address, to its collected frame.
@@ -6611,6 +6623,13 @@ fn returned_row(&self) -> RetVerdict {
                             let callee = self.cx.targets.get(&func.id)
                                 .map(|fd| fd.name.clone())
                                 .unwrap_or_else(|| Self::render_value(func));
+                            let mut row = row;
+                            // Resource isolation discharges only the exact Exclusive marker.
+                            if self.cx.isolated.contains(id) {
+                                if let Row::Exact { marked } = &mut row {
+                                    marked.exclusive = false;
+                                }
+                            }
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
                     }
@@ -6780,6 +6799,7 @@ pub fn check_exclusive(
         }
     }
     let mut cx = JudgeCtx {
+        isolated: HashSet::new(),
         launches: HashSet::new(),
         resolved,
         by_span,
@@ -6794,7 +6814,9 @@ pub fn check_exclusive(
         judging: std::cell::RefCell::new(Vec::new()),
     };
     cx.launches = owner::check(&cx, errors);
-    let inherited = callbacks::inherited(&cx);
+    let mut contexts = HashMap::new();
+    let inherited = callbacks::inherited(&cx, &mut contexts);
+    cx.isolated = resources::check(&cx, &contexts, errors);
     // Type fields are module-level: their `forbid` is checked once below.
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
