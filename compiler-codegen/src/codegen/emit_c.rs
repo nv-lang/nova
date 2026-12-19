@@ -24046,9 +24046,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     /// Plan 59: emit field-wise copy for mono'd tuple return value. Если
     /// types match — simple `T tmp = val;`. Если mismatch (mono'd tuples
-    /// of same arity, different element types) — emit per-field assignment
-    /// with cast: `T tmp; tmp.f0 = (E1)val.f0; ...`. Bit-compatible value
-    /// types (nova_int, void*, fn pointer) round-trip transparently.
+    /// of same arity, different element types) — emit per-field assignment.
+    /// Keep scalar and pointer casts, and assign compatible aggregates directly.
     fn emit_tuple_return_stash(&mut self, ret_ty: &str, tmp: &str, val: &str, actual_ty: &str) {
         // [#1349] payload → Result[T,E]: a fn's tail (an `r?` tail unwrapping
         // to the Ok payload, or an explicit `return X` under an active defer
@@ -24075,7 +24074,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(elem_tys) = Self::parse_mono_tuple_elements(ret_ty) {
             self.line(&format!("{} {};", ret_ty, tmp));
             for (i, ety) in elem_tys.iter().enumerate() {
-                self.line(&format!("{}.f{} = ({}){}.f{};", tmp, i, ety, val, i));
+                let field = format!("{val}.f{i}");
+                let assigned = if Self::is_struct_c_type(ety) && !ety.ends_with('*') {
+                    field
+                } else {
+                    format!("({ety}){field}")
+                };
+                self.line(&format!("{tmp}.f{i} = {assigned};"));
             }
         } else {
             self.line(&format!("{} {} = {};", ret_ty, tmp, val));

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 9 2 3
+module standalone.t_c2440_tuple_fixed_field
+
+fn nested_tuple() -> (int, [2](int, int)) {
+    (9, [(1, 2), (3, 4)])
+}
+
+fn main() Io -> () {
+    ro (tag, pairs) = nested_tuple()
+    println("${tag} ${pairs[0].1} ${pairs[1].0}")
+}
