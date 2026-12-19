@@ -87,10 +87,11 @@ fn main() {\n\
 
     // Unsigned 64-bit slots must bypass the signed formatter.
     ro (d3c, c3c) = compile_to_c("fn idu(x u64) -> u64 => x\nfn main() {\n\
- println(\"u \${idu(7)}\")\n\
+ ro unsigned_probe = idu(7)\n\
+ println(\"u \${unsigned_probe}\")\n\
 }", std)
     assert(d3c.len() == 0, messages(d3c))
-    assert(c3c.contains("Nova_StringBuilder_method_append(_novac_isb_t") && c3c.contains(", nova_uint_to_str("), c3c)
+    assert(c3c.contains("nova_uint_to_str(unsigned_probe)"), c3c)
 
     // A nested interpolation (a live slot inside a slot's string) refuses
     // by name -- the lexer splits one level, and the I1 judge that used to

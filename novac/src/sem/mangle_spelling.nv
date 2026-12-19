@@ -278,7 +278,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
 export fn error_type_key(ctx Ctx, t TyId) -> str {
     ro kind = ctx.tys.kind_of(t)
     // Layout names erase newtypes inside tuples. Dispatch needs source identity.
-    if kind == TypeKind.TkTuple { return framed_error_key(ctx, t, "Tuple") }
+    if shape_of(ctx, t) == RecordShape.AnonPositionalTuple { return framed_error_key(ctx, t, "Positional") }
     if kind == TypeKind.TkFn { return framed_error_key(ctx, t, "Fn") }
     if kind == TypeKind.TkPtr {
         ro prefix = if ctx.tys.ptr_is_mut(t) { "MutPtr" } else { "Ptr" }
