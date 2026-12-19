@@ -1,7 +1,7 @@
-module standalone.t2556_structural_bound // EXPECT_STDOUT 42
-type View protocol {
-    @size() -> int
-}
+// EXPECT_STDOUT 42
+module standalone.t2556_structural_bound
+type View protocol { @size() -> int }
+
 type Label { n int }
 type Panel { m int, x int }
 fn Label @size() -> int => @n
