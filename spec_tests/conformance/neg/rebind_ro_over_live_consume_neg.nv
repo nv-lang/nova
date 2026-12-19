@@ -9,7 +9,7 @@ module neg.rebind_ro_over_live_consume_neg
 type NRbBox consume {
     v int,
 }
-fn NRbBox consume @close() -> () { () }
+fn NRbBox consume @close() -> () { consume @ }
 fn NRbBox @touch() -> () { () }
 
 test "should not compile" {

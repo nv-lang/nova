@@ -7,8 +7,8 @@ type Tx consume {
     id int,
 }
 
-fn Tx consume @commit() -> () { () }
-fn Tx consume @rollback() -> () { () }
+fn Tx consume @commit() -> () { consume @ }
+fn Tx consume @rollback() -> () { consume @ }
 
 fn begin() -> Tx => { id: 1 }
 

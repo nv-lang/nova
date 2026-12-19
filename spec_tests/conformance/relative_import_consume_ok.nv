@@ -11,7 +11,7 @@ export type Connection consume {
     port int,
 }
 
-export fn Connection consume @close() -> () { () }
+export fn Connection consume @close() -> () { consume @ }
 
 fn Connection_make(host str, port int) -> Connection => {
     host,

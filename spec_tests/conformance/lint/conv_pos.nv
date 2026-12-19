@@ -80,7 +80,7 @@ fn redundant_of() -> []int {
 // std-типов и этот сайт НЕ видело.
 type Lease consume { ro id int }
 fn Lease consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn Lease consume @close() -> () { }
+fn Lease consume @close() -> () { consume @ }
 fn lease_take(n int) -> Lease => { id: n }
 
 fn lease_hold() -> () {

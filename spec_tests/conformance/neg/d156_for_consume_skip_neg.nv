@@ -7,7 +7,7 @@ type Tx consume {
     id int,
 }
 
-fn Tx consume @commit() -> () { () }
+fn Tx consume @commit() -> () { consume @ }
 
 test "for consume без потребления элемента — error" {
     ro txs = [Tx { id: 1 }, Tx { id: 2 }]

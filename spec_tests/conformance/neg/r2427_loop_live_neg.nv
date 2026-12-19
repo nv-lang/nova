@@ -4,7 +4,7 @@ module neg.r2427_loop_live_neg
 
 type Token consume { id int }
 fn Token consume @cleanup(_outcome ScopeOutcome) Io -> () { print("cleanup") }
-fn Token consume @release() -> () {}
+fn Token consume @release() -> () { consume @ }
 
 fn probe(count int) -> () {
     consume held = Token { id: 1 }

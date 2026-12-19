@@ -8,7 +8,7 @@ type D86NegRes consume {
     id int,
 }
 
-fn D86NegRes consume @close() -> () { () }
+fn D86NegRes consume @close() -> () { consume @ }
 
 fn d86_neg_try_open(ok bool) -> Result[D86NegRes, str] {
     if ok { Ok(D86NegRes { id: 1 }) } else { Err("boom") }

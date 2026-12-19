@@ -14,7 +14,7 @@ type D157TupleReqElem consume {
     id int,
 }
 
-fn D157TupleReqElem consume @close() -> () { () }
+fn D157TupleReqElem consume @close() -> () { consume @ }
 
 fn dial() -> Result[(D157TupleReqElem, int), str] =>
     Ok((D157TupleReqElem { id: 1 }, 2))

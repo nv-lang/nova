@@ -24,7 +24,7 @@ type X5cRes consume { n int, tag str }
 
 fn X5cRes consume @cleanup(_o ScopeOutcome) Io -> () { println("${@tag}: released before the handler") }
 
-fn X5cRes consume @close() -> () { () }
+fn X5cRes consume @close() -> () { consume @ }
 
 fn make(n int, tag str) -> X5cRes { X5cRes { n, tag } }
 

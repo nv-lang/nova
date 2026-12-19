@@ -14,7 +14,7 @@ module spec_tests.conformance
 type RbBox consume {
     v int,
 }
-fn RbBox consume @into_val() -> int => @v
+fn RbBox consume @into_val() -> int { ro result = @v; consume @; result }
 
 test "B3: `ro x = 1; ro x = x + 1` → x == 2 (D347)" {
     ro x = 1

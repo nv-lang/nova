@@ -14,6 +14,7 @@ type Builder consume {
 // ❌ consume + -> @ несовместимы (D8 / D133).
 fn Builder consume @prepare() -> @ {
     @
+    consume @
 }
 
 test "consume + -> @ — parse error" {

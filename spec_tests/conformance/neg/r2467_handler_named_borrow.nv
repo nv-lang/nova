@@ -3,7 +3,7 @@ module neg.r2467_handler_named_borrow
 
 type Ticket consume { tag int }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
-fn Ticket consume @close() -> () {}
+fn Ticket consume @close() -> () { consume @ }
 type Sink effect { fn take(t Ticket) -> int }
 
 fn main() -> () {

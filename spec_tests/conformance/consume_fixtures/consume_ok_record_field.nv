@@ -17,8 +17,8 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
-fn Transaction consume @rollback() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
+fn Transaction consume @rollback() -> () { consume @ }
 
 // Record с consume-полем — обязан быть declared `consume` (D4).
 type TxState consume {
@@ -29,10 +29,12 @@ type TxState consume {
 // Consume-метод record'а: на exit'е consume-поля могут быть Consumed (D5).
 fn TxState consume @commit() -> () {
     @tx.commit()                               // @.tx → Consumed ✅
+    consume @
 }
 
 fn TxState consume @rollback() -> () {
     @tx.rollback()                             // @.tx → Consumed ✅
+    consume @
 }
 
 test "record consume-полем + consume-метод record'а" {

@@ -13,8 +13,8 @@ export type DbConnection consume {
     id int,
 }
 
-export fn DbConnection consume @cleanup() -> () { () }    // satisfies Resource_crosspkgconsumeviaprotocolok.cleanup
-export fn DbConnection consume @close() -> () { () }
+export fn DbConnection consume @cleanup() -> () { consume @ }    // satisfies Resource_crosspkgconsumeviaprotocolok.cleanup
+export fn DbConnection consume @close() -> () { consume @ }
 
 fn DbConnection_make(id int) -> DbConnection => { id }
 export fn DbConnection_open(id int) -> DbConnection => DbConnection_make(id)

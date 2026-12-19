@@ -19,7 +19,7 @@ fn Mv379Half consume @cleanup(_outcome ScopeOutcome) -> () => ()
 // arguments, so they owe a release. Until provenance was recorded per
 // binding, a `consume` parameter was freed by the D432 exemption that the
 // codegen does not back for it, and these three helpers leaked silently.
-fn Mv379Half consume @close() -> () => ()
+fn Mv379Half consume @close() -> () { consume @ }
 
 fn mv379_pump2(consume x Mv379Half, consume y Mv379Half) -> () {
     ro _a = x.id

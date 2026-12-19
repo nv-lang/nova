@@ -8,7 +8,7 @@ module spec_tests.conformance
 type Transaction5 consume {
     id int,
 }
-fn Transaction5 consume @commit() -> () { () }
+fn Transaction5 consume @commit() -> () { consume @ }
 
 test "for consume tx in vec — каждый element consume'ится в arm'е" {
     // Inline literals → no named consume-obligations outside loop.

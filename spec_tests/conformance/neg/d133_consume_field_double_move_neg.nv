@@ -5,7 +5,7 @@
 module neg.d133_consume_field_double_move_neg
 
 type FcdInner consume { id int }
-fn FcdInner consume @close() -> () { () }
+fn FcdInner consume @close() -> () { consume @ }
 fn fcd_open(n int) -> FcdInner => { id: n }
 
 type FcdPair consume {
@@ -15,6 +15,7 @@ type FcdPair consume {
 fn FcdPair consume @shutdown() -> () {
     @a.close()
     @b.close()
+    consume @
 }
 
 test "двойной move в два consume-поля — ошибка" {

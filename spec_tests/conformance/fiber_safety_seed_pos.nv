@@ -51,7 +51,7 @@ fn Linear mut @bump() -> @ {
 
 fn Linear @value() -> int => @n
 
-fn Linear consume @discard() {}
+fn Linear consume @discard() { consume @ }
 
 fn[T Ints] T @doubled() -> int => (@ as int) * 2
 

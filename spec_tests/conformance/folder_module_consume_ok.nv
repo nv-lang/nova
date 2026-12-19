@@ -11,7 +11,7 @@ export type File3 consume {
     fd int,
 }
 
-export fn File3 consume @close() -> () { () }
+export fn File3 consume @close() -> () { consume @ }
 fn File_make(fd int) -> File3 => { fd }
 priv(file) fn File_open(path int) -> File3 => File_make(path)
 
@@ -19,7 +19,7 @@ export type Socket consume {
     port int,
 }
 
-export fn Socket consume @disconnect() -> () { () }
+export fn Socket consume @disconnect() -> () { consume @ }
 fn Socket_make(port int) -> Socket => { port }
 export fn Socket_connect(port int) -> Socket => Socket_make(port)
 

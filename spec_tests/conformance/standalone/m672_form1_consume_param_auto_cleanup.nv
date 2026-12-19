@@ -29,7 +29,7 @@ type M672P1 consume { tag int, hits AtomicIntCell }
 
 fn M672P1 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
-fn M672P1 consume @close() -> () { @hits.fetch_add(1) }
+fn M672P1 consume @close() -> () { @hits.fetch_add(1); consume @ }
 
 // Ownership stays with the parameter: released once at the normal exit.
 fn m672_leftover(consume r M672P1) -> () {

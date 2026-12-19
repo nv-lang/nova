@@ -7,7 +7,7 @@ module neg.d188_linear_capture_spawn_neg
 
 type LcRes consume { id int }
 fn LcRes consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn LcRes consume @dispose() -> () { }
+fn LcRes consume @dispose() -> () { consume @ }
 
 test "захват consume-типа в spawn — E_LINEAR_CAPTURE_IN_FIBER" {
     consume r LcRes = LcRes { id: 1 }

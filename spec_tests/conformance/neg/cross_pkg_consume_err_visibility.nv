@@ -7,8 +7,8 @@
 module neg.cross_pkg_consume_err_visibility
 // "Package A" — type БЕЗ `export` (private):
 type InternalTransaction consume { id int }
-fn InternalTransaction consume @commit() -> () { () }
-fn InternalTransaction consume @rollback() -> () { () }
+fn InternalTransaction consume @commit() -> () { consume @ }
+fn InternalTransaction consume @rollback() -> () { consume @ }
 fn make_internal() -> InternalTransaction => { id: 99 }
 
 // Внутри пакета A: consume-semantics enforced даже для private типов.

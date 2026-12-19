@@ -9,7 +9,7 @@ module neg.vec_push_err_non_consume_param
 type Transaction consume {
     id int,
 }
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 test "vec.push без consume — tx остаётся Live → D133-not-consumed" {
     consume tx = Transaction { id: 1 }

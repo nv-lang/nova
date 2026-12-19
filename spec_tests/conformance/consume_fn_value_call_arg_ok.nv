@@ -27,7 +27,7 @@ type M55Res consume {
     id int,
 }
 
-fn M55Res consume @close() -> () { () }
+fn M55Res consume @close() -> () { consume @ }
 
 fn m55_closer(consume x M55Res) -> () {
     x.close()

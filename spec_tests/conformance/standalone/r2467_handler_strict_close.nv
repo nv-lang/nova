@@ -4,7 +4,7 @@ module standalone.r2467_handler_strict_close
 import std.runtime.sync.{AtomicIntCell}
 
 type Ticket consume { hits AtomicIntCell }
-fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
 type Sink effect { fn take(consume input Ticket) -> int }
 
 fn main() Io -> () {

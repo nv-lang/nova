@@ -9,4 +9,4 @@ module neg.n_d447_consume_conflict
 
 #no_copy type N447ConflictHandle consume value priv { n int }
 
-fn N447ConflictHandle consume @close() -> () {}
+fn N447ConflictHandle consume @close() -> () { consume @ }

@@ -23,7 +23,7 @@ type D241Resource consume priv {
     state int
 }
 
-fn D241Resource consume @close() -> () { () }
+fn D241Resource consume @close() -> () { consume @ }
 
 fn d241_open(fd int) -> D241Resource => { fd, state: 0 }
 

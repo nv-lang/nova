@@ -13,9 +13,7 @@ fn D432Res consume @cleanup(_outcome ScopeOutcome) -> () {
     ()
 }
 
-fn D432Res consume @close() -> () {
-    ()
-}
+fn D432Res consume @close() -> () { consume @ }
 
 fn d432_make(id int) -> D432Res => { id }
 

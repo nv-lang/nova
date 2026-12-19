@@ -9,17 +9,18 @@ type File2 consume {
     fd int,
 }
 
-fn File2 consume @close() -> () { () }
+fn File2 consume @close() -> () { consume @ }
 
 type Service3 consume {
     consume file Option[File2],
 }
 
 fn Service3 consume @shutdown() -> () {
-    match @file {
-        Some(f) => f.close()                   // consume arm
+    match consume @file {
+        Some(consume f) => f.close()                   // consume arm
         None => ()
     }
+    consume @
 }
 
 // Deep peek через view-match: получить fd без consume File2.

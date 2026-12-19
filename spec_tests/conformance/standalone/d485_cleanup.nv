@@ -3,10 +3,10 @@ module standalone.d485_cleanup
 import std.runtime.sync.{AtomicIntCell}
 #zero_on_move
 type Token consume value { data int }
-fn Token consume @finish() -> () => ()
+fn Token consume @finish() -> () { consume @ }
 type Ticket consume { hits AtomicIntCell }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
-fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
 fn count(hits AtomicIntCell) -> int => hits.fetch_add(1)
 fn nested(hits AtomicIntCell) -> Ticket {
     loop {

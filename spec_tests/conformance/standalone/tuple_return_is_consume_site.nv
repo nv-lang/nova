@@ -22,7 +22,7 @@ module standalone.tuple_return_is_consume_site
 
 type Cell consume value { h int }
 
-fn Cell consume @close() -> () => ()
+fn Cell consume @close() -> () { consume @ }
 
 fn Cell @peek() -> int => @h
 

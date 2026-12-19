@@ -48,10 +48,10 @@ type Tok consume {
 fn Tok @peek() -> int => 1
 
 // nova:allow W_CONSUME_NAKED_NAME -- #1355: prelude consume-conversion naming (pair of forms) is undecided; remove with the decision
-fn Tok consume @peek() -> int => 2
+fn Tok consume @peek() -> int { consume @; 2 }
 
 // nova:allow W_CONSUME_NAKED_NAME -- #1355: prelude consume-conversion naming (pair of forms) is undecided; remove with the decision
-fn Tok consume @drop() -> int => @n
+fn Tok consume @drop() -> int { ro result = @n; consume @; result }
 
 // A field receiver is not consume-eligible either: `@t.peek()` copies and the
 // field stays live until `@t.drop()` consumes it.
@@ -64,6 +64,7 @@ fn Holder consume @done() -> int {
     ro a = @t.peek()
     ro b = @t.peek()
     ro c = @t.drop()
+    consume @
     a + b + c
 }
 
@@ -74,7 +75,7 @@ type Res consume {
 }
 
 // nova:allow W_CONSUME_NAKED_NAME -- #1355: prelude consume-conversion naming (pair of forms) is undecided; remove with the decision
-fn Res consume @close() -> int => @id
+fn Res consume @close() -> int { ro result = @id; consume @; result }
 
 type Opt[T consume] enum Som(T) | Mov(T) | Non
 

@@ -6,10 +6,10 @@ module neg.d188_consume_block_move_out_field_neg
 
 type MfRes consume { id int }
 fn MfRes consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn MfRes consume @dispose() -> () { }
+fn MfRes consume @dispose() -> () { consume @ }
 
 type MfHolder consume { consume res MfRes }
-fn MfHolder consume @drop_all() -> () { @res.dispose() }
+fn MfHolder consume @drop_all() -> () { @res.dispose(); consume @ }
 
 test "move-out в consume-поле конструктора — E_CONSUME_BLOCK_MOVE_OUT" {
     consume r = MfRes { id: 1 }

@@ -4,7 +4,7 @@ module standalone.r2426_match_never
 import std.runtime.sync.{AtomicIntCell}
 
 type Ticket consume { hits AtomicIntCell }
-fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @release() -> () { @hits.fetch_add(1); consume @ }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
 fn exercise(hits AtomicIntCell, flag bool) -> () {

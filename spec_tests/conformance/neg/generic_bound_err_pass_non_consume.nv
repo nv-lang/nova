@@ -12,7 +12,7 @@ module neg.generic_bound_err_pass_non_consume
 type Transaction consume {
     id int,
 }
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 // View-param (D157): non-consume param of consume type — read-only borrow.
 fn log_tx(t Transaction) -> () { () }

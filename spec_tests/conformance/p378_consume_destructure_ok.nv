@@ -17,10 +17,10 @@
 module spec_tests.conformance
 
 type P378Half1 consume { id int }
-fn P378Half1 consume @close() -> () { () }
+fn P378Half1 consume @close() -> () { consume @ }
 
 type P378Half2 consume { id int }
-fn P378Half2 consume @close() -> () { () }
+fn P378Half2 consume @close() -> () { consume @ }
 
 fn p378_make_pair() -> (P378Half1, P378Half2) =>
     (P378Half1 { id: 1 }, P378Half2 { id: 2 })
@@ -67,7 +67,7 @@ test "consume {x, y, ..} = named tuple — partial destructure with explicit res
 
 // Regression: plain single-ident `consume x = expr` — unchanged behavior.
 type P378Simple consume { id int }
-fn P378Simple consume @close() -> () { () }
+fn P378Simple consume @close() -> () { consume @ }
 
 test "consume x = expr — simple ident form still works byte-for-byte (regression)" {
     consume x = P378Simple { id: 9 }

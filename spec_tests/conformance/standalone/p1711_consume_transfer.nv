@@ -8,7 +8,7 @@ import std.runtime.sync.{AtomicIntCell}
 // Observe after each function returns, including its outer cleanup.
 type Ticket consume { hits AtomicIntCell }
 
-fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @release() -> () { @hits.fetch_add(1); consume @ }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
 fn direct(hits AtomicIntCell) -> () {

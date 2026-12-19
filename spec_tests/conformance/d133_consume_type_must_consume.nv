@@ -14,8 +14,8 @@ type D133Tx consume {
     id int,
 }
 
-fn D133Tx consume @commit() -> () { () }
-fn D133Tx consume @rollback() -> () { () }
+fn D133Tx consume @commit() -> () { consume @ }
+fn D133Tx consume @rollback() -> () { consume @ }
 
 fn d133_begin(n int) -> D133Tx => { id: n }
 
@@ -28,7 +28,7 @@ type D133File consume {
     fd int,
 }
 
-fn D133File consume @close() -> () { () }
+fn D133File consume @close() -> () { consume @ }
 
 fn d133_open(path int) -> D133File => { fd: path }
 
@@ -40,6 +40,7 @@ type D133Service consume {
 
 fn D133Service consume @shutdown() -> () {
     @file.close()
+    consume @
 }
 
 // mut-метод: rebind-паттерн close → assign; на exit @file снова Live (инвариант mut).

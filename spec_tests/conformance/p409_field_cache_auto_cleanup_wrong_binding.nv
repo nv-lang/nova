@@ -97,7 +97,7 @@ fn P409Box.new(n int, cap int) -> P409Box =>
 
 // Explicit, non-`defer` CONSUMING disarm call — mirrors `MutexGuard consume
 // @unlock()` (std/src/runtime/sync.nv:1484) exactly in shape.
-fn P409Res consume @release() -> () { () }
+fn P409Res consume @release() -> () { consume @ }
 
 fn P409Res consume @cleanup(_outcome ScopeOutcome) -> () {
     // Pointer-identity probe: only reached if the bug is present (correct

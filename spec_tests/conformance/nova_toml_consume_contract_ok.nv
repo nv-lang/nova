@@ -16,8 +16,8 @@ export type Transaction_novatomlconsumecontractok consume {
     amount int,
 }
 
-export fn Transaction_novatomlconsumecontractok consume @commit() -> () { () }
-export fn Transaction_novatomlconsumecontractok consume @abort() -> () { () }
+export fn Transaction_novatomlconsumecontractok consume @commit() -> () { consume @ }
+export fn Transaction_novatomlconsumecontractok consume @abort() -> () { consume @ }
 
 fn Transaction_make(id int, amount int) -> Transaction_novatomlconsumecontractok => { id, amount }
 export fn Transaction_begin(id int, amount int) -> Transaction_novatomlconsumecontractok => Transaction_make(id, amount)
@@ -27,7 +27,7 @@ export type Resource_novatomlconsumecontractok consume {
     handle int,
 }
 
-export fn Resource_novatomlconsumecontractok consume @close() -> () { () }
+export fn Resource_novatomlconsumecontractok consume @close() -> () { consume @ }
 fn Resource_make(handle int) -> Resource_novatomlconsumecontractok => { handle }
 export fn Resource_open(handle int) -> Resource_novatomlconsumecontractok => Resource_make(handle)
 

@@ -10,7 +10,7 @@ type M672FC consume { tag int }
 
 fn M672FC consume @cleanup(_outcome ScopeOutcome) Fail[str] -> () { @close() }
 
-fn M672FC consume @close() -> () { () }
+fn M672FC consume @close() -> () { consume @ }
 
 // nova:expect D133-not-consumed -- a fallible `@cleanup` leaves the consume parameter strictly linear; it must be released here (#672 form 1)
 fn m672_eat_fc(consume r M672FC) -> () {

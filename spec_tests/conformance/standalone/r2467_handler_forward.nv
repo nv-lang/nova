@@ -5,7 +5,7 @@ import std.runtime.sync.{AtomicIntCell}
 
 type Ticket consume { hits AtomicIntCell }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
-fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
 fn release(consume v Ticket) -> int { v.close(); 7 }
 
 type Sink effect { fn take(label int, consume input Ticket) -> int }

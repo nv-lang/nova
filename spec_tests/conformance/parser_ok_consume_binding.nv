@@ -7,7 +7,7 @@ type Lock2 consume {
     id int,
 }
 
-fn Lock2 consume @unlock() -> () { () }
+fn Lock2 consume @unlock() -> () { consume @ }
 fn acquire() -> Lock2 => { id: 1 }
 
 test "consume tx = expr — парсируется" {

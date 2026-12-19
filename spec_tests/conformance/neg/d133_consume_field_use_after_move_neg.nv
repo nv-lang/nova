@@ -5,14 +5,14 @@
 module neg.d133_consume_field_use_after_move_neg
 
 type FcuInner consume { id int }
-fn FcuInner consume @close() -> () { () }
+fn FcuInner consume @close() -> () { consume @ }
 fn fcu_open(n int) -> FcuInner => { id: n }
 
 type FcuOuter consume {
     consume res FcuInner,
     tag int,
 }
-fn FcuOuter consume @shutdown() -> () { @res.close() }
+fn FcuOuter consume @shutdown() -> () { @res.close(); consume @ }
 
 test "использование после move в consume-поле — ошибка" {
     consume s = fcu_open(1)

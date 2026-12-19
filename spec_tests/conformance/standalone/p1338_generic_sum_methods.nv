@@ -63,7 +63,7 @@ type Res consume {
     id int
 }
 
-fn Res consume @into_close() -> int => @id
+fn Res consume @into_close() -> int { ro result = @id; consume @; result }
 
 type OptC[T consume] enum SomC(T) | NonC
 

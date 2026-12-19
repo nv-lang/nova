@@ -8,8 +8,8 @@ module spec_tests.conformance
 type Transaction19 consume {
     id int,
 }
-fn Transaction19 consume @commit() -> () { () }
-fn Transaction19 consume @rollback() -> () { () }
+fn Transaction19 consume @commit() -> () { consume @ }
+fn Transaction19 consume @rollback() -> () { consume @ }
 
 test "for consume — inline array, каждый element consume'ится" {
     // Inline literals: no named consume-bindings before the loop.

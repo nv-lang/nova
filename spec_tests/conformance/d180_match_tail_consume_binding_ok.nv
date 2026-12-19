@@ -19,7 +19,7 @@ type D180MatchTailStream consume {
     id int,
 }
 
-fn D180MatchTailStream consume @close() -> () { () }
+fn D180MatchTailStream consume @close() -> () { consume @ }
 fn D180MatchTailStream mut @touch() -> () { () }
 
 fn bind_tail_ok(v int) -> Result[D180MatchTailStream, str] =>

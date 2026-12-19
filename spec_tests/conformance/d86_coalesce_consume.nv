@@ -17,7 +17,7 @@ export type D86Res consume {
     id int,
 }
 
-export fn D86Res consume @close() -> () { () }
+export fn D86Res consume @close() -> () { consume @ }
 
 export fn d86_try_open(ok bool) -> Result[D86Res, str] {
     if ok { Ok(D86Res { id: 1 }) } else { Err("boom") }

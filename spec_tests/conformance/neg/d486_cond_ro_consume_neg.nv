@@ -7,7 +7,7 @@ module neg.d486_cond_ro_consume_neg
 
 type Tx consume { n int }
 
-fn Tx consume @into_n() -> int => @n
+fn Tx consume @into_n() -> int { ro result = @n; consume @; result }
 
 fn main() Io {
     ro opt = Some(Tx{ n: 4 })

@@ -7,7 +7,7 @@ type Tx consume {
     id int,
 }
 
-fn Tx consume @commit() -> () { () }
+fn Tx consume @commit() -> () { consume @ }
 
 fn bad(tx Tx) -> () {
     tx.commit()

@@ -19,7 +19,7 @@ type DcaeStream consume {
     id int,
 }
 
-fn DcaeStream consume @close() -> () { () }
+fn DcaeStream consume @close() -> () { consume @ }
 
 fn dcae_accept(v int) -> Result[DcaeStream, str] => Ok(DcaeStream { id: v })
 

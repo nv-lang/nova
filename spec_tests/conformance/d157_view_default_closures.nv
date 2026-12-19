@@ -13,23 +13,24 @@ type D157Tx consume {
     id int,
 }
 
-fn D157Tx consume @commit() -> () { () }
+fn D157Tx consume @commit() -> () { consume @ }
 
 type D157File consume {
     fd int,
 }
 
-fn D157File consume @close() -> () { () }
+fn D157File consume @close() -> () { consume @ }
 
 type D157Svc consume {
     consume file Option[D157File],
 }
 
 fn D157Svc consume @shutdown() -> () {
-    match @file {
-        Some(d157_f) => d157_f.close()
+    match consume @file {
+        Some(consume d157_f) => d157_f.close()
         None => ()
     }
+    consume @
 }
 
 // view-match deep peek: fd без потребления @file.

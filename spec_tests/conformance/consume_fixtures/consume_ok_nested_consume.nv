@@ -9,8 +9,8 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
-fn Transaction consume @rollback() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
+fn Transaction consume @rollback() -> () { consume @ }
 
 fn Transaction_new(n int) -> Transaction => { id: n }
 
@@ -20,6 +20,7 @@ type Inner consume {
 
 fn Inner consume @commit() -> () {
     @tx.commit()                               // @.tx → Consumed
+    consume @
 }
 
 fn Inner_new(n int) -> Inner => { tx: Transaction_new(n) }
@@ -30,6 +31,7 @@ type Outer consume {
 
 fn Outer consume @commit() -> () {
     @inner.commit()                            // вложенный consume через .commit()
+    consume @
 }
 
 // Mut-метод: deep-path consume + rebind на inner.

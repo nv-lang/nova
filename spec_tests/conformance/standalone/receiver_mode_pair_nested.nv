@@ -30,14 +30,14 @@ type Res consume {
 }
 
 // nova:allow W_CONSUME_NAKED_NAME -- #1355: prelude consume-conversion naming (pair of forms) is undecided; remove with the decision
-fn Res consume @close() -> int => @id
+fn Res consume @close() -> int { ro result = @id; consume @; result }
 
 type Fault consume {
     code int
 }
 
 // nova:allow W_CONSUME_NAKED_NAME -- #1355: prelude consume-conversion naming (pair of forms) is undecided; remove with the decision
-fn Fault consume @close() -> int => @code
+fn Fault consume @close() -> int { ro result = @code; consume @; result }
 
 // -- the logging pair ---------------------------------------------------------
 

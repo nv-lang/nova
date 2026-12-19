@@ -10,8 +10,8 @@ export type Transaction_crosspkgconsumeimportok consume {
     id int,
 }
 
-export fn Transaction_crosspkgconsumeimportok consume @commit() -> () { () }
-export fn Transaction_crosspkgconsumeimportok consume @rollback() -> () { () }
+export fn Transaction_crosspkgconsumeimportok consume @commit() -> () { consume @ }
+export fn Transaction_crosspkgconsumeimportok consume @rollback() -> () { consume @ }
 export fn begin_crosspkgconsumeimportok() -> Transaction_crosspkgconsumeimportok => { id: 42 }
 
 // "Package B" — would import Transaction_crosspkgconsumeimportok.

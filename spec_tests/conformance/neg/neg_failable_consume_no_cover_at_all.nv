@@ -8,7 +8,7 @@ type Resource consume {
     handle int,
 }
 
-fn Resource consume @close() -> () { () }
+fn Resource consume @close() -> () { consume @ }
 
 fn acquire() -> Resource => { handle: 1 }
 

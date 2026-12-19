@@ -6,7 +6,7 @@ import std.runtime.sync.{AtomicIntCell}
 
 // D133, D432: release adds 1 per owner, premature cleanup adds 10.
 type Ticket consume { hits AtomicIntCell }
-fn Ticket consume @release() -> () { @hits.fetch_add(1) }
+fn Ticket consume @release() -> () { @hits.fetch_add(1); consume @ }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
 type Source consume { left AtomicIntCell, right AtomicIntCell }
@@ -14,6 +14,7 @@ type Source consume { left AtomicIntCell, right AtomicIntCell }
 fn Source consume @into_split() -> (Ticket, Ticket) {
     consume writer = Ticket { hits: @right }
     consume reader = Ticket { hits: @left }
+    consume @
     (reader, writer)
 }
 

@@ -18,7 +18,7 @@ type P216RecPayload consume {
     id int,
 }
 
-fn P216RecPayload consume @close() -> () { () }
+fn P216RecPayload consume @close() -> () { consume @ }
 fn P216RecPayload mut @touch() -> () { () }
 
 type P216RecPair consume {
@@ -26,7 +26,7 @@ type P216RecPair consume {
     b int,
 }
 
-fn P216RecPair consume @close() -> () { () }
+fn P216RecPair consume @close() -> () { @a.close(); consume @ }
 
 fn dial_p216_record(v int) -> Result[P216RecPair, str] =>
     Ok(P216RecPair { a: P216RecPayload { id: v }, b: v * 10 })

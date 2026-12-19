@@ -5,7 +5,7 @@ type Transaction8_2 consume {
     id int,
 }
 
-fn Transaction8_2 consume @commit() -> () { () }
+fn Transaction8_2 consume @commit() -> () { consume @ }
 
 fn log_id(t Transaction8_2) -> () { println(t.id) }
 

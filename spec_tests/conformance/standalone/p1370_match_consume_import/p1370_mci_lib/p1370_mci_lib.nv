@@ -5,7 +5,7 @@ type P1370MciRes consume {
     id int,
 }
 
-fn P1370MciRes consume @into_close() -> int { self.id }
+fn P1370MciRes consume @into_close() -> int { ro result = self.id; consume @; result }
 
 fn p1370_mci_open(v int) -> Result[P1370MciRes, str] =>
     if v > 0 { Ok(P1370MciRes { id: v }) } else { Err("no") }

@@ -15,16 +15,16 @@ module neg.p364_tuple_destructure_consume_spawn_neg
 
 type P364Half1 consume { id int }
 fn P364Half1 consume @cleanup(_outcome ScopeOutcome) -> () { () }
-fn P364Half1 consume @dispose() -> () { () }
+fn P364Half1 consume @dispose() -> () { consume @ }
 
 type P364Half2 consume { id int }
 fn P364Half2 consume @cleanup(_outcome ScopeOutcome) -> () { () }
-fn P364Half2 consume @dispose() -> () { () }
+fn P364Half2 consume @dispose() -> () { consume @ }
 
 type P364Conn consume { id int }
 fn P364Conn consume @cleanup(_outcome ScopeOutcome) -> () { () }
-fn P364Conn consume @split() -> (P364Half1, P364Half2) =>
-    (P364Half1 { id: 1 }, P364Half2 { id: 2 })
+fn P364Conn consume @split() -> (P364Half1, P364Half2) { consume @;
+    (P364Half1 { id: 1 }, P364Half2 { id: 2 }) }
 
 test "tuple-destructure of consume halves, one half captured bare in spawn — E_LINEAR_CAPTURE_IN_FIBER" {
     consume conn P364Conn = P364Conn { id: 0 }
