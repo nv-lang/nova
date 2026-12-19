@@ -985,9 +985,11 @@ mod tests {
     fn compiler_failure_keeps_diagnostics_on_both_streams() {
         use super::compiler_failure_detail;
         let error = "tray.c(14): error C2440";
-        let warning = "cl: warning D9026";
-        let both = compiler_failure_detail(format!("{error}\r\n"), format!("{warning}\r\n"));
-        assert_eq!(both, format!("{warning}\n{error}"));
+        let both = compiler_failure_detail(
+            "tray.c(14): error C2440\r\n".into(),
+            "cl: warning D9026\r\n".into(),
+        );
+        assert_eq!(both, "cl: warning D9026\ntray.c(14): error C2440");
         assert_eq!(compiler_failure_detail(error.into(), String::new()), error);
         assert_eq!(compiler_failure_detail(String::new(), error.into()), error);
         assert_eq!(compiler_failure_detail(error.into(), "  ".into()), error);
