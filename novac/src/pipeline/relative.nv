@@ -68,11 +68,11 @@ fn check_owner(t int, decls []Node, initial Ctx, mut stack []int) -> Ctx {
         if index < 0 || index >= facts.inferred.len() { continue }
         for i in ctx.fns.own_cnt..ctx.fns.rows.len() {
             if ctx.handed.tree_of(FnRow(i)) != t { continue }
-            ro d = match ctx.handed.decl_of(FnRow(i)) {
+            ro decl_id = match ctx.handed.decl_of(FnRow(i)) {
                 None => continue
-                Some(decl) => decl
+                Some(decl) => decl.id_of()
             }
-            if d.id_of() != f.id_of() { continue }
+            if decl_id != f.id_of() { continue }
             ctx.fns.safety[i].exported = true
             ctx.fns.safety[i].declared = facts.inferred[index].declared
             ctx.fns.safety[i].invoked = facts.inferred[index].invoked
