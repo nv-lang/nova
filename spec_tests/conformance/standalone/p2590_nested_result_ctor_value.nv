@@ -10,9 +10,9 @@
 // in tail position and in a `ro` binding; a third nesting level.
 module standalone.p2590_nested_result_ctor_value
 
-type P2590Absent { why str }
-type P2590Fault { message str }
-type P2590Res { h int }
+type P2590Absent value { why str }
+type P2590Fault value { message str }
+type P2590Res value { h int }
 
 fn p2590_absent() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
     Err(Ok(P2590Absent { why: "absent" }))

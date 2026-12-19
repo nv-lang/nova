@@ -12,8 +12,8 @@ type P2590Tray consume { id int }
 
 fn P2590Tray consume @into_id() -> int { ro result = @id; consume @; result }
 
-type P2590TrayAbsent { why str }
-type P2590Fault { message str }
+type P2590TrayAbsent value { why str }
+type P2590Fault value { message str }
 
 fn p2590_create(late bool) -> Result[P2590Tray, Result[P2590TrayAbsent, P2590Fault]] {
     if late { Err(Ok(P2590TrayAbsent { why: "gone" })) }
