@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT p2575 sum lift ok
+//
+// Registry 221.1 №2575: D496 R1 lift of an ALREADY-TYPED value into an
+// argument of a method on a GENERIC receiver, where the parameter is the
+// receiver's type variable and the call site binds it to a `#coerce` sum.
+// The checker accepts `c.set(s)` for `c Cell[Tag]` and `s str` (one unary
+// `str` variant); the lift must reach C as `Tag.Text(s)`. Before the fix the
+// materialization walk knew a receiver's type only for an annotated name, so
+// an unannotated `let` of a constructor call, a field receiver and an
+// alias-annotated receiver handed C the bare payload (`nova_str` where
+// `Nova_Tag*` is expected). Every case below reads the value back: a wrap
+// into the wrong variant, or none, cannot print the expected line.
+//
+// Carrier-independent on purpose: no std container, no JSON. The original
+// report is `feedback.insert("sha", sha)` on a `JsonObject`.
+module p2575_sum_lift_receiver.p2575_sum_lift_receiver
+
+import ./cell.{Cell, Loud}
+
+#coerce
+type Tag enum Text(str) | Num(int)
+
+#coerce
+type Node[K] enum Leaf(K) | Empty
+
+type TagCell alias Cell[Tag]
+
+type Store { c Cell[Tag] }
+
+type Tray { inner Cell[Tag] }
+
+fn text(t Tag) -> str {
+    match t {
+        Tag.Text(s) => s
+        Tag.Num(_) => "NOT TEXT"
+    }
+}
+
+fn make() -> Cell[Tag] => Cell[Tag].new(Tag.Text("x"))
+
+fn name() -> str => "abc"
+
+fn fill(mut c Cell[Tag], s str) -> () { c.set(s) }
+
+fn main() Io -> () {
+    ro s = "abc"
+    ro n = 5
+
+    // 1. The report's shape: the receiver is an unannotated `let` of a call.
+    mut a = Cell[Tag].new(Tag.Text("x"))
+    a.set(s)
+    assert(text(a.get()) == "abc")
+
+    // 2. A field receiver inside a method.
+    mut st = Store { c: Cell[Tag].new(Tag.Text("x")) }
+    st.c.set(s)
+    assert(text(st.c.get()) == "abc")
+
+    // 3. An alias-annotated receiver.
+    mut b TagCell = Cell[Tag].new(Tag.Text("x"))
+    b.set(s)
+    assert(text(b.get()) == "abc")
+
+    // 4. Overloads: the two-argument one keeps its own parameter types.
+    mut d = Cell[Tag].new(Tag.Text("x"))
+    d.set(s, 1)
+    assert(text(d.get()) == "abc")
+
+    // 5. A method with an effect, called under a handler.
+    mut e = Cell[Tag].new(Tag.Text("x"))
+    with Loud = effect Loud { shout(k int) -> () { assert(k == 7) } } {
+        e.set_loud(s)
+        Loud.shout(7)
+    }
+    assert(text(e.get()) == "abc")
+
+    // 6. The receiver and the argument are both call results.
+    mut f = make()
+    f.set(name())
+    assert(text(f.get()) == "abc")
+
+    // 7. The receiver is a function parameter.
+    mut g = Cell[Tag].new(Tag.Text("x"))
+    fill(g, s)
+    assert(text(g.get()) == "abc")
+    // 8. Only the type-variable parameter lifts; `k` is a plain `str`.
+    mut h = Cell[Tag].new(Tag.Text("x"))
+    h.put("k", s)
+    assert(text(h.get()) == "abc")
+
+    // 9. The other variant, by the value's own type.
+    mut i = Cell[Tag].new(Tag.Text("x"))
+    i.set(n)
+    match i.get() {
+        Tag.Num(v) => assert(v == 5)
+        Tag.Text(_) => assert(false)
+    }
+
+    // 10. A generic sum as the type variable's binding.
+    mut j = Cell[Node[int]].new(Node.Leaf(1))
+    j.set(n)
+    match j.get() {
+        Node.Leaf(v) => assert(v == 5)
+        Node.Empty => assert(false)
+    }
+
+    // 11. The receiver is a field of another value (`st.inner.put(..)`).
+    mut tr = Tray { inner: Cell[Tag].new(Tag.Text("x")) }
+    tr.inner.put("k", s)
+    assert(text(tr.inner.get()) == "abc")
+
+    // 12. The receiver's type arguments are inferred from the constructor's
+    // own argument (`Cell.new(..)` without `[Tag]`): the checker records the
+    // bare `Cell`, the arguments come back from what the call bound.
+    mut k = Cell.new(Tag.Text("x"))
+    k.set(s)
+    assert(text(k.get()) == "abc")
+    mut l = Cell.new(Tag.Text("x"))
+    l.set(s, 1)
+    assert(text(l.get()) == "abc")
+
+    // 13. A field typed with the base record's own variable
+    // (`Box[T] { inner Cell[T] }`): the field's type follows the base's
+    // arguments (`Box[Tag]` → `Cell[Tag]`).
+    mut bx Box[Tag] = { inner: Cell.new(Tag.Text("x")) }
+    bx.inner.set(s)
+    assert(text(bx.inner.get()) == "abc")
+
+    // 14. Two variables of the base: each field keeps its own. `right` is a
+    // `Cell[str]`: its `str` argument is already the parameter's type and
+    // must pass through unwrapped.
+    mut pr Pair[Tag, str] = { left: Cell.new(Tag.Text("x")), right: Cell[str].new("y") }
+    pr.left.set(s)
+    assert(text(pr.left.get()) == "abc")
+    pr.right.set(s)
+    assert(pr.right.get() == "abc")
+
+    // 15. The name is re-bound by an inferred constructor after carrying
+    // another type: the old type must not stay beside the new binding.
+    mut sa int = 1
+    mut sa = Cell.new(Tag.Text("x"))
+    sa.set(s)
+    assert(text(sa.get()) == "abc")
+
+    // 16. The name is shadowed inside a block; after it the outer binding,
+    // and the arguments its constructor bound, are back.
+    mut sb = Cell.new(Tag.Text("x"))
+    if true {
+        mut sb = 7
+        assert(sb == 7)
+    }
+    sb.set(s)
+    assert(text(sb.get()) == "abc")
+
+    // 17. Inside a block an inferred constructor shadows a name that
+    // carried another type: the outer type must not answer for the inner one.
+    mut sc int = 1
+    if true {
+        mut sc = Cell.new(Tag.Text("x"))
+        sc.set(s)
+        assert(text(sc.get()) == "abc")
+    }
+
+    println("p2575 sum lift ok")
+}
+
+type Box[T] { inner Cell[T] }
+
+type Pair[A, B] { left Cell[A], right Cell[B] }

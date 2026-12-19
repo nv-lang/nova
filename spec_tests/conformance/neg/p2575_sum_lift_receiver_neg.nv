@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2575, the other side of p2575_sum_lift_receiver: the lift
+// that reaches C for a generic receiver's method argument is exactly the one
+// D496 allows. The checker must keep refusing what it refuses for a free
+// function's argument (d496_strict, d496_ambiguous) when the expected type is
+// a receiver's type variable: a sum without `#coerce`, two fitting variants,
+// and a payload type of another kind.
+module neg.p2575_sum_lift_receiver_neg
+
+type Cell[T] { value T }
+
+fn Cell[T].new(v T) -> Self => { value: v }
+
+fn Cell[T] mut @set(v T) -> () { @value = v }
+
+type Holder { c Cell[Strict] }
+
+type Strict enum Text(str) | Num(int)
+
+#coerce
+type Choice enum First(str) | Second(str)
+
+#coerce
+type Tag enum Text(str)
+
+fn probe(s str, b bool) -> () {
+    mut a = Cell[Strict].new(Strict.Text("x"))
+    // nova:expect E7301 -- no `#coerce`: a typed value does not lift into `Strict`
+    a.set(s)
+    mut c = Cell[Choice].new(Choice.First("x"))
+    // nova:expect E7301 -- two unary variants accept str
+    c.set(s)
+    mut t = Cell[Tag].new(Tag.Text("x"))
+    // nova:expect E7301 -- `Tag` has no bool variant
+    t.set(b)
+    mut u Cell[Strict] = Cell[Strict].new(Strict.Text("x"))
+    // nova:expect E7301 -- an annotated receiver changes nothing
+    u.set(s)
+    mut st = Holder { c: Cell[Strict].new(Strict.Text("x")) }
+    // nova:expect E7301 -- a field receiver changes nothing
+    st.c.set(s)
+}
+
+fn main() -> () {
+    probe("abc", true)
+}

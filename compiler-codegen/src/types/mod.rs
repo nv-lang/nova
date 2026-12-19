@@ -46597,6 +46597,261 @@ fn generic_args(tr: &TypeRef) -> Option<(String, Vec<&TypeRef>)> {
     }
 }
 
+/// Registry 221.1 №2575: restore a name's type arguments from the bindings
+/// its initializing call proved (`generic_names` names the type's declared
+/// parameters). The checker's channel carries such a name as the bare type
+/// (`Cell`, no arguments) or with a residual variable (`Cell[T]`). The bare
+/// form is completed only when every declared parameter is bound.
+fn bind_residual_generics(
+    ty: &TypeRef,
+    bindings: &HashMap<String, TypeRef>,
+    generic_names: &HashMap<String, Vec<String>>,
+) -> TypeRef {
+    let TypeRef::Named { path, generics, .. } = ty else { return ty.clone() };
+    let Some(names) = path.last().and_then(|n| generic_names.get(n.as_str())) else { return ty.clone() };
+    // With arguments present (`Cell[T]`), only the residual variables are
+    // replaced; a concrete argument is its own binding.
+    if !generics.is_empty() {
+        return subst_typeref(ty, bindings);
+    }
+    match names.iter().map(|n| bindings.get(n).cloned()).collect::<Option<Vec<_>>>() {
+        Some(args) => TypeRef::Named {
+            path: path.clone(),
+            generics: args,
+            span: ty.span(),
+        },
+        None => ty.clone(),
+    }
+}
+
+
+#[cfg(test)]
+mod p2575_receiver_fallback_tests {
+    //! Registry 221.1 №2575: which type answers for a field receiver
+    //! (`b.inner` in `b.inner.set(..)`): the checker's own, or the declared
+    //! field type bound to the base value's arguments. The tables are the
+    //! builder's own for a parsed module; the checker's verdict is synthetic.
+    use super::*;
+
+    const SRC: &str = "type Tag enum Text(str) | Num(int)\n\
+                      type Cell[T] { value T }\n\
+                      type Box[T] { inner Cell[T], note Cell[str] }\n\
+                      fn main() Io -> () {}\n";
+
+    /// A named type with its own module path.
+    fn rt(name: &str, module: &[&str], args: Vec<ResolvedType>) -> ResolvedType {
+        ResolvedType::Named {
+            name: name.to_string(),
+            module: module.iter().map(|m| m.to_string()).collect(),
+            args,
+        }
+    }
+
+    /// The type `b.inner` gets. `annotated`: `b` is annotated `Box[Tag]`;
+    /// otherwise the checker alone types it (and does not). `resolved`: the
+    /// checker's verdict on the field itself.
+    fn field_receiver_type(annotated: bool, resolved: Option<ResolvedType>) -> Option<TypeRef> {
+        let module = crate::parser::parse(SRC).expect("parse");
+        let ctx = MapLitCtx::build(&module);
+        let env = ModuleEnv::default();
+        let (field_id, base_id) = (ExprId(7), ExprId(8));
+        let mut base = Expr::new(ExprKind::Ident("b".to_string()), Span::default());
+        base.id = base_id;
+        let mut field = Expr::new(
+            ExprKind::Member {
+                obj: Box::new(base),
+                name: "inner".to_string(),
+            },
+            Span::default(),
+        );
+        field.id = field_id;
+        let mut resolved_types: HashMap<ExprId, ResolvedType> = HashMap::new();
+        if let Some(r) = resolved {
+            resolved_types.insert(field_id, r);
+        }
+        let mut var_types: HashMap<String, TypeRef> = HashMap::new();
+        if annotated {
+            var_types.insert(
+                "b".to_string(),
+                TypeRef::Named {
+                    path: vec!["Box".to_string()],
+                    generics: vec![TypeRef::Named {
+                        path: vec!["Tag".to_string()],
+                        generics: vec![],
+                        span: Span::default(),
+                    }],
+                    span: Span::default(),
+                },
+            );
+        }
+        let ann = MapLitAnnotator {
+            ctx,
+            fn_generics: HashSet::new(),
+            var_types,
+            sum_slots: &env.sum_slots,
+            sum_name_wraps: &env.sum_name_wraps,
+            sum_wrap_kinds: &env.sum_wrap_kinds,
+            coerce_sites: &env.coerce_sites,
+            resolved_types: &resolved_types,
+            resolved_callees: &env.resolved_callees,
+            let_generic_bindings: HashMap::new(),
+            binding_log: Vec::new(),
+            current_fn_return_ty: None,
+        };
+        ann.receiver_type(&field)
+    }
+
+    /// `Cell[Tag]` as `["Cell", "[\"Tag\"]"]`, `Tag.Text` as `["Text", "[\"Tag\"]"]`.
+    fn shown(ty: Option<TypeRef>) -> Vec<String> {
+        let TypeRef::Named { path, generics, .. } = ty.expect("a receiver type") else {
+            panic!("expected a named type")
+        };
+        let mut names = vec![path.join(".")];
+        for g in generics {
+            names.extend(shown(Some(g)));
+        }
+        names
+    }
+
+    fn cell(arg: &str) -> Vec<String> {
+        vec!["Cell".to_string(), arg.to_string()]
+    }
+
+    #[test]
+    fn untyped_field_takes_its_declared_type() {
+        assert_eq!(shown(field_receiver_type(true, None)), cell("Tag"));
+    }
+
+    #[test]
+    fn residual_variable_takes_its_declared_type() {
+        assert_eq!(
+            shown(field_receiver_type(
+                true,
+                Some(rt("Cell", &[], vec![rt("T", &[], vec![])]))
+            )),
+            cell("Tag")
+        );
+    }
+
+    #[test]
+    fn bare_generic_takes_its_declared_type() {
+        assert_eq!(
+            shown(field_receiver_type(true, Some(rt("Cell", &[], vec![])))),
+            cell("Tag")
+        );
+    }
+
+    #[test]
+    fn concrete_answer_displaces_the_declared_type() {
+        assert_eq!(
+            shown(field_receiver_type(
+                true,
+                Some(rt("Cell", &[], vec![ResolvedType::Str]))
+            )),
+            cell("str")
+        );
+    }
+
+    #[test]
+    fn builtin_argument_is_concrete_with_the_builders_own_tables() {
+        // `known_types` holds `Tag`, `Cell` and `Box` only: `int` is unknown
+        // to it and is still no type variable.
+        assert_eq!(
+            shown(field_receiver_type(
+                true,
+                Some(rt(
+                    "Cell",
+                    &[],
+                    vec![ResolvedType::Scalar {
+                        width: 64,
+                        signed: true,
+                        wide_default: true
+                    }]
+                ))
+            )),
+            cell("int")
+        );
+    }
+
+    #[test]
+    fn concrete_answer_survives_an_untyped_base() {
+        let tag = rt("Tag", &["other"], vec![]);
+        assert_eq!(
+            shown(field_receiver_type(false, Some(rt("Cell", &[], vec![tag])))),
+            cell("other.Tag")
+        );
+    }
+
+    #[test]
+    fn nothing_known_is_no_receiver() {
+        assert!(field_receiver_type(false, None).is_none());
+    }
+}
+
+/// Registry 221.1 №2575: a single-segment type with no arguments of its own
+/// that names a type parameter -- one of the generic type's own (`params`) or
+/// one visible in the current function. A name that is merely unknown is not
+/// a variable: a builtin (`Cell[int]`) and an undeclared type are both
+/// concrete answers.
+fn is_type_variable(ty: &TypeRef, params: &[String], fn_generics: &HashSet<String>) -> bool {
+    match ty.strip_modifiers() {
+        TypeRef::Named { path, generics, .. } => {
+            generics.is_empty()
+                && path.len() == 1
+                && (params.contains(&path[0]) || fn_generics.contains(&path[0]))
+        }
+        _ => false,
+    }
+}
+
+/// Registry 221.1 №2575: whether the checker typed a receiver no further than
+/// a generic -- a bare generic (`Cell`, no arguments) or one carrying a type
+/// variable (`Cell[T]`). A type that declares no parameters, and one whose
+/// arguments are all concrete, are typed in full.
+fn has_residual_generic(
+    ty: &TypeRef,
+    generic_names: &HashMap<String, Vec<String>>,
+    fn_generics: &HashSet<String>,
+) -> bool {
+    let TypeRef::Named { path, generics, .. } = ty.strip_modifiers() else {
+        return false;
+    };
+    let Some(params) = path.last().and_then(|n| generic_names.get(n.as_str())) else {
+        return false;
+    };
+    generics.is_empty()
+        || generics.iter().any(|g| {
+            is_type_variable(g, params, fn_generics)
+                || has_residual_generic(g, generic_names, fn_generics)
+        })
+}
+
+/// Registry 221.1 №2575: a receiver method's declared parameters with the
+/// receiver's declared generic parameter names (`gen_names`, in declaration
+/// order) bound to one concrete receiver's type arguments (`recv_generics`).
+/// `None` when the two lists differ in length: a truncated `zip` would bind
+/// the leading parameters and leave the rest as raw type variables.
+fn subst_method_params(
+    decl_params: &[(String, TypeRef)],
+    gen_names: &[String],
+    recv_generics: &[TypeRef],
+) -> Option<Vec<(String, TypeRef)>> {
+    if gen_names.len() != recv_generics.len() {
+        return None;
+    }
+    let subst: HashMap<String, TypeRef> = gen_names
+        .iter()
+        .cloned()
+        .zip(recv_generics.iter().cloned())
+        .collect();
+    Some(
+        decl_params
+            .iter()
+            .map(|(n, t)| (n.clone(), subst_typeref(t, &subst)))
+            .collect(),
+    )
+}
+
 /// Plan 172.2: substitute generic type-params (`subst` keys) throughout a
 /// `TypeRef`. A bare `Named{T}` (single segment, no args) whose name is in
 /// `subst` is replaced by its concrete binding; everything else recurses
@@ -59440,6 +59695,19 @@ struct MapLitCtx {
     /// the name-only `method_param_types`/`resolve_call_params` path alone
     /// would hand back (D55 §"Generic-параметр после конкретизации" ⛔-row).
     method_receiver_generic_names: HashMap<String, Vec<String>>,
+    /// Registry 221.1 №2575: a receiver method's declaration `Span` → its
+    /// receiver's declared generic parameter names (as
+    /// `method_receiver_generic_names`) and its own declared parameters. Unlike
+    /// `method_param_types`, an overloaded method is here too — one entry per
+    /// overload — so `MapLitAnnotator` can read the parameters of the overload
+    /// the CHECKER chose for a call (`ModuleEnv.resolved_callees`) instead of
+    /// guessing by name.
+    method_decl_params: HashMap<Span, (Vec<String>, Vec<(String, TypeRef)>)>,
+    /// Registry 221.1 №2575: a type's declared generic parameter names, in
+    /// declaration order (`Box[T]` → `["T"]`). Lets `MapLitAnnotator` bind a
+    /// record field's own type variables (`inner Cell[T]`) to the base
+    /// value's concrete arguments (`Box[Tag]` → `Cell[Tag]`).
+    type_generic_names: HashMap<String, Vec<String>>,
     /// Имена generic-параметров, видимых в текущей функции. Заполняется
     /// per-fn в `check_fn`. Generic `K` — permissive (Hashable не enforce'ится
     /// статически: bound-проверка — отдельный механизм Plan 15).
@@ -59502,6 +59770,11 @@ impl MapLitCtx {
         // [M-d55-d108-sum-lift-map-literal-gaps] (реестр 221.1 №114 б): see
         // `method_receiver_generic_names` field doc.
         let mut method_receiver_generic_names: HashMap<String, Vec<String>> = HashMap::new();
+        // Registry 221.1 №2575: see `method_decl_params` field doc.
+        let mut method_decl_params: HashMap<Span, (Vec<String>, Vec<(String, TypeRef)>)> =
+            HashMap::new();
+        // Registry 221.1 №2575: see `type_generic_names` field doc.
+        let mut type_generic_names: HashMap<String, Vec<String>> = HashMap::new();
         // Plan 52 Ф.19: canonical identity для `#from_fields`. Через
         // peer_files определяем какой peer-файл объявил TypeDecl с
         // маркером — если path содержит сегмент `collections/hashmap` или
@@ -59626,6 +59899,11 @@ impl MapLitCtx {
                 Item::Type(t) => {
                     known_types.insert(t.name.clone());
                     wrap_types.entry(t.name.clone()).or_insert_with(|| t.kind.clone());
+                    if !t.generics.is_empty() {
+                        type_generic_names
+                            .entry(t.name.clone())
+                            .or_insert_with(|| t.generics.iter().map(|g| g.name.clone()).collect());
+                    }
                     collect_record_fields(t, &mut record_field_types);
                     // Plan 52 Ф.19: canonical-identity check. Если у нас
                     // есть peer_files info — добавляем только canonical
@@ -59692,7 +59970,7 @@ impl MapLitCtx {
                         // gate downstream — a multi-overload key never gets a
                         // `method_param_types` entry either, so a harmless stale
                         // first-wins entry here is unreachable in practice.
-                        method_receiver_generic_names.entry(key).or_insert_with(|| {
+                        let recv_generic_names = || {
                             recv.generics.iter().filter_map(|g| match g {
                                 TypeRef::Named { path, generics, .. }
                                     if path.len() == 1 && generics.is_empty() =>
@@ -59701,7 +59979,20 @@ impl MapLitCtx {
                                 }
                                 _ => None,
                             }).collect()
-                        });
+                        };
+                        method_receiver_generic_names
+                            .entry(key)
+                            .or_insert_with(recv_generic_names);
+                        method_decl_params.insert(
+                            f.span,
+                            (
+                                recv_generic_names(),
+                                f.params
+                                    .iter()
+                                    .map(|p| (p.name.clone(), p.ty.clone()))
+                                    .collect(),
+                            ),
+                        );
                     } else {
                         fn_overloads.entry(f.name.clone()).or_default().push(f);
                     }
@@ -59764,6 +60055,8 @@ impl MapLitCtx {
             method_param_types,
             unique_method_param_types,
             method_receiver_generic_names,
+            method_decl_params,
+            type_generic_names,
             fn_generics: HashSet::new(),
             from_pairs_types,
             record_field_types,
@@ -60856,6 +61149,9 @@ pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
         sum_wrap_kinds: &env.sum_wrap_kinds,
         coerce_sites: &env.coerce_sites,
         resolved_types: &env.resolved_types,
+        resolved_callees: &env.resolved_callees,
+        let_generic_bindings: HashMap::new(),
+        binding_log: Vec::new(),
         current_fn_return_ty: None,
     };
     ann.walk_module(module);
@@ -60896,6 +61192,21 @@ struct MapLitAnnotator<'e> {
     /// checker does not route through `assignable` (a record-literal field)
     /// still wraps a pattern-bound name exactly like a parameter.
     resolved_types: &'e HashMap<crate::ast::ExprId, ResolvedType>,
+    /// Registry 221.1 №2575: the checker's chosen callee per call site
+    /// (`ModuleEnv.resolved_callees`) — which OVERLOAD of a receiver method a
+    /// call resolves to, so the call's arguments get that overload's declared
+    /// parameter types (`resolve_generic_method_call_params`).
+    resolved_callees: &'e HashMap<crate::ast::ExprId, Span>,
+    /// Registry 221.1 №2575: per unannotated `let` whose value is a call, the
+    /// binding of the callee's receiver type variables to the concrete types
+    /// of the call's own arguments (`mut c = Cell.new(Tag.Text("x"))` →
+    /// `c` → `{T: Tag}`). The checker's channel carries a residual `Cell[T]`
+    /// for such a binding; this restores what it inferred when it accepted
+    /// the call. Cleared with `var_types`.
+    let_generic_bindings: HashMap<String, HashMap<String, TypeRef>>,
+    /// Registry 221.1 №2575: what each binding write replaced, so a block
+    /// can undo the writes made inside it (`restore_bindings`).
+    binding_log: Vec<(String, Option<TypeRef>, Option<HashMap<String, TypeRef>>)>,
     /// Plan 214 (D429): the CURRENT function's declared return type — set on
     /// `Item::Fn` entry, cleared on exit. Lets `Stmt::Return { value: Some(v)
     /// }` propagate `expected` (found empirically: without this, `return sb`
@@ -60934,7 +61245,7 @@ impl MapLitAnnotator<'_> {
                         }
                     }
                     // Plan 52.x: свежий var-scope на функцию + параметры.
-                    self.var_types.clear();
+                    self.clear_bindings();
                     for p in &f.params {
                         self.var_types.insert(p.name.clone(), p.ty.clone());
                     }
@@ -60958,13 +61269,13 @@ impl MapLitAnnotator<'_> {
                 }
                 Item::Test(t) => {
                     self.fn_generics.clear();
-                    self.var_types.clear();
+                    self.clear_bindings();
                     self.walk_block(&mut t.body);
                 }
                 // Plan 57: bench body — аннотируем все три раздела.
                 Item::Bench(b) => {
                     self.fn_generics.clear();
-                    self.var_types.clear();
+                    self.clear_bindings();
                     for s in &mut b.setup {
                         self.walk_stmt(s);
                     }
@@ -60975,20 +61286,20 @@ impl MapLitAnnotator<'_> {
                 }
                 Item::Const(c) => {
                     self.fn_generics.clear();
-                    self.var_types.clear();
+                    self.clear_bindings();
                     let ty = c.ty.clone();
                     self.walk_expr(&mut c.value, ty.as_ref());
                 }
                 Item::Let(l) => {
                     self.fn_generics.clear();
-                    self.var_types.clear();
+                    self.clear_bindings();
                     let ty = l.ty.clone();
                     self.walk_expr(&mut l.value, ty.as_ref());
                 }
                 // #1416 (the #1412 class): a `const/ro Type.NAME` initializer is a module value's too.
                 Item::Type(t) => for ac in &mut t.assoc_consts {
                     self.fn_generics.clear();
-                    self.var_types.clear();
+                    self.clear_bindings();
                     let ty = ac.ty.clone();
                     self.walk_expr(&mut ac.value, ty.as_ref());
                 },
@@ -61003,11 +61314,70 @@ impl MapLitAnnotator<'_> {
 
     /// #1443: a block whose tail is the value of a construct with a known expected type.
     fn walk_block_to(&mut self, b: &mut Block, expected: Option<&TypeRef>) {
+        let mark = self.binding_log.len();
         for s in &mut b.stmts {
             self.walk_stmt(s);
         }
         if let Some(t) = &mut b.trailing {
             self.walk_expr(t, expected);
+        }
+        self.restore_bindings(mark);
+    }
+
+    /// Registry 221.1 №2575: a name's two tables are one fact about it --
+    /// writing either forgets the other, so a re-bound name never carries a
+    /// stale type beside fresh type-argument bindings, nor the reverse.
+    fn set_binding_type(&mut self, name: &str, ty: TypeRef) {
+        self.log_binding(name);
+        self.let_generic_bindings.remove(name);
+        self.var_types.insert(name.to_string(), ty);
+    }
+
+    fn set_binding_generics(&mut self, name: &str, bindings: HashMap<String, TypeRef>) {
+        self.log_binding(name);
+        self.var_types.remove(name);
+        self.let_generic_bindings.insert(name.to_string(), bindings);
+    }
+
+    fn forget_binding(&mut self, name: &str) {
+        self.log_binding(name);
+        self.var_types.remove(name);
+        self.let_generic_bindings.remove(name);
+    }
+
+    fn clear_bindings(&mut self) {
+        self.binding_log.clear();
+        self.var_types.clear();
+        self.let_generic_bindings.clear();
+    }
+
+    fn log_binding(&mut self, name: &str) {
+        self.binding_log.push((
+            name.to_string(),
+            self.var_types.get(name).cloned(),
+            self.let_generic_bindings.get(name).cloned(),
+        ));
+    }
+
+    /// Registry 221.1 №2575: undo the binding writes made inside a block, so
+    /// a name shadowed there has its outer type again after the block.
+    fn restore_bindings(&mut self, mark: usize) {
+        while self.binding_log.len() > mark {
+            let (name, ty, generics) = self.binding_log.pop().expect("logged binding");
+            match (ty, generics) {
+                (Some(t), _) => {
+                    self.var_types.insert(name.clone(), t);
+                    self.let_generic_bindings.remove(&name);
+                }
+                (None, Some(g)) => {
+                    self.let_generic_bindings.insert(name.clone(), g);
+                    self.var_types.remove(&name);
+                }
+                (None, None) => {
+                    self.var_types.remove(&name);
+                    self.let_generic_bindings.remove(&name);
+                }
+            }
         }
     }
 
@@ -61120,7 +61490,7 @@ impl MapLitAnnotator<'_> {
                 // all-spread литералов `[...a, ...b]` без аннотации.
                 if let Pattern::Ident { name, .. } = &d.pattern {
                     if let Some(bt) = &d.ty {
-                        self.var_types.insert(name.clone(), bt.clone());
+                        self.set_binding_type(name, bt.clone());
                     } else if let ExprKind::MapLit {
                         inferred_key: Some(k),
                         inferred_value: Some(v),
@@ -61132,14 +61502,16 @@ impl MapLitAnnotator<'_> {
                         let path = inferred_target_type
                             .clone()
                             .unwrap_or_else(|| vec!["HashMap".to_string()]);
-                        self.var_types.insert(
-                            name.clone(),
+                        self.set_binding_type(
+                            name,
                             TypeRef::Named {
                                 path,
                                 generics: vec![k.clone(), v.clone()],
                                 span: d.value.span,
                             },
                         );
+                    } else if let Some(bindings) = self.call_generic_bindings(&d.value) {
+                        self.set_binding_generics(name, bindings);
                     } else if let Some(t) = simple_expr_type(&d.value) {
                         // Plan 200 (sql-autoconv) D55 amend: unannotated
                         // literal binding (`ro n = 1`) — record its simple
@@ -61150,10 +61522,10 @@ impl MapLitAnnotator<'_> {
                         // ONLY consumer of `var_types` used to be the
                         // all-spread map/array disambiguation, which never
                         // needed a plain scalar's type.
-                        self.var_types.insert(name.clone(), t);
+                        self.set_binding_type(name, t);
                     } else {
                         // Неизвестный тип — снять устаревший entry (shadowing).
-                        self.var_types.remove(name);
+                        self.forget_binding(name);
                     }
                 }
             }
@@ -61275,32 +61647,186 @@ impl MapLitAnnotator<'_> {
     /// match, or the method isn't registered (multi-overload key, or simply
     /// absent) — the caller falls back to the existing (unsubstituted)
     /// `resolve_call_params`, byte-identical for every other call site.
-    fn resolve_generic_method_call_params(&self, func: &Expr) -> Option<Vec<(String, TypeRef)>> {
+    ///
+    /// Registry 221.1 №2575: the receiver's type is read the way `try_wrap_leaf`
+    /// reads a leaf's (#1260) — an annotated name from `var_types`, otherwise
+    /// the checker's own type for the receiver expression (`ModuleEnv.
+    /// resolved_types`). Before, ONLY an annotated name was known here, so an
+    /// unannotated `let` of a constructor call (`mut m = HashMap[str, JsonValue]
+    /// .new()`), a field receiver (`@data.insert(..)`) and an alias annotation
+    /// (`m JsonObject`) all fell back to the raw `V`, and the checker-accepted
+    /// D496 lift of an already-typed argument never materialized: codegen got
+    /// the bare payload where C expects the sum pointer. An alias is expanded
+    /// first: `method_param_types` is keyed by the aliased type's name.
+    ///
+    /// An OVERLOADED method has no `method_param_types` entry (a name alone
+    /// cannot pick an overload). There the checker's own choice decides: the
+    /// callee it recorded for this call site (`ModuleEnv.resolved_callees`, the
+    /// same channel codegen lowers by) names the one declaration whose
+    /// parameters apply. `call_id` is the Call expression's own `ExprId`.
+    fn resolve_generic_method_call_params(
+        &self,
+        func: &Expr,
+        call_id: crate::ast::ExprId,
+    ) -> Option<Vec<(String, TypeRef)>> {
+        if let Some(p) = self.resolve_chosen_method_call_params(func, call_id) {
+            return Some(p);
+        }
         let ExprKind::Member { obj, name: method_name } = &func.kind else { return None };
-        let ExprKind::Ident(recv_name) = &obj.kind else { return None };
-        let recv_ty = self.var_types.get(recv_name)?;
-        let TypeRef::Named { path, generics: recv_generics, .. } = recv_ty else { return None };
+        let TypeRef::Named { path, generics: recv_generics, .. } = self.receiver_type(obj)? else { return None };
         if recv_generics.is_empty() {
             return None;
         }
-        let type_name = path.last()?;
-        let key = format!("{}.{}", type_name, method_name);
+        let key = format!("{}.{}", path.last()?, method_name);
         let decl_params = self.ctx.method_param_types.get(&key)?;
         let gen_names = self.ctx.method_receiver_generic_names.get(&key)?;
-        if gen_names.len() != recv_generics.len() {
+        subst_method_params(decl_params, gen_names, &recv_generics)
+    }
+
+    /// Registry 221.1 №2575: the parameters of the overload the checker chose
+    /// for `call_id`, substituted the same way as the unique-method path.
+    /// `None` when the checker recorded no `.nv` callee for the call (an
+    /// intrinsic, an unresolved call) or the declaration is not among the
+    /// receiver methods this context collected — the caller then resolves by
+    /// name, as before.
+    fn resolve_chosen_method_call_params(
+        &self,
+        func: &Expr,
+        call_id: crate::ast::ExprId,
+    ) -> Option<Vec<(String, TypeRef)>> {
+        if !matches!(func.kind, ExprKind::Member { .. }) {
             return None;
         }
-        let subst: HashMap<String, TypeRef> = gen_names
+        let decl_span = *self.resolved_callees.get(&call_id)?;
+        let (gen_names, decl_params) = self.ctx.method_decl_params.get(&decl_span)?;
+        let ExprKind::Member { obj, .. } = &func.kind else { return None };
+        let TypeRef::Named { generics: recv_generics, .. } = self.receiver_type(obj)? else { return None };
+        subst_method_params(decl_params, gen_names, &recv_generics)
+    }
+
+    /// The receiver expression's concrete type, alias expanded: an annotated
+    /// name's (`var_types`), otherwise the checker's own type for the
+    /// expression. `None` when neither knows the receiver. A field receiver
+    /// also takes its declared type when the checker left it at a generic.
+    fn receiver_type(&self, obj: &Expr) -> Option<TypeRef> {
+        let annotated = match &obj.kind {
+            ExprKind::Ident(recv_name) => self.var_types.get(recv_name).cloned(),
+            _ => None,
+        };
+        if let Some(ty) = annotated {
+            return Some(self.ctx.expand_alias(&ty));
+        }
+        // The checker's own type: `None` when it left the expression untyped.
+        let mut ty: Option<TypeRef> = self
+            .resolved_types
+            .get(&obj.id)
+            .and_then(|rt| ResolvedType::resolved_to_typeref(rt, obj.span))
+            .map(|ty| self.ctx.expand_alias(&ty));
+        // A residual type variable the checker left on a name bound by an
+        // inferred call: bind it from what that call's arguments were.
+        if let ExprKind::Ident(recv_name) = &obj.kind {
+            if let (Some(t), Some(bindings)) = (&ty, self.let_generic_bindings.get(recv_name)) {
+                ty = Some(bind_residual_generics(t, bindings, &self.ctx.type_generic_names));
+            }
+        }
+        // A field of another value the checker did not type either
+        // (`st.inner.set(..)`): the field's declared type, with the base
+        // type's own variables bound to the base value's concrete arguments
+        // (`Box[Tag] { inner Cell[T] }` → `Cell[Tag]`), when the base value's
+        // type is known by the same sources.
+        if let ExprKind::Member { obj: base, name: field } = &obj.kind {
+            // Only when the checker did not type the field, or typed it
+            // no further than a residual variable or a bare generic: a
+            // concrete answer of its own stays the result.
+            if ty.as_ref().is_some_and(|t| {
+                !has_residual_generic(t, &self.ctx.type_generic_names, &self.fn_generics)
+            }) {
+                return ty;
+            }
+            let field_fallback = self.receiver_type(base).and_then(|base_ty| {
+                let TypeRef::Named { path, generics: base_args, .. } = &base_ty else { return None };
+                let type_name = path.last()?;
+                let field_ty = self
+                    .ctx
+                    .record_field_types
+                    .get(type_name)
+                    .and_then(|fields| fields.get(field))?;
+                let field_ty = match self.ctx.type_generic_names.get(type_name) {
+                    Some(names) if names.len() == base_args.len() => {
+                        subst_typeref(
+                            field_ty,
+                            &names.iter().cloned().zip(base_args.iter().cloned()).collect(),
+                        )
+                    }
+                    _ => field_ty.clone(),
+                };
+                Some(self.ctx.expand_alias(&field_ty))
+            });
+            return field_fallback.or(ty);
+        }
+        ty
+    }
+
+    /// Registry 221.1 №2575: the receiver type variables a call binds through
+    /// its own arguments. For `Cell.new(Tag.Text("x"))` — the callee is
+    /// `fn Cell[T].new(v T)`, the first argument's type is `Tag` — that is
+    /// `{T: Tag}`. `None` when the call has no recorded `.nv` callee, an
+    /// argument the checker did not type, or a variable left unbound: a
+    /// partial map must not stand for the checker's inference.
+    fn call_generic_bindings(&self, call: &Expr) -> Option<HashMap<String, TypeRef>> {
+        let ExprKind::Call { func, args, .. } = &call.kind else { return None };
+        if !matches!(func.kind, ExprKind::Member { .. } | ExprKind::Path(_)) {
+            return None;
+        }
+        let decl_span = *self.resolved_callees.get(&call.id)?;
+        let (gen_names, decl_params) = self.ctx.method_decl_params.get(&decl_span)?;
+        if gen_names.is_empty() {
+            return None;
+        }
+        // Which declared parameter each argument fills: a named argument by
+        // its name (named arguments are reorderable), a positional one by its
+        // place among the parameters no named argument fills. A spread hides
+        // the places after it, so the call says nothing reliable.
+        let named: Vec<&str> = args
             .iter()
-            .cloned()
-            .zip(recv_generics.iter().cloned())
+            .filter_map(|a| match a {
+                CallArg::Named { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
             .collect();
-        Some(
-            decl_params
-                .iter()
-                .map(|(n, t)| (n.clone(), subst_typeref(t, &subst)))
-                .collect(),
-        )
+        let mut positional = decl_params
+            .iter()
+            .filter(|(pn, _)| !named.contains(&pn.as_str()));
+        let mut places: Vec<(&TypeRef, &Expr)> = Vec::new();
+        for a in args {
+            match a {
+                CallArg::Item(x) => match positional.next() {
+                    Some((_, pty)) => places.push((pty, x)),
+                    None => return None,
+                },
+                CallArg::Named { name, value } => {
+                    let Some((_, pty)) = decl_params.iter().find(|(pn, _)| pn == name) else { return None };
+                    places.push((pty, value));
+                }
+                CallArg::Spread(_) => return None,
+            }
+        }
+        let mut bindings: HashMap<String, TypeRef> = HashMap::new();
+        for (pty, value) in places {
+            let TypeRef::Named { path, generics, .. } = pty.strip_modifiers() else { continue };
+            if generics.is_empty() && path.len() == 1 && gen_names.contains(&path[0]) {
+                let Some(rt) = self.resolved_types.get(&value.id) else { return None };
+                let Some(ty) = ResolvedType::resolved_to_typeref(rt, value.span) else { return None };
+                let ty = self.ctx.expand_alias(&ty);
+                // Two arguments of one variable must agree; a conflict is not
+                // the checker's inference.
+                if bindings.get(&path[0]).is_some_and(|known| !typeref_equal(known, &ty)) {
+                    return None;
+                }
+                bindings.insert(path[0].clone(), ty);
+            }
+        }
+        gen_names.iter().all(|g| bindings.contains_key(g)).then_some(bindings)
     }
 
     /// Plan 200 (sql-autoconv) D55 amend: rewrite `e` IN PLACE into
@@ -61704,7 +62230,7 @@ impl MapLitAnnotator<'_> {
                 // existing (unsubstituted) resolution when the receiver's type
                 // isn't known or has no matching generic-arity entry — every
                 // OTHER call site is unaffected, byte-identical.
-                let params = self.resolve_generic_method_call_params(func)
+                let params = self.resolve_generic_method_call_params(func, e.id)
                     .or_else(|| self.ctx.resolve_call_params(func));
                 // [M-d55-anon-recordlit-codegen-gap] fix: `Some`/`Ok`/`Err`
                 // — built-in sum-variant constructors, не обычные fn/method
