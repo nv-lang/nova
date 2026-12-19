@@ -65,6 +65,30 @@ annotations belong on `extern` declarations with `SameThread`.
 use and cleanup on the owning thread. Pass independent data across threads.
 Check indirect calls, captured handlers and blocking pool work too.
 
+For an `Exclusive` native operation, list the protected parameters on the
+`extern` declaration with `#exclusive_use(conn)`. Use `#exclusive_fresh()`
+only for a constructor that returns an independent resource and accesses
+no protected inputs. The binding author is responsible for these guarantees.
+Two wrappers around one connection still share that connection. Wait for
+the child to join before using it again, or give each child a separate
+connection with proven independent origin. Joining does not restore a
+moved value.
+
+### Consuming methods
+
+An empty consuming method can now fail with `D133-not-consumed`. If the
+method deliberately disarms cleanup, make that decision explicit.
+
+```nova
+fn Fuse672 consume @defuse() -> () { consume @ }
+```
+
+Only a consuming method in the type's defining module can use
+`consume @`. It needs no `unsafe` block. The statement ends ownership
+without running cleanup. First transfer or consume every owned
+`consume` field. If the resource needs closing, perform that operation
+before ending ownership. Check early returns as well as the final path.
+
 ### Locks and permits
 
 The following operations in `std.runtime.sync` used to return a boolean.

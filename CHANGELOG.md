@@ -15,6 +15,11 @@ its own notes in `docs/dev/`.
 
 ### Oracle 0.1.19 candidate
 
+- Consuming methods must account for the receiver on each exit path.
+  Use `consume @` to end ownership explicitly after handling owned fields.
+- Track `Exclusive` access through wrappers so independent resources can
+  run concurrently while aliases remain protected until join.
+
 - Transfer a protected read-only `File` at its current position to child stdin
   through single-use `Ports` on Linux. Rejected files return to the caller.
 - **Breaking in this alpha.** SIGINT no longer automatically cancels main.
