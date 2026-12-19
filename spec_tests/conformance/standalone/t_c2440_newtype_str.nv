@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT literal parameter
+module standalone.t_c2440_newtype_str
+
+type LabelKind
+type Label[T](str)
+
+fn literal_label() -> str {
+    ro label = Label[LabelKind]("literal")
+    label.0
+}
+
+fn parameter_label(value str) -> str {
+    ro label = Label[LabelKind](value)
+    label.0
+}
+
+fn main() Io -> () {
+    println("${literal_label()} ${parameter_label("parameter")}")
+}

@@ -43907,7 +43907,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some(aliased_c) = self.newtype_cast_target(name).cloned() {
                     if args.len() == 1 {
                         let v = self.emit_expr(args[0].expr())?;
-                        return Ok(format!("(({})({}))", aliased_c, v));
+                        // Aggregate-backed newtypes share the payload's C representation.
+                        // A struct cast is invalid C, even to the same struct type.
+                        if Self::is_struct_c_type(&aliased_c) && !aliased_c.ends_with('*') {
+                            return Ok(format!("({v})"));
+                        }
+                        return Ok(format!("(({aliased_c})({v}))"));
                     }
                 }
             }
