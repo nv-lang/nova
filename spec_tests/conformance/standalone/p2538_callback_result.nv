@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p2538_callback_result
+
+fn apply[R](f fn(int) -> R) -> R => f(41)
+
+fn main() Io -> () {
+    ro result = apply(|operand| operand + 1)
+    print(result)
+}

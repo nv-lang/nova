@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p2538_callback_scope
+
+fn apply[K](tag K, f fn(int) -> int) -> int => f(41)
+
+fn main() Io -> () {
+    ro result = apply("test", |operand| operand + 1)
+    print(result)
+}

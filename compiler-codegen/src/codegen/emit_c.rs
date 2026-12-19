@@ -26125,6 +26125,45 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Some((mangled, type_args_c))
     }
 
+    /// #2538: both generic call passes must type the callback under its
+    /// own parameters. A local from another function cannot supply them.
+    fn callback_result_c(&self, arg: &Expr, formal: &[TypeRef], subst: &[(String, Option<String>)]) -> String {
+        match &arg.kind {
+            ExprKind::ClosureLight { params, body } => {
+                let tail = match body {
+                    ClosureBody::Expr(e) => e.as_ref(),
+                    ClosureBody::Block(b) => match b.trailing.as_deref() {
+                        Some(e) => e,
+                        None => return String::new(),
+                    },
+                };
+                let mut saved = Vec::new();
+                for (p, ty) in params.iter().zip(formal) {
+                    let c = self.apply_type_subst_to_ref(ty, subst)
+                        .or_else(|| self.type_ref_to_c(ty).ok());
+                    if let Some(c) = c {
+                        let prev = self.closure_param_type_overrides.borrow_mut().insert(p.name.clone(), c);
+                        saved.push((p.name.clone(), prev));
+                    }
+                }
+                let result = self.infer_expr_c_type(tail);
+                let mut overrides = self.closure_param_type_overrides.borrow_mut();
+                for (name, prev) in saved.into_iter().rev() {
+                    match prev {
+                        Some(old) => { overrides.insert(name, old); }
+                        None => { overrides.remove(&name); }
+                    }
+                }
+                if result == "void*" { String::new() } else { result }
+            }
+            ExprKind::ClosureFull(sb) => sb.return_type.as_ref()
+                .and_then(|rt| self.type_ref_to_c(rt).ok())
+                .filter(|t| t != "void*")
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
     /// Plan 48 Ф.0: resolve concrete type args for a generic fn call.
     /// Returns Vec<(param_name, c_type)> or Err with a helpful message (R5).
     /// Priority: turbofish > arg-type inference > return-type context.
@@ -26267,24 +26306,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Source 2b: for fn-typed params, infer return type T from closure arg body.
         // Handles `body fn() Fail[E] -> T` where arg is `|| 42` → T = nova_int.
         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
-            if let crate::ast::TypeRef::Func { return_type: Some(ret_ty_ref), .. } = &param.ty {
-                let closure_ret_c = match &arg.expr().kind {
-                    ExprKind::ClosureLight { body, .. } => match body {
-                        crate::ast::ClosureBody::Expr(e) => {
-                            let t = self.infer_expr_c_type(e);
-                            if t.is_empty() || t == "void*" { String::new() } else { t }
-                        }
-                        crate::ast::ClosureBody::Block(b) => b.trailing.as_ref()
-                            .map(|e| self.infer_expr_c_type(e))
-                            .filter(|t| !t.is_empty() && t != "void*")
-                            .unwrap_or_default(),
-                    },
-                    ExprKind::ClosureFull(sb) => sb.return_type.as_ref()
-                        .and_then(|rt| self.type_ref_to_c(rt).ok())
-                        .filter(|t| !t.is_empty() && t != "void*")
-                        .unwrap_or_default(),
-                    _ => String::new(),
-                };
+            if let TypeRef::Func { params: fp, return_type: Some(ret_ty_ref), .. } = &param.ty {
+                let closure_ret_c = self.callback_result_c(arg.expr(), fp, &subst);
                 if !closure_ret_c.is_empty() {
                     self.infer_type_param_binding(ret_ty_ref.as_ref(), &closure_ret_c, &mut subst);
                 }
@@ -27591,6 +27614,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         if !ret_c.is_empty() && ret_c != "void*" {
                             self.infer_type_param_binding(ret_ty_ref.as_ref(), &ret_c, &mut subst);
                         }
+                    } else if let Some(ret_c) = self.fn_value_return_c(arg.expr()) {
+                        // #2538: inference may run before method emission or in a
+                        // different caller. Use the callback's result just as the
+                        // #1640 emission path does, independent of previous calls.
+                        self.infer_type_param_binding(ret_ty_ref.as_ref(), &ret_c, &mut subst);
                     } else if let ExprKind::Member { obj: mv_obj, name: mv_name_full } = &arg.expr().kind {
                         // [M-method-value-arg-in-generic-combinator-infer]:
                         // mirror of the ClosureLight branch above, but for an
@@ -54419,13 +54447,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // что legacy; detect U.6.2.b: 0 дивергенций на широком sum-heavy корпусе).
                 // Остальные field-layout/existence/mono чтения + де-хардкод baseline —
                 // финальная чистка sum-schema-трека, см. [M-172.1-U6-sumschema-baseline-nv].
-                let sum_name = this.pattern_sum_schema_name(scr_ty).to_string();
-                if let Some(variant_tys) = this.sum_schema_registry
-                    .lookup_sum_schema(&sum_name)
-                    .and_then(|e| e.variants.iter()
-                        .find(|v| v.variant_name == variant_name)
-                        .map(|v| &v.field_c_types))
-                {
+                let sum_name = this.pattern_sum_schema_name(scr_ty);
+                let registered = this.sum_schema_registry.lookup_sum_schema(sum_name)
+                    .and_then(|e| e.variants.iter().find(|v| v.variant_name == variant_name))
+                    .map(|v| &v.field_c_types);
+                // #2539: match inference can precede emission of the
+                // specialized sum. Recover its payload from the concrete
+                // type arguments, before resolving any arm-local names.
+                let reconstructed = if registered.is_none() {
+                    this.reconstruct_mono_sum_schema(scr_ty.trim_end_matches('*'))
+                        .and_then(|vs| vs.into_iter().find(|(name, _)| name == &variant_name))
+                        .map(|(_, fields)| fields)
+                } else {
+                    None
+                };
+                if let Some(variant_tys) = registered.or(reconstructed.as_ref()) {
                     let mut out = vec![];
                     for (i, p) in patterns.iter().enumerate() {
                         if let Some(field_c) = variant_tys.get(i) {
@@ -65381,43 +65417,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     // Source 2b: for fn-typed params, infer T from closure body return type.
                                     // `body fn() -> T` + closure `|| 42` → T = nova_int.
                                     for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
-                                        if let crate::ast::TypeRef::Func { params: fp, return_type: Some(ret_ty_ref), .. } = &param.ty {
-                                            let closure_ret_c = match &arg.expr().kind {
-                                                ExprKind::ClosureLight { params: cl_params, body } => {
-                                                    // Bind closure params so body inference can resolve them.
-                                                    let fp_tys: Vec<String> = fp.iter()
-                                                        .map(|t| self.type_ref_to_c(t).unwrap_or_else(|e| self.record_strict_error("closure parameter binding for return inference", &e)))
-                                                        .collect();
-                                                    let mut ovr = self.closure_param_type_overrides.borrow_mut();
-                                                    let saved_cl: Vec<(String, Option<String>)> = cl_params.iter().zip(fp_tys.iter())
-                                                        .map(|(p, ty)| (p.name.clone(), ovr.insert(p.name.clone(), ty.clone())))
-                                                        .collect();
-                                                    drop(ovr);
-                                                    let t = match body {
-                                                        crate::ast::ClosureBody::Expr(e) => {
-                                                            let t = self.infer_expr_c_type(e);
-                                                            if t.is_empty() || t == "void*" { String::new() } else { t }
-                                                        }
-                                                        crate::ast::ClosureBody::Block(b) => b.trailing.as_ref()
-                                                            .map(|e| self.infer_expr_c_type(e))
-                                                            .filter(|t| !t.is_empty() && t != "void*")
-                                                            .unwrap_or_default(),
-                                                    };
-                                                    let mut ovr = self.closure_param_type_overrides.borrow_mut();
-                                                    for (name, prev) in saved_cl {
-                                                        match prev {
-                                                            Some(old) => { ovr.insert(name, old); }
-                                                            None => { ovr.remove(&name); }
-                                                        }
-                                                    }
-                                                    t
-                                                }
-                                                ExprKind::ClosureFull(sb) => sb.return_type.as_ref()
-                                                    .and_then(|rt| self.type_ref_to_c(rt).ok())
-                                                    .filter(|t| !t.is_empty() && t != "void*")
-                                                    .unwrap_or_default(),
-                                                _ => String::new(),
-                                            };
+                                        if let TypeRef::Func { params: fp, return_type: Some(ret_ty_ref), .. } = &param.ty {
+                                            let closure_ret_c = self.callback_result_c(arg.expr(), fp, &subst);
                                             if !closure_ret_c.is_empty() {
                                                 self.infer_type_param_binding(ret_ty_ref.as_ref(), &closure_ret_c, &mut subst);
                                             }

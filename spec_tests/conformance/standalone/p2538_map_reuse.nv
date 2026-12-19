@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT first second 42
+module standalone.p2538_map_reuse
+
+import std.collections.vec_seq.{map}
+
+fn label(x int) -> str => if x == 1 { "first" } else { "second" }
+fn inc(x int) -> int => x + 1
+
+fn labels(xs []int) -> []str {
+    ro f fn(int) -> str = label
+    xs.map(f)
+}
+
+fn numbers(xs []int) -> []int {
+    ro f fn(int) -> int = inc
+    xs.map(f)
+}
+
+fn again(xs []int) -> []str {
+    ro f fn(int) -> str = label
+    xs.map(f)
+}
+
+fn main() Io -> () {
+    ro xs []int = [1, 2, 41]
+    ro a = labels(xs)
+    ro b = numbers(xs)
+    ro c = again(xs)
+    print("${a[0]} ${c[1]} ${b[2]}")
+}
