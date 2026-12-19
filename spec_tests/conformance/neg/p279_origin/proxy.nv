@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
+module p279_origin.proxy
+
+#owner_create(current)
+extern "C" fn abs(x i32) SameThread -> i32
+#owner_create(main)
+extern "C" fn toupper(x i32) SameThread -> i32
+#owner_use(handle)
+extern "C" fn tolower(handle i32) SameThread -> i32
+extern "C" fn raw(x i32) -> i32
+extern "C" fn getchar() SameThread -> i32
+
+fn relay(x i32) -> i32 => x
+fn use_it(x i32) -> i32 => tolower(x)
+fn main() -> () {
+    // nova:expect E_OWNER_PROOF -- owner requirement
+    ro _r = use_it(raw(1))
+}
