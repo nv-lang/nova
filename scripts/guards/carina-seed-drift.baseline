@@ -256,6 +256,7 @@ std/src/collections/linkedlist_test.nv # task 295 (Oracle 0.1.18, D43 method lam
 std/src/collections/vec/mutate_test.nv # task 295 (Oracle 0.1.18, D43 method lambda migration, 9c5b80f28)
 std/src/collections/vec_iter/core_test.nv # task 295 (Oracle 0.1.18, D43 method lambda migration, 9c5b80f28)
 std/src/collections/vec_lazy/core_test.nv # task 295 (Oracle 0.1.18, D43 method lambda migration, 9c5b80f28)
+std/src/collections/vec_seq/core.nv # task 2540 (D30 fold accumulator parameter rename, e64987e90)
 std/src/collections/vec_seq/core_test.nv # task 295 (Oracle 0.1.18, D43 method lambda migration, 9c5b80f28)
 std/src/crypto/jwt.nv # task 295 (Oracle 0.1.18, D43 method lambda migration, 9c5b80f28)
 std/src/runtime/string/parse.nv # task 295 (Oracle 0.1.18, D43 method lambda migration, 9c5b80f28)
