@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.tuple_generic_layout
+
+type Box[T] { item T }
+
+fn main() Io -> () {
+    ro a Box[(int, str)] = { item: (20, "left") }
+    ro b Box[(str, int)] = { item: ("right", 22) }
+    ro (x, s) = a.item
+    ro (t, y) = b.item
+    println(x + y)
+}

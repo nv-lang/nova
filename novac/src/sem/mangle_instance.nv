@@ -377,9 +377,9 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // representation's layout"): one canon, one name (K3), where this arm
         // used to be the second answer, an ice after a green check.
         TkNewtype => instance_arg_spelling(ctx, representation_of(ctx, a))
-        TkTuple => ice_at(
-            "novac/src/sem/mangle_instance.nv:380",
-            "mangle: a structural term as an instance argument — its in-name spelling is not measured on the shell")
+        // Tuple values use their structural C name, including arity and
+        // length-prefixed component names, inside specializations as well.
+        TkTuple => mono_tuple_name(ctx, a)
         TkPtr => ice_at(
             "novac/src/sem/mangle_instance.nv:383",
             "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
