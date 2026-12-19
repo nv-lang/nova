@@ -2496,6 +2496,7 @@ typedef struct {
 
 void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
 void nova_owner_leave(void);
+void nova_os_thread_call(void (*body)(void *), void *args);
 void nova_owner_assert_current(int generation);
 NovaOwnerTicket nova_owner_arm(int generation);
 void nova_owner_disarm(NovaOwnerTicket ticket);
