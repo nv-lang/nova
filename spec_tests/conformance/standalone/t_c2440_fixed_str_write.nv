@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left right
+module standalone.t_c2440_fixed_str_write
+
+fn names_at(i int, value str) -> [2]str {
+    mut names [2]str = ["left", "old"]
+    names[i] = value
+    names
+}
+
+fn main() Io -> () {
+    ro names = names_at(1, "right")
+    println("${names[0]} ${names[1]}")
+}

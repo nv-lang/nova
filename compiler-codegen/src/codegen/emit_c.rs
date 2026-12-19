@@ -36675,9 +36675,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         n = n,
                                     )
                                 };
+                                // C assignment accepts compatible struct values. C casts
+                                // require scalar types, even when both struct types match.
+                                let stored = if Self::is_struct_c_type(&elem_ty) && !elem_ty.ends_with('*') {
+                                    format!("({val_c})")
+                                } else {
+                                    format!("({elem_ty})({val_c})")
+                                };
                                 self.line(&format!(
-                                    "{{ nova_int _wi = ({idx}); {chk}({data})[_wi] = ({ty})({val}); }}",
-                                    idx = idx_c, val = val_c, ty = elem_ty, chk = wchk, data = data_expr
+                                    "{{ nova_int _wi = ({idx_c}); {wchk}({data_expr})[_wi] = {stored}; }}"
                                 ));
                                 return Ok(());
                             }
