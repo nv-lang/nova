@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
+module p279_origin.p2547_result_mixed
+
+#owner_create(current)
+extern "C" fn make() SameThread -> i32
+#owner_use(h)
+extern "C" fn touch(h i32) SameThread -> ()
+extern "C" fn raw() -> i32
+type Boxed value { ro h i32 }
+
+fn open(x bool) SameThread -> Result[i32, int] {
+    if x { return Ok(raw()) }
+    Ok(make())
+}
+fn main() -> () {
+    match open(true) {
+        Ok(h) => {
+            // nova:expect E_OWNER_PROOF -- every Ok must be proven
+            touch(h)
+        }
+        Err(_) => {}
+    }
+}

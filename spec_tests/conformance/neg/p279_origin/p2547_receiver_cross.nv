@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
+module p279_origin.p2547_receiver_cross
+
+#owner_create(current)
+extern "C" fn make() SameThread -> i32
+#owner_use(h)
+extern "C" fn touch(h i32) SameThread -> ()
+extern "C" fn raw() -> i32
+type Boxed value { ro h i32 }
+
+#os_thread
+fn work(x i32) -> () => ()
+fn Boxed @forward() -> () => work(@h)
+fn main() -> () {
+    ro b = Boxed{ h: make() }
+    // nova:expect E_OWNER_PROOF -- the method transfers the receiver field
+    b.forward()
+}

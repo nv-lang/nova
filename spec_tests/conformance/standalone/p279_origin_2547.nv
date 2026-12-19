@@ -1,0 +1,39 @@
+// EXPECT_STDOUT 97
+module standalone.p279_origin_2547
+
+#owner_create(current)
+extern "C" fn abs(x i32) SameThread -> i32
+#owner_use(h)
+extern "C" fn tolower(h i32) SameThread -> i32
+
+type Boxed value { ro h i32 }
+
+fn Boxed @handle() -> i32 => @h
+fn Boxed @read() SameThread -> i32 => tolower(@h)
+
+fn open(x i32) SameThread -> Result[Boxed, int] {
+    ro h = abs(x)
+    if h == 0 { Err(1) } else { Ok(Boxed{ h }) }
+}
+
+fn inspect(r Result[Boxed, int]) SameThread -> i32 {
+    match r {
+        Ok(b) => {
+            if tolower(b.handle()) != b.read() { panic("wrong handle") }
+            b.read()
+        }
+        Err(_) => 0
+    }
+}
+
+unsafe fn make(p *i32) SameThread -> i32 => abs(p.read_at(0))
+
+#os_thread
+fn job() -> i32 {
+    ro x i32 = -65
+    ro h = unsafe { make(&x) }
+    if tolower(h) != 97 { panic("wrong local owner") }
+    inspect(open(-65))
+}
+
+fn main() Io -> () => println("${job()}")
