@@ -34171,6 +34171,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.emit_stmt(stmt)?;
         }
         if let Some(trailing) = &body.trailing {
+            self.mark_discard(trailing);
             let v = self.emit_expr(trailing)?;
             self.line(&format!("(void)({});", v));
         }
@@ -35420,6 +35421,36 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.disarm_binding_source(&decl.value);
                 self.emit_auto_cleanup_arm(decl, span)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Shared by ordinary statements and discarded anonymous record fields.
+    fn emit_discarded_expr(&mut self, e: &Expr) -> Result<(), String> {
+        // Plan 217 (гибрид C, §8а п.6а drop-флаг): bare-statement
+        // consuming operation on an active auto-cleanup binding —
+        // disarm BEFORE evaluating. A bare statement has no
+        // downstream value to preserve across reordering (unlike
+        // return/tail position), so disarming first is safe and
+        // simpler than the arg-hoist dance those use.
+        self.disarm_auto_cleanup_receiver_call(e);
+        // #2337: active guards include borrows. As for tail/return,
+        // only pass actual transfers to the argument hoister.
+        let active = self.reconsume_active_names();
+        self.mark_discard(e); // #1443
+        let val = if active.is_empty() {
+            self.emit_expr(e)?
+        } else {
+            let moves = self.collect_reconsume_disarm_names(e, &active);
+            self.emit_expr_with_reconsume_disarm(e, &moves)?
+        };
+        // Plan 55 Ф.3: nova_unit — struct{}; `_tmp;` invalid C для struct.
+        // Cast в (void) даёт valid expression-statement и работает для всех типов.
+        let ty = self.infer_expr_c_type(e);
+        if ty == "nova_unit" || Self::is_struct_type(&ty) {
+            self.line(&format!("(void)({});", val));
+        } else {
+            self.line(&format!("{};", val));
         }
         Ok(())
     }
@@ -36696,33 +36727,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.fn_param_sigs.insert(binding.clone(), (params, ret));
                 }
             }
-            Stmt::Expr(e) => {
-                // Plan 217 (гибрид C, §8а п.6а drop-флаг): bare-statement
-                // consuming operation on an active auto-cleanup binding —
-                // disarm BEFORE evaluating. A bare statement has no
-                // downstream value to preserve across reordering (unlike
-                // return/tail position), so disarming first is safe and
-                // simpler than the arg-hoist dance those use.
-                self.disarm_auto_cleanup_receiver_call(e);
-                // #2337: active guards include borrows. As for tail/return,
-                // only pass actual transfers to the argument hoister.
-                let active = self.reconsume_active_names();
-                self.mark_discard(e); // #1443
-                let val = if active.is_empty() {
-                    self.emit_expr(e)?
-                } else {
-                    let moves = self.collect_reconsume_disarm_names(e, &active);
-                    self.emit_expr_with_reconsume_disarm(e, &moves)?
-                };
-                // Plan 55 Ф.3: nova_unit — struct{}; `_tmp;` invalid C для struct.
-                // Cast в (void) даёт valid expression-statement и работает для всех типов.
-                let ty = self.infer_expr_c_type(e);
-                if ty == "nova_unit" || Self::is_struct_type(&ty) {
-                    self.line(&format!("(void)({});", val));
-                } else {
-                    self.line(&format!("{};", val));
-                }
-            }
+            Stmt::Expr(e) => self.emit_discarded_expr(e)?,
             Stmt::Assign { target, op, value, span } => {
                 // Special case: array element assignment where elements are stored
                 // as pointer-stomped nova_int (e.g. @buckets[idx] = Occupied{...}).
@@ -40631,6 +40636,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // дошёл сюда с `inferred_map_v: Some(_)` без desugar — это bug,
                 // но codegen консервативно идёт обычным record-path (упадёт на
                 // mismatch'е полей если так).
+                // D55 rule 4 (#2555). No target type is needed for a discarded
+                // anonymous value. Evaluate each initializer as a statement,
+                // including nested records, preserving order and cleanup.
+                if self.take_discard(expr.id) {
+                    for field in fields {
+                        if let Some(value) = &field.value {
+                            self.emit_discarded_expr(value)?;
+                        }
+                    }
+                    return Ok("NOVA_UNIT".into());
+                }
                 let lit = self.emit_record_lit(type_name.as_deref(), fields, expr.span)?;
                 // Plan 33.3 Ф.9.2 (D24): record invariant auto-enforce.
                 // Если у type есть invariants — wrap'нуть конструкцию
@@ -42911,6 +42927,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // other block-trailing choke points (`emit_block_stmts` /
             // `emit_block_into`).
             self.disarm_auto_cleanup_receiver_call(trailing);
+            if ret_ty == "nova_unit" { self.mark_discard(trailing); }
             let v = self.emit_expr(trailing)?;
             // Plan 184 (Р5/Р7) [M-184-mut-chain-return-position]: a value-record
             // fluent `-> @` chain in return position yields `ref Self`
@@ -54567,6 +54584,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // emit via target-type aware path so `None` / array-lit /
                     // typed-int literals в arm body get correct mono'd type
                     // (NovaOpt_<elem>* instead of fallback NovaOpt_nova_int).
+                    if result_ty == "nova_unit" { self.mark_discard(e); }
                     let val_ty = self.infer_expr_c_type(e);
                     let v = self.emit_expr_with_target_type(e, &result_ty)?;
                     let assignment = self.coerce_for_assignment(&v, &val_ty, &result_ty);
@@ -54591,6 +54609,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         // [M-91.13-codegen-none-arm-nested-generic-mismatch] fix
                         // (block-arm form): target-type aware emit.
+                        if result_ty == "nova_unit" { self.mark_discard(trailing); }
                         let val_ty = self.infer_expr_c_type(trailing);
                         let v = self.emit_expr_with_target_type(trailing, &result_ty)?;
                         let assignment = self.coerce_for_assignment(&v, &val_ty, &result_ty);
