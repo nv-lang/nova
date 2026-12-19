@@ -24,6 +24,12 @@ fn plain() -> int => 8
 #cfg(os.linux)
 #cfg(!os.windows)
 fn chain() -> int => 9
+#cfg(!os.linux)
+#cfg(os.macos)
+fn chain() -> int => 8
+#cfg(!os.linux)
+#cfg(!os.macos)
+fn chain() -> int => 6
 #cfg(os.windows)
 #cfg(os.linux)
 fn chain() -> int => missing4218()
