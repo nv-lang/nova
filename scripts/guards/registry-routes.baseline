@@ -1,3 +1,4 @@
+# 2026-12-20: Row 2592 blocks the tag until joint CI verifies nested ownership transfer (211 -> 212).
 # 2026-12-20: Oracle 0.1.19: 2572-2577 and 2583 await joint CI, 2590 awaits nested Result and SDL acceptance. Blockers 203 -> 211, no waiver.
 # 2026-12-15: rows 2307-2309, nested JSON objects, invalid array output and nvchan count mismatch. Open blockers 123 -> 126 pending acceptance.
 # 2026-12-14: reg 2197 closed by exact 0.1.15 released-package checks and six flagship builds; measured blockers 124 -> 123. No inherited waiver.
@@ -1785,7 +1786,7 @@ no_caveat=0
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
 # 2568-2570: owner payload, constant imports and Carina indexed writes.
 # 2571: MSVC rejects a GNU expression in throw payload boxing.
-blockers=211
+blockers=212
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
