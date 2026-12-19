@@ -1,0 +1,74 @@
+// EXPECT_STDOUT e1=absent e2=boom ok=7 deep=5 bound=3 outer=inner-fault
+//
+// Registry 221.1 №2590: a bare `Ok`/`Err` nested in the payload of another
+// one (`Err(Ok(x))`, the `Result[T, Result[A, B]]` shape) took the Result
+// type of the ENCLOSING FUNCTION's return for its own mono instance
+// (`NovaRes_<T>_<E>`), so the inner ctor was built as the outer one and the C
+// compiler refused the payload. Spec: 02-types.md, `type Result[T, E] =
+// Ok(T), Err(E)` -- every ctor instance has the (T, E) of its own position.
+// Plain value types. Every arm of the inner sum, both arms of the outer sum,
+// in tail position and in a `ro` binding; a third nesting level.
+module standalone.p2590_nested_result_ctor_value
+
+type P2590Absent { why str }
+type P2590Fault { message str }
+type P2590Res { h int }
+
+fn p2590_absent() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
+    Err(Ok(P2590Absent { why: "absent" }))
+}
+
+fn p2590_fault() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
+    Err(Err(P2590Fault { message: "boom" }))
+}
+
+fn p2590_ok() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
+    Ok(P2590Res { h: 7 })
+}
+
+// Err arm carries the nested sum, Ok arm carries the nested sum, third level.
+fn p2590_deep() -> Result[int, Result[int, Result[int, int]]] {
+    Err(Err(Err(5)))
+}
+
+fn p2590_nested_ok() -> Result[Result[int, str], str] {
+    Ok(Err("inner-fault"))
+}
+
+// №2590: the outer ctor in a `ro` binding of a fn that returns no Result:
+// the nested ctor must not fall back to the enclosing fn's type (a declared
+// binding keeps the instance, D55).
+fn p2590_bound() -> int {
+    ro v Result[int, Result[int, int]] = Err(Ok(3))
+    match v {
+        Err(Ok(n)) => n
+        _ => 0
+    }
+}
+
+fn main() Io -> () {
+    ro a = p2590_absent()
+    match a {
+        Err(Ok(x)) => print("e1=${x.why}")
+        _ => print("e1=?")
+    }
+    ro b = p2590_fault()
+    match b {
+        Err(Err(e)) => print(" e2=${e.message}")
+        _ => print(" e2=?")
+    }
+    ro c = p2590_ok()
+    match c {
+        Ok(r) => print(" ok=${r.h}")
+        _ => print(" ok=?")
+    }
+    match p2590_deep() {
+        Err(Err(Err(n))) => print(" deep=${n}")
+        _ => print(" deep=?")
+    }
+    print(" bound=${p2590_bound()}")
+    match p2590_nested_ok() {
+        Ok(Err(m)) => print(" outer=${m}")
+        _ => print(" outer=?")
+    }
+}

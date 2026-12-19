@@ -1,0 +1,48 @@
+// EXPECT_STDOUT os=Some(Err(4)) so=Some(Err(5)) se=Err(Some(6)) es=Ok(Some(7)) unit=8
+//
+// Registry 221.1 №2590, the neighbours of the nested Result: an `Option`
+// around a bare `Ok`/`Err`, a bare `Ok`/`Err` around `Some`, and `Result[()]`.
+// Same class -- a builtin-sum ctor whose payload slot is another builtin sum
+// must take the slot's own instance -- on the shapes around the carrier.
+module standalone.p2590_nested_result_ctor_neighbors
+
+fn p2590_opt_of_res() -> Option[Result[int, str]] {
+    Some(Err("4"))
+}
+
+fn p2590_res_of_opt() -> Result[Option[int], str] {
+    Ok(Some(7))
+}
+
+fn p2590_err_of_opt() -> Result[int, Option[int]] {
+    Err(Some(6))
+}
+
+fn p2590_unit_ok() -> Result[(), Result[int, int]] {
+    Ok(())
+}
+
+fn main() Io -> () {
+    match p2590_opt_of_res() {
+        Some(Err(m)) => print("os=Some(Err(${m}))")
+        _ => print("os=?")
+    }
+    match Some(Err(5)) {
+        Some(Err(n)) => print(" so=Some(Err(${n}))")
+        _ => print(" so=?")
+    }
+    match p2590_err_of_opt() {
+        Err(Some(n)) => print(" se=Err(Some(${n}))")
+        _ => print(" se=?")
+    }
+    match p2590_res_of_opt() {
+        Ok(Some(n)) => print(" es=Ok(Some(${n}))")
+        _ => print(" es=?")
+    }
+    match p2590_unit_ok() {
+        Ok(()) => print(" unit=${p2590_inner()}")
+        _ => print(" unit=?")
+    }
+}
+
+fn p2590_inner() -> int => 8

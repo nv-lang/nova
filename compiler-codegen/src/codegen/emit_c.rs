@@ -42,6 +42,7 @@ mod eval_order; mod type_identity; mod spread_source; // No.1030: the identity k
  // #1627: the order of evaluation survives a form that writes statements, see its doc
 mod fn_value; // #1640: the result type of a function VALUE passed to a generic method, see its doc
 mod atomic_ordering;
+mod result_ctor; // 221.1 №2590: a bare `Ok`/`Err` built as the payload slot's own Result instance, see its doc
 mod slice_recv_dispatch; // No.2165: a slice receiver re-routes to its own slice registration; the guard's rendered location, see its doc
 
 /// Plan 11 Ф.1: одна signature метода в multi-overload registry (`method_overloads`).
@@ -37841,6 +37842,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_expr_with_target_type(&mut self, expr: &Expr, target_ty_c: &str) -> Result<String, String> {
+        if let Some(ctor) = self.emit_targeted_result_ctor(expr, target_ty_c)? {
+            return Ok(ctor);
+        }
         if let Some(ctor) = self.value_mono_unit_ctor(expr, target_ty_c) {
             return Ok(ctor);
         }
@@ -43406,78 +43410,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     return Ok(self.option_none_expr(sani));
                 }
                 // Ok(v) / Err(e) — context `-> Result[T, E]` = NovaRes_<n>*.
+                // [221.1 №2590] the ctor itself is `emit_result_ctor_named`,
+                // shared with `emit_expr_with_target_type`: that path builds
+                // the ctor for a DIRECTLY nested `Ok`/`Err` from the payload
+                // slot's own instance, so it never reaches this fn-return
+                // fallback with the OUTER Result's type.
                 if (name == "Ok" || name == "Err") && Self::is_result_like(&rt) {
                     if let Some((ok_c, err_c)) = self.novares_ok_err(&rt) {
-                        self.register_novares_decl(&ok_c, &err_c);
-                        let suffix = Self::novares_name(&ok_c, &err_c);
-                        // [M-181-anon-record-in-ctor-arg-codegen] (Plan 172.1 U.4.4 /
-                        // Plan 181 Ф.2a): the wrapped payload may be an ANONYMOUS
-                        // record literal `{ a, b }` (json `Ok({ tok, line, col })`).
-                        // A direct `return { .. }` coerces it via the D55
-                        // inferred-type context (`expected_record_type`, set around
-                        // the fn body); wrapped in `Ok(..)` that context is the
-                        // Result type, not the payload, so the anon-record arm
-                        // errors "without spread not supported". The payload struct
-                        // is KNOWN here from the resolved Result type (`ok_c`/`err_c`,
-                        // NOT guessed) — propagate it as `expected_record_type` while
-                        // emitting the arg so the D55 coercion fires. Byte-identical
-                        // for non-anon-record args: the field is only consulted by the
-                        // anon-record-without-spread branch and is saved/restored.
-                        let payload_c = if name == "Ok" { &ok_c } else { &err_c };
-                        let saved_expected = self.expected_record_type.clone();
-                        self.expected_record_type = Self::debt_struct_name_from_c_type(payload_c);
-                        // [221.1 №250/№251] `expected_option_elem_hint`, narrow-scoped
-                        // like the sibling `expected_sum_hint` revert-note just below
-                        // requires — see `option_none_hint` for the full rationale.
-                        let saved_option_hint = self.expected_option_elem_hint.clone();
-                        let arg0_is_bare_none = args.first().map_or(false, |a| matches!(
-                            &a.expr().kind, crate::ast::ExprKind::Ident(n) if n == "None"));
-                        self.expected_option_elem_hint = super::option_none_hint::payload_hint_for(
-                            payload_c, arg0_is_bare_none);
-                        // [M-178-variant-ctor-target-sum] (tried + reverted): setting
-                        // `expected_sum_hint` here too (mirroring
-                        // `emit_record_field_value`) regressed the conformance corpus
-                        // (single-CU RUN-FAIL) — `args[0].expr()` at a bare fn-body
-                        // `Ok(v)`/`Err(e)` can be an ARBITRARILY large/nested
-                        // expression (unlike a record field's usually-direct value),
-                        // so the hint leaked into an UNRELATED bare-variant
-                        // construction buried deeper in that subtree and mis-resolved
-                        // it. Left uncovered — `debt_current_fn_return_sum()` (pre-
-                        // existing) already handles the common direct case
-                        // (`fn f() -> ErrSource { Net(e) }`); the Result-wrapped
-                        // `Err(Net(e))` sibling of THIS wave's fixed Option-wrapped
-                        // case remains a gap for a follow-up (narrower scoping —
-                        // only when `args[0]` is DIRECTLY the bare variant call, not
-                        // recursively — would be needed to close it safely).
-                        if name == "Ok" && args.len() == 1 {
-                            // Реестр 221.1 №546 (K1): target-type-aware emit (was
-                            // bare `emit_expr`) — the payload's C type (`ok_c`,
-                            // ABOVE) is KNOWN here from the resolved `Result[T, E]`
-                            // return type, exactly the target `emit_expr_with_
-                            // target_type`'s protocol-box hook needs. Without this,
-                            // `fn f() -> Result[Dialer, E] { if c { Ok(Socks4D{..}) }
-                            // else { Ok(Socks5D{..}) } }` passed the bare
-                            // `Nova_SocksND*` implementer pointer straight to
-                            // `nova_make_NovaRes_..._Ok`, which declares its `v`
-                            // param as `NovaBox_Dialer` — CC-FAIL "passing
-                            // 'Nova_Socks4D *' … incompatible … 'NovaBox_Dialer'".
-                            let arg_v = self.emit_expr_with_target_type(args[0].expr(), &ok_c)?;
-                            self.expected_record_type = saved_expected;
-                            self.expected_option_elem_hint = saved_option_hint;
-                            return Ok(format!(
-                                "nova_make_NovaRes_{}_Ok({})", suffix, arg_v));
-                        } else if name == "Err" && args.len() == 1 {
-                            // Same target-type-aware routing for the `Err` payload
-                            // (mirrors the `Ok` arm just above — same class, `err_c`
-                            // is the known target).
-                            let arg_v = self.emit_expr_with_target_type(args[0].expr(), &err_c)?;
-                            self.expected_record_type = saved_expected;
-                            self.expected_option_elem_hint = saved_option_hint;
-                            return Ok(format!(
-                                "nova_make_NovaRes_{}_Err({})", suffix, arg_v));
+                        if let Some(ctor) = self.emit_result_ctor_named(name, args, &ok_c, &err_c)? {
+                            return Ok(ctor);
                         }
-                        self.expected_record_type = saved_expected;
-                        self.expected_option_elem_hint = saved_option_hint;
                     }
                 }
             }
@@ -61779,7 +61721,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             None => return Ok(None),
         };
         let payload_c = if variant == "Ok" { ok_c } else { err_c };
-        let arg_c = self.emit_expr(payload_expr)?;
+        // [221.1 №2590] a nested bare ctor in the payload is built from the
+        // payload slot's own instance (see `emit_result_ctor_named`).
+        let arg_c = if self.expr_is_result_ctor(payload_expr) {
+            self.emit_expr_with_target_type(payload_expr, &payload_c)?
+        } else {
+            self.emit_expr(payload_expr)?
+        };
         let ctor = self.result_ctor_name(target_novares_ty, &variant);
         Ok(Some(format!("{}(({}){})", ctor, payload_c, arg_c)))
     }

@@ -1,0 +1,34 @@
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2590, negative control for the nested-ctor fixtures
+// (`standalone/p2590_nested_result_ctor_{value,consume,neighbors}.nv`): the
+// fix gives the nested `Ok`/`Err` the (T, E) of its slot, and the checker
+// must still judge its payload against THAT instance's field (D55 amend
+// 2026-10-01, №2151). A payload that fits only the OUTER instance is refused
+// at the constructor, one line per cell.
+module neg.p2590_nested_result_ctor_payload_neg
+
+type P2590Res { h int }
+type P2590Absent { why str }
+type P2590Fault { message str }
+
+fn p2590_inner_ok_outer_payload() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
+// nova:expect E7301 -- inner Ok wants P2590Absent, gets the outer Ok payload P2590Res
+    Err(Ok(P2590Res { h: 1 }))
+}
+
+fn p2590_inner_err_primitive() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
+// nova:expect E7301 -- inner Err wants P2590Fault, gets a primitive
+    Err(Err("text"))
+}
+
+fn p2590_inner_ok_wrong_record() -> Result[P2590Res, Result[P2590Absent, P2590Fault]] {
+// nova:expect E7301 -- the payload of the nested Ok is not judged against the outer Err field
+    Err(Ok(P2590Fault { message: "m" }))
+}
+
+fn main() Io -> () {
+    ro a = p2590_inner_ok_outer_payload()
+    ro b = p2590_inner_err_primitive()
+    ro c = p2590_inner_ok_wrong_record()
+}
