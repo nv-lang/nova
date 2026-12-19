@@ -8,13 +8,52 @@ use crate::diag::Diagnostic;
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Input {
+    Receiver,
+    Param(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Variant {
+    Ok,
+    Err,
+}
+
+impl Variant {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "Ok" => Some(Self::Ok),
+            "Err" => Some(Self::Err),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
     Current,
     Callable(Span),
     Free,
-    Argument(usize),
+    Argument(Input, Option<Variant>),
 }
-type Flow = HashSet<Source>;
+// Keep the outer Result discriminant separate from a projection on an
+// input. A wrapper can return Ok(x) where x came from its argument's Err.
+// Unknown alternatives participate in both arms. Bound the domain even
+// for recursive wrappers by retaining only the outermost projection.
+type Flow = HashSet<(Source, Option<Variant>)>;
+
+fn project(flow: Flow, variant: Option<Variant>) -> Flow {
+    let Some(want) = variant else { return flow };
+    flow.into_iter()
+        .filter_map(|(source, tag)| match (source, tag) {
+            (_, Some(actual)) if actual != want => None,
+            (Source::Argument(input, None), None) => {
+                Some((Source::Argument(input, Some(want)), None))
+            }
+            _ => Some((source, None)),
+        })
+        .collect()
+}
 
 #[derive(Default, PartialEq, Eq)]
 struct Summary {
@@ -23,8 +62,8 @@ struct Summary {
     result: Flow,
     // At a launch only owner-free values are eligible. A local owner-only
     // operation also accepts the current owner's values, but not opaque ones.
-    crossing: HashSet<usize>,
-    local: HashSet<usize>,
+    crossing: HashSet<(Input, Option<Variant>)>,
+    local: HashSet<(Input, Option<Variant>)>,
 }
 
 pub(super) fn marked(fd: &FnDecl) -> bool {
@@ -40,6 +79,9 @@ pub(super) fn dedicated(fd: &FnDecl) -> bool {
 fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
     f.decls.iter().enumerate().rev().find_map(|(i, d)| {
         if d.name != name || d.span.end > pos || d.init.is_some_and(|e| pos < e.span.end) {
+            return None;
+        }
+        if matches!(d.src, Some(Src::Recv(v)) if pos < v.span.end) {
             return None;
         }
         if !d.is_param
@@ -175,7 +217,7 @@ impl Pass<'_> {
             if flow.len() != 1 {
                 return None;
             }
-            let Source::Callable(span) = flow.iter().next()? else {
+            let (Source::Callable(span), _) = flow.iter().next()? else {
                 return None;
             };
             let fd = *self.cx.by_span.get(span)?;
@@ -195,6 +237,29 @@ impl Pass<'_> {
         }
     }
 
+    fn actuals<'b>(
+        fd: &'b FnDecl,
+        func: &'b Expr,
+        args: &'b [CallArg],
+    ) -> impl Iterator<Item = (Option<Input>, &'b Expr)> + 'b {
+        let receiver = match &func.kind {
+            ExprKind::Member { obj, .. }
+                if fd
+                    .receiver
+                    .as_ref()
+                    .is_some_and(|r| r.kind == crate::ast::ReceiverKind::Instance) =>
+            {
+                Some((Some(Input::Receiver), obj.as_ref()))
+            }
+            _ => None,
+        };
+        let params = args
+            .iter()
+            .enumerate()
+            .map(move |(i, a)| (Self::arg_index(fd, a, i).map(Input::Param), a.expr()));
+        receiver.into_iter().chain(params)
+    }
+
     fn tail(&self, b: &Block) -> Flow {
         b.trailing
             .as_ref()
@@ -210,25 +275,30 @@ impl Pass<'_> {
         ) {
             if let Some(fd) = self.instance.callable(self.cx, e) {
                 if self.cx.affine.contains(&fd.span) {
-                    return Flow::from([Source::Callable(fd.span)]);
+                    return Flow::from([(Source::Callable(fd.span), None)]);
                 }
             }
         }
         match &e.kind {
             ExprKind::Ident(n) => return self.read(n, e.span.start),
-            ExprKind::Call { args, .. } => {
+            ExprKind::SelfAccess => {
+                return Flow::from([(Source::Argument(Input::Receiver, None), None)])
+            }
+            ExprKind::Call { func, args, .. } => {
                 if let Some((fd, s)) = self.target(e) {
-                    out.extend(
-                        s.result
-                            .iter()
-                            .copied()
-                            .filter(|v| !matches!(v, Source::Argument(_))),
-                    );
-                    for (i, arg) in args.iter().enumerate() {
-                        if Self::arg_index(fd, arg, i)
-                            .is_none_or(|j| s.result.contains(&Source::Argument(j)))
-                        {
-                            out.extend(self.flow(arg.expr()));
+                    for &(source, tag) in &s.result {
+                        let Source::Argument(input, projection) = source else {
+                            out.insert((source, tag));
+                            continue;
+                        };
+                        for (slot, actual) in Self::actuals(fd, func, args) {
+                            if slot.is_none_or(|slot| slot == input) {
+                                out.extend(
+                                    project(self.flow(actual), projection)
+                                        .into_iter()
+                                        .map(|(src, inner)| (src, tag.or(inner))),
+                                );
+                            }
                         }
                     }
                 } else {
@@ -241,11 +311,15 @@ impl Pass<'_> {
                         .and_then(|k| self.cx.by_span.get(k))
                         .is_some_and(|fd| fd.is_external)
                     {
-                        out.insert(Source::Free);
+                        out.insert((Source::Free, None));
                     }
                     // Constructors and unresolved carriers cannot erase a dependency.
+                    let tag = match &func.kind {
+                        ExprKind::Ident(name) if args.len() == 1 => Variant::named(name),
+                        _ => None,
+                    };
                     for a in args {
-                        out.extend(self.flow(a.expr()));
+                        out.extend(self.flow(a.expr()).into_iter().map(|(src, _)| (src, tag)));
                     }
                 }
             }
@@ -262,6 +336,15 @@ impl Pass<'_> {
             | ExprKind::Lambda { .. }
             | ExprKind::HandlerLit { .. } => {
                 if let Some(c) = self.item.frame.closures.iter().find(|c| c.span == e.span) {
+                    if self
+                        .item
+                        .frame
+                        .receiver_uses
+                        .iter()
+                        .any(|(span, _)| e.span.start <= span.start && span.end <= e.span.end)
+                    {
+                        out.insert((Source::Argument(Input::Receiver, None), None));
+                    }
                     for n in &c.free {
                         out.extend(self.read(n, e.span.start));
                     }
@@ -323,7 +406,7 @@ impl Pass<'_> {
             _ => {}
         }
         if out.is_empty() {
-            out.insert(Source::Free);
+            out.insert((Source::Free, None));
         }
         out
     }
@@ -356,12 +439,15 @@ impl Pass<'_> {
             match &fd.owner_contract {
                 Some(OwnerContract::CreateMain | OwnerContract::CreateCurrent) => {
                     result.main_only = matches!(fd.owner_contract, Some(OwnerContract::CreateMain));
-                    result.result.insert(Source::Current);
+                    result.result.insert((Source::Current, None));
                 }
                 Some(OwnerContract::Use(n)) => {
-                    result
-                        .local
-                        .extend(fd.params.iter().position(|p| p.name == *n));
+                    result.local.extend(
+                        fd.params
+                            .iter()
+                            .position(|p| p.name == *n)
+                            .map(|i| (Input::Param(i), None)),
+                    );
                 }
                 _ => result.main_only = marked(fd),
             }
@@ -372,7 +458,7 @@ impl Pass<'_> {
             let mut changed = false;
             for (i, d) in f.decls.iter().enumerate() {
                 let dep = if d.is_param {
-                    Flow::from([Source::Argument(i)])
+                    Flow::from([(Source::Argument(Input::Param(i), None), None)])
                 } else if let Some(v) = d.init {
                     self.flow(v)
                 } else if let Some(Src::Iter(v) | Src::Recv(v)) = d.src {
@@ -381,7 +467,11 @@ impl Pass<'_> {
                     continue;
                 };
                 let old = self.locals[i].len();
-                self.locals[i].extend(dep);
+                let variant = match d.proj.first() {
+                    Some(Proj::Payload(name, 0)) => Variant::named(name),
+                    _ => None,
+                };
+                self.locals[i].extend(project(dep, variant));
                 changed |= self.locals[i].len() != old;
             }
             for s in &self.item.sites {
@@ -414,14 +504,14 @@ impl Pass<'_> {
                            crossing: bool,
                            diagnostics: &mut Vec<Diagnostic>| {
             let mut bad = !crossing && flow.is_empty();
-            for v in flow {
+            for (v, _) in flow {
                 match v {
-                    Source::Argument(i) if crossing => {
-                        result.crossing.insert(i);
+                    Source::Argument(i, tag) if crossing => {
+                        result.crossing.insert((i, tag));
                     }
-                    Source::Argument(_) if entry => bad = true,
-                    Source::Argument(i) => {
-                        result.local.insert(i);
+                    Source::Argument(..) if entry => bad = true,
+                    Source::Argument(i, tag) => {
+                        result.local.insert((i, tag));
                     }
                     Source::Current => bad |= crossing,
                     Source::Callable(_) => bad = true,
@@ -440,6 +530,16 @@ impl Pass<'_> {
         if entry {
             for value in &f.returns {
                 require(self.flow(value), value.span, true, diagnostics);
+            }
+        }
+        for &(span, boundary) in &f.receiver_uses {
+            if boundary {
+                require(
+                    Flow::from([(Source::Argument(Input::Receiver, None), None)]),
+                    span,
+                    true,
+                    diagnostics,
+                );
             }
         }
         for value in &f.sends {
@@ -484,7 +584,7 @@ impl Pass<'_> {
                 && self
                     .flow(func)
                     .iter()
-                    .any(|v| matches!(v, Source::Callable(_)))
+                    .any(|(v, _)| matches!(v, Source::Callable(_)))
             {
                 diagnostics.push(Diagnostic::new(
                     "[E_OWNER_PROOF] owner contract of indirect call is ambiguous (D493)",
@@ -501,25 +601,33 @@ impl Pass<'_> {
                     }
                 }
             }
-            for (i, arg) in args.iter().enumerate() {
-                let mut crossing = matches!(member, Some((obj, "send" | "try_send"))
-                    if self.cx.resolved_types.get(&obj.id).and_then(rt_to_typeref)
-                        .as_ref().and_then(named_base).map_or(target.is_none(),is_channel_name));
-                let mut local = false;
-                if let Some((fd, summary)) = target {
-                    let idx = Self::arg_index(fd, arg, i);
-                    crossing |= fd.blocking_attr
-                        || dedicated(fd)
-                        || idx.map_or(!summary.crossing.is_empty(), |j| {
-                            summary.crossing.contains(&j)
-                        });
-                    local = idx.map_or(!summary.local.is_empty(), |j| summary.local.contains(&j));
-                }
-                if crossing {
+            if matches!(member, Some((obj, "send" | "try_send"))
+                if self.cx.resolved_types.get(&obj.id).and_then(rt_to_typeref)
+                    .as_ref().and_then(named_base).map_or(target.is_none(),is_channel_name))
+            {
+                for arg in args {
                     require(self.flow(arg.expr()), arg.expr().span, true, diagnostics);
                 }
-                if local {
-                    require(self.flow(arg.expr()), arg.expr().span, false, diagnostics);
+            }
+            if let Some((fd, summary)) = target {
+                for (slot, actual) in Self::actuals(fd, func, args) {
+                    if fd.blocking_attr || dedicated(fd) {
+                        require(self.flow(actual), actual.span, true, diagnostics);
+                    }
+                    for (crossing, requirements) in
+                        [(true, &summary.crossing), (false, &summary.local)]
+                    {
+                        for &(input, projection) in requirements {
+                            if slot.is_none_or(|s| s == input) {
+                                require(
+                                    project(self.flow(actual), projection),
+                                    actual.span,
+                                    crossing,
+                                    diagnostics,
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }

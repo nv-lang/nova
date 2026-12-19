@@ -4084,6 +4084,7 @@ struct Frame<'a> {
     scopes: Vec<Span>,
     values: Vec<&'a Expr>,
     sends: Vec<&'a Expr>,
+    receiver_uses: Vec<(Span, bool)>,
 }
 
 // ── Sites: what the collector hands the judge, in source order ────────────
@@ -4767,6 +4768,7 @@ impl<'a> Collector<'a> {
                 scopes: Vec::new(),
                 values: Vec::new(),
                 sends: Vec::new(),
+                receiver_uses: Vec::new(),
             },
             sites: Vec::new(),
             // D172 offloads the entire function body to the blocking pool.
@@ -4995,6 +4997,7 @@ impl<'a> Collector<'a> {
             ExprKind::Ident(name) => {
                 self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic, boundary: self.bd });
             }
+            ExprKind::SelfAccess => self.frame.receiver_uses.push((e.span, self.bd.is_some())),
             ExprKind::ClosureLight { body, .. } => {
                 self.note_closure_expr(e, None, None, role);
                 match body {
@@ -5115,6 +5118,7 @@ impl<'a> Collector<'a> {
                 self.else_(else_, role, ic);
             }
             ExprKind::IfLet { pattern, scrutinee, guard, then, else_ } => {
+                self.frame.scopes.push(Span { end: then.span.end, ..e.span });
                 self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
                 self.expr(scrutinee, Role::Read, ic);
                 if let Some(g) = guard {
@@ -5127,6 +5131,7 @@ impl<'a> Collector<'a> {
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee, Role::Read, ic);
                 for arm in arms {
+                    self.frame.scopes.push(arm.span);
                     self.note_decls(&arm.pattern, None, Some(Src::Recv(scrutinee)), false, ic);
                     if let Some(g) = &arm.guard {
                         self.expr(g, Role::Read, ic);
@@ -5156,6 +5161,7 @@ impl<'a> Collector<'a> {
                 self.block(body, ic);
             }
             ExprKind::WhileLet { pattern, scrutinee, guard, body, .. } => {
+                self.frame.scopes.push(Span { end: body.span.end, ..e.span });
                 self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
                 self.expr(scrutinee, Role::Read, ic);
                 if let Some(g) = guard {
@@ -5235,7 +5241,7 @@ impl<'a> Collector<'a> {
                 }
                 self.block(body, ic);
             }
-            ExprKind::Block(b) => self.block(b, ic),
+            ExprKind::Block(b) => self.branch(b, role, ic, true),
             ExprKind::ArrayLit(elems) => {
                 for el in elems {
                     match el {
