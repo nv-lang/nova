@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT true
+// EXPECT_STDOUT true
+// EXPECT_STDOUT true
+module standalone.d45_handed_time_methods
+
+fn main() Time Io -> () {
+    ro t = Time.now()
+    ro deadline = t.unix_millis() + 2000
+    println(deadline - t.unix_millis() == 2000)
+    println(t.unix_nanos() / 1_000_000 == t.unix_millis())
+    println(Time.now().unix_millis() > 0)
+}

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D45: resolve expression-bodied methods before their callers consume the type.
+module novac.check
+
+import ../tree.{raw_node}
+import ../sem.{FnRow, raw_row, branch_children}
+import ../source.{SourceText}
+import ../types.{TyId}
+
+/// An omitted result and an explicit unit share the initial harvested type.
+/// Only an expression body without a written result requests inference.
+fn Checker mut @infer_handed_result(row FnRow) -> bool {
+    ro i = raw_row(row)
+    ro result = @ctx.fns.rows[i].ret_id
+    if result != @ctx.prims.unit_id {
+        return true
+    }
+    ro decl = match @ctx.handed.decl_of(row) {
+        Some(d) => d
+        None => {
+            return true
+        }
+    }
+    if !inferred_result(branch_children(decl)) {
+        return true
+    }
+    if @ctx.handed.active[i] {
+        return false
+    }
+    ro tree = @ctx.handed.tree_of(row)
+    ro text = match @ctx.interop.decl_text(tree) {
+        Some(s) => s
+        None => {
+            return false
+        }
+    }
+    ro file = @ctx.handed.files[tree]
+    @ctx.handed.active[i] = true
+    ro (diags, _) = check_instance(decl, SourceText { text }, @ctx, row, []TyId.new(),
+        raw_node(file.id_of()) + 1, file, @ctx.handed.caller_module)
+    @ctx.handed.active[i] = false
+    if diags.len() > 0 {
+        @ctx.fns.resolve_result(row, result)
+        return false
+    }
+    true
+}

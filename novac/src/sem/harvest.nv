@@ -65,8 +65,10 @@ fn harvest_own_method(kids []Node, types []TypeDef, mut defs DefTable,
 fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
                    mut fns FnTable, mut coerces []CoercePair, mut bodies HandedBodies,
                    target_os str, imports []RelativeModule) -> () {
+    bodies.caller_module = own_module
     mut tree = 0
     for d in decls {
+        bodies.files.push(d)
         // The MODULE of the handed file travels with every row read out of it
         // (wave W6): a free function of that module is emitted as the shell's
         // symbol, which the oracle spells from the module path. The TREE's index
