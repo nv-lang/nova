@@ -4368,6 +4368,9 @@ impl Parser {
         if let Some((contract, span)) = &owner {
             let invalid = |reason: &str| Diagnostic::new(format!("[E_OWNER_CONTRACT] {reason}"), *span);
             if matches!(contract, OwnerContract::OsThread) {
+                if name == "main" && receiver.is_none() {
+                    return Err(invalid("main is the process entry and cannot be an `#os_thread` entry"));
+                }
                 if is_external || blocking_attr || !matches!(realtime_attr, RealtimeAttr::None) {
                     return Err(invalid("`#os_thread` requires a Nova body without `#blocking` or `#realtime`"));
                 }

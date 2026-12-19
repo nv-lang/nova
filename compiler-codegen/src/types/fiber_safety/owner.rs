@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
     Current,
+    Callable(Span),
     Free,
     Argument(usize),
 }
@@ -65,6 +66,12 @@ impl Instance {
     fn callable<'a>(&self, cx: &'a JudgeCtx<'a>, mut e: &'a Expr) -> Option<&'a FnDecl> {
         let f = &cx.all[self.frame].frame;
         loop {
+            if !matches!(
+                e.kind,
+                ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Path(_)
+            ) {
+                return None;
+            }
             if let Some(fd) = cx.resolved.get(&e.id).and_then(|k| cx.by_span.get(k)) {
                 return Some(fd);
             }
@@ -144,6 +151,8 @@ struct Pass<'a> {
     item: &'a Collected<'a>,
     summaries: &'a [Summary],
     locals: Vec<Flow>,
+    instance: &'a Instance,
+    indirect: std::cell::RefCell<HashSet<usize>>,
 }
 
 impl Pass<'_> {
@@ -154,7 +163,26 @@ impl Pass<'_> {
     }
 
     fn target(&self, e: &Expr) -> Option<(&FnDecl, &Summary)> {
-        let i = *self.edges.get(&e.id)?;
+        let i = if let Some(i) = self.edges.get(&e.id) {
+            *i
+        } else {
+            // A handler stored in a record, a mutable binding or a factory
+            // result can become known only after local propagation.
+            let ExprKind::Call { func, .. } = &e.kind else {
+                return None;
+            };
+            let flow = self.flow(func);
+            if flow.len() != 1 {
+                return None;
+            }
+            let Source::Callable(span) = flow.iter().next()? else {
+                return None;
+            };
+            let fd = *self.cx.by_span.get(span)?;
+            let index = *self.cx.frame_of.get(&(std::ptr::from_ref(fd) as usize))?;
+            self.indirect.borrow_mut().insert(index);
+            index
+        };
         let fd = self.cx.all[self.instances[i].frame].fd?;
         Some((fd, &self.summaries[i]))
     }
@@ -176,6 +204,16 @@ impl Pass<'_> {
 
     fn flow(&self, e: &Expr) -> Flow {
         let mut out = Flow::new();
+        if matches!(
+            e.kind,
+            ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::Member { .. }
+        ) {
+            if let Some(fd) = self.instance.callable(self.cx, e) {
+                if self.cx.affine.contains(&fd.span) {
+                    return Flow::from([Source::Callable(fd.span)]);
+                }
+            }
+        }
         match &e.kind {
             ExprKind::Ident(n) => return self.read(n, e.span.start),
             ExprKind::Call { args, .. } => {
@@ -274,6 +312,10 @@ impl Pass<'_> {
             }
             ExprKind::Member { obj: x, .. }
             | ExprKind::Index { obj: x, .. }
+            | ExprKind::Unary {
+                op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf | crate::ast::UnOp::Deref,
+                operand: x,
+            }
             | ExprKind::RefArg(x)
             | ExprKind::As(x, _)
             | ExprKind::Try(x)
@@ -382,6 +424,7 @@ impl Pass<'_> {
                         result.local.insert(i);
                     }
                     Source::Current => bad |= crossing,
+                    Source::Callable(_) => bad = true,
                     Source::Free => bad |= !crossing,
                 }
             }
@@ -437,6 +480,17 @@ impl Pass<'_> {
                 continue;
             };
             let target = self.target(call);
+            if target.is_none()
+                && self
+                    .flow(func)
+                    .iter()
+                    .any(|v| matches!(v, Source::Callable(_)))
+            {
+                diagnostics.push(Diagnostic::new(
+                    "[E_OWNER_PROOF] owner contract of indirect call is ambiguous (D493)",
+                    func.span,
+                ));
+            }
             if let Some((fd, summary)) = target {
                 if summary.main_only && !dedicated(fd) {
                     if entry {
@@ -517,12 +571,19 @@ pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) -> HashSet<
         let mut pass = Pass {
             edges: &edges[i],
             instances: &instances,
+            instance: &instances[i],
+            indirect: Default::default(),
             cx,
             item,
             summaries: &summaries,
             locals: vec![Flow::new(); item.frame.decls.len()],
         };
         let summary = pass.run(&mut reports[i]);
+        for target in pass.indirect.into_inner() {
+            if !callers[target].contains(&i) {
+                callers[target].push(i);
+            }
+        }
         if summary != summaries[i] {
             summaries[i] = summary;
             for &j in &callers[i] {

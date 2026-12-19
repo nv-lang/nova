@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 4243
+module p279_import.osqualified
+
+import ./leaf as other
+
+fn relay(x int) -> int => x + 2
+fn main() Io -> () {
+    ro answer = other.relay(41)
+    print("${answer}")
+    print("${relay(41)}")
+}
