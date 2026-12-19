@@ -30,8 +30,7 @@ type Aliases = HashMap<String, ImportAliasRef>;
 /// `peer_files` copies), recording each rewritten reference in
 /// `Module::import_alias_refs` (the unused-import lint counts it as a use).
 pub fn rewrite_type_aliases(module: &mut Module) {
-    let types = type_names(module);
-    let per_file = super::aliases_where(module, &|name| types.contains(name));
+    let per_file = super::aliases_of_kind(module, super::AliasKind::Type);
     if per_file.is_empty() {
         return;
     }

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 9 2
+//
+// Registry 221.1 №2572, with no declaration of this file involved: the name
+// `Frame` is a type of the unit because a THIRD module declares it, while
+// `p2572_leaf.Frame` is a function. By the name over the merged unit
+// `Frame as width` was an alias of a type, and the call went out as the bare
+// `nova_fn_width`.
+module standalone.p2572_alias_kind_third
+
+import ./p2572_frames.{Frame}
+import ./p2572_leaf.{Frame as width}
+
+fn main() Io -> () {
+    ro frame = Frame { w: 2 }
+    println("${width()} ${frame.w}")
+}

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The parent builds a value of the type; it shares its name with a function.
+module p2572_alias_kind_facade_value.p2572_other
+
+export type save { x int }

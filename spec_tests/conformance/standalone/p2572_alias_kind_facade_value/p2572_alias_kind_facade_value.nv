@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 9 4
+//
+// Registry 221.1 №2572, the fn half through a facade: `src.p2572_store.save`
+// is a FUNCTION re-exported by `nested/facade/p2572_facade` as `put`, renamed
+// again here (`put as slot`), while `p2572_other.save` is a type. Taken for
+// a type alias (the name `save` is a type somewhere in the unit), the value
+// pass drops it and the call goes out as the bare `nova_fn_slot`.
+module p2572_alias_kind_facade_value.p2572_alias_kind_facade_value
+
+import ./nested.facade.p2572_facade.{put as slot}
+import ./p2572_other.{save as Slot}
+
+fn main() Io -> () {
+    ro s = Slot { x: 4 }
+    println("${slot()} ${s.x}")
+}
