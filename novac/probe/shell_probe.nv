@@ -18,6 +18,7 @@ import std.encoding.utf16.{is_high_surrogate, is_low_surrogate, decode_surrogate
 // NovaVtable_Fs at all -- measured 2026-09-30, question 1 of E.9.
 import std.fs.{read, read_dir, real_fs}
 import std.os.{args, env, exit_process, real_os}
+import std.runtime.sync.{AtomicInt}
 // Task #14 step 5 (274.5 3-pred64): the serde surface of the self-build
 // carrier -- novac/src/diag/diag.nv calls `json_encode` over its
 // `#impl(Serialize)` DTOs.
