@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT absent disk ready absent disk ready
+// #2590: build each layer separately to isolate nested pattern lowering.
+module standalone.p2590_result_pattern
+
+type Missing value { ro why str }
+type Fault value { ro message str }
+type Ready value { ro status str }
+
+fn inner(found bool) -> Result[Missing, Fault] {
+    if found { return Ok(Missing{ why: "absent" }) }
+    Err(Fault{ message: "disk" })
+}
+
+fn right(v Result[Missing, Fault]) -> Result[Ready, Result[Missing, Fault]] => Err(v)
+fn left(v Result[Missing, Fault]) -> Result[Result[Missing, Fault], Ready] => Ok(v)
+
+fn read_right(v Result[Ready, Result[Missing, Fault]]) -> str {
+    match v {
+        Err(Ok(a)) => a.why
+        Err(Err(e)) => e.message
+        Ok(r) => r.status
+    }
+}
+
+fn read_left(v Result[Result[Missing, Fault], Ready]) -> str {
+    match v {
+        Ok(Ok(a)) => a.why
+        Ok(Err(e)) => e.message
+        Err(r) => r.status
+    }
+}
+
+fn main() Io -> () {
+    ro r = read_right(Ok(Ready{ status: "ready" }))
+    ro l = read_left(Err(Ready{ status: "ready" }))
+    println("${read_right(right(inner(true)))} ${read_right(right(inner(false)))} ${r} ${read_left(left(inner(true)))} ${read_left(left(inner(false)))} ${l}")
+}

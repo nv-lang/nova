@@ -57832,6 +57832,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         else { err_c }
                                     })
                                     .or_else(|| self.value_sum_pattern_field(&type_name, &variant_name, i));
+                                // #2590: the next variant test reads the payload as
+                                // its own scrutinee. Keep its concrete Result schema.
+                                if let Some(inner) = mono_inner.as_ref().filter(|t|
+                                    matches!(p, Pattern::Variant { .. }) && self.novares_ok_err(t).is_some()
+                                ) {
+                                    self.var_types.insert(raw.clone(), inner.clone());
+                                    tmp_registrations.push(raw.clone());
+                                }
                                 if sub_is_opt_variant {
                                     if let Some(inner_c) = mono_inner
                                         .filter(|t| t.starts_with("NovaOpt_"))
@@ -58325,7 +58333,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             tmp_registrations.push(raw.clone());
                                         }
                                     }
-                                    if inner_c.starts_with("NovaOpt_") {
+                                    // #2590: recursive Ok/Err bindings need the same
+                                    // concrete payload type as the variant test.
+                                    if inner_c.starts_with("NovaOpt_")
+                                        || (matches!(p, Pattern::Variant { .. })
+                                            && self.novares_ok_err(&inner_c).is_some())
+                                    {
                                         self.var_types.insert(
                                             raw.clone(), inner_c.clone());
                                         tmp_registrations.push(raw.clone());
