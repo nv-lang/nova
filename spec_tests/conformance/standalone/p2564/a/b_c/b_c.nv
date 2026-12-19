@@ -1,7 +1,7 @@
-// no-marker: The parent fixture calls total without importing Count.
-module p2564.a.b_c
+// no-marker: The parent module calls read_total without importing Count.
+module a.b_c
 export type Count { id int }
-export fn total() -> int {
+export fn read_total() -> int {
     ro x = Count { id: 27 }
     x.id
 }

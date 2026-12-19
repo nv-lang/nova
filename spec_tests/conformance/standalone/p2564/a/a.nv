@@ -1,0 +1,4 @@
+// no-marker: The parent fixture imports only the function.
+module p2564.a
+import ./b_c.{read_total}
+export fn total() -> int => read_total()
