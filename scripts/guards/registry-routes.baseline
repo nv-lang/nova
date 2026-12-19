@@ -1774,7 +1774,8 @@ no_caveat=0
 # Oracle 2500-2501, 2505-2509, 2511-2518 (+15). Carina-only 2502-2504 and 2510 excluded.
 # 019 rows 2541-2543 await joint CI: D478 owner, scoped handlers and the callable field fixture.
 # Rows 2544-2546: callable fields, unit results and rejected close submission await CI.
-blockers=186
+# 2547-2548: owner propagation and Exclusive boundary, both pending acceptance.
+blockers=188
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
