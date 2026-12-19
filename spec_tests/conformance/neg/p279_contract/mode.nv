@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] expected `#owner_create(main)`
+module p279_contract.mode
+
+// nova:expect E_OWNER_CONTRACT -- invalid owner declaration
+#owner_create(worker)
+extern "C" fn open() SameThread -> int
