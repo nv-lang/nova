@@ -4096,6 +4096,7 @@ enum Site<'a> {
     Call {
         id: ExprId,
         call: &'a Expr,
+        withs: Vec<WithId>,
         func: &'a Expr,
         args: Vec<&'a Expr>,
         /// The row of a trailing `fn(..) { .. }` closure, by its span.
@@ -5051,6 +5052,7 @@ impl<'a> Collector<'a> {
                 self.sites.push(Site::Call {
                     id: e.id,
                     call: e,
+                    withs: self.withs_stack.clone(),
                     func,
                     args: args.iter().map(|a| a.expr()).collect(),
                     trailing_fn,
@@ -5334,6 +5336,7 @@ struct JudgeCtx<'a> {
     resolved: &'a HashMap<ExprId, Span>,
     by_span: HashMap<Span, &'a FnDecl>,
     affine: HashSet<Span>,
+    launches: HashSet<ExprId>,
     all: &'a [Collected<'a>],
     /// A named fn's declaration, by address, to its collected frame.
     frame_of: HashMap<usize, usize>,
@@ -6471,6 +6474,16 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
+    fn check_installed(&mut self, sites: &[Site<'a>], withs: &[WithId]) {
+        for w in withs {
+            if let Some(Site::Handler { handler, with }) =
+                sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
+            {
+                self.judge_handler(handler, *with);
+            }
+        }
+    }
+
     fn run(&mut self, sites: &[Site<'a>]) {
         // A local annotation and a return type are contracts too. The
         // incoming value must be checked before its visible row changes.
@@ -6505,15 +6518,7 @@ fn returned_row(&self) -> RetVerdict {
         }
         for site in sites {
             match site {
-                Site::Boundary { withs } => {
-                    for w in withs {
-                        if let Some(Site::Handler { handler, with }) =
-                            sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
-                        {
-                            self.judge_handler(handler, *with);
-                        }
-                    }
-                }
+                Site::Boundary { withs } => self.check_installed(sites, withs),
                 Site::Handler { .. } => {}
                 Site::LocalAssign { target, value } => {
                     if let Some(ty) = self.expr_type(target, 0) {
@@ -6534,7 +6539,10 @@ fn returned_row(&self) -> RetVerdict {
                     let target = format!("field `{field}` of `{base}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
                 }
-                Site::Call { func, args, trailing_fn, bd, member, .. } => {
+                Site::Call { id, withs, func, args, trailing_fn, bd, member, .. } => {
+                    if self.cx.launches.contains(id) {
+                        self.check_installed(sites, withs);
+                    }
                     if let Some((obj, name)) = member {
                         if *name == "send" {
                             if let Some(v) = args.first() {
@@ -6720,7 +6728,8 @@ pub fn check_exclusive(
             }
         }
     }
-    let cx = JudgeCtx {
+    let mut cx = JudgeCtx {
+        launches: HashSet::new(),
         resolved,
         by_span,
         targets,
@@ -6733,7 +6742,7 @@ pub fn check_exclusive(
         verdicts: std::cell::RefCell::new(HashMap::new()),
         judging: std::cell::RefCell::new(Vec::new()),
     };
-    owner::check(&cx, errors);
+    cx.launches = owner::check(&cx, errors);
     // Type fields are module-level: their `forbid` is checked once below.
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);

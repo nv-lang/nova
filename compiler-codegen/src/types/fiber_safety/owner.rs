@@ -18,6 +18,7 @@ type Flow = HashSet<Source>;
 #[derive(Default, PartialEq, Eq)]
 struct Summary {
     main_only: bool,
+    launches: bool,
     result: Flow,
     // At a launch only owner-free values are eligible. A local owner-only
     // operation also accepts the current owner's values, but not opaque ones.
@@ -304,6 +305,7 @@ impl Pass<'_> {
 
     fn run(&mut self, diagnostics: &mut Vec<Diagnostic>) -> Summary {
         let mut result = Summary::default();
+        result.launches = self.item.fd.is_some_and(dedicated);
         if let Some(fd) = self
             .item
             .fd
@@ -406,6 +408,25 @@ impl Pass<'_> {
             }
         }
         for site in &self.item.sites {
+            let active = match site {
+                Site::Boundary { withs } => Some(withs),
+                Site::Call { call, withs, .. }
+                    if self.target(call).is_some_and(|(_, s)| s.launches) =>
+                {
+                    result.launches = true;
+                    Some(withs)
+                }
+                _ => None,
+            };
+            if let Some(active) = active.filter(|v| !v.is_empty()) {
+                for candidate in &self.item.sites {
+                    if let Site::Handler { handler, with } = candidate {
+                        if active.contains(with) {
+                            require(self.flow(handler), handler.span, true, diagnostics);
+                        }
+                    }
+                }
+            }
             let Site::Call {
                 call, member, func, ..
             } = site
@@ -452,9 +473,9 @@ impl Pass<'_> {
     }
 }
 
-pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) {
-    if cx.affine.is_empty() {
-        return;
+pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) -> HashSet<ExprId> {
+    if cx.affine.is_empty() && !cx.by_span.values().any(|fd| dedicated(fd)) {
+        return HashSet::new();
     }
     let mut instances: Vec<_> = (0..cx.all.len())
         .map(|frame| Instance {
@@ -519,4 +540,9 @@ pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) {
             .flatten()
             .filter(|d| seen.insert(d.span)),
     );
+    edges
+        .iter()
+        .flat_map(|m| m.iter())
+        .filter_map(|(id, i)| summaries[*i].launches.then_some(*id))
+        .collect()
 }
