@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p2541_unit_receiver
+
+import std.collections.linkedlist.{LinkedList}
+
+fn main() Io -> () {
+    ro list = LinkedList[int].from_iter([4, 2])
+    assert(list.head() == Some(4))
+    assert(list.tail().head() == Some(2))
+    print(42)
+}

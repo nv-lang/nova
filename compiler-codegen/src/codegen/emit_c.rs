@@ -38594,7 +38594,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // запускается. Когда записи НЕТ (дыры канала), поведение
                 // прежнее — откат работает, и это важно: правило судит только
                 // то, о чём чекер высказался.
-                if let Some((type_name, fields)) = self.debt_find_variant_ctx(name, Some(0)) {
+                if let Some((type_name, fields)) = self.unit_variant_owner(expr.id, name)
+                    .or_else(|| self.debt_find_variant_ctx(name, Some(0))) {
                     if fields.is_empty() {
                         if let Some((_, mangled, _)) =
                             self.try_infer_variant_mono_args(&type_name, name, &[], Some(expr.id))
@@ -67716,7 +67717,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             // Check if it's a unit variant (e.g. None, Err, Ok used as value).
             // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-            if let Some((type_name, fields)) = self.variant_sum_by_name(name) {
+            if let Some((type_name, fields)) = self.unit_variant_owner(expr.id, name)
+                .or_else(|| self.variant_sum_by_name(name)) {
                 if fields.is_empty() {
                     if type_name == "Option" || type_name == "NovaOpt_nova_int" {
                         // Plan 14 Ф.1: None infer'ится по контексту

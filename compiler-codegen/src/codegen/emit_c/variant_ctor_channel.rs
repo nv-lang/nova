@@ -11,6 +11,21 @@
 use super::CEmitter;
 
 impl CEmitter {
+    /// #2541: identify the owner of a bare unit variant before choosing
+    /// its representation. Generic instances still use the mono ctor path.
+    pub(super) fn unit_variant_owner(
+        &self,
+        id: crate::ast::ExprId,
+        name: &str,
+    ) -> Option<(String, Vec<String>)> {
+        let (owner, index) = self.resolved_variant_ctors.get(&id)?;
+        let base = self.ref_type_base(owner, &[]);
+        let schema = self.sum_schema_registry.lookup_sum_schema(&base)?;
+        let variant = schema.variants.get(*index)?;
+        (variant.variant_name == name && variant.field_c_types.is_empty())
+            .then(|| (base, Vec::new()))
+    }
+
     /// №658: feed the bare-variant-ctor channel (call-site `ExprId` → (sum
     /// simple name, variant decl index)) the checker populated. Mirrors
     /// `set_pattern_variant_types`. Read via `channel_variant_ctx`.
