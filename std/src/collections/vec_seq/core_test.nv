@@ -7,8 +7,8 @@
 //
 //   A prelude-global method's identifiers (its method-level generics and its
 //   callback params) leak into every compilation unit's merged body. A unit
-//   with a top-level `fn f`/`fn op` or a `type Acc` would then capture the
-//   combinator's `f(x)` call or shadow its `[Acc]` generic
+//   with a top-level `fn f`/`fn op` could then capture the
+//   combinator's `f(x)` call
 //   ([M-codegen-var-types-fn-scope] + D145). `@retain(pred)` survives because
 //   `pred` is uncommon, but `map(f)`/`fold(_, f)` are not — `fn f`/`fn op`
 //   exist in the corpus (plan61). Keeping the combinators behind an explicit
@@ -20,7 +20,7 @@
 // Q-iterator-laziness (recommendation: thin eager sugar over the lazy core).
 // This module is the transitional home until then.
 //
-// Method-level generic `[U]`/`[Acc]` (D42 Model B) lets one `[]T`-method work
+// Method-level generic `[U]`/`[A]` (D42 Model B) lets one `[]T`-method work
 // with any target type independent of the receiver `T`.
 
 module collections.vec_seq
@@ -47,6 +47,12 @@ test "fold sums elements" {
     ro v []int = [1, 2, 3, 4]
     ro sum = v.fold(0, |acc, x| acc + x)
     assert(sum == 10)
+}
+
+test "fold keeps the accumulator type independent of the element type" {
+    ro v []int = [1, 2, 3]
+    ro found = v.fold(false, |acc, x| acc || x == 2)
+    assert(found)
 }
 
 test "any/all on empty array" {

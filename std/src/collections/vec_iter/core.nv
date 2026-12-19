@@ -620,7 +620,7 @@ export fn AsciiWhitespaceIter @step_by(n int) -> StepByIter[AsciiWhitespaceIter,
 // Terminators — drive the chain.
 //
 // Terminators that return a type with NO unresolved type-var in the return
-// position (int, bool, (), Acc) are written once as blanket methods
+// position (int, bool, (), A) are written once as blanket methods
 // `fn[I Next[T]] I mut @t…()`.
 //
 // Terminators whose return type or parameter type contains the element type T
@@ -628,7 +628,7 @@ export fn AsciiWhitespaceIter @step_by(n int) -> StepByIter[AsciiWhitespaceIter,
 // at mono time.
 //
 // Blanket (O(1) definitions, all adapter types supported):
-//   @fold[Acc]      — returns Acc (additional generic)
+//   @fold[A]      — returns A (additional generic)
 //   @count          — returns int
 //   @for_each       — returns ()
 //   @any            — returns bool
@@ -641,10 +641,10 @@ export fn AsciiWhitespaceIter @step_by(n int) -> StepByIter[AsciiWhitespaceIter,
 
 // ── blanket terminators ───────────────────────────────────────────────────
 
-// `init` — `mut` (in-out): генерик `Acc` не может быть статически доказан
+// `init` — `mut` (in-out): генерик `A` не может быть статически доказан
 // value-safe (случай G: генерик может нести кучевое поле), а внутренний
 // `mut acc = init` требует mut-content-view источника.
-export fn[I Next[T]] I mut @fold[Acc](mut init Acc, f fn(Acc, T) -> Acc) -> Acc {
+export fn[I Next[T]] I mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {

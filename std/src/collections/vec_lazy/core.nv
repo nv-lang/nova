@@ -17,9 +17,9 @@
 //
 // The reason is the same one documented in `vec_seq.nv`: a prelude-global
 // generic-type method whose body stores/forwards a CLOSURE leaks its method-
-// level generics (`[U]`, `[Acc]`) and its callback params (`f`/`pred`) into
+// level generics (`[U]`, `[A]`) and its callback params (`f`/`pred`) into
 // every compilation unit's merged body. A unit with a top-level `fn f` /
-// `fn op` / `type Acc` would then collide.
+// `fn op` would then collide.
 // [M-codegen-var-types-fn-scope] обход: closure-dense generic-методы (каждый
 // адаптер берёт `f`/`pred`) живут за opt-in import, как eager `vec_seq`.
 //
@@ -515,8 +515,8 @@ export fn BoxIter[T Hash] mut @collect_set() -> Set[T] {
 }
 
 /// Left fold: thread `init` through `f(acc, x)` over every element.
-// `init` — `mut` (in-out) — генерик `Acc` не статически value-safe.
-export fn BoxIter[T] mut @fold[Acc](mut init Acc, f fn(Acc, T) -> Acc) -> Acc {
+// `init` — `mut` (in-out) — генерик `A` не статически value-safe.
+export fn BoxIter[T] mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {

@@ -3,7 +3,7 @@
 //
 // `ro x = v.method[U](...)` — an instance call to a PREFIX-GENERIC slice
 // extension method (`fn[T] []T @method[U](...)`, the exact
-// `std/src/collections/vec_seq.nv` shape — `@map[U]`/`@filter`/`@fold[Acc]`)
+// `std/src/collections/vec_seq.nv` shape — `@map[U]`/`@filter`/`@fold[A]`)
 // — WITHOUT an explicit binding-type annotation used to break ANY
 // subsequent extension-method call on `x`: `[E7320] no field or method
 // 'Y' on type Vec`, even though `Y` is a perfectly valid method that works
