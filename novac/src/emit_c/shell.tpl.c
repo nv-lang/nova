@@ -16556,7 +16556,7 @@ static nova_unit Nova_DigitBuf_method_right_shift(Nova_DigitBuf* nova_self, nova
             *_nv_ca_1664 = nova_int_checked_add(*_nv_ca_1664, ((nova_int)1LL));
             _nv_if_1663 = NOVA_UNIT;
         } else {
-            nova_unit _nv_if_1665;
+            nova_int _nv_if_1665;
             if ((n == ((nova_int)0LL))) {
                 return NOVA_UNIT;
             } else {
@@ -26470,7 +26470,6 @@ static nova_int HashMap____nova_str__nova_int_method_find_slot(Nova_HashMap____n
             _nv_matched_3435 = 1;
         }
         if (!_nv_matched_3435 && (((_nv_scr_3433->tag == NOVA_TAG_Nova_Slot____nova_str__nova_int_Occupied)))) {
-            typedef nova_str _nv_lvt_265;
             nova_str k = _nv_scr_3433->payload.Occupied.key;
             nova_unit _nv_if_3438;
             if ((Nova_str_method_equal(k, key))) {
@@ -26483,7 +26482,7 @@ static nova_int HashMap____nova_str__nova_int_method_find_slot(Nova_HashMap____n
         idx = (nova_int_checked_add(idx, ((nova_int)1LL)) & mask);
     }
     _nv_loop_3432 = NOVA_UNIT;
-    _nv_loop_3432;
+    ((_nv_loop_3432), ((nova_int)0));
     return (nova_int)0; /* unreachable */
 }
 
@@ -28799,8 +28798,10 @@ int main(int argc, char** argv) {
         _nova_main_ctx->_nova_parent_slot = -1;
         _nova_main_ctx->_nova_parent_scope = NULL;
         _nova_main_ctx->_nova_init_snapshot = NULL;
+        nova_owner_enter(_nova_main_ctx, true);
         nova_fiber_spawn_into(&_nova_main_scope, _nova_main_fiber_entry, _nova_main_ctx);
         nova_supervised_run(&_nova_main_scope);
+        nova_owner_leave();
     }
     nova_supervised_drain_main_scope(&_nova_main_scope);
     _nova_active_scope = NULL;
