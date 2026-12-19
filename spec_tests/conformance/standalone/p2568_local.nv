@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 65
+module standalone.p2568_local
+
+#owner_create(current)
+extern "C" fn abs(x i32) SameThread -> i32
+
+fn raise(h i32) Fail[i32] -> int => throw h
+
+#os_thread
+fn visit() Fail[i32] -> int {
+    ro h = abs(-65)
+    raise(65)
+}
+
+fn main() Io -> () {
+    with Fail[i32] = |err| {
+        println(err)
+        interrupt ()
+    } {
+        ro _n = visit()
+        panic("lost failure")
+    }
+}

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
+module p279_origin.p2568_factory
+
+#owner_create(current)
+extern "C" fn abs(x i32) SameThread -> i32
+
+fn raise() SameThread Fail[i32] -> int {
+    ro h = abs(-65)
+    throw h
+}
+#os_thread
+// nova:expect E_OWNER_PROOF -- callee creates and throws a resource
+fn visit() Fail[i32] -> int => raise()
+
+fn main() -> () {}

@@ -4108,6 +4108,8 @@ struct Frame<'a> {
     scopes: Vec<Span>,
     values: Vec<&'a Expr>,
     sends: Vec<&'a Expr>,
+    throws: Vec<&'a Expr>,
+    fail_handlers: Vec<owner::Catch<'a>>,
     receiver_uses: Vec<(Span, bool)>,
 }
 
@@ -4793,6 +4795,8 @@ impl<'a> Collector<'a> {
                 scopes: Vec::new(),
                 values: Vec::new(),
                 sends: Vec::new(),
+                throws: Vec::new(),
+                fail_handlers: Vec::new(),
                 receiver_uses: Vec::new(),
             },
             sites: Vec::new(),
@@ -4894,6 +4898,11 @@ impl<'a> Collector<'a> {
         }
     }
 
+    fn throw_value(&mut self, value: &'a Expr, ic: usize) {
+        self.frame.throws.push(value);
+        self.expr(value, Role::Read, ic);
+    }
+
     fn stmt(&mut self, s: &'a Stmt, ic: usize) {
         match s {
             Stmt::Let(d) => {
@@ -4941,7 +4950,7 @@ impl<'a> Collector<'a> {
                     self.expr(v, role, ic);
                 }
             }
-            Stmt::Throw { value, .. } => self.expr(value, Role::Read, ic),
+            Stmt::Throw { value, .. } => self.throw_value(value, ic),
             Stmt::Defer { body, .. } => self.expr(body, Role::Read, ic + 1),
             Stmt::ConsumeScope { binding, init, body, span, .. } => {
                 self.frame.decls.push(Decl {
@@ -5231,6 +5240,9 @@ impl<'a> Collector<'a> {
             ExprKind::With { bindings, body } => {
                 let open = self.withs_stack.len();
                 for b in bindings {
+                    if effect_name(&b.effect) == Some("Fail") {
+                        owner::note_catch(&mut self.frame, b, body.span, ic);
+                    }
                     let id = b.handler.span;
                     self.withs_stack.push(id);
                     self.sites.push(Site::Handler { handler: &b.handler, with: id });
@@ -5312,7 +5324,7 @@ impl<'a> Collector<'a> {
                     }
                 }
             }
-            ExprKind::Throw(x) => self.expr(x, Role::Read, ic),
+            ExprKind::Throw(x) => self.throw_value(x, ic),
             ExprKind::Interrupt(v) => {
                 if let Some(x) = v {
                     self.expr(x, Role::Read, ic);

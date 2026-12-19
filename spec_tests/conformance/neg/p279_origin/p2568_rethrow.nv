@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
+module p279_origin.p2568_rethrow
+
+#owner_create(current)
+extern "C" fn abs(x i32) SameThread -> i32
+
+#os_thread
+fn visit() Fail[i32] -> int {
+    with Fail[i32] = |err| {
+        // nova:expect E_OWNER_PROOF -- the handler rethrows to the caller
+        throw err
+    } {
+        throw abs(-65)
+    }
+    1
+}
+
+fn main() -> () {}

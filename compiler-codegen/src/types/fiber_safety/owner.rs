@@ -55,11 +55,22 @@ fn project(flow: Flow, variant: Option<Variant>) -> Flow {
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Payload {
+    Typed(ExprId),
+    // D489: a bare integer takes its contextual type. Its default
+    // resolved type must not hide an untrusted alternative from a handler.
+    IntegerLiteral,
+}
+
 #[derive(Default, PartialEq, Eq)]
 struct Summary {
     main_only: bool,
     launches: bool,
     result: Flow,
+    // Preserve the throwing expression identity for typed D65 dispatch.
+    // The normal return and each exceptional exit have independent origins.
+    failures: HashMap<Payload, Flow>,
     // At a launch only owner-free values are eligible. A local owner-only
     // operation also accepts the current owner's values, but not opaque ones.
     crossing: HashSet<(Input, Option<Variant>)>,
@@ -74,6 +85,52 @@ pub(super) fn marked(fd: &FnDecl) -> bool {
 
 pub(super) fn dedicated(fd: &FnDecl) -> bool {
     matches!(fd.owner_contract, Some(OwnerContract::OsThread))
+}
+
+pub(super) struct Catch<'a> {
+    body: Span,
+    payload: Option<&'a TypeRef>,
+    slot: Option<usize>,
+}
+
+// The handler is outside its own protected body. A rethrow therefore
+// resolves to the next enclosing handler, just as in D65.
+pub(super) fn note_catch<'a>(
+    f: &mut Frame<'a>,
+    b: &'a crate::ast::WithBinding,
+    body: Span,
+    depth: usize,
+) {
+    let TypeRef::Named { generics, .. } = peel_ty(&b.effect) else {
+        return;
+    };
+    let param = match &b.handler.kind {
+        ExprKind::ClosureLight { params, .. } => params.first().map(|p| (&p.name, p.span)),
+        ExprKind::Lambda { params, .. } => params.first().map(|p| (&p.name, p.span)),
+        ExprKind::ClosureFull(sb) => sb.params.first().map(|p| (&p.name, p.span)),
+        _ => None,
+    };
+    let slot = param.map(|(name, span)| {
+        let i = f.decls.len();
+        f.scopes.push(b.handler.span);
+        f.decls.push(Decl {
+            name: name.clone(),
+            span,
+            mutable: false,
+            is_param: false,
+            ty: generics.first().cloned(),
+            init: None,
+            src: None,
+            depth: depth + 1,
+            proj: Vec::new(),
+        });
+        i
+    });
+    f.fail_handlers.push(Catch {
+        body,
+        payload: generics.first(),
+        slot,
+    });
 }
 
 fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
@@ -260,6 +317,55 @@ impl Pass<'_> {
         receiver.into_iter().chain(params)
     }
 
+    fn instantiate(&self, flow: &Flow, fd: &FnDecl, func: &Expr, args: &[CallArg]) -> Flow {
+        let mut out = Flow::new();
+        for &(source, tag) in flow {
+            let Source::Argument(input, projection) = source else {
+                out.insert((source, tag));
+                continue;
+            };
+            for (slot, actual) in Self::actuals(fd, func, args) {
+                if slot.is_none_or(|slot| slot == input) {
+                    out.extend(
+                        project(self.flow(actual), projection)
+                            .into_iter()
+                            .map(|(src, inner)| (src, tag.or(inner))),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    // Route exceptional exits through the same local fixed point as
+    // assignments. No call-stack expansion, including for recursive relays.
+    fn failures(&self) -> Vec<(Payload, Span, Flow)> {
+        let mut exits = Vec::new();
+        for value in &self.item.frame.throws {
+            let payload = if super::super::TypeCheckCtx::bare_int_literal_value(value).is_some() {
+                Payload::IntegerLiteral
+            } else {
+                Payload::Typed(value.id)
+            };
+            exits.push((payload, value.span, self.flow(value)));
+        }
+        for site in &self.item.sites {
+            let Site::Call { call, func, .. } = site else {
+                continue;
+            };
+            let ExprKind::Call { args, .. } = &call.kind else {
+                continue;
+            };
+            let Some((fd, summary)) = self.target(call) else {
+                continue;
+            };
+            for (&origin, flow) in &summary.failures {
+                exits.push((origin, call.span, self.instantiate(flow, fd, func, args)));
+            }
+        }
+        exits
+    }
+
     fn tail(&self, b: &Block) -> Flow {
         b.trailing
             .as_ref()
@@ -286,21 +392,7 @@ impl Pass<'_> {
             }
             ExprKind::Call { func, args, .. } => {
                 if let Some((fd, s)) = self.target(e) {
-                    for &(source, tag) in &s.result {
-                        let Source::Argument(input, projection) = source else {
-                            out.insert((source, tag));
-                            continue;
-                        };
-                        for (slot, actual) in Self::actuals(fd, func, args) {
-                            if slot.is_none_or(|slot| slot == input) {
-                                out.extend(
-                                    project(self.flow(actual), projection)
-                                        .into_iter()
-                                        .map(|(src, inner)| (src, tag.or(inner))),
-                                );
-                            }
-                        }
-                    }
+                    out = self.instantiate(&s.result, fd, func, args);
                 } else {
                     // An opaque function cannot certify the identity of its
                     // result, even if a proven handle was passed into it.
@@ -454,6 +546,8 @@ impl Pass<'_> {
             return result;
         }
         let f = &self.item.frame;
+        let entry = self.item.fd.is_some_and(dedicated);
+        let mut transfers = Vec::new();
         loop {
             let mut changed = false;
             for (i, d) in f.decls.iter().enumerate() {
@@ -490,14 +584,41 @@ impl Pass<'_> {
                     _ => {}
                 }
             }
+            for (origin, site, flow) in self.failures() {
+                let encloses = |s: Span| s.start <= site.start && site.end <= s.end;
+                let boundary = f.boundaries.iter().rev().find(|s| encloses(**s));
+                let handler = f.fail_handlers.iter().rev().find(|h| {
+                    encloses(h.body)
+                        && boundary.is_none_or(|b| b.start <= h.body.start)
+                        && h.payload.is_none_or(|ty| {
+                            let expected = super::super::ResolvedType::from_type_ref(ty);
+                            match origin {
+                                Payload::Typed(id) => {
+                                    self.cx.resolved_types.get(&id) == Some(&expected)
+                                }
+                                Payload::IntegerLiteral => expected.int_width_sign().is_some(),
+                            }
+                        })
+                });
+                if let Some(slot) = handler.and_then(|h| h.slot) {
+                    let before = self.locals[slot].len();
+                    self.locals[slot].extend(flow);
+                    changed |= before != self.locals[slot].len();
+                } else if entry || boundary.is_some() {
+                    transfers.push((site, flow));
+                } else {
+                    result.failures.entry(origin).or_default().extend(flow);
+                }
+            }
             if !changed {
                 break;
             }
+            transfers.clear();
+            result.failures.clear();
         }
         for e in &f.returns {
             result.result.extend(self.flow(e));
         }
-        let entry = self.item.fd.is_some_and(dedicated);
         let mut seen = HashSet::new();
         let mut require = |flow: Flow,
                            span: Span,
@@ -527,6 +648,9 @@ impl Pass<'_> {
                 diagnostics.push(Diagnostic::new(reason, span));
             }
         };
+        for (site, flow) in transfers {
+            require(flow, site, true, diagnostics);
+        }
         if entry {
             for value in &f.returns {
                 require(self.flow(value), value.span, true, diagnostics);
