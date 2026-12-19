@@ -458,11 +458,13 @@ fn reaped_within(pid int, _secs int) -> bool {
 type Waiter consume value priv { consume child Child, cuts AtomicIntCell, done AtomicIntCell }
 
 fn Waiter consume @cleanup(_outcome ScopeOutcome) Proc -> () {
-    match @child.wait() {
+    consume child = @child
+    match child.wait() {
         Ok(_st) => ()
         Err(e) => if e.kind == ErrorKind.Interrupted { ro _ = @cuts.fetch_add(1) }
     }
     ro _ = @done.fetch_add(1)
+    consume @
 }
 
 test "p294 N5: under the cancel mask a wait cut by the cancellation keeps its value and the cleanup completes" {

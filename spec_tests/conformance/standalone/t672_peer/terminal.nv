@@ -1,3 +1,4 @@
+// no-marker: The module test below asserts the result of consuming Peer672.
 module standalone.t672_peer
 
 fn Peer672 consume @finish() -> int {

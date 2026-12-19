@@ -1,3 +1,4 @@
+// no-marker: Declares the receiver used by the sibling test in terminal.nv.
 module standalone.t672_peer
 
 type Peer672 consume { id int }
