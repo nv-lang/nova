@@ -48,6 +48,8 @@ type ConsumeFlow {
     loose []bool /// per entry: bound by a pattern WITHOUT `consume` -- its one use must move it on (plan 293)
     auto_at []int /// per entry: its type's index in `autos` when the entry is cleaned where it is left (D432: a `consume x = e` binding or a `consume` parameter of an affine type), -1 = strictly linear
     origin []Node /// per entry: what bound it -- the `consume x = e` statement, the function for a parameter -- the key an exit's cleanup names it by
+    recv_end_here bool /// whether this method may explicitly end its receiver
+    recv_required bool /// whether every method exit must transfer or end its receiver
     fields int /// how many LEADING entries are field paths of a `consume` receiver (`@.f1.f2`, D133 "Field-aware flow"): judged at each use, and at each exit of the method as one record (`@flow_close_record`), never by a scope's own end
     autos AutoCleanups /// the file's affine types (D432)
     fn_effects []str /// the effects the walked function declares -- an auto-cleanup's must be among them in an exported one (D432 s1 amendment)
@@ -123,7 +125,6 @@ fn Checker mut @check_consume_flow(file Node) -> () {
     // The field markers first: a marker on a field that carries nothing is wrong
     // in a file with no must-consume type at all.
     @check_field_markers(file, kinds)
-    if kinds.len() == 0 { return }
     ro autos = @auto_cleanups_of(file, kinds)
     for d in file_decls(file) {
         if d.kind_of() != NodeKind.TypeDecl || !decl_marked_consume(d) { continue }
@@ -162,9 +163,8 @@ fn Checker mut @check_consume_flow_instance(decl Node, body_file Node) -> () {
     // values through raw memory (`write_consume`, D216), which the flow does not
     // follow, so `Vec[Tx] @push` was refused. Those bodies are std's, judged by the
     // oracle when std is built; the program's own bodies are walked as before.
-    if !@ctx.in_program(@inst_row) { return }
+    if !@ctx.in_program(@inst_row) && !has_receiver_end(decl) { return }
     ro kinds = @must_consume_kinds()
-    if kinds.len() == 0 { return }
     @flow_fn(decl, kinds, @auto_cleanups_of(body_file, kinds), node_among(file_exported_fns(body_file), decl))
 }
 
@@ -236,15 +236,8 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
                            fn_export: exported,
                            depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []VarState.new(), brk_paths: 0,
                            cont: []VarState.new(), cont_paths: 0, forced: false, scope_call: f,
-                           scope_ok: false, child_marks: []int.new(), stopped: false, fields: 0 }
-    // The receiver of a `consume` method owns its `consume` fields: their paths are
-    // the first entries, before any parameter (D133 "Field-aware flow").
-    if fd.has_recv && fd.param_cnt > 0 && @ctx.fns.params[fd.param_off].mode == ParamMode.ModeConsume {
-        @flow_own_fields(fl, "@", @concrete(@ctx.fns.params[fd.param_off].type_id), fk[0], 0)
-    } else {
-        // A view or a `mut` receiver: moving its field out is P14's to refuse.
-    }
-    fl.fields = fl.owned_ty.len()
+                           scope_ok: false, child_marks: []int.new(), stopped: false, recv_end_here: false, recv_required: false, fields: 0 }
+    @flow_begin_receiver(fd, fk[0], fl)
     ro first = if fd.has_recv { 1 } else { 0 }
     for p in first..fd.param_cnt {
         ro pd = @ctx.fns.params[fd.param_off + p]
@@ -304,6 +297,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
 /// next pass would say it again).
 fn Checker mut @flow_scope_end(mut fl ConsumeFlow, mark int, site Node) -> () {
     for i in past_fields(fl, mark)..fl.owned_ty.len() {
+        if fl.nm[i] == "@" { continue }
         ro t = fl.owned_ty[i]
         if fl.auto_at[i] >= 0 {
             @flow_settle_auto(fl, i)
@@ -532,7 +526,9 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
     } else {
         // Not an exit, or an exit no such body hides: judged below.
     }
-    if k == NodeKind.BindStmt {
+    if k == NodeKind.ConsumeReceiver {
+        @flow_end_receiver(st, fl)
+    } else if k == NodeKind.BindStmt {
         @flow_bind(st, fl)
     } else if k == NodeKind.DestructureBind {
         @flow_destructure(st, fl)
@@ -679,6 +675,7 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
     } else {
         // Not a plain name: its parts below.
     }
+    if @flow_receiver_expr(e, fl, moved, forced) { return }
     if fl.fields > 0 && (k == NodeKind.SelfField || k == NodeKind.FieldAccess) {
         // A field path the `consume` receiver owns (`@body`, `@inner.body`) is
         // judged by its own entry; any other field is a place, below.

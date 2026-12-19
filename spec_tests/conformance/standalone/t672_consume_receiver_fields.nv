@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.t672_consume_receiver_fields
+
+type Token consume { code int }
+fn Token consume @finish() -> int {
+    ro code = @code
+    consume @
+    return code
+}
+type Packet consume { consume token Token }
+fn Packet consume @finish_packet() -> int {
+ ro code = @token.finish()
+ consume @
+ return code
+}
+fn main() Io -> () {
+ consume p = Packet { token: Token { code: 42 } }
+ println(p.finish_packet())
+}

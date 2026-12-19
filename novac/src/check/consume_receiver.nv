@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../sem.{FnDef, ParamMode, branch_children, decl_of_ty, raw_vrow, receiver_in_defining_module, variant_range_of}
+import ../types.{TyId, is_ty}
+import ../builtins.{CLEANUP_METHOD}
+
+/// Seed the receiver and its fields in the same path state as local bindings.
+fn Checker mut @flow_begin_receiver(fd FnDef, at Node, mut fl ConsumeFlow) -> () {
+    if !fd.has_recv || fd.param_cnt == 0 { return }
+    ro pd = @ctx.fns.params[fd.param_off]
+    if pd.mode != ParamMode.ModeConsume { return }
+    ro t = @concrete(pd.type_id)
+    if !is_ty(t) { return }
+    @flow_own_fields(fl, "@", t, at, 0)
+    fl.fields = fl.owned_ty.len()
+    flow_own(fl, "@", t, at)
+    fl.recv_end_here = receiver_in_defining_module(@ctx, t, fd.handed_from)
+    fl.recv_required = @ctx.tys.names_a_decl(t) && decl_of_ty(@ctx, t).must_consume &&
+        fd.name != CLEANUP_METHOD
+}
+
+/// Require discharge at function exits, including joins with a live path.
+fn Checker mut @flow_check_receiver_exit(at Node, mut fl ConsumeFlow) -> () {
+    if !fl.recv_required { return }
+    if fl.state[fl.fields] == VarState.VsConsumed { return }
+
+    @flow_reject(at, "consuming method still owns its receiver on this path (D133-not-consumed): transfer it or end it with `consume @`", fl)
+}
+
+/// End the receiver only after all of its own obligations have been discharged.
+fn Checker mut @flow_end_receiver(st Node, mut fl ConsumeFlow) -> () {
+    if !fl.recv_end_here {
+        @flow_reject(st, "`consume @` requires a consuming method in the module defining the receiver type (D133-receiver-scope)", fl)
+        return
+    }
+    ro i = fl.fields
+    ro t = fl.owned_ty[i]
+    if @receiver_has_owned_payload(t, fl) {
+        @flow_reject(st, "transfer the sum or unpack its resource payload before ending receiver ownership (D133-not-consumed)", fl)
+        return
+    }
+    @flow_close_fields(st, "this `consume @` ends receiver ownership", fl)
+    if fl.stopped { return }
+    @flow_take(st, i, true, true, fl)
+}
+
+/// A sum can end directly only when none of its variants owns a resource.
+fn Checker @receiver_has_owned_payload(t TyId, fl ConsumeFlow) -> bool {
+    if !@ctx.tys.names_a_decl(t) { return false }
+    match variant_range_of(decl_of_ty(@ctx, t)) {
+        None => false
+        Some((first, count)) => {
+            for j in 0..count {
+                ro arm = @ctx.variant_rows[raw_vrow(first) + j]
+                for k in 0..arm.payload_cnt {
+                    ro payload = @concrete(@ctx.payload_types[arm.payload_off + k])
+                    if !is_ty(payload) || @is_owned_kind(fl.kinds, payload) { return true }
+                }
+            }
+            false
+        }
+    }
+}
+
+/// Check reads of the receiver and transfer its field obligations when moved whole.
+fn Checker mut @flow_receiver_expr(e Node, mut fl ConsumeFlow, moved bool, forced bool) -> bool {
+    ro i = fl.names.find("@")
+    if i < 0 { return false }
+    ro k = e.kind_of()
+    if k == NodeKind.SelfField {
+        @flow_take(e, i, false, forced, fl)
+        return fl.stopped
+    }
+    if k != NodeKind.SelfExpr { return false }
+    if moved {
+        for j in 0..fl.fields {
+            if fl.state[j] == VarState.VsLive { continue }
+            @flow_reject(e, "cannot transfer the receiver after moving one of its fields (D133)", fl)
+            return true
+        }
+    }
+    @flow_take(e, i, moved, forced, fl)
+    if !moved || fl.stopped { return true }
+    for j in 0..fl.fields { fl.state[j] = VarState.VsConsumed }
+    true
+}
+
+/// Identify handed bodies that need the explicit receiver-end check.
+fn has_receiver_end(n Node) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    if n.kind_of() == NodeKind.ConsumeReceiver { return true }
+    for child in branch_children(n) {
+        if has_receiver_end(child) { return true }
+    }
+    false
+}

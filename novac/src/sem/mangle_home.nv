@@ -80,6 +80,16 @@ fn program_type_module(ctx Ctx, d DeclId) -> Option[str] {
     }
 }
 
+/// Whether the receiver's declaration belongs to the method's defining unit.
+export fn receiver_in_defining_module(ctx Ctx, t TyId, from str) -> bool {
+    if !is_ty(t) || !ctx.tys.names_a_decl(t) { return false }
+    ro decl = ctx.tys.decl_head_of(t)
+    if raw_decl(decl) >= ctx.foreign_types_cnt { return from == "" || from == ctx.module_path }
+    ro home = handed_type_home(ctx, decl, ctx.types[raw_decl(decl)].name) ?? ""
+    ro method_home = if from == "" { ctx.module_path } else { from }
+    home != "" && home == method_home
+}
+
 /// The module a HANDED type declaration came from: the `DefTable` home of the
 /// row registering it, found along the chain of same-named rows (#1521), None
 /// when no row names it.

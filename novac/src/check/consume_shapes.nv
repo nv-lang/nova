@@ -533,6 +533,13 @@ fn field_not_closed_msg(path str, ty str, how str, when str, partly bool) -> str
 /// cleanup runs for it here. Called at the exits of the FUNCTION (`mark` 0): a `break`
 /// leaves an iteration, not the method. `at`: where the refusal stands.
 fn Checker mut @flow_close_record(mut fl ConsumeFlow, at Node, when str) -> () {
+    @flow_check_receiver_exit(at, fl)
+    if fl.stopped { return }
+    @flow_close_fields(at, when, fl)
+}
+
+/// Check that no owned field is live before the receiver ends.
+fn Checker mut @flow_close_fields(at Node, when str, mut fl ConsumeFlow) -> () {
     mut i = 0
     while i < fl.fields {
         ro below = "${fl.nm[i]}."

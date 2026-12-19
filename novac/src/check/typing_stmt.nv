@@ -127,6 +127,8 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         @leave_loop()
     } else if k == NodeKind.DeferStmt {
         @type_block(branch_children(st)[1])
+    } else if k == NodeKind.ConsumeReceiver {
+        @record(st, @ctx.prims.unit_id)
     } else if k == NodeKind.ThrowStmt {
         @type_throw(st)
     } else if k == NodeKind.RetStmt {
