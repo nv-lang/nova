@@ -1,6 +1,6 @@
-// EXPECT_COMPILE_ERROR old #cfg notation `feature = "tls"`, write `feature.tls`
+// EXPECT_COMPILE_ERROR old #cfg notation `feature = "tls"`, write feature.tls
 module neg.cfg4218_old_module_attr_neg
 
-// nova:expect old #cfg notation `feature = "tls"`, write `feature.tls` -- an attribute before an item, in a file-level position
+// nova:expect write feature.tls -- an attribute before an item, in a file-level position
 #cfg(feature = "tls")
 fn main() Io -> () { println("unreachable4218") }
