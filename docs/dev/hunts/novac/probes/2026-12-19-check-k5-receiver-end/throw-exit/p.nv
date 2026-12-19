@@ -1,0 +1,10 @@
+// `throw` leaves the method while the receiver is still owned. Expected: refused, D133-not-consumed.
+module hunt.p02
+type Ticket consume { id int }
+type Oops { code int }
+fn Ticket consume @close() -> () { consume @ }
+fn Ticket consume @boom() Fail[Oops] -> () {
+    if true { throw Oops { code: 3 } }
+    consume @
+}
+fn main() Fail[Oops] -> () { consume t = Ticket { id: 1 }; t.boom() }

@@ -1,0 +1,5 @@
+// Control: the receiver is ended explicitly on every path. Expected: both compilers accept.
+module hunt.p00
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+fn main() -> () { consume t = Ticket { id: 1 }; t.close() }

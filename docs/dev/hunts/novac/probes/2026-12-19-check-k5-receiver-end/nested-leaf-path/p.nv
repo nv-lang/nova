@@ -1,0 +1,13 @@
+// Only the leaf of a nested consume record is discharged; the outer record then ends.
+// Oracle refuses (`@inner` still owned), Carina accepts -- see the report.
+module hunt.p14a
+type Leaf consume { id int }
+fn Leaf consume @drop() -> () { consume @ }
+type Inner consume { consume leaf Leaf }
+fn Inner consume @drop() -> () { @leaf.drop(); consume @ }
+type Outer consume { consume inner Inner }
+fn Outer consume @drop() -> () { @inner.leaf.drop(); consume @ }
+fn main() Io -> () {
+    consume o = Outer { inner: Inner { leaf: Leaf { id: 1 } } }
+    o.drop()
+}

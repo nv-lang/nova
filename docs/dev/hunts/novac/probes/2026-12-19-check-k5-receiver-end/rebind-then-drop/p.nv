@@ -1,0 +1,13 @@
+// A field moves, is rebound, and the new value is discharged before the receiver ends. Expected: accepted.
+module hunt.p16b
+type Leaf consume { id int }
+fn Leaf consume @drop() -> () { consume @ }
+fn leaf(id int) -> Leaf => { id }
+type Box consume { consume leaf Leaf }
+fn Box consume @close() -> () {
+    @leaf.drop()
+    @leaf = leaf(2)
+    @leaf.drop()
+    consume @
+}
+fn main() Io -> () { consume b = Box { leaf: Leaf { id: 1 } }; b.close() }

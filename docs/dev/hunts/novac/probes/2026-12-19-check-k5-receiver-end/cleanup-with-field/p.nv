@@ -1,0 +1,9 @@
+// The cleanup method ends the receiver while still owing its field. Expected: refused.
+module hunt.p12
+import std.runtime.sync.{ScopeOutcome}
+type Leaf consume { id int }
+fn Leaf consume @drop() -> () { consume @ }
+type Shell consume { consume leaf Leaf }
+fn Shell consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }
+fn Shell consume @drop_field() -> () { @leaf.drop(); consume @ }
+fn main() Io -> () { consume s = Shell { leaf: Leaf { id: 1 } }; s.drop_field() }
