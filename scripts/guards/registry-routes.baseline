@@ -1780,7 +1780,8 @@ no_caveat=0
 # 2554-2555: compiler replacement cache and anonymous record emission.
 # 2556 reproduced on Oracle before D514. 2557 tracks Carina Result provenance.
 # 2562: Oracle accepts incompatible primitive throw payloads.
-blockers=197
+# 2563 Oracle default method blocks release. 2564 Carina module collision tracked separately.
+blockers=198
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
