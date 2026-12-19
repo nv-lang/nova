@@ -91,6 +91,7 @@
 // across that boundary. This is a REAL, measured, reportable cost — not a
 // silent gap — see the PROGRESS doc's numbers.
 
+mod callbacks;
 mod owner;
 
 use std::collections::{HashMap, HashSet};
@@ -4075,6 +4076,7 @@ enum ValueKind {
 struct Frame<'a> {
     decls: Vec<Decl<'a>>,
     closures: Vec<ClosureInfo>,
+    boundaries: Vec<Span>,
     uses: Vec<Use>,
     generics: Vec<GenericParam>,
     receiver_type: Option<TypeRef>,
@@ -4088,8 +4090,8 @@ struct Frame<'a> {
 
 // ── Sites: what the collector hands the judge, in source order ────────────
 
-/// A `with` block open around a site, identified by its handler's span start.
-type WithId = usize;
+/// A `with` block open around a site, identified by the full handler span across files.
+type WithId = Span;
 
 enum Site<'a> {
     LocalAssign { target: &'a Expr, value: &'a Expr },
@@ -4760,6 +4762,7 @@ impl<'a> Collector<'a> {
             frame: Frame {
                 decls,
                 closures: Vec::new(),
+                boundaries: Vec::new(),
                 uses: Vec::new(),
                 generics,
                 receiver_type,
@@ -4980,7 +4983,8 @@ impl<'a> Collector<'a> {
 
     /// A fiber boundary is entered: the handlers of every `with` block open
     /// around it are judged, once each.
-    fn enter_boundary(&mut self) {
+    fn enter_boundary(&mut self, span: Span) {
+        self.frame.boundaries.push(span);
         self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
     }
 
@@ -5145,7 +5149,7 @@ impl<'a> Collector<'a> {
             ExprKind::ParallelFor { pattern, iter, body, .. } => {
                 self.note_decls(pattern, None, Some(Src::Iter(iter)), false, ic);
                 self.expr(iter, Role::Read, ic);
-                self.enter_boundary();
+                self.enter_boundary(e.span);
                 let saved = self.bd;
                 self.bd = Some("parallel for");
                 self.block(body, ic + 1);
@@ -5199,7 +5203,7 @@ impl<'a> Collector<'a> {
             ExprKind::With { bindings, body } => {
                 let open = self.withs_stack.len();
                 for b in bindings {
-                    let id = b.handler.span.start;
+                    let id = b.handler.span;
                     self.withs_stack.push(id);
                     self.sites.push(Site::Handler { handler: &b.handler, with: id });
                     self.expr(&b.handler, Role::Read, ic);
@@ -5208,14 +5212,14 @@ impl<'a> Collector<'a> {
                 self.withs_stack.truncate(open);
             }
             ExprKind::Spawn(inner) => {
-                self.enter_boundary();
+                self.enter_boundary(e.span);
                 let saved = self.bd;
                 self.bd = Some("spawn");
                 self.expr(inner, Role::Read, ic + 1);
                 self.bd = saved;
             }
             ExprKind::Detach(b) => {
-                self.enter_boundary();
+                self.enter_boundary(e.span);
                 let saved = self.bd;
                 self.bd = Some("detach");
                 self.block(b, ic + 1);
@@ -6746,6 +6750,7 @@ pub fn check_exclusive(
         judging: std::cell::RefCell::new(Vec::new()),
     };
     cx.launches = owner::check(&cx, errors);
+    let inherited = callbacks::inherited(&cx);
     // Type fields are module-level: their `forbid` is checked once below.
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
@@ -6760,6 +6765,17 @@ pub fn check_exclusive(
             errors: Vec::new(),
         };
         judge.run(&collected[ci].sites);
+        // D441 §3(c): the invoked callback can share an installed handler
+        // even when the callback's own captures satisfy every forbid.
+        for site in &collected[ci].sites {
+            let Site::Handler { handler, with } = site else { continue };
+            if inherited.contains(with) && !judge.judged_handlers.contains(with)
+                && matches!(judge.row_of_expr(handler, 0), Some(Row::Exact { marked }) if marked.exclusive)
+            {
+                let row = Row::Exact { marked: Marks::from_names(&["Exclusive"]) };
+                judge.refuse_boundary(&row, handler.span, "with", "the handler installed by `with`");
+            }
+        }
         refused_sites.extend(judge.errors.iter().map(|d| d.span));
         errors.extend(judge.errors);
     }

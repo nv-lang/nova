@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D441 §3(c), D493. The callback contract does not cover the installed handler.
+module neg.exclusive_handler_callback_relay
+
+type Store effect {
+    read(h int) -> int
+}
+fn install(body fn() Store forbid Exclusive SameThread -> ()) Exclusive -> () {
+    mut cursor = 0
+    // nova:expect E_FIBER_UNSAFE_CALL -- the invoked callback shares this handler with a child
+    with Store = effect Store {
+        read(x) -> int {
+            cursor += 1
+            cursor
+        }
+    } {
+        body()
+    }
+}
+fn relay(body fn() Store forbid Exclusive SameThread -> ()) Exclusive -> () {
+    install(body)
+}
+fn worker() Store -> () {
+    supervised {
+        spawn { ro n = Store.read(0) }
+        ro m = Store.read(0)
+    }
+}
+fn main() { relay(worker) }
