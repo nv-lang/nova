@@ -1687,9 +1687,12 @@ static void _nova_resume_restore_ctx_tls(void* vctx) {
         _nova_active_finalizer_stack  = base->_nova_saved_finalizer_stack;
         /* Effect snapshot: slot is -1, skip snapshot restore (fiber is exiting soon). */
     } else if (base) {
-        /* Before preamble (first run): restore saved fail/interrupt but
-         * leave _nova_active_scope as this worker's scope (preamble will
-         * allocate the home slot + set _nova_fiber_scope on first resume). */
+        /* #2583: a nested join can dispatch a new fiber while the caller's
+         * lexical scope is active. Its queue has no worker wake dispatcher.
+         * Bind the preamble to this worker before it allocates the home slot.
+         * nova_resume_fiber restores the caller's scope and slot on return. */
+        _nova_active_scope = &_workers[_current_worker_id].scope;
+        _nova_active_slot = -1;
         _nova_fail_top      = base->_nova_saved_fail_top;
         _nova_interrupt_top = base->_nova_saved_interrupt_top;
         _nova_current_handler_iframe  = base->_nova_saved_handler_iframe;

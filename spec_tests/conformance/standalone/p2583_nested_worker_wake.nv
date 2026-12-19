@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 21
+// ENV NOVA_MAXPROCS=1
+// Registry 221.1 #2583. A worker joining a parallel loop can start a
+// child inline. The child must still wake through its worker after sleep.
+// With one worker there is no second worker to steal the child.
+module standalone.p2583_nested_worker_wake
+
+import std.runtime.sync.{AtomicInt}
+
+fn lane(i int) Time -> int {
+    1.to_millis().sleep()
+    i + 1
+}
+
+fn main() Time Detach Io {
+    mut total = AtomicInt.new(0)
+    detach {
+        ro values = parallel for i int in 0..6 { lane(i) }
+        mut sum = 0
+        for i in 0..values.len() { sum += values[i] }
+        total.store(sum)
+    }
+    while total.load() == 0 { 1.to_millis().sleep() }
+    println("${total.load()}")
+}
