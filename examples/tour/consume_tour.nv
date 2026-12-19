@@ -15,7 +15,7 @@ fn Resource consume @cleanup(_outcome ScopeOutcome) -> () {
     ()
 }
 
-fn Resource consume @close() -> () { () }
+fn Resource consume @close() -> () { consume @ }
 
 fn make(id int) -> Resource => { id }
 

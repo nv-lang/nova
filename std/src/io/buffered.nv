@@ -90,7 +90,9 @@ export fn BufWriter[W Write] mut @flush() -> Result[(), IoError] {
 /// compile error).
 #stable(since = "0.1")
 export fn BufWriter[W Write] consume @close() -> Result[(), IoError] {
-    @flush()
+    ro result = @flush()
+    consume @
+    result
 }
 
 /// D432 §1 amendment (2026-08-04, №315 fix) `Cleanup[IoError]`

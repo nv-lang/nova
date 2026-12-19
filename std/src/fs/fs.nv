@@ -39,7 +39,11 @@ fn real_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, I
 }
 
 /// Only the process adapter may transfer the descriptor after validation.
-export unsafe fn File consume @into_input_fd() -> int => @fd
+export unsafe fn File consume @into_input_fd() -> int {
+    ro result = @fd
+    consume @
+    result
+}
 
 /// Validate the provider before positioning the same open file.
 export unsafe fn File @prepare_stdin() -> Result[(), IoError] {
@@ -353,7 +357,11 @@ export fn File @metadata() Fs -> Result[Metadata, IoError] {
 /// close error is returned (never swallowed). Double-close is a compile
 /// error.
 #stable(since = "0.1")
-export fn File consume @close() Fs -> Result[(), IoError] => wrap_unit(if @native_checked { fs_close(@fd) } else { Fs.close(@fd) }, "close")
+export fn File consume @close() Fs -> Result[(), IoError] {
+    ro result = wrap_unit(if @native_checked { fs_close(@fd) } else { Fs.close(@fd) }, "close")
+    consume @
+    result
+}
 
 /// D432 §1 amendment (2026-08-04, №315 fix) `Cleanup[IoError]`
 /// implementation: cleanup = `@close()`, propagated via `?` — makes `File`
