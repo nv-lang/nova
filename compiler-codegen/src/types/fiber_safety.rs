@@ -6787,6 +6787,7 @@ pub fn check_exclusive(
                 d.message.as_str(),
                 m if m.starts_with("[E_CONCURRENT_MUT_CAPTURE]")
                     || m.starts_with("[E_HANDLER_MUT_CAPTURE_IN_FIBER]")
+                    || m.starts_with("[E_OWNER_PROOF] transfer across owners")
             ) && refused_sites.contains(&d.span))
         });
     }
