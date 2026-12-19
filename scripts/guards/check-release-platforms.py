@@ -17,15 +17,15 @@
 # WHAT IT JUDGES, two modes.
 #
 # Static (no arguments, no network; tier `loop`):
-#   * both packaging workflows, oracle-release-linux.yml and
+#   * all packaging workflows, oracle-release-linux.yml, oracle-release-macos.yml and
 #     windows-oracle-package.yml, start on a push of the SAME tag patterns
 #     and those patterns cover oracle-vX.Y.Z -- otherwise one platform's
 #     package appears only by hand;
-#   * every `actions/upload-artifact` step in both carries
+#   * every `actions/upload-artifact` step in each carries
 #     `if-no-files-found: error` -- otherwise a build that produced nothing
 #     uploads nothing and stays green;
 #   * the release chain workflow (oracle-release.yml) exists, starts on the
-#     completion of BOTH packaging workflows, carries `contents: write` (the
+#     completion of all three packaging workflows, carries `contents: write` (the
 #     right to build the draft) and invokes scripts/release/oracle_release.py
 #     attach WITHOUT --publish -- otherwise assets are attached by hand or
 #     the release is published before editorial review.
@@ -35,7 +35,7 @@
 # Live (`--tag oracle-vX.Y.Z`): asks GitHub for the release of that tag and
 # judges its assets:
 #   * nova-oracle-<ver>-linux-x86_64.tar.gz, nova-oracle-<ver>-windows-x86_64.zip
-#     and SHA256SUMS are present;
+#     plus both macOS archives and SHA256SUMS are present;
 #   * every line of SHA256SUMS names an asset that exists;
 #   * every asset except SHA256SUMS is named in SHA256SUMS;
 #   * where GitHub reports an asset digest, it equals the line's hash.
@@ -59,20 +59,20 @@
 #   python3 scripts/guards/check-release-platforms.py ROOT --tag oracle-v0.1.15 --draft
 # The static mode is called from scripts/gate.sh (step "release platforms").
 # The live mode is run by hand along the release chain; it is not in the gate.
-# Since Oracle 0.1.19 (owner's word, 2026-12-17: the macOS ARM64 build is a
+# Since Oracle 0.1.19 (owner's word, 2026-12-17: the macOS build is a
 # release artifact) the third platform is judged the same way:
 # oracle-release-macos.yml fires on the same tag push, uploads strictly, and
-# nova-oracle-<ver>-macos-arm64.tar.gz is in the release. A release of a tag
+# nova-oracle-<ver>-macos-<arch>.tar.gz is required for arm64 and x86_64. A release of a tag
 # that predates the third platform is not judged retroactively.
 # Registry: docs/plans/221.1-bug-sweep.md, entry "check-release-platforms".
 # Selftest: scripts/guards/selftest/test-check-release-platforms.py.
 """check-release-platforms: a release without one of the platforms is not released.
 
 Owner's word 2026-12-12: Windows and Linux packages are always both in a
-release; 2026-12-17: the macOS ARM64 package too (since Oracle 0.1.19). Static
+release; 2026-12-17: both macOS packages too (since Oracle 0.1.19). Static
 half: the three packaging workflows fire on the same tag push and upload with
 if-no-files-found: error. Live half (--tag, optionally --draft): the GitHub
-release of the tag carries the three packages and a complete SHA256SUMS.
+release of the tag carries all four packages and a complete SHA256SUMS.
 Exit 0 judged and complete, 1 judged and something is missing, 2 no verdict.
 Before 0.1.19 a tag's release had two platforms: it is not judged retroactively.
 Plan: docs/plans/221-release-v0-1.md (registry 221.1); see the comment header.
@@ -96,11 +96,12 @@ NAME = "check-release-platforms"
 WORKFLOWS = ".github/workflows"
 LINUX = "oracle-release-linux.yml"
 WINDOWS = "windows-oracle-package.yml"
-# The macOS ARM64 package, in a release since Oracle 0.1.19 (the owner's word
+# The macOS packages, in a release since Oracle 0.1.19 (the owner's word
 # of 2026-12-17: a release artifact, not the macOS experiment workflow).
+MACOS_RUNNERS = {"arm64": "macos-15", "x86_64": "macos-15-intel"}
 MACOS = "oracle-release-macos.yml"
 PACKAGING = (LINUX, WINDOWS, MACOS)
-# The chain that puts both archives and SHA256SUMS into ONE draft release and
+# The chain that puts all archives and SHA256SUMS into ONE draft release and
 # publishes only on this guard's green (scripts/release/oracle_release.py).
 CHAIN = "oracle-release.yml"
 CHAIN_SCRIPT = "oracle_release.py"
@@ -248,6 +249,70 @@ def upload_steps(text):
     return steps
 
 
+def children(lines, key, value=""):
+    """Indented block under an exact key at the current level (two-space YAML)."""
+    for i, line in enumerate(lines):
+        if line == key + ":" + value:
+            result = []
+            for child in lines[i + 1:]:
+                if not child.strip():
+                    continue
+                if not child.startswith("  "):
+                    break
+                result.append(child[2:])
+            return result
+    return []
+
+
+def rows(lines):
+    """Block list items, with the leading dash removed."""
+    groups = []
+    for line in lines:
+        if line.startswith("- "):
+            groups.append([line[2:]])
+        elif groups and line.startswith("  "):
+            groups[-1].append(line[2:])
+    return groups
+
+
+def fields(lines):
+    return {key: value.strip().strip("'\"") for line in lines if not line.startswith(" ")
+            for key, sep, value in [line.partition(":")] if sep}
+
+
+def artifact_inputs(job, action):
+    for step in rows(children(job, "steps")):
+        if fields(step).get("uses", "").startswith("actions/" + action + "@"):
+            yield children(step, "with")
+
+
+def judge_macos(text):
+    problems = []
+    lines = [strip_comment(line).rstrip() for line in text.splitlines()]
+    if fields(lines).get("name") != MACOS[:-4]:
+        problems.append("%s: expected workflow name %s" % (MACOS, MACOS[:-4]))
+    jobs = children(lines, "jobs")
+    job = next((children(jobs, key) for key in fields(jobs)
+                if "strategy" in fields(children(jobs, key))), [])
+    matrix = children(children(job, "strategy"), "matrix")
+    pairs = [fields(row) for row in rows(children(matrix, "include"))]
+    if (set(fields(matrix)) != {"include"} or len(pairs) != len(MACOS_RUNNERS)
+            or any({"arch": arch, "runner": runner} not in pairs
+                   for arch, runner in MACOS_RUNNERS.items())):
+        problems.append("%s: package matrix.include must pair arm64 with macos-15 "
+                        "and x86_64 with macos-15-intel" % MACOS)
+    if fields(job).get("runs-on") != "${{ matrix.runner }}":
+        problems.append("%s: expected runs-on: ${{ matrix.runner }}" % MACOS)
+    name = "macos-${{ matrix.arch }}-${{ github.sha }}"
+    archive = "dist/macos-oracle/nova-oracle-*-macos-${{ matrix.arch }}.tar.gz"
+    if not any(fields(inputs).get("name") == name
+               and fields(inputs).get("if-no-files-found") == "error"
+               and {archive, archive + ".sha256"} <= set(children(inputs, "path", " |"))
+               for inputs in artifact_inputs(job, "upload-artifact")):
+        problems.append("%s: expected strict upload of %s and its .sha256 as %s" % (MACOS, archive, name))
+    return problems
+
+
 def judge_chain(root):
     """The release chain builds a guarded draft without publishing it."""
     problems, facts = [], []
@@ -264,6 +329,16 @@ def judge_chain(root):
         block = re.search(r"^\s*workflows\s*:\s*\n((?:^[ \t]+- .*\n?)+)", text, re.MULTILINE)
         if block:
             names = [v.strip().strip("'\"") for v in re.findall(r"^\s*-\s*(.+?)\s*$", block.group(1), re.MULTILINE)]
+    jobs = children(lines, "jobs")
+    job = next((children(jobs, key) for key in fields(jobs)
+                if any(CHAIN_SCRIPT + " attach" in line for line in children(jobs, key))), [])
+    downloads = [fields(inputs) for inputs in artifact_inputs(job, "download-artifact")]
+    for arch in MACOS_RUNNERS:
+        name = "macos-%s-${{ github.event.workflow_run.head_sha }}" % arch
+        if not any(step.get("name") == name and step.get("run-id") == "${{ steps.runs.outputs.macos }}"
+                   and step.get("path") == "dist/macos-" + arch for step in downloads):
+            problems.append("%s: expected download of %s from steps.runs.outputs.macos "
+                            "into dist/macos-%s" % (CHAIN, name, arch))
     wanted = [w[:-4] for w in PACKAGING]
     deaf = [name for name in wanted if name not in names]
     if deaf:
@@ -304,6 +379,8 @@ def judge_static(root):
             elif uncovered:
                 problems.append("%s: tag patterns %s do not cover %s"
                                 % (name, patterns, ", ".join(uncovered)))
+        if name == MACOS:
+            problems += judge_macos(text)
         steps = upload_steps(text)
         if not steps:
             problems.append("%s: no actions/upload-artifact step" % name)
@@ -369,7 +446,8 @@ def judge_release(release, download):
     names = [a.get("name") for a in assets if a.get("name")]
     expected = ["nova-oracle-%s-linux-x86_64.tar.gz" % version,
                 "nova-oracle-%s-windows-x86_64.zip" % version,
-                "nova-oracle-%s-macos-arm64.tar.gz" % version, SUMS]
+                SUMS]
+    expected.extend("nova-oracle-%s-macos-%s.tar.gz" % (version, arch) for arch in MACOS_RUNNERS)
     missing = [name for name in expected if name not in names]
     for name in missing:
         where = "the release" if not release.get("draft") else "the draft"
@@ -455,7 +533,7 @@ def main():
         print("%s: FAIL -- the %s of %s is not released on all three platforms"
               % (NAME, state, args.tag), file=sys.stderr)
         return 1
-    print("%s ok: the %s of %s carries the Linux, the Windows and the macOS ARM64 package "
+    print("%s ok: the %s of %s carries Linux, Windows and both macOS packages (arm64, x86_64) "
           "and a complete %s" % (NAME, state, args.tag, SUMS))
     return 0
 
