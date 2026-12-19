@@ -2719,8 +2719,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2494-2495 record RC8 acceptance findings and regression coverage.
 # 2500-2518: 18 new table rows plus D485 (2508), previously only a heading. No new gaps.
 # Row 2540 records the D30 generic naming question. No gaps changed.
-rows=2448
-max=2540
+# Row 2541 records the D478 unit variant regression.
+rows=2449
+max=2541
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
