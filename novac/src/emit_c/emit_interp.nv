@@ -92,7 +92,7 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
                     ro call = display_call_of(@ctx, row)
                     @body.append("    ${call.head}(${sb}, ${call.cast}(")
                     @emit_expr(c)
-                    @body.append("), ${call.tail});\n")
+                    @body.append(")${call_suffix(call)});\n")
                 }
                 None => {
                     // A DECLARED type with its own `@display` (274.7 B1b-1): the
@@ -203,7 +203,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
                         ro call = display_call_of(@ctx, row)
                         @body.append("    ${call.head}(${sb}, ${call.cast}(")
                         @emit_expr(c)
-                        @body.append("${arrow}${c_ident(fd.name)}), ${call.tail});\n")
+                        @body.append("${arrow}${c_ident(fd.name)})${call_suffix(call)});\n")
                     }
                 }
             }
@@ -220,14 +220,19 @@ type DisplayCall value {
     tail str /// the default formatting arguments after the value
 }
 
+/// Omit the formatting arguments for a direct string conversion.
+fn call_suffix(call DisplayCall) -> str {
+    if call.tail == "" { return "" }
+    ", ${call.tail}"
+}
+
 /// WHICH runtime display entry a universe row takes, and how its value is
 /// handed over -- the one door of wave B1a (274.7). Every arm names a symbol
 /// the shell carries today (measured on shell.tpl.c 2026-09-05: the six entries
 /// int/f64/f32/bool/char/str all exist); the defaults are the oracle's default
 /// format (width 0, no precision, left align, space fill), which is interop
 /// with the runtime's signature, not a design copied. Unit has no display and
-/// the checker never admits it; an unsigned 64-bit row is refused there too,
-/// so reaching it here is a broken invariant.
+/// the checker never admits it.
 fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
     match row.family {
         PfStr => DisplayCall { head: c_shell_display(ctx, "16str_display_spec"), cast: "",
@@ -245,21 +250,17 @@ fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
                           tail: "((nova_int)0LL), false, ((nova_int)0LL), false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
         PfInt => {
-            // Every signed width and the narrow unsigned ones widen into
-            // `nova_int` without loss; the unsigned 64-bit rows never get here
-            // (refused by name in the checker: the runtime has no entry).
+            // Preserve the high bit by converting directly to decimal text.
             if !row.signed && row.bits == 64 {
-                ice_at(
-                    "novac/src/emit_c/emit_interp.nv:252",
-                    "emit_c: an unsigned 64-bit interpolation slot passed the checker -- the runtime has no display for it")
+                return DisplayCall { head: "Nova_StringBuilder_method_append", cast: "nova_uint_to_str", tail: "" }
             }
             DisplayCall { head: c_shell_display(ctx, "16int_display_spec"), cast: "(nova_int)",
                           tail: "((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
-        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:259", "emit_c: a unit interpolation slot passed the checker")
-        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:260", "emit_c: an any interpolation slot passed the checker")
+        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:260", "emit_c: a unit interpolation slot passed the checker")
+        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:261", "emit_c: an any interpolation slot passed the checker")
         PfNever => ice_at(
-            "novac/src/emit_c/emit_interp.nv:261",
+            "novac/src/emit_c/emit_interp.nv:262",
             "emit_c: a never interpolation slot reached the display door -- the slot door prints it as a statement")
     }
 }

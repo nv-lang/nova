@@ -53,6 +53,7 @@ fn Checker mut @flow_exit(mut fl ConsumeFlow, mark int, at Node, exit str) -> ()
         // A loop's `break` or `continue`: it leaves an iteration, not the method.
     }
     for i in past_fields(fl, mark)..fl.owned_ty.len() {
+        if fl.nm[i] == "@" { continue }
         if fl.state[i] == VarState.VsConsumed { continue }
         if fl.auto_at[i] >= 0 {
             // An affine value is cleaned at this exit (D432).

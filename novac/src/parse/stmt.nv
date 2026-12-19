@@ -287,6 +287,12 @@ fn Cursor mut @stmt() -> Node {
         }
         return @node(NodeKind.RetStmt, kids)
     }
+    if @peek() == TokenKind.KwConsume && @peek(skip: 1) == TokenKind.At && @peek_same_line(skip: 1) &&
+        (!@peek_same_line(skip: 2) || @peek(skip: 2) == TokenKind.Semicolon ||
+         @peek(skip: 2) == TokenKind.RBrace || @peek(skip: 2) == TokenKind.Eof) {
+        ro kw = @take()
+        return @node(NodeKind.ConsumeReceiver, []Node.of(kw, @take()))
+    }
     // `consume x = …` is a BINDING too, and its keyword is a contextual word
     // rather than a token kind -- so the head is asked BY MECHANISM, exactly as
     // a parameter's mode is (`@at_mode_word`). It joins the pair here because

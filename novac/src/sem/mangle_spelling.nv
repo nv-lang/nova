@@ -276,13 +276,26 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
 /// D65 dispatch compares nominal types across units. Frame every applied
 /// argument separately so a name containing a separator cannot alias it.
 export fn error_type_key(ctx Ctx, t TyId) -> str {
+    ro kind = ctx.tys.kind_of(t)
+    // Layout names erase newtypes inside tuples. Dispatch needs source identity.
+    if shape_of(ctx, t) == RecordShape.AnonPositionalTuple { return framed_error_key(ctx, t, "Positional") }
+    if kind == TypeKind.TkFn { return framed_error_key(ctx, t, "Fn") }
+    if kind == TypeKind.TkPtr {
+        ro prefix = if ctx.tys.ptr_is_mut(t) { "MutPtr" } else { "Ptr" }
+        return framed_error_key(ctx, t, prefix)
+    }
     if !ctx.tys.names_a_decl(t) {
         ro leaf = type_tag(ctx, t, []TyId.new())
         return "T${leaf.byte_len()}_${leaf}"
     }
     ro head = program_head_name(ctx, t)
+    framed_error_key(ctx, t, "N${head.byte_len()}_${head}")
+}
+
+/// Preserve each component boundary even when its spelling contains separators.
+fn framed_error_key(ctx Ctx, t TyId, prefix str) -> str {
     consume key = StringBuilder.new()
-    key.append("N${head.byte_len()}_${head}")
+    key.append(prefix)
     for i in 0..ctx.tys.arg_count(t) {
         ro part = error_type_key(ctx, ctx.tys.arg(t, i))
         key.append("_${part.byte_len()}_${part}")

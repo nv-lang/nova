@@ -219,7 +219,7 @@ fn c_name_is_abi(ctx Ctx, key CNameKey) -> bool {
 // program rather than by the shell? The one door `program_type_module` answers
 /// (sem/mangle_home.nv, #1786); a term that names no declaration (a primitive,
 /// a tuple) is not the program's.
-fn c_name_of_program_type(ctx Ctx, t TyId) -> bool {
+export fn c_name_of_program_type(ctx Ctx, t TyId) -> bool {
     if !is_ty(t) || !ctx.tys.names_a_decl(t) { return false }
     match program_type_module(ctx, ctx.tys.decl_head_of(t)) {
         Some(_) => true
@@ -260,7 +260,11 @@ fn c_name_type_base(ctx Ctx, d DeclId) -> str
     }
     if !ctx.c_name_struct_taken(td.name) { return td.name }
     match program_type_module(ctx, d) {
-        Some(m) => "${c_module_part(m)}${td.name}"
+        Some(m) => {
+            // A zero-length module component cannot begin a source name or
+            // an encoded nonempty module path.
+            if m == "" { "0_${td.name}" } else { "${c_module_part(m)}${td.name}" }
+        }
         None => td.name
     }
 }
@@ -307,5 +311,8 @@ fn shell_display_scheme(entry str) -> str => "nova_fn_7runtime14string_builder${
 fn program_head_name(ctx Ctx, t TyId) -> str {
     ro name = decl_of_ty(ctx, t).name
     if ctx.shared_types.has(name) { return type_base(ctx, t) }
+    if ctx.module_c == "" && c_name_of_program_type(ctx, t) && ctx.c_name_struct_taken(name) {
+        return type_base(ctx, t)
+    }
     name
 }

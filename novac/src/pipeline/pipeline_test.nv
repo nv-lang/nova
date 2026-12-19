@@ -439,26 +439,20 @@ test "a static method on a GENERIC type is refused by name, never iced" {
     // held by THIS test and by the gate step that runs it, not by anyone's
     // memory: revert the door and this file fails. That is a property of
     // novac alone -- exactly what a module test is for.
-    ro src = "type Pg[A] { fst A }\n\
-fn Pg[A].mk(a A) -> int => 1\n\
-fn main() { println(1) }"
+    ro declaration = "type Pg[A] { fst A }\n"
+    ro main_body = "fn main() { println(1) }"
+    ro (record_diags, record_c) = compile_to_c("${declaration}${main_body}", std_decls())
+    assert(record_diags.len() == 0)
+    assert(record_c != "")
+
+    ro receiver = "fn Pg"
+    ro src = "${declaration}${receiver}[A].mk(a A) -> int => 1\n${main_body}"
     ro (diags, _) = compile_to_c(src, std_decls())
-    // Named, and named per FORM: an ice would be `E_NOVAC_ICE`, and a
-    // cascade would be a SECOND diagnostic about the SAME form. `type P[A]`'s
-    // own generic declaration and `fn P[A].mk`'s generic receiver are two
-    // distinct forms, each refused once -- `type P[A]` alone (no method)
-    // already produces its own diagnostic, confirmed by isolating it.
-    // Before registry #1249's fix (each declaration's own gate threads its
-    // own `before` mark instead of comparing against an absolute
-    // `@out.len() > 0`), the type's diagnostic firing first silently
-    // swallowed the method's -- this test's old count of 1 was pinning that
-    // swallow, not the ICE guard the comment above describes; #1249 restored
-    // the method's own diagnostic without reintroducing the ICE.
-    assert(diags.len() == 2)
-    for d in diags {
-        assert(!d.message.contains("internal compiler error"))
-        assert(d.message.contains("generic parameters are not compiled yet"))
-    }
+    // The declaration is accepted. The receiver still needs its own refusal.
+    assert(diags.len() == 1)
+    assert(diags[0].code == "E_NOVAC_SUBSET")
+    assert(diags[0].message.contains("generic parameters are not compiled yet"))
+    assert(diags[0].lo == declaration.byte_len() + receiver.byte_len())
 }
 
 test "a handed-over type is KNOWN, and the file's own declaration of that name wins" {

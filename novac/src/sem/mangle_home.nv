@@ -22,7 +22,7 @@
 module novac.sem
 
 import ../names.{raw_decl, DeclId}
-import ../types.{TyId}
+import ../types.{TyId, is_ty}
 
 /// D381 -- THE BASE of a nominal type's C name: the declared name, or
 /// `<modpath>_<name>` when the name COLLIDES in the unit. The oracle's single
@@ -78,6 +78,16 @@ fn program_type_module(ctx Ctx, d DeclId) -> Option[str] {
         Some(home) => if home != "" && ctx.interop.has_module(home) { Some(home.replace(".", "_")) } else { None }
         None => None
     }
+}
+
+/// Whether the receiver's declaration belongs to the method's defining unit.
+export fn receiver_in_defining_module(ctx Ctx, t TyId, from str) -> bool {
+    if !is_ty(t) || !ctx.tys.names_a_decl(t) { return false }
+    ro decl = ctx.tys.decl_head_of(t)
+    if raw_decl(decl) >= ctx.foreign_types_cnt { return from == "" || from == ctx.module_path }
+    ro home = handed_type_home(ctx, decl, ctx.types[raw_decl(decl)].name) ?? ""
+    ro method_home = if from == "" { ctx.module_path } else { from }
+    home != "" && home == method_home
 }
 
 /// The module a HANDED type declaration came from: the `DefTable` home of the
