@@ -155,17 +155,10 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 // own to say and the children are walked like anyone else's.
                 Block => {}
                 DeferStmt => {
-                    // `defer` (D90): the word is lexed and the form is parsed
-                    // whole, so the refusal names the debt honestly -- running
-                    // the body at scope exit, LIFO, on every way out is the
-                    // E2 effects/consume horizon's, and the word no longer
-                    // has to lie as a record constructor to be seen (the
-                    // keyword-parity doctrine, registry #1089; the
-                    // 118-corpus sweep's consume_tour, task 134). The body's
-                    // statements are NOT walked after the refusal: the
-                    // program is already refused, and diagnostics from inside
-                    // a form we do not compile would cascade noise onto one
-                    // honest refusal (the lead invariant's other half).
+                    // D90 requires LIFO cleanup on every exit. The dedicated wrapper
+                    // already handles its closed output prefix. Reject all other
+                    // defers once without cascading through their bodies (#1089).
+                    if @entry_defer(n) { return }
                     @reject_first_leaf_of(children, DEFER_MSG)
                     return
                 }
@@ -239,19 +232,21 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // declares one. The three wrong answers this line went
                     // through are kept in the module test: "not a form of the
                     // language", then silent acceptance, then a named refusal.
-                    // A generic TYPE is not in the subset at all: position
-                    // first, so a misplaced form is named as misplaced.
+                    // Only an unbounded heap record has a layout supplied
+                    // by concrete instances of the functions using it.
                     @report_if_misplaced_generics(children)
-                    @report_if_generic_form(children)
+                    @report_if_generic_form(n, children)
                     // A MUST-CONSUME type is ACCEPTED since D133 step 1 (2026-10-02):
                     // its obligation is checked once the file is typed
                     // (`@check_consume_flow`, consume_flow.nv), and what that step does
                     // not track is refused there by name. Until then it was refused
                     // here -- novac had no linearity at all (registry #1099).
-                    // AN EFFECT DECLARATION parses (2026-09-21) and is refused
-                    // BY NAME: novac emits no effect's runtime pieces. See
-                    // @report_if_effect_type.
-                    @report_if_effect_type(n)
+                    // Native local operations require a complete D493 proof.
+                    if !@owner_proven {
+                        @report_if_effect_type(n)
+                    } else {
+                        // The owner walk already proved local dispatch.
+                    }
                     // Fields, a newtype's representation, variant payloads:
                     // every type NAME must be declared (#970, typeref_rules) --
                     // `type Box { v Nmbr }` passed check in silence before.
@@ -368,7 +363,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 ImportDecl => {
                     // The form is read, its alias and its gaps judged: `@walk_import`
                     // (decl_forms.nv). The arm ends the walk.
-                    @walk_import(children)
+                    @walk_import(n, children)
                     return
                 }
                 ExportDecl => {
@@ -708,14 +703,19 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // A RECORD CONSTRUCTOR under a declared type is not
                     // this form: the oracle refuses `ro p Pt = Pt { .. }` as a
                     // redundant prefix and takes `= { .. }` by the annotation
-                    // -- neither is compiled yet, so both stay refused here.
+                    // -- only a constructor without its own source takes that expectation.
                     // A VIEW QUALIFIER (`ro x ro T`, `mut x ro T`) is judged by
                     // the old door below: the redundant form is a language
                     // error at its own token (registry 1458).
                     ro init_k = children[children.len() - 1].kind_of()
                     ro view = children.len() > 4 && children[2].kind_of() == NodeKind.LeafNode &&
                         leaf_kind(children[2]) == TokenKind.KwRo
-                    ro typed = children.len() > 4 && !view && init_k != NodeKind.RecordCtor
+                    ro typed = children.len() > 4 && !view && (init_k != NodeKind.RecordCtor ||
+                        ctor_is_srcless(children[children.len() - 1]))
+                    if typed && children[2].is_ident() && @hidden_type_spelling(children[2]) {
+                        @reject_first_leaf_of(children, "original type name is not visible after a renamed import (D29)")
+                        return
+                    }
                     if typed && is_ty(@declared_local_type(children)) {
                         @walk(children[children.len() - 1], init_pos: true, handler_pos: true, closure_pos: true)
                         return
@@ -757,6 +757,12 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1)
                         i += 1
                     }
+                    return
+                }
+                ThrowStmt => {
+                    // The statement parser requires one payload. Type it in
+                    // the enclosing Fail context, including its lexical names.
+                    @walk(children[1], init_pos: true)
                     return
                 }
                 RetStmt => {

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The parent exercises each export under a different name.
+module selected_values.leaf
+
+export const ENABLED = true
+export const OFF bool = false
+export const OFFSET = (19 - 23) * 2
+export fn action() -> int => 42
+export fn Shape() -> int => 7

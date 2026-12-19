@@ -24,7 +24,7 @@ fn goes_to(t Terminator, to BlockId) -> bool {
         Switch(_) => false
         Break => false
         Continue => false
-        Unreached => false
+        Raise(_) | Unreached => false
     }
 }
 
@@ -38,7 +38,7 @@ fn returns(t Terminator) -> bool {
         Switch(_) => false
         Break => false
         Continue => false
-        Unreached => false
+        Raise(_) | Unreached => false
     }
 }
 
@@ -97,6 +97,7 @@ test "a with scope is left on EVERY exit: return, break and the fall-through (E.
                 assert(r == 1 && pp == 1)
                 brk_seen = true
             }
+            Raise(_) => assert(false)
             Goto(_) | If(_) | Loop(_) | Switch(_) | Continue | Unreached => {}
         }
     }
@@ -387,7 +388,7 @@ test "an if without else: the else branch IS the join, and end_if seals the bran
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
     assert(f.blocks[raw_block(c.then)].stmts.len() == 1)
     assert(goes_to(f.blocks[raw_block(c.then)].term, c.join))
@@ -422,7 +423,7 @@ test "an if with else: three blocks of its own, both branches jump to the one jo
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
     assert(f.blocks[raw_block(c.then)].stmts.len() == 1)
     assert(f.blocks[raw_block(c.els)].stmts.len() == 2)
@@ -473,7 +474,7 @@ test "an if-let chain: the else block carries the Option temporary before its If
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
 }
 
@@ -511,7 +512,7 @@ test "an else-if chain: the else block carries no statement, its If shares the o
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
     assert(goes_to(f.blocks[raw_block(inner.then)].term, outer.join))
 }
@@ -547,7 +548,7 @@ test "a while loop: the header is its own empty block, the body jumps back to it
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
     assert(goes_to(f.blocks[raw_block(c.body)].term, c.head))
     assert(returns(f.blocks[raw_block(c.exit)].term))
@@ -584,7 +585,7 @@ test "a range loop keeps its variable -- a binding local -- and its bounds in th
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
 }
 
@@ -648,7 +649,7 @@ test "a for over a collection: the header carries vec/idx/elem locals, the body 
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
     assert(f.blocks[raw_block(c.body)].stmts.len() == 1)
     assert(goes_to(f.blocks[raw_block(c.body)].term, c.head))
@@ -708,7 +709,7 @@ test "an if-let: the Option lands in a binding, the If tests IsSome of it, the b
         Switch(_) => assert(false)
         Break => assert(false)
         Continue => assert(false)
-        Unreached => assert(false)
+        Raise(_) | Unreached => assert(false)
     }
     assert(f.blocks[0].stmts.len() == 1)
     assert(f.blocks[raw_block(c.then)].stmts.len() == 1)

@@ -39,7 +39,8 @@ import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, cal
 import ../sem.{is_value_tail_kind}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
 import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, raw_vrow, no_vrow, is_vrow, is_arg_node}
-import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row, file_decls, generic_head_cnt}
+import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row}
+import ../sem.{file_decls, file_exported_fns, generic_head_cnt}
 import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of, c_instance_ctor}
 import ../sem.{ty_source_name, is_value_record}
 import ../types.{TyId, no_ty, is_ty}
@@ -116,6 +117,7 @@ fn Checker mut @type_file(file Node) -> () {
             }
             // D45: schedule expression bodies before callers. A name is a
             // scheduling hint only. The ordinary call door resolves a row.
+            ro exported = file_exported_fns(file)
             mut pending = []Node.new()
             mut rest = []Node.new()
             for c in file_decls(file) {
@@ -138,17 +140,21 @@ fn Checker mut @type_file(file Node) -> () {
                     }
                 }
                 for c in pending {
-                    if @awaits_result(c, names) { wait.push(c) } else { @type_fn(c) }
+                    if @awaits_result(c, names) { wait.push(c) } else { @type_fn(c, node_among(exported, c)) }
                 }
                 if wait.len() == pending.len() {
                     // A cycle or ambiguous spellings. Type once, reporting
                     // unresolved results through the normal inference door.
-                    for c in wait { @type_fn(c) }
+                    for c in wait { @type_fn(c, node_among(exported, c)) }
                     break
                 }
                 pending = wait
             }
-            for c in rest { @type_fn(c) }
+            for c in rest { @type_fn(c, node_among(exported, c)) }
+            for c in file_decls(file) {
+                if c.kind_of() != NodeKind.TestDecl { continue }
+                @type_qualified_test(branch_children(c))
+            }
         }
     }
 }
@@ -222,7 +228,7 @@ fn Checker mut @judge_contract_msg(rk []Node) -> () {
 }
 
 /// One function: fresh scope, parameters bound, then the body.
-fn Checker mut @type_fn(f Node) -> () {
+fn Checker mut @type_fn(f Node, exported bool) -> () {
     @tail_value_body = value_body_of(branch_children(f))
     ro kids = branch_children(f)
     if kids.len() < 2 {
@@ -318,6 +324,14 @@ fn Checker mut @type_fn(f Node) -> () {
         @concrete(sfd.owner)
     } else {
         no_ty()
+    }
+    @push_throw_keys(kids)
+    if !exported && @scope.fail_keys.len() == 0 {
+        // D28 permits private inference. A callable boundary hides this
+        // marker exactly as it hides an explicitly declared Fail.
+        @scope.fail_keys.push(no_ty())
+    } else {
+        // Public signatures and explicit Fail lists are closed.
     }
     // The ROW decides, not the spelling: an overload of `main` binds its
     // parameters like any other callable. Until 2026-08-22 this read

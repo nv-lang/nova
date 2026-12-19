@@ -47,7 +47,8 @@ fn harvest_own_method(kids []Node, types []TypeDef, mut defs DefTable,
                              mut tys Interner, mut fns FnTable, target_mask int = 7,
                              target_unknown_mask int = 0, target_os str = "") -> Option[FnRow] {
     ro before = fns.rows.len()
-    harvest_fn(kids, "", "", types, defs, tys, fns, target_mask, target_unknown_mask, target_os)
+    harvest_fn(kids, "", "", types, defs, tys, fns, target_mask, target_unknown_mask, target_os,
+               []RelativeModule.new())
     if fns.rows.len() > before {
         Some(FnRow(fns.rows.len() - 1))
     } else {
@@ -63,7 +64,7 @@ fn harvest_own_method(kids []Node, types []TypeDef, mut defs DefTable,
 /// are marked and also rejected — silent choosing is not allowed.
 fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
                    mut fns FnTable, mut coerces []CoercePair, mut bodies HandedBodies,
-                   target_os str) -> () {
+                   target_os str, imports []RelativeModule) -> () {
     mut tree = 0
     for d in decls {
         // The MODULE of the handed file travels with every row read out of it
@@ -76,7 +77,7 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         // file's own `ErrorKind` must not become std.io's return type.
         defs.read_as(if module_dotted(d) == own_module { "" } else { module_dotted(d) })
         harvest_in(d, module_dotted(d), own_module, types, defs, tys, fns, coerces, tree, bodies,
-                   7, 0, target_os)
+                   7, 0, target_os, imports)
         resolve_const_defaults(d, fns, first)
         tree += 1
     }
@@ -171,14 +172,14 @@ fn apply_const_defaults(index NameTable, lits []Node, mut fns FnTable, first int
 /// it ended up.
 fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
               mut fns FnTable, mut coerces []CoercePair, tree int, mut bodies HandedBodies,
-              inherited_mask int, inherited_unknown int, target_os str) -> () {
+              inherited_mask int, inherited_unknown int, target_os str, imports []RelativeModule) -> () {
     match n {
         Leaf(_) => {}
         Branch { kind, children, .. } => {
             if kind == NodeKind.FnDecl {
                 ro before = fns.rows.len()
                 ro key = harvest_fn(children, handed_from, own_module, types, defs, tys, fns,
-                                    inherited_mask, inherited_unknown, target_os)
+                                    inherited_mask, inherited_unknown, target_os, imports)
                 if fns.rows.len() > before {
                     // The row this declaration became, and where its body lives.
                     bodies.note(FnRow(before), key.name, head_index(tys, key.on), tree, n, handed_from)
@@ -215,7 +216,7 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
                     inherited_mask, inherited_unknown, local_mask, local_unknown)
                 ro before = fns.rows.len()
                 harvest_in(c, handed_from, own_module, types, defs, tys, fns, coerces, tree, bodies,
-                           target_mask, target_unknown, target_os)
+                           target_mask, target_unknown, target_os, imports)
                 if is_attr_marked(marked, c.id_of()) && fns.rows.len() > before {
                     harvest_coerce_pair(fns, coerces, FnRow(fns.rows.len() - 1))
                 } else {
@@ -246,7 +247,7 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
 /// field of a handed-over record is reachable only through a form the subset does
 /// not compile (`iter.pos`), so reading them now would be a capability with no
 /// obligation (K7). The name and the KIND are what a type in a signature needs.
-fn harvest_types(decls []Node, mut types []TypeDef, mut gates []str, mut defs DefTable,
+fn harvest_types(decls []Node, imports []RelativeModule, mut types []TypeDef, mut gates []str, mut defs DefTable,
                         mut tys Interner, mut fx EffectTable, own_module str) -> () {
     // TWO PASSES (registry 221.1 #1567): the types the compiled file may name
     // first, then the PRIVATE types of other modules -- registered for their own
@@ -256,13 +257,13 @@ fn harvest_types(decls []Node, mut types []TypeDef, mut gates []str, mut defs De
     // (registry 1491, std's private json `Token` over novac's `lex.Token`) -- held by
     // the order below: the private pass runs second and registers a name only where
     // no visible type already holds it.
-    harvest_types_pass(decls, types, gates, defs, tys, fx, own_module, false)
-    harvest_types_pass(decls, types, gates, defs, tys, fx, own_module, true)
+    harvest_types_pass(decls, imports, types, gates, defs, tys, fx, own_module, false)
+    harvest_types_pass(decls, imports, types, gates, defs, tys, fx, own_module, true)
 }
 
 /// One pass of `harvest_types`: the visible declarations, or (`privates`) the
 /// private ones of other modules, each under its module (`DefTable` home).
-fn harvest_types_pass(decls []Node, mut types []TypeDef, mut gates []str, mut defs DefTable,
+fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDef, mut gates []str, mut defs DefTable,
                       mut tys Interner, mut fx EffectTable, own_module str, privates bool) -> () {
     for d in decls {
         // WHICH declarations of this file other modules may NAME (D281, registry
@@ -304,9 +305,25 @@ fn harvest_types_pass(decls []Node, mut types []TypeDef, mut gates []str, mut de
             // chain would grow a second foreign row for one declaration, and
             // the reader would answer with whichever came last -- the very
             // last-write-wins this table stopped doing.
-            if defs.def_of(tname).is_some() { continue }
+            if defs.def_of(tname).is_some() {
+                // A selected public declaration has its own identity even when
+                // another module already registered the same spelling.
+                if hidden || imports.len() == 0 { continue }
+                ro home = module_dotted(d)
+                if defs.exported_type(home, tname).is_some() { continue }
+                mut selected = false
+                for m in imports {
+                    if m.home == home && m.original == tname {
+                        selected = true
+                        break
+                    }
+                }
+                if !selected { continue }
+            } else {
+                // No existing declaration competes for this spelling.
+            }
             ro id = DeclId(types.len())
-            defs.add(tname, DefTarget.DefType(id), home: module_dotted(d), private: hidden)
+            bind_import_type(defs, tname, id, module_dotted(d), hidden)
             // A SUM IS TOLD BY THE NODE KIND, not by `DeclShape`: that sum has
             // four variants and none of them is a sum, because the shape reader
             // answers about a `type` declaration's TAIL while the parser already
@@ -412,7 +429,7 @@ type HarvestKey value {
 /// honest rejection at the point of use. Answers the declaration's key either way.
 fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
               mut fns FnTable, target_mask int, target_unknown_mask int,
-              target_os str) -> HarvestKey {
+              target_os str, imports []RelativeModule) -> HarvestKey {
     mut recv_name = ""
     mut recv_kids = []Node.new()
     mut recv_at = -1
@@ -616,8 +633,8 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     // is registered as a ROW, and the name table keeps the entry it has; who may
     // name which row is the callable index's view of the asker (D29 + D125,
     // `FnIndex @free_view`). A copy of the file's OWN module (the self-build
-    // hands the unit back) still adds nothing, and so does a name the table
-    // holds as a type or a constant.
+    // hands the unit back) still adds nothing, and a competing type or constant keeps
+    // its bare name. A selected function still needs its module-qualified row.
     // A FREE `extern "nova" fn` of a handed module takes NO row: std's whole
     // intrinsic surface (assert, panic, the effect ops) is DECLARED that way,
     // and their calls are read by SPECIAL doors (check/assert_call.nv et al),
@@ -645,8 +662,15 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
                 if handed_from == own_module { return key }
                 match d.target {
                     DefFn(_) => { row_only = true }
-                    DefType(_) => return key
-                    DefConst(_) => return key
+                    DefType(_) | DefConst(_) => {
+                        for binding in imports {
+                            if binding.home == handed_from && binding.original == mname {
+                                row_only = true
+                                break
+                            }
+                        }
+                        if !row_only { return key }
+                    }
                 }
             }
         }
@@ -808,29 +832,33 @@ fn exported_ids(d Node) -> []NodeId {
 /// every imported constant was "unknown name" -- eight times over novac's own
 /// source (`EFFECT_MARKER`, `ENTRY_FN`, `TYPE_KIND_COUNT`, ...).
 ///
-/// ONLY A LITERAL as the initializer: a constant is SUBSTITUTED at each read
-/// (274.5 wave B2), and the literal is registered REBUILT WITHOUT AN IDENTITY
+/// Resolve integer dependencies in the declaring module before substitution.
+/// Rebuild the resulting literal WITHOUT AN IDENTITY
 /// (`handed_literal`) -- its leaves carry no node id, so nothing of the
 /// compiled file's channel can be confused with it. A branch from another
 /// tree carries ids of THAT tree's space, which the file's channel would read
 /// as its own; such a constant stays unregistered and its read is refused by
 /// name, until a handed initializer is typed in a channel of its own.
 fn harvest_consts(decls []Node, mut defs DefTable, mut consts ConstTable) -> () {
+    mut fold = const_fold(decls)
     for d in decls {
         ro home = module_dotted(d)
+        ro exported = exported_ids(d)
         for c in file_decls(d) {
-            harvest_module_value(c, home, defs, consts)
+            if c.kind_of() != NodeKind.ConstDecl && c.kind_of() != NodeKind.LetDecl { continue }
+            ro hidden = !is_among(exported, c.id_of())
+            harvest_module_value(c, home, defs, consts, hidden)
             ro ck = const_decl_of(c)
             if !ck.is_some() { continue }
             ro kids = branch_children(ck ?? c)
             ro init_at = const_init_at(kids)
             if init_at < 0 { continue }
-            ro lit = handed_literal(kids[init_at])
+            ro lit = fold.handed_constant(kids, init_at, home)
             if !lit.is_some() { continue }
             if Some(cname) = const_full_name(kids) {
                 ro init = []Node.of(lit ?? kids[init_at])
                 defs.add(cname, DefTarget.DefConst(consts.add(cname, no_ty(), init, false, kids)),
-                         home: home)
+                         home: home, private: hidden)
             } else {
                 // No name: a parse-error shape, refused in its own file.
             }
@@ -845,13 +873,14 @@ fn harvest_consts(decls []Node, mut defs DefTable, mut consts ConstTable) -> () 
 /// declaration by text (`@written_const_type`, check). A value with no written
 /// type stays unregistered and its read is refused by name: typing a handed
 /// initializer needs a channel of its own (docs/dev/simplifications.md).
-fn harvest_module_value(c Node, home str, mut defs DefTable, mut consts ConstTable) -> () {
+fn harvest_module_value(c Node, home str, mut defs DefTable, mut consts ConstTable, hidden bool) -> () {
     ro lk = let_decl_of(c)
     if !lk.is_some() { return }
     ro kids = branch_children(lk ?? c)
     if const_type_at(kids) < 0 { return }
     if Some(cname) = const_full_name(kids) {
-        defs.add(cname, DefTarget.DefConst(consts.add(cname, no_ty(), []Node.new(), true, kids)), home: home)
+        ro row = consts.add(cname, no_ty(), []Node.new(), true, kids)
+        defs.add(cname, DefTarget.DefConst(row), home: home, private: hidden)
     } else {
         // No name: a parse-error shape, refused in its own file.
     }
@@ -931,3 +960,11 @@ fn is_among(ids []NodeId, id NodeId) -> bool {
     false
 }
 
+
+/// Only declarations under an export wrapper can be forwarded by D29.
+export fn exported_member(tree Node, decl Node) -> bool => is_among(exported_ids(tree), decl.id_of())
+
+/// Both original and renamed handed types retain their declaration identity.
+fn bind_import_type(mut defs DefTable, name str, id DeclId, home str, hidden bool) -> () {
+    defs.add(name, DefTarget.DefType(id), home: home, private: hidden)
+}

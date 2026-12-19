@@ -155,7 +155,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     // of the module that owns them. The row boundary answers "does THIS unit
     // print it", not "is it the shell's" (`program_type_module`, #1786).
     for t in 0..@ctx.types.len() {
-        if t < @ctx.foreign_types_cnt { continue }
+        if t < @ctx.foreign_types_cnt || @ctx.types[t].tparam_cnt > 0 { continue }
         // THROUGH THE SAME DOOR AS THE BODIES, with `fwd_only` telling which
         // half to write. A second exhaustive kind-match here would have been a
         // second dispatcher on one closed set (P18) -- and the word-rule guard
@@ -225,7 +225,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     for t in 0..@ctx.types.len() {
         // A handed-over type is declared by the shell or by its owning unit
         // (see pass 1's note), so it counts as already done and never blocks anyone.
-        if t < @ctx.foreign_types_cnt {
+        if t < @ctx.foreign_types_cnt || @ctx.types[t].tparam_cnt > 0 {
             done[t] = true
         } else {
             left += 1
@@ -601,22 +601,17 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
         TkInfer => ice_at(
             "novac/src/emit_c/emit_decls.nv:601",
             "emit_c: declaration of an inference variable — a variable escaped its body")
-            // TkEffect: unreachable while the with-doors refuse non-handler values;
-            // ice, not a fallback (E4 wave). An effect declares OPERATION rows, not
-            // a C struct; its emission arrives with the Effect-type stage.
         TkPtr => ice_at(
-            "novac/src/emit_c/emit_decls.nv:607",
+            "novac/src/emit_c/emit_decls.nv:604",
             "emit_c: declaration of a POINTER type — a pointer is a structural term, nothing declares one")
         TkFn => ice_at(
-            "novac/src/emit_c/emit_decls.nv:610",
+            "novac/src/emit_c/emit_decls.nv:607",
             "emit_c: declaration of a FUNCTION type — a fn type is a structural term, nothing declares one (task 134)")
-        TkEffect => ice_at(
-            "novac/src/emit_c/emit_decls.nv:613",
-            "emit_c: declaration of an EFFECT type — an effect owns operations, not a C layout; with-doors refuse non-handler values (E4 wave)")
+        TkEffect => { if !fwd_only { @emit_local_effect(td.name) } }
             // A tuple is a structural TERM: nothing ever declares one, so a
             // registry row with this kind is a harvest bug, not a decl to emit.
         TkTuple => ice_at(
-            "novac/src/emit_c/emit_decls.nv:618",
+            "novac/src/emit_c/emit_decls.nv:613",
             "emit_c: a structural term among declarations — a structural term declares nothing")
     }
 }

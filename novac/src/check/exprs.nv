@@ -506,7 +506,7 @@ fn Checker mut @type_expr(e Node) -> () {
                     // SILENT-OK: a module value whose initializer was refused;
                     // that refusal is the one cause, and a read of it saying
                     // "unknown name" as well would be a cascade.
-                } else if @const_type_of(t.text) != no_ty() {
+                } else if @named_const_type(t.text) != no_ty() {
                     // A constant: BOTH decisions are recorded here -- the type
                     // from its initializer, and WHICH constant it is, so the
                     // emitter substitutes the initializer instead of resolving
@@ -519,7 +519,7 @@ fn Checker mut @type_expr(e Node) -> () {
                                 @refuse(t, INTERP_CONST_MSG)
                                 return
                             }
-                            @record(e, @const_type_of(t.text))
+                            @record(e, @named_const_type(t.text))
                             @chan.record_const(e.id_of(), row)
                         }
                         None => ice_at(
@@ -566,6 +566,18 @@ fn Checker mut @type_expr(e Node) -> () {
                         // Not a variant: decided below as an unknown name.
                     }
                     if !is_variant && !@named_fn_value(e, t.text) {
+                        // A renamed selection does not also introduce its old spelling.
+                        // A direct import or a local would already have resolved above.
+                        mut link = @ctx.fns.originals.find(t.text)
+                        while link >= 0 {
+                            ro m = @ctx.fns.relative[link]
+                            link = @ctx.fns.original_prev[link]
+                            if !@alias_in_file(e, m.qualifier) { continue }
+                            if @ctx.defs.const_in(m.home, m.original).is_some() {
+                                @reject(t, "the original constant name is not visible after a renamed import (D29)")
+                                return
+                            }
+                        }
                         @refuse(t, "unknown name: nothing with this name is bound at this point")
                     } else {
                         // The variant branch above already decided this

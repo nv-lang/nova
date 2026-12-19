@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none. D25 and D65 define the payload and lookup rules.
+// Role: D25/D65 payload checking for throw statements and arrow bodies.
+// Used by: typing.nv, typing_stmt.nv and with_typing.nv.
+// Guarded by: acceptance with spec_tests/conformance/neg/p2562_primitive_throw.nv and p279_osfail.nv.
+
+module novac.check
+
+import ../diag.{ice_at}
+import ../tree.{Node, NodeKind}
+import ../types.{TyId, is_ty, no_ty}
+import ../builtins.{BuiltinType, FAIL_EFFECT, INTERRUPT_WORD, TypeKind}
+import ../sem.{decl_of_ty, raw_row, is_value_record, expr_leaf_name, slot_binding_in, ctor_field_name}
+import ../sem.{leaf_text, lit_admits, first_ident_of, branch_children, ty_of_type_ref}
+import ../sem.{is_any_ty, ty_source_name}
+
+/// The parser preserves the three leaves of a trailing interrupt ().
+fn fail_interrupt_at(b []Node) -> int {
+    ro at = b.len() - 4
+    if at < 1 { return -1 }
+    ro semicolon = b[at + 2].kind_of() == NodeKind.LeafNode && leaf_text(b[at + 2]) == ";"
+    ro end = if semicolon { at - 1 } else { at }
+    if end < 1 { return -1 }
+    for i in end..end + 3 {
+        if b[i].kind_of() != NodeKind.LeafNode { return -1 }
+    }
+    if leaf_text(b[end]) != INTERRUPT_WORD || leaf_text(b[end + 1]) != "(" ||
+            leaf_text(b[end + 2]) != ")" { return -1 }
+    end
+}
+
+/// D31. A bare handler must explicitly leave its enclosing statement.
+fn bare_fail_exit(lit Node) -> bool {
+    if lit.kind_of() != NodeKind.ClosureLit { return false }
+    ro kids = branch_children(lit)
+    if kids.len() < 2 { return false }
+    ro body = kids[kids.len() - 1]
+    if body.kind_of() != NodeKind.Block {
+        ro prefix = kids[kids.len() - 2]
+        return prefix.kind_of() == NodeKind.LeafNode && leaf_text(prefix) == INTERRUPT_WORD
+    }
+    ro b = branch_children(body)
+    if fail_interrupt_at(b) >= 0 { return true }
+    ro last = last_branch_of(b)
+    last >= 0 && b[last].kind_of() == NodeKind.ThrowStmt
+}
+
+/// Resolve an effect exactly as it is written, including nested applications
+/// and the substitutions of the callable being checked.
+fn Checker mut @effect_term(parts []Node) -> TyId {
+    mut names = []str.new()
+    if raw_row(@inst_row) >= 0 {
+        ro fd = @ctx.fns.rows[raw_row(@inst_row)]
+        names.append(@ctx.fns.tparams[fd.tparam_off..fd.tparam_off + fd.tparam_cnt])
+    } else {
+        // There are no free parameters in an ordinary body.
+    }
+    ty_of_type_ref(parts, 0, @self_ty, names, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+}
+
+/// A missing or unreadable key cannot authorize a throw. Bare Fail is
+/// the universal key. An inner handler may skip a payload of another type.
+fn Checker mut @push_throw_keys(kids []Node) -> () {
+    for c in kids {
+        if c.kind_of() != NodeKind.EffectItem || first_ident_of(c) != FAIL_EFFECT { continue }
+        ro parts = branch_children(c)
+        if parts.len() == 1 {
+            @scope.fail_keys.push(@catch_all_type())
+            continue
+        }
+        if parts.len() != 2 || parts[1].kind_of() != NodeKind.Generics { continue }
+        ro applied = @effect_term(parts)
+        if !is_ty(applied) || @ctx.tys.kind_of(applied) != TypeKind.TkApp ||
+                @ctx.tys.arg_count(applied) != 1 {
+            @reject_first_leaf_of(parts, "Fail requires one resolvable error type (D25)")
+            continue
+        }
+        ro err = @ctx.tys.arg(applied, 0)
+        @scope.fail_keys.push(err)
+        if @throw_payload(err) { @chan.error_types.push(err) } else { continue }
+    }
+}
+
+/// D25 accepts every concrete value type. A generic declaration on
+/// its own is not an application, even though its head is interned.
+fn Checker @throw_payload(t TyId) -> bool {
+    if !is_ty(t) || !@ctx.tys.is_concrete(t) { return false }
+    // The interner has already checked every component for unresolved
+    // parameters. Only nominal heads need a declaration arity check.
+    ro kind = @ctx.tys.kind_of(t)
+    if kind == TypeKind.TkRecord || kind == TypeKind.TkSum || kind == TypeKind.TkApp {
+        return decl_of_ty(@ctx, t).tparam_cnt == @ctx.tys.arg_count(t)
+    }
+    kind != TypeKind.TkEffect
+}
+
+/// D28. Infer an applied error from its fields when there is no written
+/// application. Final field checking still goes through judge_record_ctor.
+fn Checker mut @throw_ctor_type(e Node, want TyId) -> TyId {
+    if e.kind_of() != NodeKind.RecordCtor { return no_ty() }
+    ro kids = branch_children(e)
+    if kids[0].kind_of() != NodeKind.Name { return no_ty() }
+    ro name = expr_leaf_name(kids[0])
+    ro head = @ctx.ty_of_name(name) ?? no_ty()
+    if !is_ty(head) || @ctx.tys.kind_of(head) != TypeKind.TkRecord { return no_ty() }
+    ro td = decl_of_ty(@ctx, head)
+    if td.tparam_cnt == 0 { return no_ty() }
+    if is_ty(want) && @ctx.tys.kind_of(want) == TypeKind.TkApp &&
+            @ctx.tys.decl_head_of(head) == @ctx.tys.decl_head_of(want) { return want }
+    mut args = []TyId.new()
+    for slot in 0..td.tparam_cnt {
+        mut actual = no_ty()
+        for field in kids {
+            if field.kind_of() != NodeKind.CtorField { continue }
+            ro fname = ctor_field_name(field)
+            if !@fres.has_field(@ctx.fields, head, fname) { continue }
+            ro ft = @fres.field_type(@ctx.fields, head, fname)
+            ro fk = branch_children(field)
+            if fk.len() < 3 || !is_ty(ft) { continue }
+            ro val = fk[2]
+            if val.kind_of() == NodeKind.RecordCtor && ctor_is_srcless(val) { continue }
+            ro before = @out.len()
+            @type_expr(val)
+            if @out.len() > before { return no_ty() }
+            ro got = @tail_type_of(val, TypeRead.Tail)
+            if !is_ty(got) { continue }
+            actual = slot_binding_in(@ctx.tys, ft, got, slot)
+            if is_ty(actual) { break }
+        }
+        if !is_ty(actual) { return no_ty() }
+        args.push(actual)
+    }
+    @ctx.tys.app(@ctx.tys.decl_head_of(head), args)
+}
+
+/// A numeric literal can take the declared payload type. A typed number
+/// cannot change width or signedness, even when its value would fit.
+fn Checker mut @type_throw(st Node) -> () {
+    ro kids = branch_children(st)
+    if kids.len() != 2 {
+        @reject_first_leaf_of(kids, "throw requires an error value (D25)")
+        return
+    }
+    ro e = kids[1]
+    mut broad = false
+    mut expected = no_ty()
+    ro family = lit_arg_of(e)
+    for key_at in @scope.fail_base..@scope.fail_keys.len() {
+        ro k = @scope.fail_keys[key_at]
+        if !is_ty(k) { continue }
+        if is_any_ty(@ctx.tys, k) { broad = true; continue }
+        if is_ty(expected) && is_lit_family(family) && !lit_admits(@ctx.tys, family, k) { continue }
+        expected = k
+    }
+    if @scope.fail_keys.len() == @scope.fail_base + 1 && !is_ty(@scope.fail_keys[@scope.fail_base]) {
+        broad = true
+    } else {
+        // A lexical handler or an explicit signature supplies the keys.
+    }
+    if !broad && !is_ty(expected) {
+        @reject_first_leaf_of(kids, "throw requires a Fail effect in this scope (D25, D28)")
+        return
+    }
+    if e.kind_of() == NodeKind.RecordCtor && ctor_is_srcless(e) &&
+        (!is_ty(expected) || !@ctx.tys.names_a_decl(expected) || decl_of_ty(@ctx, expected).kind != TypeKind.TkRecord) {
+        @reject_first_leaf_of(kids, "an anonymous error needs a record type from Fail (D25)")
+        return
+    }
+    ro want = if is_lit_family(family) && !lit_admits(@ctx.tys, family, expected) { no_ty() } else { expected }
+    ro before = @out.len()
+    ro ctor = @throw_ctor_type(e, want)
+    if @out.len() > before { return }
+    if is_lit_family(family) {
+        @walk_constant_first(e)
+        if @out.len() > before { return }
+        ro t = adapt_operand(e, @tail_type_of(e, TypeRead.Expression), want, @ctx.tys)
+        if !@literal_fits_in(e, t, DiagKind.ThrowMismatch) { return }
+        @record(e, t)
+    } else if is_ty(ctor) {
+        @record(e, ctor)
+        @judge_record_ctor(e, ctor)
+        if @out.len() > before { return }
+    } else {
+        ro saved = @value_expect
+        @value_expect = want
+        @type_expr(e)
+        @value_expect = saved
+        if @out.len() > before { return }
+    }
+    ro have = @concrete(@tail_type_of(e, TypeRead.Tail))
+    if !@throw_payload(have) {
+        @reject_first_leaf_of(kids, "cannot infer a concrete error type for throw (D25)")
+        return
+    }
+    // Fail's handler parameter is a view. It cannot inherit a linear
+    // obligation, even when the payload is hidden inside a generic.
+    if @is_owned_kind(@consume_kinds, have) {
+        @report_first_leaf_of(kids, untracked_consume_msg("transferred to a Fail handler (274.7 B13, D133)"))
+        return
+    }
+    if @ctx.tys.kind_of(have) == TypeKind.TkRecord && decl_of_ty(@ctx, have).copy_pinned &&
+            is_value_record(@ctx, have) {
+        @reject_first_leaf_of(kids, "throw would copy a pinned value into the failure frame (D488)")
+        return
+    }
+    @chan.error_types.push(have)
+    mut accepted = broad
+    for key_at in @scope.fail_base..@scope.fail_keys.len() {
+        ro key = @scope.fail_keys[key_at]
+        if key == have { accepted = true; break }
+    }
+    if !accepted {
+        ro need = ty_source_name(@ctx, expected)
+        ro got = ty_source_name(@ctx, have)
+        ro msg = "throw requires ${need} for Fail[${need}], found ${got}"
+        @report_first_leaf_kind([]Node.of(e), msg, DiagKind.ThrowMismatch)
+        return
+    }
+    if !is_ty(@tail_type_of(e, TypeRead.Recorded)) {
+        @record(e, have)
+    } else {
+        // Typing the payload already recorded its concrete representation.
+    }
+}
+
+/// Resolve the catch-all key from the primitive universe.
+fn Checker @catch_all_type() -> TyId {
+    for row in BuiltinType.ALL {
+        if is_any_family(row.family) { return @ctx.ty_of_name_or_ice(row.name) }
+    }
+    ice_at("novac/src/check/throw_rules.nv:231", "check: missing catch-all primitive")
+}

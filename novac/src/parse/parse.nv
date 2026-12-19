@@ -32,7 +32,7 @@
 module novac.parse
 
 import ../lex.{Token, TokenKind}
-import ../builtins.{is_reserved_word}
+import ../builtins.{is_reserved_word, THROW_WORD}
 import ../tree.{Node, NodeKind, branch, leaf}
 
 /// The parser's walking state over one Eof-terminated token stream.
@@ -494,7 +494,7 @@ fn Cursor mut @fn_decl(lead []Node) -> Node {
         // `Vec[T]`, `[]int`, `fn(int) -> str`, `ro []Vec[T]` all used to break
         // the parameter list apart here and take the rest of the signature
         // into the junk bucket with them.
-        pk.append(@type_ref())
+        pk.append(@type_ref(qualified: true))
         // A DEFAULT value: `fn bump(v int, by int = 1)`. D102 orders defaulted
         // parameters after the required ones -- again a position rule -- and
         // the value itself is an ordinary expression.
@@ -521,7 +521,7 @@ fn Cursor mut @fn_decl(lead []Node) -> Node {
     }
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
-        rt.append(@type_ref())
+        rt.append(@type_ref(qualified: true))
         kids.push(@node(NodeKind.RetType, rt))
     } else {
         // Omission stays visible. D20 gives a block unit and D45
@@ -570,8 +570,15 @@ fn Cursor mut @fn_decl(lead []Node) -> Node {
     if @peek() == TokenKind.FatArrow {
         // Expression-bodied fn: `fn area(...) -> f64 => match ...`
         mut ek = []Node.of(@take())
-        ek.push(@expr())
-        kids.push(@node(NodeKind.FnExprBody, ek))
+        if @peek_ident(THROW_WORD) {
+            // D25: a bottom expression has no return value to place. Keep
+            // the arrow itself as the opener of the single-statement body.
+            ek.push(@stmt())
+            kids.push(@node(NodeKind.Block, ek))
+        } else {
+            ek.push(@expr())
+            kids.push(@node(NodeKind.FnExprBody, ek))
+        }
         return @node(NodeKind.FnDecl, kids)
     }
     if @peek() == TokenKind.LBrace {

@@ -1,0 +1,9 @@
+// EXPECT_STDOUT 42
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2500_manifest_alias
+
+import spec_tests.conformance.plan70_1.helper_mod as math_helper
+
+fn main() Io -> () {
+    println(math_helper.double(math_helper.add_one(20)))
+}

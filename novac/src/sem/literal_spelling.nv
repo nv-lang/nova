@@ -76,10 +76,10 @@ export fn char_literal_code(t str) -> str {
     ro body = t[1..t.byte_len() - 1]
     ro b = body.bytes()
     if b[0] == BACKSLASH_BYTE {
-        // BYTES, not one-letter strings: the P24 scanner reads a quoted
-        // identifier-like string in an emitting module as a printed C name,
-        // and it is right to -- a char literal is the honest spelling here.
         ro e = b[1]
+        // D481: the judge proved the closing brace ends this body. A char
+        // carries the scalar itself, not the UTF-8 bytes a string requires.
+        if e == UESC_LOWER_U { return "${unicode_escape_value(b, 1, b.len() - 1)}" }
         if e == ('n' as u8) { return "10" }
         if e == ('t' as u8) { return "9" }
         if e == ('r' as u8) { return "13" }

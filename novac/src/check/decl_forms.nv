@@ -15,6 +15,7 @@
 
 module novac.check
 
+import ../builtins.{BLOCKING_ATTR}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
@@ -22,7 +23,7 @@ import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, 
 import ../sem.{FnRow, no_row}
 
 /// An `import` declaration, judged by the subset walk.
-fn Checker mut @walk_import(children []Node) -> () {
+fn Checker mut @walk_import(imp Node, children []Node) -> () {
     // THE FORM IS READ, not refused (2026-08-23). What an import
     // BRINGS still has to resolve -- a name no declaration
     // answers is refused at its USE, by name, exactly as before.
@@ -30,8 +31,12 @@ fn Checker mut @walk_import(children []Node) -> () {
     // swallowed: the refusal used to be the first of a cascade
     // whose rest said nothing (29 of novac's own 34 files).
     //
+    if redundant_module_alias(children) {
+        @reject_first_leaf_of(children, "redundant module import alias: omit the alias matching the final path segment (E_REDUNDANT_IMPORT_ALIAS, D289)")
+        return
+    }
     // Accept a module alias only after linking it to its defining tree.
-    if import_renames(children) && !@known_module_alias(children) {
+    if !@known_module_alias(imp) && import_renames(children) {
         @report_first_leaf_of(children, IMPORT_ALIAS_MSG)
     } else {
         // A plain import: nothing here to judge.
@@ -74,7 +79,16 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
     // stays outside the subset: an unknown attribute may
     // change what the declaration means, and accepting it
     // unread is how a subset becomes WIDER than the language.
-    if attr_kids_name(children, COERCE_ATTR) {
+    if (@owner_proven || @owner_native) &&
+        (attr_kids_name(children, "owner_create") || attr_kids_name(children, "owner_use") ||
+         attr_kids_name(children, "os_thread")) { return }
+    if attr_kids_name(children, "thread_affine") {
+        @report_first_leaf_kind(children,
+            "D441 removed #thread_affine in 0.1.19. Declare SameThread for OS thread affinity. Exclusive only protects exclusive access.",
+            DiagKind.RemovedAffinity)
+    } else if attr_kids_name(children, BLOCKING_ATTR) && !attr_has_args(children, BLOCKING_ATTR) {
+        @pool_attrs.push(attr)
+    } else if attr_kids_name(children, COERCE_ATTR) {
         // The pair attribute: the collector owns it.
     } else if attr_kids_name(children, IMPL_ATTR)
               && !attr_has_args(children, IMPL_ATTR) {
@@ -184,4 +198,12 @@ fn Checker mut @report_if_type_name_too_short(children []Node) -> () {
     if n != 1 { return }
     @reject_first_leaf_of([]Node.of(children[1]),
         "type name `${name}` is a single character -- a type name has at least 2 characters, single letters are the generic parameters' (D30, E_TYPE_NAME_TOO_SHORT): rename it, e.g. `${name}Val`")
+}
+
+/// Only a module alias has a default spelling. A selected item may keep its name.
+fn redundant_module_alias(parts []Node) -> bool {
+    ro end = parts.len()
+    if end < 4 || !parts[end - 1].is_ident() || !parts[end - 3].is_ident() { return false }
+    if parts[end - 2].kind_of() != NodeKind.LeafNode || leaf_text(parts[end - 2]) != "as" { return false }
+    leaf_text(parts[end - 3]) == leaf_text(parts[end - 1])
 }

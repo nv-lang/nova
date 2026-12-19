@@ -854,7 +854,7 @@ fn main() {\n\
     assert(dch.len() == 0)
     assert(c.contains("((nova_char)120U)"))
 
-    // The judge's three refusals: width, unknown escape, deferred unicode.
+    // D481: width and unknown escapes remain language errors.
     ro (dw, _) = compile_to_c("fn main() {\n\
  ro a = 'ab'\n\
  println(1)\n\
@@ -867,12 +867,25 @@ fn main() {\n\
 }", std)
     assert(dq.len() == 1)
     assert(dq[0].message.contains("not one the language defines"))
-    ro (du, _) = compile_to_c("fn main() {\n\
+    ro (du, cu) = compile_to_c("fn main() {\n\
  ro u = '\\u{41}'\n\
  println(1)\n\
 }", std)
-    assert(du.len() == 1)
-    assert(du[0].message.contains("unicode char escape"))
+    assert(du.len() == 0, messages(du))
+    assert(cu.contains("((nova_char)65U)"))
+}
+
+test "D481 Unicode char escapes require exactly one scalar, including in patterns" {
+    ro std = std_decls()
+    for sample in []str.of("'\\u{D800}' as u8", "'\\u{110000}'", "'\\u{}'", "'\\u{ZZ}'",
+                           "'\\u{ffffffffffffffffffffffff}'", "match 'x' { '\\u{dfff}' => 1 _ => 0 }") {
+        ro (bad, _) = compile_to_c("fn main() { ro c = ${sample} }", std)
+        assert(bad.len() == 1, messages(bad))
+        assert(bad[0].code == "E_NOVAC_LANG" && bad[0].message.contains("D481"), messages(bad))
+    }
+    ro (tail, _) = compile_to_c("fn main() { ro c = '\\u{41}x' }", std)
+    assert(tail.len() == 1, messages(tail))
+    assert(tail[0].code == "E_NOVAC_LANG" && tail[0].message.contains("exactly one character"), messages(tail))
 }
 
 test "bare self is the receiver's value; outside a method it refuses (self wave)" {

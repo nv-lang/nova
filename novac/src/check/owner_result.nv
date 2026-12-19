@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D493 owner provenance, D441 transfer and D486 pattern scope.
+// Role: preserve distinct Result alternatives through calls and match arms.
+// Used by: check/owner_flow.nv before the typing walk.
+// Guarded by: check-novac-branch-complete.py, owner_flow_test.nv and p279_origin/p2547_result_*.
+module novac.check
+
+import ../builtins.{RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
+import ../tree.{Node, NodeKind}
+import ../sem.{PatShape, pattern_shape, pattern_subpatterns, pattern_head_text, arm_body_at, branch_children}
+
+/// Constructor heads with a single Result payload.
+fn is_result_head(name str) -> bool => name == RESULT_OK_VARIANT || name == RESULT_ERR_VARIANT
+
+/// An absent variant differs from a present ordinary value.
+fn has_result(v OwnerValue) -> bool => v.ok >= 0 || v.err >= 0
+
+/// Packaging preserves transfer restrictions without certifying the container.
+fn OwnerFlow mut @wrap_result(head str, payload OwnerValue) -> OwnerValue {
+    ro slot = @payloads.len()
+    @payloads.push(payload)
+    ro ok = if head == RESULT_OK_VARIANT { slot } else { -1 }
+    ro err = if head == RESULT_ERR_VARIANT { slot } else { -1 }
+    return { ok, err, bound: false, mixed: payload.bound || payload.mixed, record: -1, target: -1 }
+}
+
+/// Join only paths that actually construct this alternative.
+fn OwnerFlow mut @join_payload(a int, b int) -> int {
+    if a < 0 || a == b { return b }
+    if b < 0 { return a }
+    ro v = @join_paths(@payloads[a], @payloads[b])
+    ro slot = @payloads.len()
+    @payloads.push(v)
+    slot
+}
+
+/// Both payloads stay visible when the whole Result crosses a boundary.
+fn OwnerFlow mut @join_results(a OwnerValue, b OwnerValue) -> OwnerValue {
+    @fuel -= 1
+    if @fuel <= 0 || !has_result(a) || !has_result(b) {
+        @complete = false
+        return owner_join(a, b)
+    }
+    ro ok = @join_payload(a.ok, b.ok)
+    ro err = @join_payload(a.err, b.err)
+    return { ok, err, bound: false, mixed: a.mixed || b.mixed, record: -1, target: -1 }
+}
+
+/// Bind the payload only inside this arm. An unknown source never proves a handle.
+fn OwnerFlow mut @bind_result_arm(pat Node, scr OwnerValue) -> () {
+    ro shape = pattern_shape(pat)
+    if shape == PatShape.Wild { return }
+    ro head = pattern_head_text(pat)
+    ro subs = pattern_subpatterns(pat)
+    if shape != PatShape.Variant || !is_result_head(head) || subs.len() != 1 {
+        @complete = false
+        return
+    }
+    ro child = subs[0]
+    if pattern_shape(child) == PatShape.Wild { return }
+    if pattern_shape(child) != PatShape.Bind {
+        @complete = false
+        return
+    }
+    ro index = if head == RESULT_OK_VARIANT { scr.ok } else { scr.err }
+    ro value = if index >= 0 { @payloads[index] } else { ordinary_value() }
+    @bind_owner(pattern_head_text(child), value, false)
+}
+
+/// Evaluate the scrutinee once. Each arm sees the same incoming locals.
+/// Join both the arm values and writes to outer bindings before continuing.
+fn Checker mut @owner_match(kids []Node, mut fl OwnerFlow, base int, worker bool) -> OwnerValue {
+    ro scr = @owner_expr(kids[1], fl, base, worker)
+    fl.complete = fl.complete && has_result(scr)
+    mut saved = []OwnerValue.new()
+    saved.append(fl.vals)
+    mut merged = []OwnerValue.new()
+    mut first = true
+    mut result = ordinary_value()
+    for arm in kids {
+        if arm.kind_of() != NodeKind.MatchArm { continue }
+        ro ak = branch_children(arm)
+        ro body = arm_body_at(ak) ?? -1
+        if body <= 0 || ak[0].kind_of() != NodeKind.Pattern {
+            fl.complete = false
+            continue
+        }
+        fl.bind_result_arm(ak[0], scr)
+        for g in ak {
+            if g.kind_of() != NodeKind.Guard { continue }
+            fl.complete = false
+            ro _ = @owner_expr(g, fl, base, worker)
+        }
+        ro value = @owner_expr(ak[body], fl, base, worker)
+        fl.restore_owner(saved.len())
+        if first {
+            merged.append(fl.vals)
+            result = value
+            first = false
+        } else {
+            for j in 0..saved.len() { merged[j] = fl.join_paths(merged[j], fl.vals[j]) }
+            result = fl.join_paths(result, value)
+        }
+        for j in 0..saved.len() { fl.vals[j] = saved[j] }
+    }
+    for j in 0..merged.len() { fl.vals[j] = merged[j] }
+    fl.complete = fl.complete && !first
+    result
+}

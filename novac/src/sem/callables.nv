@@ -367,6 +367,15 @@ export type FnTable {
     tbounds []str /// the BOUND of each type parameter (`""` = none), same grouping as `tparams` -- a parallel pool, so a slot's bound is one index away
     tlinear []bool /// each type parameter is `T consume` (D84 linearity axis), same grouping as `tparams`; `@add` fills it plain, `@mark_linear` marks
     rows []FnDef /// every callable, in registration order; a row index is what `DefTarget.DefFn` carries
+    private_aliases NameTable /// Non-exported aliases of direct dependencies, for diagnostics only.
+    import_errors []ImportIssue /// Invalid import paths and cycles at this source site.
+    unavailable_exports []int /// Exported names with no supported representation or checked body, by import site.
+    missing_exports []RelativeModule /// D29 selective imports naming no exported declaration.
+    plain_types []RelativeModule /// Unrenamed selected type names for D29 conflict checks.
+    originals NameTable /// Most recent selective import by original spelling.
+    original_prev []int /// Previous selection for the same original declaration spelling.
+    selections NameTable /// Most recent selected import by local spelling.
+    selection_prev []int /// Previous selection with the same spelling by relative row.
     relative []RelativeModule /// explicit module qualifiers bound to declarations by the program
     safety []SafetyContract /// D493, indexed by the same resolved FnRow
     params []ParamDef /// parameters of every callable -- type AND mode in one row, addressed by FnDef.param_off/param_cnt
@@ -377,7 +386,13 @@ export type FnTable {
 
 /// An empty callable registry.
 export fn FnTable.new() -> FnTable =>
-    { rows: []FnDef.new(), safety: []SafetyContract.new(), relative: []RelativeModule.new(), params: []ParamDef.new(),
+    { rows: []FnDef.new(), safety: []SafetyContract.new(), relative: []RelativeModule.new(),
+      import_errors: []ImportIssue.new(),
+      unavailable_exports: []int.new(), missing_exports: []RelativeModule.new(),
+      private_aliases: NameTable.new(NamespaceId.NsDefs),
+      plain_types: []RelativeModule.new(), originals: NameTable.new(NamespaceId.NsCallables),
+      original_prev: []int.new(),
+      selections: NameTable.new(NamespaceId.NsCallables), selection_prev: []int.new(), params: []ParamDef.new(),
       tparams: []str.new(), tbounds: []str.new(), tlinear: []bool.new(), own_cnt: 0,
       own_methods: NameTable.new(NamespaceId.NsDefs), own_next: []int.new() }
 
@@ -630,7 +645,7 @@ export fn payload_named(ctx Ctx, vrow VariantRow, name str) -> int {
 /// or None when the head is a record type's name -- or names nothing, which the
 /// undeclared-type door judges. The qualified head is ONE Name of three leaves
 /// (the parser's shape, parse/expr.nv): the sum, the dot, the variant. A bare
-/// name is a variant only when no TYPE carries it and exactly one sum declares
+/// name is a variant when no local type carries it and exactly one sum declares
 /// it; two sums make it ambiguous, which the checker refuses by name.
 export fn ctor_head_variant(ctx Ctx, head Node) -> Option[VariantRow] {
     if head.kind_of() != NodeKind.Name { return None }
@@ -641,9 +656,18 @@ export fn ctor_head_variant(ctx Ctx, head Node) -> Option[VariantRow] {
         return variant_in_sum(ctx, ctx.types[raw_decl(sd)].ty_id, leaf_text(hk[2]))
     }
     ro name = leaf_text(hk[0])
-    if ctx.defs.type_decl(name).is_some() { return None }
     ro (v, n) = variants_named(ctx, name)
-    if n == 1 { Some(v) } else { None }
+    if n != 1 { return None }
+    if Some(d) = ctx.defs.type_decl(name) {
+        // A type from the declaration inventory cannot hide this file's
+        // unique variant. A local type still owns its brace constructor.
+        if raw_decl(d) >= ctx.foreign_types_cnt { return None }
+        ro sum = ctx.variant_rows[raw_vrow(v)].sum_id
+        if raw_decl(ctx.tys.decl_head_of(sum)) < ctx.foreign_types_cnt { return None }
+    } else {
+        // No type competes with the unique variant.
+    }
+    Some(v)
 }
 
 /// Does the variant declare NAMED payloads (`| Branch { id NodeId }`)? A
@@ -843,4 +867,10 @@ export fn FnTable mut @resolve_result(row FnRow, resolved TyId) -> ()
                                       ret_ro: fd.ret_ro, ret_self: fd.ret_self, handed_from: fd.handed_from,
                                       owner: fd.owner, target_mask: fd.target_mask,
                                       target_unknown_mask: fd.target_unknown_mask, extern_c: fd.extern_c }
+}
+
+/// An import whose target cannot safely enter the current module graph.
+export type ImportIssue {
+    site_id int /// Import node in the current unit.
+    message str /// Explanation including the unresolved path.
 }

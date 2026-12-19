@@ -5,12 +5,15 @@
 // Guarded by: acceptance tests for D493 in spec_tests/conformance/neg/p279_rows.
 module novac.check
 
+import ../builtins.{BLOCKING_ATTR, ENTRY_FN}
 import ../tree.{Node, NodeKind, is_node, raw_node}
-import ../sem.{detached, first_ident_of, SafetyContract, SafetyMarks, no_marks, slot_forbids, result_forbids}
+import ../sem.{attr_kids_name, detached, first_ident_of, SafetyContract, SafetyMarks, no_marks}
+import ../sem.{slot_forbids, result_forbids}
 import ../sem.{branch_children, leaf_text, param_name_at, decl_fn_row, raw_row, call_arg_at}
 import ../sem.{pattern_head_text, for_head_elem, ctor_field_name, arg_count}
 
 import ../types.{TyId, is_ty}
+import ../sem.{ParamMode, is_int_prim}
 import ../sem.{is_value_record}
 import ../builtins.{TypeKind, DETACH_EFFECT}
 
@@ -51,6 +54,9 @@ fn RowTerm @grew(old RowTerm) -> bool =>
 
 /// Per-check fixed point state shared by summary collection and the final diagnostic pass.
 type RowFlow {
+/// Selected declarations whose bodies run on a blocking worker.
+    dedicated []bool
+    pool []bool /// Blocking dispatch flag by function row.
 /// Whether a binding can carry a closure literal, indexed by binding id.
     closure_binding []bool
 /// Parameter sources invoked on another fiber, indexed by function row.
@@ -129,11 +135,16 @@ fn Checker @safety_target(n Node) -> int {
 /// Compute D493 summaries before checking calls, stores and escaping captures.
 fn Checker mut @check_safety_rows(decls []Node) -> () {
     mut fl = RowFlow {
-        closure_binding: []bool.new(), crossed: []RowTerm.new(), detach_allowed: false,
+        dedicated: []bool.new(), pool: []bool.new(), closure_binding: []bool.new(), crossed: []RowTerm.new(),
+        detach_allowed: false,
         passed: []bool.new(), known: []bool.new(), last_read: []int.new(),
         calls: []RowTerm.new(), values: []RowTerm.new(), results: []RowTerm.new(),
         result_bans: []SafetyMarks.new(), bans: []SafetyMarks.new(), changed: true, report: false }
+    mut pool_safe = []bool.new()
     for contract in @ctx.fns.safety {
+        pool_safe.push(false)
+        fl.dedicated.push(false)
+        fl.pool.push(false)
         fl.crossed.push(term(no_marks()))
         fl.calls.push(RowTerm { fixed: contract.declared, sources: contract.invoked })
         fl.results.push(term(contract.result.possible()))
@@ -147,14 +158,37 @@ fn Checker mut @check_safety_rows(decls []Node) -> () {
         fl.bans.push(no_marks())
         fl.result_bans.push(no_marks())
     }
+    mut dedicated = false
+    mut pool_attr = false
     for d in decls {
+        if d.kind_of() == NodeKind.AttrDecl {
+            dedicated = dedicated || attr_kids_name(branch_children(d), "os_thread")
+            pool_attr = pool_attr || attr_kids_name(branch_children(d), BLOCKING_ATTR)
+            continue
+        }
+        ro entry = dedicated
+        dedicated = false
+        ro on_pool = pool_attr
+        pool_attr = false
         if d.kind_of() != NodeKind.FnDecl { continue }
         if Some(row) = decl_fn_row(d, @ctx) {
             if !@has_selected_fn(row) { continue }
             ro r = raw_row(row)
+            fl.dedicated[r] = entry && (@owner_proven || @owner_native)
+            fl.pool[r] = on_pool
             @note_row_reads(d, fl)
             ro fd = @ctx.fns.rows[r]
             if fd.extern_c || fd.tparam_cnt != 0 { continue }
+            if on_pool && !fd.has_recv {
+                @pool_checked += 1
+                if fd.name != ENTRY_FN && @pool_callable(r, decls, 24, pool_safe) {
+                    @chan.pool_rows.push(row)
+                } else {
+                    // The dispatch check will refuse the unproven row.
+                }
+            } else {
+                // Only free pool functions count toward static coverage.
+            }
             fl.results[r] = term(no_marks())
         } else {
             // Unregistered declarations have no local summary to seed.
@@ -202,11 +236,17 @@ fn Checker mut @check_safety_rows(decls []Node) -> () {
                     // Only callable results contribute a safety summary.
                 }
                 fl.detach_allowed = admits_detach(kids)
-                ro body = @row_walk(d, fl, false, r)
+                if fl.report && fl.pool[r] && has_marks(@ctx.fns.safety[r].declared) {
+                    @report_first_leaf_kind(kids, "a blocking worker cannot guarantee SameThread or Exclusive (D441)",
+                        DiagKind.UnsafeCall)
+                } else {
+                    // No blocking boundary violation to report on this pass.
+                }
+                ro body = @row_walk(d, fl, fl.pool[r], r)
                 ro old = fl.calls[r]
                 // D493. Sequential calls propagate SameThread. Exclusive
                 // belongs to the declared function or the actual callback.
-                ro inherited = SafetyMarks { exclusive: false, same: body.fixed.same }
+                ro inherited = SafetyMarks { exclusive: false, same: body.fixed.same && !fl.dedicated[r] }
                 ro next = old.union_term(RowTerm { fixed: inherited, sources: body.sources })
                 if !next.grew(old) { continue }
                 fl.calls[r] = next
@@ -463,11 +503,22 @@ fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm 
                         break
                     }
                     ro nested = contract.factory_results[i]
-                    if (!crosses && !has_marks(ban) && !has_marks(nested)) || i + recv >= slots.len() { continue }
+                    if (!fl.pool[target] && !crosses && !has_marks(ban) && !has_marks(nested)) ||
+                        i + recv >= slots.len() { continue }
                     ro at = slots[i + recv].arg_row - recv
                     if at < 0 { continue }
                     ro from = if k == NodeKind.MethodCall { 3 } else { 1 }
                     ro arg = call_arg_at(kids, from, at)
+                    // A callable crosses the pool boundary even when stored
+                    // without an invocation in this body.
+                    if fl.pool[target] && @fn_slot(@tail_type_of(arg, TypeRead.Recorded)) {
+                        ro sent = @row_value(arg, fl, r)
+                        if has_marks(@upper(sent, r)) {
+                            @report_first_leaf_kind([]Node.of(arg), "blocking transfer requires proof excluding Exclusive and SameThread (D493)",
+                                DiagKind.UnsafeCall)
+                            continue
+                        }
+                    }
                     // The extra capture diagnostic belongs to closure arguments.
                     // Named declarations are checked at the remote call and
                     // against the written contract, as in cpp_check_call.
@@ -519,8 +570,18 @@ fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm 
             // No new remote parameter dependencies to propagate.
         }
         if remote && fl.report && has_marks(@upper(out, r)) {
-            @report_first_leaf_kind(kids, "fiber call requires proof excluding Exclusive and SameThread (D493)",
-                DiagKind.UnsafeCall)
+            mut reason = "fiber call requires proof excluding Exclusive and SameThread (D493)"
+            if target >= 0 {
+                ro fd = @ctx.fns.rows[target]
+                if fd.handed_from != "" {
+                    reason = "call to `${fd.name}` requires proof excluding Exclusive and SameThread (D493)"
+                } else {
+                    // A local target needs no imported declaration name.
+                }
+            } else {
+                // A dynamic call has no single source declaration.
+            }
+            @report_first_leaf_kind(kids, reason, DiagKind.UnsafeCall)
         } else {
             // Local calls propagate marks without crossing a fiber boundary.
         }
@@ -614,4 +675,49 @@ fn Checker @note_row_reads(n Node, mut fl RowFlow) -> () {
         // No local binding is read at this node.
     }
     for c in branch_children(n) { @note_row_reads(c, fl) }
+}
+
+// A pool job carries no handler snapshot. Require a closed chain of local
+// scalar expression bodies. Recursion and indirect targets stay unsupported.
+/// Prove a scalar call graph safe to offload within the traversal budget.
+fn Checker @pool_callable(r int, decls []Node, fuel int, mut proven []bool) -> bool {
+    if r < 0 || fuel <= 0 { return false }
+    if proven[r] { return true }
+    ro fd = @ctx.fns.rows[r]
+    if fd.extern_c || fd.has_recv || fd.tparam_cnt != 0 || !is_ty(fd.ret_id) { return false }
+    if !is_int_prim(@ctx.tys, fd.ret_id) { return false }
+    for j in 0..fd.param_cnt {
+        ro p = @ctx.fns.params[fd.param_off + j]
+        if p.mode != ParamMode.ModeRo || !is_int_prim(@ctx.tys, p.type_id) { return false }
+    }
+    for d in decls {
+        if d.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if raw_row(row) != r { continue }
+            if effect_names_of(d).len() != 0 { return false }
+            for c in branch_children(d) {
+                if c.kind_of() == NodeKind.FnExprBody {
+                    ro accepted = @pool_expr(c, decls, fuel, proven)
+                    proven[r] = accepted
+                    return accepted
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Check the operations reachable from a pool expression.
+fn Checker @pool_expr(n Node, decls []Node, fuel int, mut proven []bool) -> bool {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode || k == NodeKind.Lit || k == NodeKind.Name { return true }
+    if k == NodeKind.Call {
+        if !@pool_callable(@safety_target(n), decls, fuel - 1, proven) { return false }
+    } else if k != NodeKind.FnExprBody && k != NodeKind.Paren && k != NodeKind.Bin && k != NodeKind.Unary {
+        return false
+    }
+    for c in branch_children(n) {
+        if !@pool_expr(c, decls, fuel, proven) { return false }
+    }
+    true
 }

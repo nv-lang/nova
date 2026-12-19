@@ -521,3 +521,22 @@ test "`is` on an `any`: the runtime's type test, and the narrowed name unboxed a
     assert(c.contains("*(nova_str*)nova_any_data(x);"), c)
     assert(c.contains("nova_str x = "), c)
 }
+
+test "D441: a local effect reached through relay registers one TLS slot for both operations" {
+    ro src = "type Meter effect {\n fn sample() -> int\n fn fallback() -> int\n}\n#os_thread\nfn job() Meter -> int => Meter.sample()\nfn relay() Meter -> int => job()\nfn main() -> () {\n ro value = 42\n with Meter = effect Meter {\n  sample() -> int => value\n  fallback() -> int => 0\n } {\n  ro _result = relay()\n }\n}\n"
+    ro (d, c) = compile_to_c(src, []str.new())
+    assert(d.len() == 0, messages(d))
+    ro slot = effect_slot_c("Meter")
+    ro vt = effect_vtable_c("Meter")
+    assert(c.contains("} ${vt};"))
+    assert(c.contains("NOVA_SLOT_BARRIER(); return &${slot}_tls;"))
+    mut registrations = 0
+    for line in c.lines() {
+        if line.contains("nova_register_effect_storage((void**)&${slot});") { registrations += 1 }
+    }
+    assert(registrations == 1)
+    assert(c.starts_with("/* nova-effect-count: 14 */"))
+    assert(c.contains("return h->sample(h->ctx);"))
+    assert(c.contains("return h->fallback(h->ctx);"))
+    assert(c.contains("nova_os_thread_call("))
+}

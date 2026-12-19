@@ -219,6 +219,9 @@ WhileLet =
 ForStmt =
   'for' binder:'ident' 'in' iter:Expr (Block | Err)
 
+ThrowStmt =
+  'throw' Lit?
+
 RetStmt =
   'return' Expr?
 

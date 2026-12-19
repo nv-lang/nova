@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 17 4611686018427387904 100
+module p279_import.selected_constants
+
+import ./leaf.{VALUE as left, BIG as big}
+import ./other.{SECOND as right}
+
+const LOCAL = 100
+
+fn main() Io -> () {
+    println("${left} ${right} ${big} ${LOCAL}")
+}

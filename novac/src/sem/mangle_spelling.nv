@@ -272,3 +272,20 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
             "mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
     }
 }
+
+/// D65 dispatch compares nominal types across units. Frame every applied
+/// argument separately so a name containing a separator cannot alias it.
+export fn error_type_key(ctx Ctx, t TyId) -> str {
+    if !ctx.tys.names_a_decl(t) {
+        ro leaf = type_tag(ctx, t, []TyId.new())
+        return "T${leaf.byte_len()}_${leaf}"
+    }
+    ro head = program_head_name(ctx, t)
+    consume key = StringBuilder.new()
+    key.append("N${head.byte_len()}_${head}")
+    for i in 0..ctx.tys.arg_count(t) {
+        ro part = error_type_key(ctx, ctx.tys.arg(t, i))
+        key.append("_${part.byte_len()}_${part}")
+    }
+    key
+}

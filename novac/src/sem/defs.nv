@@ -259,6 +259,25 @@ fn DefTable @const_row(name str) -> Option[ConstRow] {
     }
 }
 
+/// D29, D281: an import is bound to the declaration in the selected module.
+/// Another module's constant, even one registered later, cannot answer.
+#realtime nogc
+export fn DefTable @const_in(home str, name str) -> Option[ConstRow] {
+    mut i = @first_def(name)
+    while i >= 0 {
+        if @home_at(i) == home && !@is_own(i) && !@is_private(i) {
+            match @def_at(i).target {
+                DefConst(row) => return Some(row)
+                DefType(_) | DefFn(_) => {}
+            }
+        } else {
+            // A private declaration or a different owner is not a candidate.
+        }
+        i = @prev_def(i)
+    }
+    None
+}
+
 /// Type by name during COLLECTION: None if the name is unknown or not a
 /// type. Collection is DELIBERATELY tolerant of broken input
 /// (274.3/F-B4): the file picture is built for check too, and check
@@ -331,4 +350,23 @@ fn DefTable @type_decl_seen_by(name str, home str) -> Option[DeclId] {
 /// collectors of handed declarations (`harvest_methods`, `fill_handed_fields`).
 fn DefTable mut @read_as(home str) -> () {
     @asker = home
+}
+
+/// Resolve only a public type from the module selected by the import.
+#realtime nogc
+export fn DefTable @exported_type(home str, name str) -> Option[DeclId] {
+    if home == "" { return None }
+    mut i = @first_def(name)
+    while i >= 0 {
+        if @home_at(i) == home && !@is_private(i) {
+            match @def_at(i).target {
+                DefType(id) => return Some(id)
+                DefConst(_) | DefFn(_) => {}
+            }
+        } else {
+            // A private declaration or a different owner is not a candidate.
+        }
+        i = @prev_def(i)
+    }
+    None
 }

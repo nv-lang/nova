@@ -14,6 +14,7 @@
 
 module novac.parse
 
+import ../builtins.{THROW_WORD}
 import ../lex.{TokenKind}
 import ../builtins.{WITH_WORD, PARALLEL_WORD, SUPERVISED_WORD, SPAWN_WORD, DETACH_WORD, FAIL_EFFECT, INTERRUPT_WORD}
 import ../tree.{Node, NodeKind, branch, leaf, is_assign_op}
@@ -257,6 +258,14 @@ fn Cursor mut @stmt() -> Node {
         // value is outside the language). The keyword is the node's one child.
         return @node(NodeKind.LoopCtl, []Node.of(@take()))
     }
+    if @peek_ident(THROW_WORD) {
+        mut kids = []Node.of(@take())
+        if @at_eof() || @peek() == TokenKind.RBrace || @peek() == TokenKind.Semicolon || !@peek_same_line() {
+            return @node(NodeKind.Err, kids)
+        }
+        kids.push(@expr())
+        return @node(NodeKind.ThrowStmt, kids)
+    }
     if @peek() == TokenKind.KwReturn {
         mut kids = []Node.of(@take())
         if @peek() != TokenKind.RBrace && @peek_same_line() {
@@ -320,7 +329,7 @@ fn Cursor mut @stmt() -> Node {
         // A DECLARED type: `ro x int = 1`. It stands between the name and the
         // `=`, and reading it here is what keeps `=` from looking absent.
         if @peek() != TokenKind.Assign {
-            kids.append(@type_ref())
+            kids.append(@type_ref(qualified: true))
         } else {
             // No declared type: the initializer carries it.
         }

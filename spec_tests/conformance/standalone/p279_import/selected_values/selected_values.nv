@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT true false -8 42 19 7 11
+module p279_import.selected_values
+
+import ./leaf.{ENABLED as yes, OFF as no, OFFSET as delta, action as act, Shape as size}
+
+const action = 19
+type Shape { n int }
+
+fn main() Io -> () {
+    ro local = Shape { n: 11 }
+    println("${yes} ${no} ${delta} ${act()} ${action} ${size()} ${local.n}")
+}

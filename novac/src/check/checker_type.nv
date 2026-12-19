@@ -49,6 +49,11 @@ type Checker {
     gap_kind TokenKind
     out []Diagnostic /// diagnostics collected by this run
     chan CheckOut /// THE channel this run publishes: what the checker decided (sem.CheckOut)
+    entry_defers []NodeId /// Leading cleanup nodes armed by dedicated wrappers.
+    owner_native bool /// D441 scalar transfer after a complete local proof
+    owner_proven bool /// Only the static checker can consume a complete local proof.
+    pool_checked int /// Count of validated local blocking declarations.
+    pool_attrs []Node /// Defer the backend refusal until D493 has run.
     inactive_fn_nodes []NodeId /// inactive function/attribute nodes: syntax is read, semantic and subset checks are skipped
     scope Scope /// locals of the function body being typed; reset per function
     /// Top-level names already seen in THIS file (#811). sem cannot report --

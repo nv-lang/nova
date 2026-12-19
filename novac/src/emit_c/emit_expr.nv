@@ -554,6 +554,10 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // overload (1524) are spelled by it alike, so no override is needed here.
         if @ctx.body_ours(cr.callable_row(), @out.callee_subst_of(e.id_of())) {
             @body.append(c_callable(@ctx, cr.callable_row(), @out.callee_subst_of(e.id_of())))
+        } else if static && !is_ty(@ctx.fns.rows[raw_row(cr.callable_row())].owner) {
+            // A module qualifier selects a free function, with no owner type.
+            ro row = cr.callable_row()
+            @body.append(if @ctx.fns.extern_c(row) { extern_c_symbol(@ctx, row) } else { c_free_symbol(@ctx, row) })
         } else if static {
             // A STATIC method the shell carries (274.11 E.10 step 4c-2): no
             // receiver to spell it from -- the row and its substitution are.
@@ -632,10 +636,10 @@ fn Emitter mut @emit_expr(e Node) -> () {
             // its C 2026-09-03), never a call to a C function that exists
             // nowhere. One expression, so nothing is hoisted (274.6 V2b).
             CalleeSynthDisplay(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:634",
+                "novac/src/emit_c/emit_expr.nv:638",
                 "emit: a call hoist for a synthesized display -- the synthesis is a slot, not a written call")
             CalleeEffectOp(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:637",
+                "novac/src/emit_c/emit_expr.nv:641",
                 "emit: a call hoist for an effect operation -- an operation call is a method-call form, printed by its own arm")
             CalleeFn(row) => {
                 ro rt = @ctx.fns.rows[raw_row(row)].ret_id
@@ -726,7 +730,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         ro kids = branch_children(e)
         if kids.len() < 3 {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:728",
+                "novac/src/emit_c/emit_expr.nv:732",
                 "emit: an index with fewer than a receiver, `[` and an operand reached emission")
         } else {
             // The three children the checker judged.
@@ -738,7 +742,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             ro rt = @out.type_if_known(kids[0].id_of())
             if !is_ty(rt) {
                 ice_at(
-                    "novac/src/emit_c/emit_expr.nv:740",
+                    "novac/src/emit_c/emit_expr.nv:744",
                     "emit: an index whose receiver type the checker did not record reached emission")
             } else {
                 // The receiver's type decides the symbol, below.
@@ -791,7 +795,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         }
         if neg_int && !@arith_row(carrier).signed {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:793",
+                "novac/src/emit_c/emit_expr.nv:797",
                 "emit_c: unary minus on an unsigned operand passed the checker -- spec/conversions.md defines it for signed types only")
         }
         if neg_int {
@@ -917,7 +921,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             @body.append(")")
         }
     } else {
-        ice_at("novac/src/emit_c/emit_expr.nv:920", "emit: expression kind outside the subset")
+        ice_at("novac/src/emit_c/emit_expr.nv:924", "emit: expression kind outside the subset")
     }
 }
 
@@ -943,7 +947,7 @@ fn Emitter mut @emit_call_stmt(call Node) -> () {
         // of step 3b. A dead printer that restores retired behaviour is worse than none -- it
         // turns a hole into a silent divergence.
         ice_at(
-            "novac/src/emit_c/emit_expr.nv:945",
+            "novac/src/emit_c/emit_expr.nv:949",
             "emit_c: a println reached the call-statement door -- it is lowered, not printed (M3a)")
     } else {
         // An ordinary call: the lines below own it.

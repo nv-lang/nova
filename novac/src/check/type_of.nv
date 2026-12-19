@@ -880,6 +880,20 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // ONE lookup answers "what is this name" (the rustc Res model),
         // then the kind decides.
         ro cname = call_callee_text(branch_children(e))
+        // A selected import can rename a free function. The local spelling
+        // has no declaration row and can even coincide with a variant.
+        if chan.has_callee(e.id_of()) {
+            match chan.callee_of(e.id_of()).target {
+                CalleeFn(chosen) => {
+                    ro fd = ctx.fns.rows[raw_row(chosen)]
+                    if fd.name != cname && fd.handed_from != "" {
+                        if !is_ty(fd.ret_id) { return no_ty() }
+                        return subst_type(ctx, fd.ret_id, chan.callee_subst_of(e.id_of()))
+                    }
+                }
+                CalleeLocal(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) => {}
+            }
+        }
         // A variant constructor is a call whose type is its SUM: asked of the
         // sums (wave B6, #964); the checker refused an ambiguous name already,
         // so the first row is the one when any is there.
@@ -902,7 +916,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             return sid
         }
         ro def = ctx.defs.def_of(cname) ?? ice_at(
-            "novac/src/check/type_of.nv:904",
+            "novac/src/check/type_of.nv:918",
             "check: call target not in the registry (#652 class)")
         if DefFn(decl_row) = def.target {
             // The ROW the checker resolved, when it recorded one: `defs` is
@@ -947,13 +961,13 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 // until V2b, when the rule made the case real.
                 CalleeFn(row) => ctx.fns.rows[raw_row(row)].ret_id
                 CalleeVariant(_) => ice_at(
-                    "novac/src/check/type_of.nv:949",
+                    "novac/src/check/type_of.nv:963",
                     "check: a type in call position recorded as a variant construction")
                 CalleeSynthDisplay(_) => ice_at(
-                    "novac/src/check/type_of.nv:952",
+                    "novac/src/check/type_of.nv:966",
                     "check: a type in call position recorded as a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, never on a call")
                 CalleeEffectOp(_) => ice_at(
-                    "novac/src/check/type_of.nv:955",
+                    "novac/src/check/type_of.nv:969",
                     "check: a type in call position recorded as an effect operation -- an operation's head is an EFFECT, never a type in call position")
                 // A LOCAL fn callee (door A) whose name shadows a declared
                 // type: the early read above answers first, so this arm is
@@ -965,11 +979,11 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // Nothing recorded: the form was refused (a record's positional
         // construction, a wrong arity), and a refused node has no type.
         ice_at(
-            "novac/src/check/type_of.nv:967",
+            "novac/src/check/type_of.nv:981",
             "check: a type in call position with no construction recorded -- the refusal should have stopped this walk")
     }
     ice_at(
-        "novac/src/check/type_of.nv:971",
+        "novac/src/check/type_of.nv:985",
         "check: expression kind without a type rule — no silent int default (#652 class)")
 }
 

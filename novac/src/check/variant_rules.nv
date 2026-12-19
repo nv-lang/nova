@@ -213,7 +213,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
                         }
                         // SILENT-OK: its initializer's refusal is the one cause.
                         if @is_poisoned_module_value(qname) { return true }
-                        ro ct = @const_type_of(qname)
+                        ro ct = @named_const_type(qname)
                         if is_ty(ct) {
                             @record(e, ct)
                             ro crow = @const_seen(qname) ?? ice_at(

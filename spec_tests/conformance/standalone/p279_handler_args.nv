@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p279_handler_args
+type Counter effect {
+    fn add(x int, y int) -> int
+}
+
+#os_thread
+fn work() Counter -> int => Counter.add(19, 20)
+
+fn relay() Counter -> int => work()
+
+fn main() Io -> () {
+    ro value = 3
+    with Counter = effect Counter {
+        add(x int, y int) -> int => x + y + value
+    } {
+        println("${relay()}")
+    }
+}
