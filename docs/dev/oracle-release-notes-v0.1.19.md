@@ -190,37 +190,12 @@ paths to the intended slow files and enable their categories with `--full`.
 - For `Vec.extend`, the source supplies an iterator and the iterator supplies
   elements. Existing calls can let the compiler infer both types.
 
-## Added
-
-- Select conditional compilation features with `nova check --features tls src/main.nv`.
-  The command-line list replaces `NOVA_FEATURES` for this invocation.
-  Pass `--features=` to disable inherited features.
-
-- On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
-  for child input. Trust parent directories. Without either flag the previous
-  open behavior is unchanged. Regular alone follows final links. No-follow
-  alone allows directory metadata but rejects special files. Checked opens
-  never wait for a FIFO writer. Only the combination is eligible for stdin.
-  `ports.stdin(file)` rejects writable, unprotected and virtual handles.
-  On `Err(consume rejected)`, inspect `rejected.error` and call
-  `rejected.into_file()` to retrieve the file for closing under its original provider.
-  Success transfers the file at its logical position. Pass the ports once
-  to `Command.start_with` and open a fresh file for another launch.
-  Leave the command's stdin mode at its default. The provider borrows
-  the ports only for the synchronous launch.
-
-- A `loop` can produce a value, for example
-  `ro answer = loop { break 6 * 7 }`. Keep the operand on the same line as
-  `break`. Exits from the same loop must agree on a result type. A bare
-  `break` yields `()`, and a loop without an exit has type `never`.
-  Only the nearest loop receives the result. A resource moves to the
-  recipient before remaining scope cleanup runs. Use bare exits in
-  `for` and `while`.
-- Mark a function with `#os_thread` to run each invocation on a dedicated
-  OS thread. The caller joins the invocation after cleanup. A dedicated
-  thread can own its own resources but cannot take over a main-thread handle.
-
 ## Changed
+
+- **Breaking:** SIGINT no longer cancels main automatically. Linux applications can opt into managed shutdown. Custom file and process handlers need the additional operations in Upgrading.
+- **Breaking:** Consuming methods must discharge receiver ownership. Transfer owned fields before ending ownership explicitly with `consume @`.
+- **Breaking:** Concurrent access through wrappers of the same exclusive resource requires proof of isolation or a join. Independent connections can still run in parallel.
+- **Breaking:** Import synchronization types explicitly and migrate conditional compilation attributes to dotted predicates.
 
 - Oracle evaluates compile-time calls during checking and specializes
   functions that combine constant and runtime parameters.
@@ -230,6 +205,9 @@ paths to the intended slow files and enable their categories with `--full`.
   and containers and serialization support for decimal wrappers.
 
 ## Fixed
+
+- A child that sleeps inside a parallel loop launched by a detached task wakes on its worker even when only one worker is available.
+- A selectively imported function keeps its identity when a local type has the same original name.
 
 - If the runtime cannot queue an asynchronous file close, it closes the
   descriptor synchronously. This also covers file input handed to a child
@@ -270,9 +248,39 @@ paths to the intended slow files and enable their categories with `--full`.
 - A closed-only `select` arm no longer receives a channel value. The
   scheduler limits consecutive priority handoffs so queued children can run.
 
+## Added
+
+- Select conditional compilation features with `nova check --features tls src/main.nv`.
+  The command-line list replaces `NOVA_FEATURES` for this invocation.
+  Pass `--features=` to disable inherited features.
+
+- On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
+  for child input. Trust parent directories. Without either flag the previous
+  open behavior is unchanged. Regular alone follows final links. No-follow
+  alone allows directory metadata but rejects special files. Checked opens
+  never wait for a FIFO writer. Only the combination is eligible for stdin.
+  `ports.stdin(file)` rejects writable, unprotected and virtual handles.
+  On `Err(consume rejected)`, inspect `rejected.error` and call
+  `rejected.into_file()` to retrieve the file for closing under its original provider.
+  Success transfers the file at its logical position. Pass the ports once
+  to `Command.start_with` and open a fresh file for another launch.
+  Leave the command's stdin mode at its default. The provider borrows
+  the ports only for the synchronous launch.
+
+- A `loop` can produce a value, for example
+  `ro answer = loop { break 6 * 7 }`. Keep the operand on the same line as
+  `break`. Exits from the same loop must agree on a result type. A bare
+  `break` yields `()`, and a loop without an exit has type `never`.
+  Only the nearest loop receives the result. A resource moves to the
+  recipient before remaining scope cleanup runs. Use bare exits in
+  `for` and `while`.
+- Mark a function with `#os_thread` to run each invocation on a dedicated
+  OS thread. The caller joins the invocation after cleanup. A dedicated
+  thread can own its own resources but cannot take over a main-thread handle.
+
 ## Known issues
 
-Managed shutdown and protected file input for child processes are Linux
+[Managed shutdown and protected file input](https://github.com/nv-lang/nova/blob/oracle-v0.1.19/std/src/os/proc.nv) for child processes are Linux
 features. On Windows and macOS, use platform-specific shutdown handling
 and keep using the existing child stream APIs. The `no_follow_final` option protects
 only the final path component against symlinks. Use trusted parent directories.
