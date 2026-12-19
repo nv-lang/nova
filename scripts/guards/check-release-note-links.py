@@ -30,8 +30,50 @@ REFERENCE = re.compile(
 LINK = re.compile(r"(?<!!)\[([^\[\]\n]+)\]\(([^\s)]+)\)")
 
 
+SECTIONS = ("Upgrading", "Security", "Removed", "Changed", "Deprecated",
+            "Fixed", "Added", "Known issues", "Artifacts")
+
+
+def structure_errors(body, tag):
+    """Check the published body or the tracked Markdown used to prepare it."""
+    match = re.fullmatch(r"(carina|oracle)-v(\d+)\.(\d+)\.(\d+)", tag)
+    if not match:
+        return []
+    product = match[1]
+    first = {"carina": (0, 2, 4), "oracle": (0, 1, 19)}
+    if tuple(map(int, match.groups()[1:])) < first[product]:
+        return []  # Historical releases predate this check.
+    errors = []
+    text = re.sub(r"\A\s*<!-- SPDX-License-Identifier: [^>]*-->\s*", "", body).strip()
+    title = f"# Nova {product.title()} {tag.split('-v')[1]}"
+    if text.startswith("# "):
+        heading, _, text = text.partition("\n")
+        if not re.fullmatch(re.escape(title) + r"(?: \([^)]+\))?", heading.strip()):
+            errors.append("release title does not match tag")
+    # Ignore section-like text in fenced examples.
+    text = re.sub(r"(?ms)^```[^\n]*\n.*?^```[ \t]*\r?$", "", text)
+    parts = re.split(r"(?m)^##[ \t]+(.+?)\s*$", text)
+    if not parts[0].strip() or parts[0].lstrip().startswith("#"):
+        errors.append("start with a release summary")
+    names = parts[1::2]
+    if names != [name for name in SECTIONS if name in names]:
+        errors.append("unknown, duplicate or out-of-order release section")
+    sections = dict(zip(names, parts[2::2]))
+    if not set(SECTIONS[1:7]).intersection(names):
+        errors.append("missing change category")
+    if any(not value.strip() for value in sections.values()):
+        errors.append("empty release section")
+    if "**Breaking:**" in text and not sections.get("Upgrading", "").strip():
+        errors.append("Breaking changes require Upgrading")
+    if "sha256sum -c SHA256SUMS" not in sections.get("Artifacts", ""):
+        errors.append("Artifacts must include the SHA256SUMS verification command")
+    if "Known issues" in sections and "https://" not in sections["Known issues"]:
+        errors.append("Known issues must link to public details")
+    return errors
+
+
 def violations(body, repo, tag):
-    problems = []
+    problems = structure_errors(body, tag)
     comparison = f"https://github.com/{repo}/compare/"
     product = re.sub(r"v\d.*$", "", tag)
     previous_tag = re.compile(re.escape(product) + r"v\d+\.\d+\.\d+(?:-[\w.-]+)?")
@@ -64,6 +106,17 @@ def self_test():
     assert len(violations(f"[D442](spec.md)\n{compare}", repo, tag)) == 1
     assert violations(linked, repo, tag)
     assert violations(compare.replace("0.1.13", "0.1.14"), repo, tag)
+    sample = ("Alpha.\n## Upgrading\nMigrate.\n## Changed\n- **Breaking:** New rule.\n"
+              "## Added\n- Feature.\n## Artifacts\n`sha256sum -c SHA256SUMS`")
+    for current in ("carina-v0.2.4", "oracle-v0.1.19"):
+        assert not structure_errors(sample, current)
+        for bad in (sample[6:], sample.replace("## Upgrading", "Migration"),
+                    sample.replace("## Changed", "## Added"),
+                    sample.replace("## Added", "## Removed"),
+                    sample.replace("sha256sum", "checksum"),
+                    sample.replace("- Feature.", ""),
+                    "# Nova Carina 0.2.3 (alpha)\n" + sample):
+            assert structure_errors(bad, current), bad
     print("check-release-note-links ok: reference and comparison self-tests passed")
     return 0
 
@@ -97,7 +150,7 @@ def main():
     if problems:
         print("check-release-note-links: FAIL\n" + "\n".join(problems), file=sys.stderr)
         return 1
-    print("check-release-note-links ok: reference formatting and comparison link checked")
+    print("check-release-note-links ok: checked release sections, references and comparison")
     return 0
 
 

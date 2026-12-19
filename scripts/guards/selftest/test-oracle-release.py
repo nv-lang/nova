@@ -111,8 +111,9 @@ TAG = "oracle-v" + VER
 FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
          "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
          "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
-NOTES = ("# Nova Oracle %s (alpha)\n\n## Fixed\n\n" % VER +
+NOTES = ("# Nova Oracle %s (alpha)\n\nThis alpha fixes interrupted operations.\n\n## Fixed\n\n" % VER +
          "- An interrupted operation now completes its cleanup before the scope exits.\n\n" +
+         "## Artifacts\n\nRun `sha256sum -c SHA256SUMS`.\n\n" +
          "[Full changelog](https://github.com/%s/compare/oracle-v0.1.98...%s)\n" % (REPO, TAG))
 
 
