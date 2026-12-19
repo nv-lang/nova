@@ -571,7 +571,8 @@ main 0
 # 2026-10-01, Carina window (274.11 E.10 step 4c): mono 7 -> 8: `Reach @grow` -- the pipeline grows the reachable set by the callees of a std body the unit instantiates, typed only after the walk found it.
 # 2026-10-06, task #23 (274.11 E.10 step 2b): mono 8 -> 9: `reachable_in_program` -- a module without
 #   `main` is reached from the other units; the pipeline hands it the C names they call.
-mono 9
+# Task 2559: pipeline calls Reach.close_local after each specialization batch.
+mono 10
 # names 6 -> 10 (2026-08-22, волна В8): здесь ЖИВЁТ пространство `DeclId` —
 # «какое объявление», плюс его двери `raw_decl`/`no_decl`/`is_decl`. Пятой была
 # `same_decl` — обход дефекта ro-launder по образцу `types.same_ty`, — и она
