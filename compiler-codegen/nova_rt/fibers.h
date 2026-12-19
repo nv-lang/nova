@@ -4474,10 +4474,9 @@ static inline void nova_supervised_process_decisions(NovaFiberQueue* q) {
  * "составить цепочку" и "бросить" структурно не может её потерять/подменить
  * — компилятору/ревьюеру нечего инспектировать вручную.
  *
- * Диспетчеризует на explicit-suppressed вариант throw-пути по `kind`
- * (единственный вызывающий — хвост `nova_supervised_run_impl` ниже, где
- * kind уже классифицирован: USER_TYPED cross-worker / PANIC / USER-иначе). */
-static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind kind,
+ * Supervised scopes and dedicated joins share dispatch by kind. The latter
+ * already has a length-delimited message that need not be NUL-terminated. */
+static inline void nova_rethrow_scope_message(nova_str msg, NovaThrowKind kind,
                                            void* payload, NovaTypeId tid,
                                            NovaErrorChain* suppressed,
                                            const NovaThrowSite* site,
@@ -4490,7 +4489,6 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
         _nova_throw_site  = *site;
         if (trace) _nova_throw_trace = *trace;
     }
-    nova_str msg = nova_str_from_cstr(err_cstr);
     if (kind == NOVA_THROW_USER_TYPED) {
         nova_throw_typed_ex(msg, payload, tid, suppressed);
         return;  /* unreachable */
@@ -4502,6 +4500,15 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
     /* D414: a child string throw reaches its matching Fail only here,
      * just like the typed path above. Cleanup landings defer dispatch. */
     nova_fail_string_ex(msg, suppressed);
+}
+
+static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind kind,
+                                           void* payload, NovaTypeId tid,
+                                           NovaErrorChain* suppressed,
+                                           const NovaThrowSite* site,
+                                           const NovaThrowTrace* trace) {
+    nova_rethrow_scope_message(nova_str_from_cstr(err_cstr), kind, payload, tid,
+                               suppressed, site, trace);
 }
 
 /* Re-throw a scope's primary error out of the scope WITH its kind, its

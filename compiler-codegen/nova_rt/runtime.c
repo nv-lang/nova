@@ -1117,6 +1117,8 @@ typedef struct {
     void *args;
     NovaEffectSnapshot effects;
     NovaFailFrame failure;
+    NovaThrowSite site;
+    NovaThrowTrace trace;
     NovaCancelToken *token;
     NovaOwnerTicket ticket;
     mco_coro *caller;
@@ -1131,6 +1133,8 @@ static void dedicated_entry(mco_coro *co) {
     if (!setjmp(call->failure.jmp)) {
         call->body(call->args);
     } else {
+        call->site = _nova_throw_site;
+        call->trace = _nova_throw_trace;
         call->failed = true;
     }
     nova_fail_pop();
@@ -1243,8 +1247,9 @@ void nova_os_thread_call(void (*body)(void *), void *args) {
         if (f->error_kind == NOVA_THROW_CANCEL) {
             nova_throw_cancel_reason(f->error_msg, f->error_reason_ptr);
         } else {
-            nova_rethrow_scope(f->error_msg.ptr, f->error_kind, f->error_user_payload,
-                               f->error_user_type_id, f->error_suppressed);
+            nova_rethrow_scope_message(f->error_msg, f->error_kind, f->error_user_payload,
+                                       f->error_user_type_id, f->error_suppressed,
+                                       &call->site, &call->trace);
         }
     }
 }
