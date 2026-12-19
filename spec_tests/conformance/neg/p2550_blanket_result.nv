@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2550_blanket_result
+type View protocol {
+    @size() -> int
+}
+type Left { n int }
+type Right { m int, x int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+fn[Item View] Item @merge(other Item) -> bool => true
+fn make_left() -> Left => { n: 1 }
+// nova:expect E7301
+fn probe(b Right) -> bool => make_left().merge(b)
+fn main() -> () { ro ok = probe(Right { m: 2, x: 1 }) }
