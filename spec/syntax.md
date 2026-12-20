@@ -1491,7 +1491,9 @@ The word `gen` (short for *generic*) has a special meaning in
 [signatures](protocols.md#type-parameters-and-bounds). Declaring a
 parameterized type or alias named `gen` is an error. The diagnostic
 suggests renaming it to `Gen`. Other uses of the name, including a
-variable `gen` and the expression `gen[i]`, remain valid.
+variable `gen` and the expression `gen[i]`, remain valid. A bare
+receiver is written `gen[T]`, as in `fn gen[T] @to_str() -> str`
+([D422](decisions/02-types.md#current-d422)).
 Declare each parameter at its first occurrence in the receiver type.
 Write `gen[T]`, `[]gen[T]` or `(gen[T], T)`. Using a `fn[T]` prefix before
 these receivers produces `E_RETRACTED_RECEIVER_PREFIX`.

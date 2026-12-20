@@ -296,6 +296,12 @@ D499 не определяет вывод через границу модуля
 протоколов. Второе множество даёт `E_MULTIPLE_TYPE_SETS`.
 [D310](decisions/02-types.md#current-d310).
 
+Такой метод берёт множество как ограничение получателя. В записи
+`fn gen[T Ints] @checked_add(rhs T) -> Option[T]` ограничение `Ints`
+делает метод доступным на каждом члене. Поиск идёт по конкретному
+получателю, поэтому для `a i32` вызов `a.checked_add(b)` принимает
+только `b` типа `i32`.
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_protocol_bound_example.nv -->
 
 ```nova

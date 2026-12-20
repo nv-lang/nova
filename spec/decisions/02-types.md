@@ -34,7 +34,7 @@
 | ~~flip-scan-draft~~ | Pointer mutability — running-current flip-scan (Plan 147; **RETRACTED 2026-06-12** → D246) | retracted |
 | [D246](#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee) | Три оси мутабельности (L1 binding / L2 view / L3 pointee); restores `*T ≡ *ro T` universally; `E_REDUNDANT_POINTER_RO` (Plan 147) | active |
 | [D281](#d281-module-level-field-privacy--type-x-priv---plan-160) | Module-level field privacy `type X priv { … }` — bare `priv` = module-private (Plan 160, D281) | active |
-| [D355](#d355--blanket-protocol-receiver-methods-plan-161-2026-06-15) | Blanket protocol-receiver methods (ex-D282, renumber 2026-07-03) `fn[I Next[T]] I @m` — typevar-ресивер + bound-dispatch (Plan 161, G-F) | active |
+| [D355](#d355--blanket-protocol-receiver-methods-plan-161-2026-06-15) | Blanket protocol-receiver methods (ex-D282, renumber 2026-07-03) `fn gen[I Next[T]] @m` — typevar-ресивер + bound-dispatch (Plan 161, G-F) | active |
 | [D514](#current-d514) | Параметры типа на месте входа и получателя, связь с `Self` | active |
 | [D515](#current-d515) | Скрытый конкретный тип результата | active |
 | [D284](#d284-enumerateiter--zero-cost-enumerate-adapter-plan-162) | `EnumerateIter[I, T]` — zero-cost enumerate adapter; per-type `@zenumerate()` dispatch; tuple parametric return (Plan 162) | active |
@@ -9082,6 +9082,12 @@ type Display protocol {
 
 ### From identity blanket (D183 amendment)
 
+> **Историческая запись.** [D73](08-runtime.md#current-d73) отменил
+> тождественное преобразование `From`, его синтез, правила выбора и
+> `E_BLANKET_IDENTITY_OVERRIDE`. Пример ниже описывает прежнее поведение.
+> Для действующих обобщённых методов запись получателя определяет
+> [D514](#current-d514).
+
 ```nova
 export fn[T] T.from(t T) -> T => t
 ```
@@ -17832,7 +17838,7 @@ type AnyNumber set
     | i8 | i16 | i32 | i64 | int
     | u8 | u16 | u32 | u64 | uint
 
-fn[T UnsignedInts] T.parse(s str, radix int) -> Result[T, ParseUIntError] => ...
+fn gen[T UnsignedInts].parse(s str, radix int) -> Result[T, ParseUIntError] => ...
 ```
 
 > **Амендмент (R3, 2026-07-07, я):** примеры этого блока были `T.try_parse(...)` (Option-контракт,
@@ -17853,7 +17859,7 @@ fn[T UnsignedInts] T.parse(s str, radix int) -> Result[T, ParseUIntError] => ...
 Один атом, два изменения, одна причина: правило «Знаковость» запрещало ЧАСТИЧНУЮ смесь
 signed/unsigned (`set i32 | u32`), пока то же самое, но ПОЛНОЕ объединение (`Ints`,
 `SignedInts ∪ UnsignedInts`), было легально через exemption ([D423](04-effects.md#d423)
-§R3 — единый `.nv`-бланкет `fn[T Ints] T @checked_add(...)` и его родня, живущий на
+§R3 — единый `.nv`-бланкет `fn gen[T Ints] @checked_add(...)` и его родня, живущий на
 `Ints` в проде). Это самопротиворечие: `{i32, u32} ⊂ Ints`, и если тело корректно
 мономорфизуется по всем десяти членам `Ints`, оно тем более корректно по любым двум из
 них — правило отвергало строго более СЛАБЫЙ случай, разрешая более сильный. Мотивировка
@@ -18557,7 +18563,7 @@ are expected to skip/omit `Opaque` fields from generated schemas.
 **Blanket implementations** (`std/src/reflect.nv`, `.nv` code, not compiler
 special-cases — same style as `Display`/`Debug`'s primitive blanket bodies
 in `prelude/protocols.nv`): `int`/`i8..i64`/`uint`/`u8..u64` → `Int`;
-`f32`/`f64` → `Float`; `bool` → `Bool`; `str` → `Str`; `fn[T Reflect] []T.
+`f32`/`f64` → `Float`; `bool` → `Bool`; `str` → `Str`; `fn []gen[T Reflect].
 reflect() -> TypeShape => Arr(T.reflect())`; `fn Option[T Reflect].reflect()
 -> TypeShape => Opt(T.reflect())`. These blankets are NOT invoked by the
 compiler's own record/sum synthesis path (which builds `Arr(..)`/`Opt(..)`
@@ -18890,7 +18896,7 @@ export type Debug   protocol { @debug(mut f Fmt) -> () }     // REQUIRED
 
 1. `@display`/`@debug` — **required-примитив**; дефолта, который бы звал `@to_str`, НЕТ (это
    и была ловушка D419-эпохи: to_str-дефолт мог рекурсивно звать себя).
-2. `@to_str` — бланкет **bare-T** (`fn[T] T @to_str() -> str`) — вызывается
+2. `@to_str` — бланкет **bare-T** (`fn gen[T] @to_str() -> str`) — вызывается
    ТОЛЬКО на типе, уже реализующем `Display` (уже имеющем реальный `@display`) → зовёт
    настоящий примитив, не себя. Цикл структурно невозможен.
 3. **Auto-derive** структурных типов (record/sum/tuple): компилятор синтезирует реальный

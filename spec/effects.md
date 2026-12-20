@@ -145,6 +145,11 @@ A factory returning an interrupting handler as `Effect[E]` triggers `E_EFFECT_NE
 | `Proc` | Start and control child processes |
 | `AppEvents` | Receive an application shutdown request |
 
+Reading the clock with `Monotonic.now()` invokes `Time.now_monotonic()`.
+Constructing a timestamp from a number of nanoseconds uses
+`fn gen[Ints] @to_monotonic_nanos() -> Monotonic`. This conversion
+requires no `Time` or `Fail` handler.
+
 Process operations are described in [D453](decisions/04-effects.md#current-d453)
 and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
 signature uses the reserved effect name `Detach`.

@@ -287,6 +287,12 @@ A bound can combine one set with several protocols.
 A second set gives `E_MULTIPLE_TYPE_SETS`.
 [D310](decisions/02-types.md#current-d310).
 
+Such a method takes the set as the bound of its receiver. In
+`fn gen[T Ints] @checked_add(rhs T) -> Option[T]` the bound `Ints` makes
+the method available on every member. Lookup follows the concrete
+receiver, so for `a i32` the call `a.checked_add(b)` accepts only a `b`
+of type `i32`.
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_protocol_bound_example.nv -->
 
 ```nova

@@ -577,6 +577,11 @@ Domain-specific protocols such as `Consumable` can use other names.
 Use `@equal` to implement `Equal`. The methods `@display` and `@debug`
 take `mut f Fmt` ([D422](decisions/02-types.md#current-d422)).
 
+`@to_str` is a blanket method. `fn gen[T] @to_str() -> str` declares
+`T` on a bare receiver, once for every type. A concrete method of the
+same name, such as `fn []u8 @to_str() -> Result[str, Utf8Error]`, takes
+priority for its type.
+
 In a generic bound, the compiler first resolves the protocol name.
 If an unqualified former name fails to resolve, the compiler reports
 `E_PROTOCOL_RENAMED` and suggests the replacement from the table.

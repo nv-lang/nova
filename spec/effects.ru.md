@@ -145,6 +145,11 @@ unavailable
 | `Proc` | Запуск дочерних процессов и управление ими |
 | `AppEvents` | Получение запроса штатного завершения |
 
+При чтении часов `Monotonic.now()` вызывает `Time.now_monotonic()`.
+Для построения значения `Monotonic` из числа наносекунд служит
+`fn gen[Ints] @to_monotonic_nanos() -> Monotonic`. Этому преобразованию
+не нужен обработчик `Time` или `Fail`.
+
 Операции с процессами описаны в [D453](decisions/04-effects.md#current-d453)
 и [D492](decisions/04-effects.md#current-d492). Для отделённых файберов в строке
 эффектов используется зарезервированное имя `Detach`.

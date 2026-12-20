@@ -88,6 +88,11 @@ with a suggested correction (D241).
 The alias `Count` preserves the identity of `int`. The declaration of
 `Price` creates a distinct type. The set `Numeric` constrains a type parameter.
 
+A set can also bound the parameter of a receiver. `Ints` is a set of
+the ten integer types, and `fn gen[T Ints] @checked_add(rhs T) -> Option[T]`
+declares one checked addition for all of them. The receiver fixes `T`,
+so `rhs` has the type of the receiver.
+
 Declare a sum with a name and the `enum` marker. Use its name in parameters,
 fields, bindings and function results.
 Supply at least one variant. A variant can have no fields, positional fields in
@@ -555,7 +560,8 @@ describes the error variants, byte offsets and rounding of tiny values.
 ## Type conversions
 
 Write `n as f64` for an explicit cast. Call `n.to_str()` to format a
-number as a string. A name such as `Point.from_polar` denotes a
+number as a string. `@to_str` is declared once for every type as
+`fn gen[T] @to_str() -> str`. A name such as `Point.from_polar` denotes a
 constructor from another representation. The name alone does not
 enable implicit conversion.
 [D54](decisions/03-syntax.md#current-d54) · [D73](decisions/08-runtime.md#current-d73)
