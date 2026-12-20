@@ -1,0 +1,6 @@
+// no-marker: Imported receiver and inferred result for p2614_expression_result.
+module p2614_expression_result.clock
+export type Sample { count int, label str }
+export fn Sample @amount() => @count / 2
+export fn Sample @text() => @label
+export fn caption(s Sample) => s.label

@@ -16,7 +16,7 @@ module standalone.m2211_2060_timeout_direct_sleep
 import std.time.duration
 
 fn now_ms() -> int {
-    Timestamp.now().unix_millis()
+    Timestamp.now().unix_millis() as int
 }
 
 fn main() {

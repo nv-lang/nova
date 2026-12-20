@@ -30,7 +30,7 @@ fn sleeper() -> Command => Command.new("ping").arg("-n").arg("30").arg("127.0.0.
 #cfg(!os.windows)
 fn sleeper() -> Command => Command.new("sleep").arg("30")
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int => Timestamp.now().unix_millis() as int
 
 fn main() Proc Io Os Time -> () {
     ro tok = CancelToken.new()

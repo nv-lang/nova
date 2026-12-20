@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_MIXED_WIDTH_ARITH
+// Both operands of a comparison must have the same numeric type (D491).
+module neg.p2614_inferred_numeric_width_neg
+
+import std.time.duration
+
+fn check_duration(ms int) -> bool {
+    ro elapsed = ms.to_millis()
+    // nova:expect E_MIXED_WIDTH_ARITH -- millis() returns i64, while ms is int
+    elapsed.millis() >= ms
+}

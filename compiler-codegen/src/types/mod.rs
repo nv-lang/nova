@@ -22314,7 +22314,14 @@ impl<'a> TypeCheckCtx<'a> {
         // (§3a/U.4.3). Guard with typeref_mentions_any to skip generic returns (they'd
         // need type-subst, not available here). Unit/never are also legal annotations.
         if call_id.is_set() {
-            if let Some(ret_ty) = &callee.return_type {
+            let inferred;
+            let result = if let Some(ret) = &callee.return_type {
+                Some(ret)
+            } else {
+                inferred = self.expression_body_result(callee, None);
+                inferred.as_ref()
+            };
+            if let Some(ret_ty) = result {
                 let callee_gs_inner = fn_generic_scope(callee);
                 // Plan 196.5 producers-widen (Class-2): split out as a named bool —
                 // reused below so the generic-subst arm (formerly `else if`, now an
@@ -31789,6 +31796,29 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// D496 (#2614): obtain the same type for an expression body with and
+    /// without a written result. Resolve fields and parameter names at the
+    /// declaration. In particular an i64 result cannot enter an int variant.
+    fn expression_body_result(&self, f: &FnDecl, receiver: Option<&TypeRef>) -> Option<TypeRef> {
+        let FnBody::Expr(body) = &f.body else { return None };
+        let subst = match (&f.receiver, receiver) {
+            (Some(recv), Some(ty)) => build_recv_subst(recv, ty),
+            _ => HashMap::new(),
+        };
+        let mut locals: HashMap<_, _> = f.params.iter()
+            .map(|p| (p.name.clone(), subst_typeref(&p.ty, &subst))).collect();
+        if let Some(ty) = receiver {
+            locals.insert("@".to_string(), ty.clone());
+        }
+        let _decl = self.enter_file(f.span.file_id);
+        let result = self.infer_expr_type(body, &locals)?;
+        let ty = subst_typeref(&result, &subst);
+        if is_unknown_type(&ty) || typeref_mentions_any(&ty, &fn_generic_scope(f)) {
+            return None;
+        }
+        Some(ty)
+    }
+
     /// Plan 172.1.2 [M-172.1-U4-recv-infer]: resolve the DECLARED return type of an
     /// INSTANCE method call `obj.method(...)` from the signature registry, given the
     /// receiver's already-resolved type `recv_ty`. Substitutes the receiver's carrier
@@ -32167,7 +32197,7 @@ impl<'a> TypeCheckCtx<'a> {
             if f.is_external {
                 return Some(TypeRef::Unit(f.span));
             }
-            return None;
+            return self.expression_body_result(f, Some(peeled));
         }
         let ret = f.return_type.as_ref()?;
         // Subst: receiver carrier generics (`Vec[int]` → T=int) + `Self` → concrete receiver.

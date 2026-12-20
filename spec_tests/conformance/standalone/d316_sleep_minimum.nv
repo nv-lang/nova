@@ -14,7 +14,7 @@ fn check_sleep(ms int, rounds int) {
         ro start = Monotonic.now()
         ms.to_millis().sleep()
         ro elapsed = Monotonic.now().elapsed_since(start)
-        assert(elapsed.millis() >= ms)
+        assert(elapsed.millis() >= (ms as i64))
     }
 }
 

@@ -37,7 +37,7 @@ module standalone.m2211_2050_early_return_releases_latch
 
 import std.time.duration
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int => Timestamp.now().unix_millis() as int
 
 fn sleeps_for_real(label str) -> () {
     ro m0 = Monotonic.now().nanos()

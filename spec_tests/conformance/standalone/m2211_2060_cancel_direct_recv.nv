@@ -21,7 +21,7 @@ module standalone.m2211_2060_cancel_direct_recv
 import std.time.duration
 
 fn now_ms() -> int {
-    Timestamp.now().unix_millis()
+    Timestamp.now().unix_millis() as int
 }
 
 fn main() {
