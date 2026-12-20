@@ -1,0 +1,1230 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// #2595: a record literal moves the resources named by its consume fields.
+//
+// D133 (M-178, 2026-07-13) made a consume field initialised from a binding a
+// move, and the checker has refused a use of that binding since. The emitter
+// kept the binding's auto-cleanup (D432) armed: the producer cleaned the
+// resource at its exit AND handed the same value out inside the record, so the
+// receiver owned a closed resource -- the #666 failure, one carrier over: the
+// #666 disarm follows a VARIANT constructor's arguments and a bare `return X`,
+// never the fields of a record literal. The binding and return shapes already
+// have their transfer point (`disarm_binding_source`, D432 §4 #1711); the
+// fields join it there.
+//
+// ResourceTrace counts the producer's auto-cleanups. A moved resource must
+// arrive with the count unchanged and be closed exactly once, by the receiver.
+// A borrowed one keeps its cleanup. The last test sums every resource of the
+// file: each is closed once, by whichever side owns it.
+
+// EXPECT_TIMEOUT_MS 20000
+
+module standalone.p2595_record_ctor_moves_consume
+import std.runtime.sync.{AtomicInt}
+
+type P2595Ticket consume { tag int }
+
+fn P2595Ticket consume @cleanup(_outcome ScopeOutcome) -> () { () }
+
+fn P2595Ticket consume @close() -> () { consume @ }
+
+fn p2595_issue(tag int) -> P2595Ticket => { tag }
+
+fn p2595_tag(t P2595Ticket) -> int => t.tag
+
+type P2595Pair consume {
+    consume left P2595Ticket,
+    consume right P2595Ticket,
+}
+
+fn P2595Pair consume @close() -> () {
+    @left.close()
+    @right.close()
+    consume @
+}
+
+/// Form A: the literal is the fn's tail, inside a constructor.
+fn p2595_tail(late bool) -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(1)
+    consume y = p2595_issue(2)
+    Ok(P2595Pair{ left: x, right: y })
+}
+
+/// Form B: a typed `consume` binding takes the literal, the binding is returned.
+fn p2595_bound() -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(3)
+    consume y = p2595_issue(4)
+    consume p P2595Pair = P2595Pair{ left: x, right: y }
+    Ok(p)
+}
+
+/// Form C: a typed binding takes the constructor around the literal.
+fn p2595_bound_result() -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(5)
+    consume y = p2595_issue(6)
+    consume r Result[P2595Pair, ()] = Ok(P2595Pair{ left: x, right: y })
+    r
+}
+
+/// Form D: an explicit `return` from a condition. The other path keeps the
+/// resources and closes them itself: the transfer belongs to the taken path.
+fn p2595_branch(late bool) -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(7)
+    consume y = p2595_issue(8)
+    if late {
+        return Ok(P2595Pair{ left: x, right: y })
+    }
+    x.close()
+    y.close()
+    Ok(P2595Pair{ left: p2595_issue(80), right: p2595_issue(81) })
+}
+
+/// Form E: an explicit `return` out of a loop.
+fn p2595_loop() -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(9)
+    consume y = p2595_issue(10)
+    for i in 0..3 {
+        if i == 2 {
+            return Ok(P2595Pair{ left: x, right: y })
+        }
+    }
+    Ok(P2595Pair{ left: p2595_issue(90), right: p2595_issue(91) })
+}
+
+/// Form F: an anonymous literal takes its type from the return position
+/// (the nova-tls `TlsStream.wrap` shape of `d133_consume_field_ctor_from_var`).
+fn p2595_anonymous() -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(11)
+    consume y = p2595_issue(12)
+    Ok({ left: x, right: y })
+}
+
+type P2595Crate consume {
+    consume pair P2595Pair,
+    label str,
+}
+
+fn P2595Crate consume @close() -> () {
+    @pair.close()
+    consume @
+}
+
+/// Form G: a literal inside a literal -- both levels' fields move.
+fn p2595_nested() -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(13)
+    consume y = p2595_issue(14)
+    Ok(P2595Crate{ pair: P2595Pair{ left: x, right: y }, label: "crate" })
+}
+
+type P2595Tagged consume {
+    consume res P2595Ticket,
+    note str,
+}
+
+fn P2595Tagged consume @close() -> () {
+    @res.close()
+    consume @
+}
+
+/// Form H: ONE consume field beside a plain one. The plain field only READS
+/// a second resource: that is a borrow, and its owner's cleanup stays armed.
+fn p2595_partial() -> Result[P2595Tagged, ()] {
+    consume x = p2595_issue(15)
+    consume t = p2595_issue(150)
+    Ok(P2595Tagged{ res: x, note: "borrowed=${p2595_tag(t)}" })
+}
+
+fn p2595_fail() Fail -> P2595Ticket {
+    throw "field failed"
+}
+
+/// Form I: a LATER field fails. The literal is never built, so the resource
+/// in the earlier field keeps its cleanup and is cleaned on the way out.
+fn p2595_after_fail() Fail -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(16)
+    Ok(P2595Pair{ left: x, right: p2595_fail() })
+}
+
+/// Form J: an alias of an alias. Neither binding's type has a `@cleanup`, so
+/// neither owns a cleanup flag: one return moves the two resources behind them,
+/// and each is counted once.
+fn p2595_alias() -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(17)
+    consume y = p2595_issue(18)
+    consume p P2595Pair = P2595Pair{ left: x, right: y }
+    consume q P2595Pair = p
+    Ok(q)
+}
+
+/// A record whose type HAS a `@cleanup`: a binding of it is armed with its
+/// own cleanup, and takes the field's resource over at the binding.
+type P2595Guarded consume {
+    consume inner P2595Ticket,
+}
+
+fn P2595Guarded consume @cleanup(_outcome ScopeOutcome) -> () {
+    @inner.close()
+    consume @
+}
+
+fn P2595Guarded consume @close() -> () {
+    @inner.close()
+    consume @
+}
+
+/// Form K: the taken path hands the binding out; the other leaves it to its
+/// own cleanup, which closes the field's resource exactly once.
+fn p2595_guarded(hand_out bool) -> Result[P2595Guarded, ()] {
+    consume x = p2595_issue(19)
+    consume g P2595Guarded = P2595Guarded{ inner: x }
+    if hand_out {
+        return Ok(g)
+    }
+    Ok(P2595Guarded{ inner: p2595_issue(190) })
+}
+
+/// Forms L: two functions that use the SAME binding names. What one moves
+/// is its own; the resolver is the defer scope of the function being emitted.
+fn p2595_twin_first() -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(21)
+    consume p P2595Pair = P2595Pair{ left: x, right: p2595_issue(22) }
+    if p.left.tag > 0 {
+        return Ok(p)
+    }
+    Ok(p)
+}
+
+/// A `consume` parameter of a type without a `@cleanup` owns no flag either.
+fn p2595_twin_second(consume p P2595Pair) -> Result[P2595Pair, ()] {
+    consume x = p2595_issue(23)
+    if p2595_tag(x) > 0 {
+        return Ok(p)
+    }
+    Ok(p)
+}
+
+/// Form M: sibling blocks that reuse `x` and `p`. The first closes its pair,
+/// the second hands its pair out -- each block's own `x` goes with its own `p`.
+fn p2595_siblings() -> Result[P2595Pair, ()] {
+    {
+        consume x = p2595_issue(24)
+        consume p P2595Pair = P2595Pair{ left: x, right: p2595_issue(25) }
+        p.close()
+    }
+    {
+        consume x = p2595_issue(26)
+        consume p P2595Pair = P2595Pair{ left: x, right: p2595_issue(27) }
+        consume q P2595Pair = p
+        return Ok(q)
+    }
+}
+
+/// Form N: the nested pair is built, then the OUTER literal's later field
+/// fails. Neither literal leaves: both earlier resources keep their cleanup.
+fn p2595_nested_after_fail() Fail -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(28)
+    consume y = p2595_issue(29)
+    Ok(P2595Crate{ pair: P2595Pair{ left: x, right: y }, label: p2595_note_fail() })
+}
+
+fn p2595_note_fail() Fail -> str {
+    throw "outer field failed"
+}
+
+type P2595Inner consume {
+    consume res P2595Ticket,
+}
+
+fn P2595Inner consume @close() -> () {
+    @res.close()
+    consume @
+}
+
+type P2595Holder consume {
+    note int,
+    consume res P2595Ticket,
+}
+
+fn P2595Holder consume @close() -> () {
+    @res.close()
+    consume @
+}
+
+fn p2595_sink(consume inner P2595Inner) -> int {
+    ro n = inner.res.tag
+    inner.close()
+    n
+}
+
+/// Form O: a literal built as a CALL'S ARGUMENT while a plain field is
+/// computed. The call took it; its resource is the callee's from that moment,
+/// whatever happens to the enclosing literal afterwards.
+fn p2595_sink_field() -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(41)
+    consume y = p2595_issue(42)
+    Ok(P2595Holder{ note: p2595_sink(P2595Inner{ res: x }), res: y })
+}
+
+fn p2595_sink_field_after_fail() Fail -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(43)
+    Ok(P2595Holder{ note: p2595_sink(P2595Inner{ res: x }), res: p2595_fail() })
+}
+
+/// Form P: a consume field whose value is an `if` with a literal in each
+/// branch. Only the taken branch's literal is ever built.
+fn p2595_conditional(take_first bool) -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(44)
+    consume y = p2595_issue(45)
+    consume u = p2595_issue(46)
+    consume v = p2595_issue(47)
+    Ok(P2595Crate{
+        pair: if take_first { P2595Pair{ left: x, right: y } } else { P2595Pair{ left: u, right: v } },
+        label: "conditional",
+    })
+}
+
+/// Form Q: a binding as the field's value, chosen by an `if`. The taken
+/// path's binding leaves; the other keeps its cleanup.
+fn p2595_holder_binding(take_first bool) -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(48)
+    consume y = p2595_issue(49)
+    Ok(P2595Holder{ note: 0, res: if take_first { x } else { y } })
+}
+
+fn p2595_holder_fail() Fail -> P2595Ticket {
+    throw "holder field failed"
+}
+
+fn p2595_late_fail() Fail -> int {
+    throw "later field failed"
+}
+
+/// Form R: a binding chosen by an `if`, then a LATER field of the same
+/// literal fails. Neither binding left: both keep their cleanup.
+fn p2595_holder_binding_after_fail(take_first bool) Fail -> Result[P2595Late, ()] {
+    consume x = p2595_issue(52)
+    consume y = p2595_issue(53)
+    Ok(P2595Late{ res: if take_first { x } else { y }, late: p2595_late_fail() })
+}
+
+/// A consume field FIRST, a plain field after it.
+type P2595Late consume {
+    consume res P2595Ticket,
+    late int,
+}
+
+fn P2595Late consume @close() -> () {
+    @res.close()
+    consume @
+}
+
+/// Form S: the nested literal sits in a branch of the field's `if`, and a
+/// LATER field of the OUTER literal fails. The branch that was taken built
+/// its pair and then lost it: its two resources keep their cleanup, the
+/// untaken branch's were never moved.
+fn p2595_conditional_after_fail(take_first bool) Fail -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(54)
+    consume y = p2595_issue(55)
+    consume u = p2595_issue(56)
+    consume v = p2595_issue(57)
+    Ok(P2595Crate{
+        pair: if take_first { P2595Pair{ left: x, right: y } } else { P2595Pair{ left: u, right: v } },
+        label: p2595_note_fail(),
+    })
+}
+
+/// Form T: the same through `match`, with a binding for one arm and a
+/// literal for the other.
+fn p2595_match_field(kind int) -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(60)
+    consume y = p2595_issue(61)
+    Ok(P2595Holder{
+        note: 0,
+        res: match kind {
+            0 => x
+            1 => y
+            _ => p2595_issue(62)
+        },
+    })
+}
+
+fn p2595_match_field_after_fail(kind int) Fail -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(63)
+    consume y = p2595_issue(64)
+    Ok(P2595Holder{
+        note: 0,
+        res: match kind {
+            0 => x
+            _ => y
+        },
+    })
+}
+
+/// Form U: the nested literal behind a block.
+fn p2595_block_field_after_fail() Fail -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(65)
+    consume y = p2595_issue(66)
+    Ok(P2595Crate{
+        pair: { P2595Pair{ left: x, right: y } },
+        label: p2595_note_fail(),
+    })
+}
+
+/// Form V: a pattern condition and an `else if` chain pick the binding.
+fn p2595_chain(kind int) -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(67)
+    consume y = p2595_issue(68)
+    consume z = p2595_issue(69)
+    ro first = if kind == 0 { Some(1) } else { None }
+    Ok(P2595Holder{
+        note: 0,
+        res: if Some(_n) = first { x } else if kind == 1 { y } else { z },
+    })
+}
+
+type P2595Top consume {
+    consume crate P2595Crate,
+    tail str,
+}
+
+fn P2595Top consume @close() -> () {
+    @crate.close()
+    consume @
+}
+
+/// Form W: three levels, the two inner ones each chosen by an `if`, and the
+/// TOP literal's later field fails. Every binding behind the taken branches
+/// keeps its cleanup.
+fn p2595_three(c bool) Fail -> Result[P2595Top, ()] {
+    consume x = p2595_issue(70)
+    consume y = p2595_issue(71)
+    consume z = p2595_issue(72)
+    Ok(P2595Top{
+        crate: if c {
+            P2595Crate{
+                pair: if c { P2595Pair{ left: x, right: y } } else { P2595Pair{ left: y, right: x } },
+                label: "l",
+            }
+        } else {
+            P2595Crate{ pair: P2595Pair{ left: z, right: p2595_issue(73) }, label: "r" }
+        },
+        tail: p2595_note_fail(),
+    })
+}
+
+/// Form X: `match` arms with block bodies; the second arm declares its OWN
+/// binding (it shadows nothing here) and moves it on its path.
+fn p2595_arm_locals(c int) -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(74)
+    Ok(P2595Crate{
+        pair: match c {
+            0 => { P2595Pair{ left: x, right: p2595_issue(75) } }
+            _ => {
+                consume a = p2595_issue(76)
+                P2595Pair{ left: a, right: p2595_issue(77) }
+            }
+        },
+        label: "arms",
+    })
+}
+
+/// Form X2: Form X, and the OUTER literal's later field fails. The arm's own
+/// binding is cleaned exactly once as well, by the scope that outlives it.
+fn p2595_arm_locals_after_fail(c int) Fail -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(84)
+    Ok(P2595Crate{
+        pair: match c {
+            0 => { P2595Pair{ left: x, right: p2595_issue(85) } }
+            _ => {
+                consume a = p2595_issue(86)
+                P2595Pair{ left: a, right: p2595_issue(87) }
+            }
+        },
+        label: p2595_note_fail(),
+    })
+}
+
+/// Form UNI: three levels through `if` and `match`, non-ASCII labels. `fail`
+/// says whether the TOP literal's later field fails.
+fn p2595_unicode(c bool, k int, fail bool) Fail -> Result[P2595Top, ()] {
+    consume x = p2595_issue(88)
+    consume y = p2595_issue(89)
+    Ok(P2595Top{
+        crate: if c {
+            P2595Crate{
+                pair: if k == 0 { P2595Pair{ left: x, right: y } } else { P2595Pair{ left: y, right: x } },
+                label: "ветка «если» ✓",
+            }
+        } else {
+            P2595Crate{
+                pair: match k {
+                    0 => P2595Pair{ left: x, right: y }
+                    _ => P2595Pair{ left: y, right: x }
+                },
+                label: "матч λ ω 🚀",
+            }
+        },
+        tail: if fail { p2595_note_fail() } else { "хвост ✓" },
+    })
+}
+
+/// Form Y: a literal handed to a call inside ONE branch of a plain field's
+/// `if`. It belongs to the callee from the moment it was built; the later
+/// failure of the consume field changes nothing for it.
+fn p2595_sink_branch(c bool) Fail -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(78)
+    Ok(P2595Holder{
+        note: if c {
+            p2595_sink(P2595Inner{ res: x })
+        } else {
+            p2595_sink(P2595Inner{ res: p2595_issue(79) })
+        },
+        res: p2595_fail(),
+    })
+}
+
+/// Form Z: a block that declares its own `x` over the function's `x`. The
+/// field takes the block's; the function's `x` keeps its own cleanup.
+fn p2595_shadow() -> Result[P2595Holder, ()] {
+    consume x = p2595_issue(80)
+    Ok(P2595Holder{
+        note: 0,
+        res: {
+            consume x = p2595_issue(82)
+            x
+        },
+    })
+}
+
+fn p2595_take_holder(v Result[P2595Holder, ()], exits AtomicInt) -> int {
+    mut got = -1
+    match v {
+        Ok(consume h) => {
+            got = exits.load()
+            h.close()
+        }
+        _ => {
+            got = -2
+        }
+    }
+    got
+}
+
+/// Exit count when the pair arrives; the receiver then closes both.
+fn p2595_take(v Result[P2595Pair, ()], exits AtomicInt) -> int {
+    mut got = -1
+    match v {
+        Ok(consume p) => {
+            got = exits.load()
+            p.close()
+        }
+        _ => {
+            got = -2
+        }
+    }
+    got
+}
+
+test "#2595 A, B, C: tail, a typed binding of the literal, a typed binding of its constructor -- no cleanup before the receiver" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        assert(p2595_take(p2595_tail(true), exits) == 0)
+        assert(p2595_take(p2595_bound(), exits) == 0)
+        assert(p2595_take(p2595_bound_result(), exits) == 0)
+        assert(exits.load() == 0)
+    }
+}
+
+test "#2595 D, E, F: a return out of a condition and out of a loop, an anonymous literal -- the transfer follows the taken path" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        assert(p2595_take(p2595_branch(true), exits) == 0)
+        assert(p2595_take(p2595_branch(false), exits) == 0)
+        assert(p2595_take(p2595_loop(), exits) == 0)
+        assert(p2595_take(p2595_anonymous(), exits) == 0)
+        assert(exits.load() == 0)
+    }
+}
+
+test "#2595 G: a literal inside a literal moves the fields of both" {
+    mut exits = AtomicInt.new(0)
+    mut at_receive = -1
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        match p2595_nested() {
+            Ok(consume c) => {
+                at_receive = exits.load()
+                assert(c.pair.left.tag == 13)
+                assert(c.pair.right.tag == 14)
+                c.close()
+            }
+            _ => assert(false)
+        }
+    }
+    assert(at_receive == 0)
+    assert(exits.load() == 0)
+}
+
+test "#2595 H: one consume field moves, a plain field that reads another resource borrows it" {
+    mut exits = AtomicInt.new(0)
+    mut got = "?"
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        match p2595_partial() {
+            Ok(consume p) => {
+                // Exactly the borrowed `t`: its owner, the producer, cleaned it.
+                assert(exits.load() == 1)
+                got = p.note
+                p.close()
+            }
+            _ => assert(false)
+        }
+        // The moved `x` is not cleaned a second time.
+        assert(exits.load() == 1)
+    }
+    assert(got == "borrowed=150")
+}
+
+test "#2595 I: a later field fails -- the earlier field's resource keeps its cleanup" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        ro code = with Fail = effect Fail {
+            fail(_m) -> never { interrupt 16 }
+        } {
+            match p2595_after_fail() {
+                Ok(consume p) => {
+                    p.close()
+                    0
+                }
+                _ => 0
+            }
+        }
+        assert(code == 16)
+        assert(exits.load() == 1)
+    }
+}
+
+test "#2595 J: an alias of an alias moves the two resources behind it, once" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        assert(p2595_take(p2595_alias(), exits) == 0)
+        assert(exits.load() == 0)
+    }
+}
+
+test "#2595 K: a record with a @cleanup takes the field's resource over at the binding -- one cleanup on either path" {
+    mut exits = AtomicInt.new(0)
+    mut kept = -1
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        match p2595_guarded(true) {
+            Ok(consume g) => {
+                assert(exits.load() == 0)
+                assert(g.inner.tag == 19)
+                g.close()
+            }
+            _ => assert(false)
+        }
+        assert(exits.load() == 0)
+        match p2595_guarded(false) {
+            Ok(consume g) => {
+                // The binding left behind was cleaned by its own cleanup.
+                assert(g.inner.tag == 190)
+                g.close()
+            }
+            _ => assert(false)
+        }
+        assert(exits.load() == 1)
+    }
+}
+
+test "#2595 L: two functions with the same names -- each moves its own bindings" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        assert(p2595_take(p2595_twin_first(), exits) == 0)
+        assert(exits.load() == 0)
+        consume a P2595Pair = P2595Pair{ left: p2595_issue(20), right: p2595_issue(200) }
+        // `x` of the second function was only read there: cleaned once, by it,
+        // on its way out -- before the pair arrives.
+        assert(p2595_take(p2595_twin_second(a), exits) == 1)
+        assert(exits.load() == 1)
+    }
+}
+
+test "#2595 M: sibling blocks reusing the names -- one closes, one hands out" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        assert(p2595_take(p2595_siblings(), exits) == 0)
+        assert(exits.load() == 0)
+    }
+}
+
+test "#2595 N: the outer literal's later field fails after the nested one was built -- both keep their cleanup" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        ro code = with Fail = effect Fail {
+            fail(_m) -> never { interrupt 29 }
+        } {
+            match p2595_nested_after_fail() {
+                Ok(consume c) => {
+                    c.close()
+                    0
+                }
+                _ => 0
+            }
+        }
+        assert(code == 29)
+        assert(exits.load() == 2)
+    }
+}
+
+test "#2595 O: a literal passed to a call inside a plain field belongs to the call, success or a later failure" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        assert(p2595_take_holder(p2595_sink_field(), exits) == 0)
+        assert(exits.load() == 0)
+        ro code = with Fail = effect Fail {
+            fail(_m) -> never { interrupt 43 }
+        } {
+            match p2595_sink_field_after_fail() {
+                Ok(consume h) => {
+                    h.close()
+                    0
+                }
+                _ => 0
+            }
+        }
+        assert(code == 43)
+        // The callee closed `x` once already; the producer does not clean it again.
+        assert(exits.load() == 0)
+    }
+}
+
+test "#2595 P: a literal in each branch of a field's if -- the untaken branch's bindings keep their cleanup" {
+    mut exits = AtomicInt.new(0)
+    mut seen = ""
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        match p2595_conditional(true) {
+            Ok(consume c) => {
+                // `u` and `v` of the untaken branch: cleaned by the producer.
+                assert(exits.load() == 2)
+                seen = "${c.pair.left.tag},${c.pair.right.tag}"
+                c.close()
+            }
+            _ => assert(false)
+        }
+        assert(exits.load() == 2)
+        match p2595_conditional(false) {
+            Ok(consume c) => {
+                assert(exits.load() == 4)
+                seen = "${seen} ${c.pair.left.tag},${c.pair.right.tag}"
+                c.close()
+            }
+            _ => assert(false)
+        }
+        assert(exits.load() == 4)
+    }
+    assert(seen == "44,45 46,47")
+}
+
+test "#2595 Q, T, V: a binding picked by if / match / a chain -- the taken path's binding leaves, the others keep their cleanup" {
+    mut exits = AtomicInt.new(0)
+    mut seen = ""
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        match p2595_holder_binding(true) {
+            Ok(consume h) => { seen = "${h.res.tag}"; h.close() }
+            _ => assert(false)
+        }
+        match p2595_holder_binding(false) {
+            Ok(consume h) => { seen = "${seen} ${h.res.tag}"; h.close() }
+            _ => assert(false)
+        }
+        // The binding not taken, once per call.
+        assert(exits.load() == 2)
+        for kind in 0..3 {
+            match p2595_match_field(kind) {
+                Ok(consume h) => {
+                    seen = "${seen} ${h.res.tag}"
+                    h.close()
+                }
+                _ => assert(false)
+            }
+        }
+        for kind in 0..3 {
+            match p2595_chain(kind) {
+                Ok(consume h) => {
+                    seen = "${seen} ${h.res.tag}"
+                    h.close()
+                }
+                _ => assert(false)
+            }
+        }
+        // Q leaves two: the binding not taken, once per call. T leaves four:
+        // `y` of kind 0, `x` of kind 1, both of kind 2. V leaves six: the two
+        // bindings its `if let` / `else if` chain did not pick, once per kind.
+        assert(exits.load() == 12)
+    }
+    assert(seen == "48 49 60 61 62 67 68 69")
+}
+
+test "#2595 R: a binding picked by if, then a later field fails -- both bindings keep their cleanup" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for take_first in [true, false] {
+            ro code = with Fail = effect Fail {
+                fail(_m) -> never { interrupt 53 }
+            } {
+                match p2595_holder_binding_after_fail(take_first) {
+                    Ok(consume h) => {
+                        h.close()
+                        0
+                    }
+                    _ => 0
+                }
+            }
+            assert(code == 53)
+            assert(exits.load() > 0)
+        }
+        assert(exits.load() == 4)
+    }
+}
+
+test "#2595 S, U: a nested literal in a taken branch (or a block), then the outer's later field fails -- its resources keep their cleanup" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for i in [1, 2] {
+            ro code = with Fail = effect Fail {
+                fail(_m) -> never { interrupt 55 }
+            } {
+                match p2595_conditional_after_fail(i == 1) {
+                    Ok(consume c) => {
+                        c.close()
+                        0
+                    }
+                    _ => 0
+                }
+            }
+            assert(code == 55)
+            // Four resources per call, `i` calls so far: two of the taken
+            // branch, two of the branch never built -- all cleaned by the
+            // producer.
+            assert(exits.load() == 4 * i)
+        }
+        assert(exits.load() == 8)
+        ro code = with Fail = effect Fail {
+            fail(_m) -> never { interrupt 66 }
+        } {
+            match p2595_block_field_after_fail() {
+                Ok(consume c) => {
+                    c.close()
+                    0
+                }
+                _ => 0
+            }
+        }
+        assert(code == 66)
+        assert(exits.load() == 10)
+    }
+}
+
+test "#2595 W: three levels through taken branches, then the top literal's later field fails -- all three resources keep their cleanup" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for i in [1, 2] {
+            ro code = with Fail = effect Fail {
+                fail(_m) -> never { interrupt 70 }
+            } {
+                match p2595_three(i == 1) {
+                    Ok(consume t) => {
+                        t.close()
+                        0
+                    }
+                    _ => 0
+                }
+            }
+            assert(code == 70)
+            // Three bindings per call (`x`, `y`, `z`), `i` calls so far: the
+            // two the taken inner branches moved and the failed top literal
+            // gave back, and the one left behind -- all cleaned by the producer.
+            assert(exits.load() == 3 * i)
+        }
+    }
+}
+
+test "#2595 X, Z: match arms with block bodies, a binding declared inside the arm, a block shadowing a name -- each moves its own" {
+    mut exits = AtomicInt.new(0)
+    mut seen = ""
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for c in [0, 1] {
+            match p2595_arm_locals(c) {
+                Ok(consume k) => {
+                    // The function's `x` when the second arm ran: the first arm
+                    // moves it into the pair, the second declares its own `a`.
+                    assert(exits.load() == c)
+                    seen = "${seen} ${k.pair.left.tag},${k.pair.right.tag}"
+                    k.close()
+                }
+                _ => assert(false)
+            }
+        }
+        assert(exits.load() == 1)
+        match p2595_shadow() {
+            Ok(consume h) => {
+                // Exactly the function's `x`: the block's left with the record.
+                assert(exits.load() == 2)
+                seen = "${seen} ${h.res.tag}"
+                h.close()
+            }
+            _ => assert(false)
+        }
+        // `x` of the second call's arm and `x` of `p2595_shadow`.
+        assert(exits.load() == 2)
+    }
+    assert(seen == " 74,75 76,77 82")
+}
+
+test "#2595 Y: a literal handed to a call in one branch of a plain field belongs to the callee, whatever fails later" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for c in [true, false] {
+            ro code = with Fail = effect Fail {
+                fail(_m) -> never { interrupt 78 }
+            } {
+                match p2595_sink_branch(c) {
+                    Ok(consume h) => {
+                        h.close()
+                        0
+                    }
+                    _ => 0
+                }
+            }
+            assert(code == 78)
+        }
+        // `c` true: the callee closed `x`'s resource, the producer nothing.
+        // `c` false: `x` was never picked, the producer cleans it.
+        assert(exits.load() == 1)
+    }
+}
+
+test "#2595 X2: a binding declared inside a match arm, then the outer literal's later field fails -- it is cleaned exactly once" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for c in [0, 1] {
+            ro code = with Fail = effect Fail {
+                fail(_m) -> never { interrupt 84 }
+            } {
+                match p2595_arm_locals_after_fail(c) {
+                    Ok(consume k) => {
+                        k.close()
+                        0
+                    }
+                    _ => 0
+                }
+            }
+            assert(code == 84)
+            // The function's `x` every time; the arm's `a` in the second call.
+            assert(exits.load() == 1 + 2 * c)
+        }
+    }
+}
+
+test "#2595 UNI: three levels through if and match with non-ASCII labels -- success hands everything over, a later failure cleans every path" {
+    mut exits = AtomicInt.new(0)
+    mut seen = ""
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for c in [true, false] {
+            for k in [0, 1] {
+                match p2595_unicode(c, k, false) {
+                    Ok(consume t) => {
+                        assert(exits.load() == 0)
+                        seen = "${seen}|${t.crate.label}"
+                        assert(t.tail == "хвост ✓")
+                        t.close()
+                    }
+                    _ => assert(false)
+                }
+                assert(exits.load() == 0)
+            }
+        }
+        assert(seen == "|ветка «если» ✓|ветка «если» ✓|матч λ ω 🚀|матч λ ω 🚀")
+        for c in [true, false] {
+            for k in [0, 1] {
+                ro code = with Fail = effect Fail {
+                    fail(_m) -> never { interrupt 89 }
+                } {
+                    match p2595_unicode(c, k, true) {
+                        Ok(consume t) => {
+                            t.close()
+                            0
+                        }
+                        _ => 0
+                    }
+                }
+                assert(code == 89)
+            }
+        }
+        // Both resources of every call, by the producer.
+        assert(exits.load() == 8)
+    }
+}
+
+/// S1: `return` from inside a LATER field's value of a root literal that
+/// already re-homed the arm's `a`.
+fn sc_return(c int, late bool) -> Result[P2595Crate, ()] {
+    consume x = p2595_issue(200)
+    Ok(P2595Crate{
+        pair: match c {
+                0 => { P2595Pair{ left: x, right: p2595_issue(201) } }
+                _ => {
+                    consume a = p2595_issue(202)
+                    P2595Pair{ left: a, right: p2595_issue(203) }
+                }
+            },
+        label: { if late { return Err(()) }; "l" },
+    })
+}
+
+/// S2: `break` out of a loop from inside a later field's value.
+fn sc_break(c int, at int) -> int {
+    mut n = 0
+    for i in 0..3 {
+        n = n + 1
+        consume x = p2595_issue(210)
+        consume k = P2595Crate{
+            pair: match c {
+                0 => { P2595Pair{ left: x, right: p2595_issue(201) } }
+                _ => {
+                    consume a = p2595_issue(202)
+                    P2595Pair{ left: a, right: p2595_issue(203) }
+                }
+            },
+            label: { if i == at { break }; "l" },
+        }
+        k.close()
+    }
+    n
+}
+
+/// S3: a later field throws, a handler there turns it into an `interrupt`
+/// that leaves the literal.
+fn sc_interrupt(c int) -> int {
+    consume x = p2595_issue(220)
+    ro code = with Fail = effect Fail {
+        fail(_m) -> never { interrupt 77 }
+    } {
+        with Fail = effect Fail {
+            fail(_m) -> never { interrupt 78 }
+        } {
+            consume k = P2595Crate{
+                pair: match c {
+                0 => { P2595Pair{ left: x, right: p2595_issue(201) } }
+                _ => {
+                    consume a = p2595_issue(202)
+                    P2595Pair{ left: a, right: p2595_issue(203) }
+                }
+            },
+                label: p2595_note_fail(),
+            }
+            k.close()
+            0
+        }
+    }
+    code
+}
+
+/// S4: the throw happens inside the arm itself, after `a` was re-homed
+/// (its own leaf is the later `right` field that throws).
+fn sc_interrupt_arm(c int) -> int {
+    consume x = p2595_issue(230)
+    ro code = with Fail = effect Fail {
+        fail(_m) -> never { interrupt 79 }
+    } {
+        consume k = P2595Crate{
+            pair: match c {
+                0 => { P2595Pair{ left: x, right: p2595_fail() } }
+                _ => {
+                    consume a = p2595_issue(232)
+                    P2595Pair{ left: a, right: p2595_fail() }
+                }
+            },
+            label: "l",
+        }
+        k.close()
+        0
+    }
+    code
+}
+
+test "#2595 E1: an early exit (return, break) from inside a literal that re-homed a local -- each resource cleaned once, innermost first" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for c in [0, 1] {
+            // `return` before the literal completes: the function's `x`, and
+            // the arm's `a` when the second arm ran.
+            match sc_return(c, true) {
+                Ok(consume k) => { k.close(); assert(false) }
+                Err(_) => assert(exits.load() == 1 + 3 * c)
+                _ => assert(false)
+            }
+            // The literal completes: nothing is left to the producer.
+            match sc_return(c, false) {
+                Ok(consume k) => {
+                    k.close()
+                    // The function's `x` when the second arm ran.
+                    assert(exits.load() == 1 + 4 * c)
+                }
+                _ => assert(false)
+            }
+            // `break` out of a loop: as the `return`; then three complete
+            // literals, the function's `x` of each iteration left behind.
+            assert(sc_break(c, 0) == 1)
+            assert(exits.load() == 2 + 5 * c)
+            assert(sc_break(c, 9) == 3)
+            assert(exits.load() == 2 + 8 * c)
+        }
+    }
+}
+
+test "#2595 E2: an interrupt leaving a literal that re-homed a local -- thrown in a later field or in the arm itself, each resource cleaned once" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        for c in [0, 1] {
+            assert(sc_interrupt(c) == 78)
+            // The function's `x`, and the arm's `a` when the second arm ran.
+            // One when the first arm ran, three after the second.
+            assert(exits.load() == 1 + 3 * c)
+            assert(sc_interrupt_arm(c) == 79)
+            // Either arm: `x` / `a` never left the failed literal, the arm's `a`
+            // guarded by the literal -- two cleaned when the second arm ran.
+            assert(exits.load() == 2 + 4 * c)
+        }
+    }
+}

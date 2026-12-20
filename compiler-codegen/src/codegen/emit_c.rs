@@ -1725,6 +1725,9 @@ pub struct CEmitter {
     pub(crate) local_frames: Vec<(HashSet<String>, HashSet<String>)>,
     pub(crate) capture_scope: super::local_frames::CaptureScope, // #1441, #1453: see `enter_capture_body`
     returned_leaves: HashSet<crate::ast::ExprId>,
+    /// 221.1 №2595: for each record literal being emitted, a frame of
+    /// `record_lit_transfers`. See `cleanup_transfer::RecordLitTransfer`.
+    record_lit_transfers: Vec<cleanup_transfer::RecordLitTransfer>,
     pub(crate) discard_id: Option<crate::ast::ExprId>, // #1443: see `mark_discard`
     /// #1158: final C qualifiers (`c_name`) of lazy consts -- laziness of ONE const, not of a name.
     lazy_const_syms: HashSet<String>,
@@ -2806,6 +2809,9 @@ struct ConsumePolicy {
     /// C variable holding the captured resource (`_consume_<binding>_<id>`),
     /// passed as the receiver of the cleanup call.
     c_binding: String,
+    /// For a value hoisted across setjmp, c_binding names the volatile object.
+    /// Pass its value to cleanup through a non-volatile local of this C type.
+    volatile_value_type: Option<String>,
     /// C `int64_t` local holding the shield's previous deadline (returned by
     /// `nv_consume_enter_shield`) — restored by `nv_consume_leave_shield`.
     prev_deadline_var: String,
@@ -3239,7 +3245,7 @@ impl CEmitter {
             suppress_variadic_routing: false,
             emitted_fn_thunks: HashSet::new(),
             expected_fail_payload: None,
-            lazy_consts: HashSet::new(), pending_assoc_consts: Vec::new(), local_frames: Vec::new(), capture_scope: Default::default(), returned_leaves: HashSet::new(), discard_id: None, lazy_const_syms: HashSet::new(), module_value_tys: HashMap::new(),
+            lazy_consts: HashSet::new(), pending_assoc_consts: Vec::new(), local_frames: Vec::new(), capture_scope: Default::default(), returned_leaves: HashSet::new(), record_lit_transfers: Vec::new(), discard_id: None, lazy_const_syms: HashSet::new(), module_value_tys: HashMap::new(),
             pending_const_inits: Vec::new(),
             record_field_fn_sigs: HashMap::new(),
             trailing_block_counter: 0,
@@ -33398,6 +33404,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         body: Expr::new(ExprKind::UnitLit, Span::default()),
                         outcome_binding: None,
                         consume_policy: Some(ConsumePolicy {
+                            volatile_value_type: None,
                             type_name,
                             c_binding,
                             prev_deadline_var: prevdl_var.clone(),
@@ -34505,7 +34512,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if self.consume_cleanup_declared_types.contains(&policy.type_name)
             || generic_cleanup.is_some()
         {
-            self.line(&format!("{}({}, {});", cleanup_sym, policy.c_binding, o_local));
+            if let Some(ty) = &policy.volatile_value_type {
+                let owned = self.fresh_tmp_named("cleanup_value");
+                self.line(&format!("{ty} {owned} = {};", policy.c_binding));
+                self.line(&format!("{cleanup_sym}(&{owned}, {o_local});"));
+            } else {
+                self.line(&format!("{}({}, {});", cleanup_sym, policy.c_binding, o_local));
+            }
         } else {
             self.line(&format!(
                 "/* реестр 221.1 №583: {} has no declared @cleanup — nothing to run */",
@@ -35181,6 +35194,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             body: Expr::new(ExprKind::UnitLit, Span::default()),
             outcome_binding: None,
             consume_policy: Some(ConsumePolicy {
+                volatile_value_type: None,
                 type_name,
                 c_binding,
                 prev_deadline_var: prevdl_var,
@@ -38296,6 +38310,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(ordered) = self.order_operands(expr)? {
             return self.emit_expr(&ordered);
         }
+        // 221.1 №2595: a binding chosen as a consume field's value by one
+        // branch of an `if` / `match` moves on that path only, when the
+        // literal being built completes.
+        if self.record_lit_binding_leaf(expr) {
+            if let ExprKind::Ident(name) = &expr.kind {
+                self.record_lit_leaf_moved(expr.id, vec![name.clone()])?; // №2595
+            }
+        }
         // №465 (A8.29): same choke-point rationale as the disarm above —
         // every consume-param-arg Call is emitted via `emit_expr` somewhere,
         // regardless of nesting. Unlike the disarm (a pure flag-write, order
@@ -40577,7 +40599,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     return Ok("NOVA_UNIT".into());
                 }
-                let lit = self.emit_record_lit(type_name.as_deref(), fields, expr.span)?;
+                self.record_lit_begun(expr); // №2595, child module `cleanup_transfer`
+                let lit = self.emit_record_lit(type_name.as_deref(), fields, expr.span);
+                let lit = match lit {
+                    Ok(lit) => lit,
+                    Err(e) => {
+                        let _ = self.record_lit_ended(expr, false); // №2595
+                        return Err(e);
+                    }
+                };
                 // Plan 33.3 Ф.9.2 (D24): record invariant auto-enforce.
                 // Если у type есть invariants — wrap'нуть конструкцию
                 // в runtime-check (in debug). Используем statement-expression
@@ -40626,7 +40656,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     self.line(&format!("    {} {} = {}->{};", ftyc, fname, lit, fname));
                                     saved_vt.push((fname.clone(), self.var_types.insert(fname.clone(), ftyc.clone())));
                                 }
-                                let inv_c = self.emit_expr(inv_expr)?;
+                                let inv_c = match self.emit_expr(inv_expr) {
+                                    Ok(inv_c) => inv_c,
+                                    Err(e) => {
+                                        let _ = self.record_lit_ended(expr, false); // №2595
+                                        return Err(e);
+                                    }
+                                };
                                 // Plan 140.1 Ф.2 (D24 amend): location-first
                                 // format `<file>:<line>: invariant failed:
                                 // [<msg> (]<expr>[)]`.
@@ -40636,10 +40672,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // the shadow-locals bound just above). +1 indent to
                                 // align with the manual shadow-local indentation.
                                 self.indent += 1;
-                                self.emit_contract_check(
+                                let checked = self.emit_contract_check(
                                     &inv_c, "NOVA_CONTRACT_INV", &struct_name, &inv_src,
                                     &file_lit, line, inv_msg, inv_msg_expr,
-                                )?;
+                                );
+                                if let Err(e) = checked {
+                                    let _ = self.record_lit_ended(expr, false); // №2595
+                                    return Err(e);
+                                }
                                 self.indent -= 1;
                                 self.line("}");
                                 for (fname, prev) in saved_vt {
@@ -40652,6 +40692,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     }
                 }
+                self.record_lit_ended(expr, true)?; // №2595: the record exists
                 Ok(lit)
             }
 

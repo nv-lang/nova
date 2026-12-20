@@ -1,0 +1,53 @@
+// EXPECT_STDOUT 7 18
+// A local selected for a consume field survives its arm until the later field commits.
+module standalone.p2595_late_value
+import std.runtime.sync.{AtomicIntCell}
+
+type P2595ValueTicket consume value { hits AtomicIntCell, weight int }
+fn P2595ValueTicket consume @cleanup(_outcome ScopeOutcome) -> () {
+    @hits.fetch_add(@weight)
+}
+fn P2595ValueTicket consume @finish() -> () {
+    @hits.fetch_add(@weight)
+    consume @
+}
+
+type P2595Receipt consume { consume ticket P2595ValueTicket, note str }
+fn P2595Receipt consume @finish() -> () {
+    @ticket.finish()
+    consume @
+}
+
+fn p2595_note(reject bool) Fail -> str {
+    if reject { throw "late field failed" }
+    "ok"
+}
+
+fn p2595_build(hits AtomicIntCell, reject bool) Fail -> P2595Receipt {
+    P2595Receipt {
+        ticket: if reject {
+            consume a = P2595ValueTicket { hits, weight: 7 }
+            a
+        } else {
+            consume b = P2595ValueTicket { hits, weight: 11 }
+            b
+        },
+        note: p2595_note(reject),
+    }
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    for reject in [true, false] {
+        ro failed = with Fail = effect Fail {
+            fail(_message) -> never { interrupt true }
+        } {
+            consume receipt = p2595_build(hits, reject)
+            receipt.finish()
+            false
+        }
+        assert(failed == reject)
+        if reject { print("${hits.load()} ") }
+    }
+    println("${hits.load()}")
+}

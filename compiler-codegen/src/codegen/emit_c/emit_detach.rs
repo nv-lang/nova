@@ -865,6 +865,7 @@ impl CEmitter {
             c_binding.to_string()
         };
         let policy = ConsumePolicy {
+            volatile_value_type: None,
             type_name,
             c_binding: c_binding_arg,
             prev_deadline_var,

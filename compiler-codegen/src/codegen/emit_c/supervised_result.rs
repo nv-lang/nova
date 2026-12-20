@@ -41,6 +41,7 @@ impl CEmitter {
             rv.to_string()
         };
         let policy = ConsumePolicy {
+            volatile_value_type: None,
             type_name: type_name.to_string(),
             c_binding,
             prev_deadline_var: format!("_nova_sup_prevdl_{}", id),
