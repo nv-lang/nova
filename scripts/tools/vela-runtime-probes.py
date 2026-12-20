@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Run the Linux C probes against this checkout (cc, libgc-dev, libuv1-dev)."""
+"""Run Linux C probes with the system libuv or the checkout's pinned submodule."""
 
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -14,10 +15,20 @@ IDLE = "NOVA_WATCHDOG_DUMP_IDLE_SECS"
 REASON = "reason=supervised-join-idle-1s"
 
 
-def build(out):
+def build(out, vendored):
     flags = ["-I", str(CG), "-D_GNU_SOURCE", "-O1", "-UNDEBUG", "-pthread",
              "-DNOVA_USE_LIBUV=1", "-DNOVA_GC_BOEHM", "-DGC_THREADS",
              "-fstack-clash-protection", "-ffunction-sections", "-fdata-sections"]
+    uv_libs = ["-luv"]
+    if vendored:
+        source = CG / "nova_rt/libuv"
+        target = out / "libuv-build"
+        subprocess.run(["cmake", "-S", source, "-B", target, "-DBUILD_TESTING=OFF",
+                        "-DLIBUV_BUILD_SHARED=OFF", "-DCMAKE_BUILD_TYPE=Release"], check=True)
+        subprocess.run(["cmake", "--build", target, "--target", "uv_a", "--parallel", "2"],
+                       check=True)
+        flags.extend(["-I", str(source / "include")])
+        uv_libs = [target / "libuv.a", "-ldl", "-lrt"]
     units = ("fibers", "fiber_arena", "segv_diag", "alloc_boehm", "effects",
              "runtime", "eventloop", "driver")
     sources = [CG / "nova_rt" / (name + ".c") for name in units]
@@ -26,7 +37,7 @@ def build(out):
     for name in ("deadline_late_register", "vela_publish_once", "vela_idledump_ownership",
                  "vela_idledump_reset", "vela_idledump_yield_check"):
         subprocess.run(["cc", *flags, PROBES / (name + "_probe.c"), *objects,
-                        "-Wl,--gc-sections", "-lgc", "-luv", "-lm", "-o", out / name],
+                        "-Wl,--gc-sections", "-lgc", *uv_libs, "-lm", "-o", out / name],
                        cwd=out, check=True)
 
 
@@ -51,9 +62,13 @@ def expect(actual, expected):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--vendored-libuv", action="store_true",
+                        help="build and link the pinned libuv submodule with CMake")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="vela-probes-") as path:
         out = Path(path)
-        build(out)
+        build(out, args.vendored_libuv)
         expect(run(out, "vela_publish_once"), ["PASS: publish once probe checks=14 failures=0"])
         expect(run(out, "deadline_late_register"), [
             "PASS no-block stop=0 ready=0",
