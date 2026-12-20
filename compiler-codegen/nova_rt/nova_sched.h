@@ -254,6 +254,48 @@ static inline nova_bool _nova_goready_elect(mco_coro* co, NovaSpawnCtxBase** bas
     }
 }
 
+/* Only the DESC -> IDLE winner owes a dispatch. Ticketed callers hold
+ * owner_mu across this election so the wait cannot be replaced mid-CAS. */
+static inline bool nova_published_elect(mco_coro *co, NovaSpawnCtxBase *base) {
+    (void)co; /* Test hook only. */
+    for (;;) {
+        int32_t w = __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
+#ifdef NOVA_TEST_GOREADY_BEFORE_CAS
+        /* Test TU only: the word is moved between this read and the CAS. */
+        NOVA_TEST_GOREADY_BEFORE_CAS(co, base);
+#endif
+        int32_t status = w & NOVA_FW_STATUS_MASK;
+        if (status == NOVA_PARK_DESC) {
+            int32_t cur = w;
+            if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
+                                            (int32_t)NOVA_FIBER_STATE_IDLE, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                return true;
+            }
+            continue;  /* another waker, or the fiber moved on: re-read */
+        }
+        /* PARKED, RUNNING, IDLE, READY_DEFERRED: all of them can still
+         * reach G1 of nova_gopark, so all of them take the token -- the
+         * INVARIANT above. DESC was handled; DEAD takes nothing. The CAS
+         * keeps the status bits and adds the token only. The publication
+         * is already done: a CAS that fails here means the fiber moved
+         * on, and the next turn reads its new status. */
+        if (status != NOVA_PARK_DESC && status != NOVA_FIBER_STATE_DEAD
+            && !(w & NOVA_FW_TOKEN)) {
+            int32_t cur = w;
+            if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
+                                            (int32_t)(w | NOVA_FW_TOKEN), false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                return false;
+            }
+            continue;  /* the fiber moved on: re-read */
+        }
+        return false;
+    }
+}
+
+void nova_owner_wake_published(NovaOwnerTicket ticket, mco_coro *co, NovaSpawnCtxBase *base);
+
 /* ─── Wake, then publish (Vela В2: the woken pointer must be alive) ────
  *
  * For the waker whose waiter leaves on a PUBLISHED FLAG as well as on a
@@ -380,41 +422,10 @@ static inline void nova_goready_publish_to(NovaOwnerTicket ticket, mco_coro* co,
      * SIGSEGV in the arm handler). With the publication first and once,
      * it is the waker's last access to the frame. */
     publish(publish_ctx);
-    for (;;) {
-        int32_t w = __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
-#ifdef NOVA_TEST_GOREADY_BEFORE_CAS
-        /* Test TU only: the word is moved between this read and the CAS. */
-        NOVA_TEST_GOREADY_BEFORE_CAS(co, base);
-#endif
-        int32_t status = w & NOVA_FW_STATUS_MASK;
-        if (status == NOVA_PARK_DESC) {
-            int32_t cur = w;
-            if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
-                                            (int32_t)NOVA_FIBER_STATE_IDLE, false,
-                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                if (ticket.generation) nova_owner_notify(ticket);
-                else _nova_goready_dispatch(co, base);
-                return;
-            }
-            continue;  /* another waker, or the fiber moved on: re-read */
-        }
-        /* PARKED, RUNNING, IDLE, READY_DEFERRED: all of them can still
-         * reach G1 of nova_gopark, so all of them take the token -- the
-         * INVARIANT above. DESC was handled; DEAD takes nothing. The CAS
-         * keeps the status bits and adds the token only. The publication
-         * is already done: a CAS that fails here means the fiber moved
-         * on, and the next turn reads its new status. */
-        if (status != NOVA_PARK_DESC && status != NOVA_FIBER_STATE_DEAD
-            && !(w & NOVA_FW_TOKEN)) {
-            int32_t cur = w;
-            if (__atomic_compare_exchange_n(&base->_nova_park_state, &cur,
-                                            (int32_t)(w | NOVA_FW_TOKEN), false,
-                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                return;
-            }
-            continue;  /* the fiber moved on: re-read */
-        }
-        return;
+    if (ticket.generation) {
+        nova_owner_wake_published(ticket, co, base);
+    } else if (nova_published_elect(co, base)) {
+        _nova_goready_dispatch(co, base);
     }
 }
 

@@ -153,7 +153,50 @@ static void case_dead_takes_nothing(void) {
     mco_destroy(co);
 }
 
+typedef struct {
+    Publication pub;
+    NovaOwnerTicket first, next;
+} WaitChange;
+
+/* Model the cancelled sleeper leaving on CLOSED while the driver is
+ * between publication and election. The same root parks a second time. */
+static void replace_wait(void *ctx) {
+    WaitChange *change = ctx;
+    count_publication(&change->pub);
+    nova_owner_disarm(change->first);
+    change->next = nova_owner_arm(change->first.generation);
+    NovaSpawnCtxBase *base = mco_get_user_data(change->pub.co);
+    __atomic_store_n(&base->_nova_park_state, NOVA_PARK_DESC, __ATOMIC_RELEASE);
+}
+
+static void case_replaced_wait(void) {
+    uv_loop_t loop;
+    if (uv_loop_init(&loop)) exit(1);
+    nova_evloop_init();
+    _nova_current_loop = &loop;
+    NovaSpawnCtxBase base;
+    mco_coro *co = new_sleeper(&base, NOVA_FIBER_STATE_RUNNING);
+    nova_owner_enter(&base, false);
+    WaitChange change = {0};
+    change.pub.co = co;
+    change.first = nova_owner_arm(nova_owner_generation(&base));
+    nova_goready_publish_to(change.first, co, replace_wait, &change);
+    CHECK(change.pub.calls == 1, "the old wait publishes once");
+    CHECK(word_of(co) == NOVA_PARK_DESC, "a stale ticket cannot claim the next wait");
+    nova_goready_publish_to(change.next, co, count_publication, &change.pub);
+    CHECK(change.pub.calls == 2, "the new wait publishes once");
+    CHECK(word_of(co) == NOVA_FIBER_STATE_IDLE, "the current ticket wins the dispatch");
+    nova_owner_disarm(change.next);
+    nova_owner_leave();
+    mco_destroy(co);
+    uv_run(&loop, UV_RUN_DEFAULT);
+    if (uv_loop_close(&loop)) exit(1);
+    _nova_current_loop = NULL;
+    nova_evloop_close();
+}
+
 int main(void) {
+    case_replaced_wait();
     case_lost_cas_publishes_once();
     case_first_cas_wins();
     case_second_wake_changes_nothing();

@@ -1090,7 +1090,11 @@ void nova_owner_disarm(NovaOwnerTicket ticket) {
     uv_mutex_unlock(&owner_mu);
 }
 
-bool nova_owner_notify(NovaOwnerTicket ticket) {
+/* Publication can let a cancelled sleeper disarm and start another wait
+ * before the publisher reaches the park word. Validate under the same lock
+ * as disarm, before touching that word. A stale publisher must not claim
+ * DESC -> IDLE and then discard the only notification for the new wait. */
+static bool owner_wake(NovaOwnerTicket ticket, mco_coro *co, NovaSpawnCtxBase *base) {
     if (!ticket.generation) return false;
     bool found = false;
     uv_mutex_lock(&owner_mu);
@@ -1098,6 +1102,7 @@ bool nova_owner_notify(NovaOwnerTicket ticket) {
         if (slot->generation != ticket.generation) continue;
         if (ticket.wait && (ticket.slot != (uintptr_t)slot || !slot->armed ||
                             ticket.wait != slot->wait)) break;
+        if (base && !nova_published_elect(co, base)) break;
         if (slot->bell) {
             if (nova_wake_signal(slot->bell)) abort();
         } else nova_runtime_poke_bootstrap_driver();
@@ -1106,6 +1111,14 @@ bool nova_owner_notify(NovaOwnerTicket ticket) {
     }
     uv_mutex_unlock(&owner_mu);
     return found;
+}
+
+bool nova_owner_notify(NovaOwnerTicket ticket) {
+    return owner_wake(ticket, NULL, NULL);
+}
+
+void nova_owner_wake_published(NovaOwnerTicket ticket, mco_coro *co, NovaSpawnCtxBase *base) {
+    (void)owner_wake(ticket, co, base);
 }
 
 /* D441. A dedicated call has a private root, cancellation scope and loop.

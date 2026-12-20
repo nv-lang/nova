@@ -69,7 +69,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vela-probes-") as path:
         out = Path(path)
         build(out, args.vendored_libuv)
-        expect(run(out, "vela_publish_once"), ["PASS: publish once probe checks=14 failures=0"])
+        expect(run(out, "vela_publish_once"), ["PASS: publish once probe checks=18 failures=0"])
         expect(run(out, "deadline_late_register"), [
             "PASS no-block stop=0 ready=0",
             "PASS armed-not-fired stop=0 ready=0",
