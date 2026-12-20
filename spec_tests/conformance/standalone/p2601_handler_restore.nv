@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT restored
+// A partial handler can serve the operations it implements. Leaving its
+// scope restores both the outer operations and their captured environment.
+module standalone.p2601_handler_restore
+
+type Meter2601 effect {
+    fn read() -> int
+    fn limit() -> int
+}
+
+fn measure(base int) -> int {
+    with Meter2601 = effect Meter2601 {
+        read() -> int { base }
+        limit() -> int { base + 1 }
+    } {
+        assert(Meter2601.read() == base)
+        with Meter2601 = effect Meter2601 {
+            read() -> int { 7 }
+        } {
+            assert(Meter2601.read() == 7)
+        }
+        assert(Meter2601.read() == base)
+        return Meter2601.limit()
+    }
+}
+
+fn main() Io -> () {
+    assert(measure(41) == 42)
+    print("restored")
+}

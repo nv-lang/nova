@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC unhandled effect `Net.close_stream`
+// The inner handler implements read but has no close_stream operation.
+module standalone.p2601_partial_net
+
+import std.net.{Net, mock_net, TcpStream, SocketAddr, NetError}
+
+fn main() -> () {
+    with Net = mock_net() {
+        consume stream = TcpStream.connect(SocketAddr.loopback(80))!!
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] { Ok(1) }
+        } {
+            assert(Net.read(stream, [0 as u8])!! == 1)
+            stream.close()
+        }
+    }
+}

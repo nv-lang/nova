@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC unhandled effect `Gauge2601.limit`
+module standalone.p2601_partial_custom
+
+type Gauge2601 effect {
+    fn read() -> int
+    fn limit() -> int
+}
+
+fn main() -> () {
+    with Gauge2601 = effect Gauge2601 {
+        read() -> int { 7 }
+    } {
+        assert(Gauge2601.read() == 7)
+        assert(Gauge2601.limit() == 42)
+    }
+}

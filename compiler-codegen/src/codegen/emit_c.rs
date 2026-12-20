@@ -20695,8 +20695,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     "NovaVtable_{name}* _nv_h = _nova_handler_{name};",
                     name = name
                 ));
+                // A partial literal can leave this operation unset even when the
+                // effect has a handler. Never call a null slot (D62, #2601).
                 self.line(&format!(
-                    "if (!_nv_h) {{ nv_panic(nova_str_from_cstr(\"unhandled effect `{name}.{op}`: no active handler (missing `with {name} = …` around this call)\")); return ({ret}){{0}}; }} return _nv_h->{field}({args});",
+                    "if (!_nv_h || !_nv_h->{field}) {{ nv_panic(nova_str_from_cstr(\"unhandled effect `{name}.{op}`: no active handler (missing `with {name} = …` around this call)\")); return ({ret}){{0}}; }} return _nv_h->{field}({args});",
                     name = name, op = m.name, ret = ret, field = Self::mangle_field_name(&mangled), args = call_args_str
                 ));
             }
