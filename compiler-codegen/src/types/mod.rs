@@ -49,6 +49,7 @@ mod const_names; // #1488: the type of a module-level `const`/`ro` read by its b
 mod variant_ctor; // #1517: a variant constructor against the sum instance it builds
 mod static_ctor; // #2055: a generic type's bracket-less static constructor with nothing to type it
 mod numeric_change; // #1611: a value does not change numeric kind implicitly (D491)
+mod light_returns; // #2612: return sites of the current light closure
 mod assign_value; // #1611: `target = value` judged by `assignable`, as a declaration
 pub(crate) mod loop_exit_const; // №2593: a `loop` value is its exits; a constant integer expression is its value
 #[cfg(test)]
@@ -4791,6 +4792,8 @@ struct TypeCheckCtx<'a> {
     handler_lit_sites: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(ResolvedType, crate::diag::Span)>>>,
     handler_lit_bindings: std::cell::RefCell<Vec<(String, crate::ast::ExprId)>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
+    /// Return values of the current light closure, scoped by f1_expr_expected.
+    light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
     /// D485: each break contributes only to the innermost lexical loop.
     f1_loop_breaks: std::cell::RefCell<Vec<LoopExits>>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
@@ -5912,6 +5915,7 @@ impl<'a> TypeCheckCtx<'a> {
             handler_lit_sites: std::cell::RefCell::new(HashMap::new()),
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
+            light_returns: Default::default(),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
             // №279: empty pattern-variant resolved-sum-name channel; filled
             // during the check walk.
@@ -11626,7 +11630,7 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, span } => {
                 if let Some(v) = value {
                     self.f1_expr(v, gs, scope, errors);
                     self.f4_check_value(v, scope, errors);
@@ -11641,6 +11645,7 @@ impl<'a> TypeCheckCtx<'a> {
                         self.record_bare_variant_ctor(v, &ret_ty, scope);
                     }
                 }
+                self.light_exit(value.as_ref(), *span, scope, gs);
             }
             Stmt::Throw { value, .. } => {
                 self.f1_expr(value, gs, scope, errors);
@@ -12304,9 +12309,12 @@ impl<'a> TypeCheckCtx<'a> {
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
             | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
             | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
-        let outer = boundary.then(|| (self.f1_loop_breaks.take(), self.unit_block_returns.take()));
+        let outer = boundary.then(|| (
+            self.f1_loop_breaks.take(), self.unit_block_returns.take(), self.light_returns.take(),
+        ));
         self.f1_expr_inner(e, gs, scope, errors, expected);
-        if let Some((loops, returns)) = outer {
+        if let Some((loops, returns, light)) = outer {
+            self.light_returns.replace(light);
             self.f1_loop_breaks.replace(loops);
             self.unit_block_returns.replace(returns);
         }
@@ -15812,6 +15820,12 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
                 saved.extend(shadow_bound_names(&unseeded, scope, e.span));
+                let infer_result = params.is_empty() && e.id.is_set()
+                    && expected.is_none()
+                    && !self.resolved_types_buf.borrow().contains_key(&e.id);
+                if infer_result && matches!(body, ClosureBody::Block(_)) {
+                    self.light_returns.replace(Some(Default::default()));
+                }
                 match body {
                     ClosureBody::Expr(be) => {
                         self.check_ref_escape_capture(be, errors);
@@ -15829,26 +15843,27 @@ impl<'a> TypeCheckCtx<'a> {
                 // Полный bidirectional-вывод сигнатур — фаза C6; param'ные
                 // замыкания НЕ аннотируются (гадание params=int — ложь).
                 if e.id.is_set() && params.is_empty() {
-                    if let ClosureBody::Expr(be) = body {
-                        if let Some(tr) = self.infer_expr_type(be, scope) {
-                            let rt = ResolvedType::from_type_ref(&tr);
-                            if rt != ResolvedType::Unit
-                                && Self::primitive_gate(&rt)
-                                && !typeref_mentions_any(&tr, gs)
-                            {
-                                self.resolved_types_buf.borrow_mut().insert(
-                                    e.id,
-                                    ResolvedType::Func {
-                                        param_isolation: Vec::new(),
-                                        return_isolated: false,
-                                        params: vec![],
-                                        ret: Box::new(rt),
-                                        effects: vec![],
-                                        forbid: vec![],
-                                    },
-                                );
-                            }
-                        }
+                    let result = match body {
+                        ClosureBody::Expr(be) => self.infer_expr_type(be, scope)
+                            .filter(|tr| !typeref_mentions_any(tr, gs))
+                            .map(|tr| ResolvedType::from_type_ref(&tr))
+                            .filter(Self::primitive_gate),
+                        ClosureBody::Block(b) if infer_result =>
+                            self.finish_light_returns(b, scope, gs, errors),
+                        _ => None,
+                    };
+                    if let Some(rt) = result.filter(|rt| *rt != ResolvedType::Unit) {
+                        self.resolved_types_buf.borrow_mut().insert(
+                            e.id,
+                            ResolvedType::Func {
+                                param_isolation: Vec::new(),
+                                return_isolated: false,
+                                params: vec![],
+                                ret: Box::new(rt),
+                                effects: vec![],
+                                forbid: vec![],
+                            },
+                        );
                     }
                 }
             }

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2612_returned_closure_neg
+
+fn bad(flag bool) {
+    ro differing = || {
+        if flag { return 1 }
+        // nova:expect E7301 -- incompatible explicit result
+        return "wrong"
+    }
+    ro missing = || {
+        if flag { return 2 }
+        // nova:expect E7301 -- a bare return cannot supply the other value
+        return
+    }
+    ro tail = || {
+        if flag { return 3 }
+        // nova:expect E7301 -- the trailing expression must agree with explicit exits
+        "wrong"
+    }
+}
