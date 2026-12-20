@@ -22908,6 +22908,14 @@ impl<'a> TypeCheckCtx<'a> {
                             {
                                 let rt = ResolvedType::from_type_ref(&concrete);
                                 self.resolved_types_buf.borrow_mut().insert(call_id, rt);
+                            } else if self.gen_exits.borrow().is_some()
+                                && callee_gs_inner.keys().all(|n| subst.contains_key(n))
+                            {
+                                // D515: the producer can forward a call specialized
+                                // with its own parameters. Keep those parameters
+                                // symbolic in the public checker's exit type.
+                                let rt = Self::mark_type_params(ResolvedType::from_type_ref(&concrete), gs);
+                                self.resolved_types_buf.borrow_mut().insert(call_id, rt);
                             }
                         }
                         // [M-196.5-node-substs] Producer A: `subst` above is the SAME map

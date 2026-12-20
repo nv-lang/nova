@@ -6,6 +6,11 @@ import ./lib.{View, Readable, Maker, make, public_view, hold}
 
 fn relay() -> gen[View] => make(4)
 fn again() -> gen[View] => relay()
+fn forward[T](v T) -> gen[Readable[T]] => hold(v)
+fn stored[U](v U) -> gen[Readable[U]] {
+    ro result = hold[U](v)
+    result
+}
 fn pick(x gen[View]) -> int => x.read()
 fn same[T View](x T, y T) -> int => x.read() + y.read()
 
@@ -22,5 +27,9 @@ fn main() Io -> () {
     assert(maker.build().read() == 5)
     assert(hold(7).read() == 7)
     assert(hold("item").read() == "item")
+    assert(forward(21).read() == 21)
+    assert(forward("forward").read() == "forward")
+    assert(stored(18).read() == 18)
+    assert(stored("stored").read() == "stored")
     println("${a} ${b} ${c} ${d} ${e} ${f}")
 }
