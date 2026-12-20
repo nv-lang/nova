@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d102_named_free_overflow_neg
+
+type Scale { value int }
+fn Scale.of(n u8 = 3) -> Scale => { value: n as int }
+fn Scale @apply(x u8 = 1) -> int => @value * (x as int)
+fn mix(a u8 = 0, b u16 = 0) -> int => (a as int) + (b as int)
+
+fn main() Io {
+    ro factor = Scale.of()
+    println(factor.value)
+    // nova:expect E_LIT_OUT_OF_RANGE -- the named parameter has type u8
+    println(mix(b: 500, a: if true { 256 } else { 9 }))
+}

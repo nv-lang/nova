@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 510
+// EXPECT_STDOUT 755
+// EXPECT_STDOUT 10
+module standalone.d102_named_branch_literals
+
+type Scale { value int }
+fn Scale.of(n u8 = 3) -> Scale => { value: n as int }
+fn Scale @apply(x u8 = 1) -> int => @value * (x as int)
+fn mix(a u8 = 0, b u16 = 0) -> int => (a as int) + (b as int)
+
+fn main() Io {
+    ro factor = Scale.of(n: (if true { 2 } else { 3 }))
+    println(factor.apply(x: if false { 1 } else { 255 }))
+    println(mix(b: if true { 500 } else { 10 }, a: (if true { (255) } else { 0 })))
+    println(mix(a: 10))
+}

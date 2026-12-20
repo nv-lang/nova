@@ -162,7 +162,7 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
     // by copy or by pointer (sem/value_recv.nv).
     @tail_value_body = value_body_of(children)
     @report_if_default_order(children)
-    @report_if_generic_decl(children)
+    @report_if_uncompiled_generic_decl(n, children)
     @report_if_tail_has_no_value(children)
     @report_if_explicit_self_return(children)
     @report_if_decl_types_undeclared(children)

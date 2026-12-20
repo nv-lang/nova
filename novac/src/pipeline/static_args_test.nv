@@ -9,6 +9,9 @@
 //   row takes, a tie, the C name of the chosen overload (the program's and a
 //   handed type's), and a NAMED argument of a required parameter (D102).
 // Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+//   Since the i118 generics step also: a static method on a GENERIC type of
+//   the file -- read, instantiated, its C asked of the registry, and its
+//   instance form refused by name.
 // Guarded by: check-novac-module-tests, check-novac-file-size.py.
 //
 // The cells the integrator named: a static method of the PROGRAM, one HANDED
@@ -16,6 +19,11 @@
 // argument.
 
 module novac.pipeline
+
+import ../tree.{Node, NodeKind}
+import ../sem.{Ctx, FnRow, InteropTable, c_callable, decl_fn_row, file_decls, raw_row}
+import ../types.{TyId}
+import ../diag.{ice_at}
 
 test "a static method of the program: a wrong argument type is refused, a right one compiles (1650)" {
     ro defs = "type Tb { n int }\nfn Tb.row(h int) -> Tb => { n: h }\n"
@@ -100,20 +108,51 @@ test "an OVERLOADED static method of the program is narrowed by the argument typ
 test "a HANDED overloaded static method: both rows are chosen, and the body of one calls the other" {
     mut std = std_decls()
     std.push("module std.sbx\nexport type Sbx { n int }\n")
-    std.push("export fn Sbx.make(a int) -> Sbx => { n: a }\n")
-    std.push("export fn Sbx.make(s str) -> Sbx => Sbx.make(3)\n")
+    std.push("module std.sbx\nexport fn Sbx.make(a int) -> Sbx => { n: a }\n")
+    std.push("module std.sbx\nexport fn Sbx.make(s str) -> Sbx => Sbx.make(3)\n")
     ro prog = "import std.sbx.{Sbx}\nfn main() {\n ro a = Sbx.make(5)\n ro b = Sbx.make(\"q\")\n println(a.n)\n println(b.n)\n}"
     ro (good, c) = compile_to_c(prog, std)
     assert(good.len() == 0, messages(good))
-    // A type that is not the program's is the SHELL's spelling, the scheme
-    // `plain_overload_test.nv` measures on the same shape: the first overload
-    // bare, a later one with its parameter's type.
+    // With no shell implementation, the handed bodies are compiled here.
+    // Pin both calls in main and the overloaded call inside the str body.
+    assert_sbx_bodies(prog, std, "std.sbx", c)
+    // When the shell implements both rows, it supplies the bare first name
+    // and the signature-qualified second one instead.
+    assert(rows_named(prog, std, "std.sbx", "make").len() == 2, "both overloads are declared in std.sbx")
     ro by_int = static_symbol_of(prog, std, "std.sbx", "make", 0)
     ro by_str = static_symbol_of(prog, std, "std.sbx", "make", 1)
     assert(by_int == "Nova_Sbx_static_make", by_int)
     assert(by_str == "Nova_Sbx_static_make__nova_str", by_str)
-    assert(c.contains("${by_int}("), c)
-    assert(c.contains("${by_str}("), c)
+    mut shell = InteropTable.new()
+    shell.add(by_int)
+    shell.add(by_str)
+    ro (diags, linked) = compile_to_c_with(prog, parse_decls(std), shell)
+    assert(diags.len() == 0, messages(diags))
+    assert(linked.contains("a = ${by_int}("), linked)
+    assert(linked.contains("b = ${by_str}("), linked)
+    // Keep the original module-less declarations as a separate positive
+    // case. They are handed to the program but have no module for lookup.
+    mut loose = std_decls()
+    loose.push("module std.sbx\nexport type Sbx { n int }\n")
+    loose.push("export fn Sbx.make(a int) -> Sbx => { n: a }\n")
+    loose.push("export fn Sbx.make(s str) -> Sbx => Sbx.make(3)\n")
+    ro (old, original) = compile_to_c(prog, loose)
+    assert(old.len() == 0, messages(old))
+    assert_sbx_bodies(prog, loose, "", original)
+}
+
+/// Test the actual call sites. Prototypes and definitions alone would pass
+/// a check for the name followed by an open parenthesis.
+fn assert_sbx_bodies(prog str, std []str, from str, c str) -> () {
+    ro rows = rows_named(prog, std, from, "make")
+    assert(rows.len() == 2, "both handed make declarations must be present")
+    ro ctx = context(parse(tokens_of(prog)), parse_decls(std), InteropTable.new())
+    ro by_int = c_callable(ctx, rows[0], []TyId.new())
+    ro by_str = c_callable(ctx, rows[1], []TyId.new())
+    assert(by_int != by_str)
+    assert(c.contains("a = ${by_int}("), by_int)
+    assert(c.contains("b = ${by_str}("), by_str)
+    assert(c.contains("return ${by_int}("), by_int)
 }
 
 test "a NAMED argument does not reach a parameter without a default (D102: required is positional)" {
@@ -144,4 +183,126 @@ test "an OVERLOADED static method two rows of which take the call equally is ref
     assert(bad.len() == 1, messages(bad))
     assert(messages(bad).contains("more than one static method and none is more specific"), messages(bad))
     assert(!messages(bad).contains("internal compiler error"), messages(bad))
+}
+
+/// The row the FILE's own declaration named `want` owns -- read by the
+/// declaration's NODE (the one door that maps a node to its row), never by the
+/// name table, which keeps the last overload of a name.
+fn own_row_of(tree Node, ctx Ctx, want str) -> FnRow {
+    for c in file_decls(tree) {
+        if c.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(c, ctx) {
+            if ctx.fns.rows[raw_row(row)].name == want { return row }
+        } else {
+            // A declaration the collector did not read: not the row asked for.
+        }
+    }
+    ice_at("novac/src/pipeline/static_args_test.nv:169",
+           "test: the compiled file declares no readable row named `${want}`")
+}
+
+test "a static method on a GENERIC type: instantiated to C, instance form refused by name, never iced" {
+    // FOUND BY THE CORPUS BATCH 2026-08-23: `novac check` over the corpus
+    // exited rc=2 with `E_NOVAC_ICE ... leaf_kind on a branch node`. Carrier: a
+    // regression fixture of the aggregator: a static constructor declared on
+    // a generic record of the program. CAUSE: `fn P[A].mk()` puts the
+    // TYPE ARGUMENTS -- a branch -- where the mode readers expected a word.
+    // Fixed at the class (`mode_of_leaf`); the pin of the ICE lives here.
+    //
+    // The walk used to reject a row the collector had read and the instance walk
+    // could type. The refusal now covers the INSTANCE form of the same class
+    // as well as an extra method-level parameter. [INV-GUARD:
+    // check-novac-module-tests.sh]
+    ro declaration = "type Pg[A] { fst A }\n"
+    ro mk = "fn Pg[A].mk(a A) -> Self => { fst: a }\n"
+    ro main_body = "fn main() { println(1) }"
+    // CONTROL: the record alone.
+    ro (record_diags, record_c) = compile_to_c("${declaration}${main_body}", std_decls())
+    assert(record_diags.len() == 0)
+    assert(record_c != "")
+
+    // Keep the original regression input verbatim. It used to see a
+    // subset refusal at the receiver brackets even with an int result.
+    ro scalar = "${declaration}fn Pg[A].mk(a A) -> int => 1\n${main_body}"
+    ro (old_diags, old_c) = compile_to_c(scalar, std_decls())
+    assert(old_diags.len() == 0, messages(old_diags))
+    assert(old_c != "" && !old_c.contains("internal compiler error"), old_c)
+
+    // READ AND NOT CALLED: the closed boundary -- no refusal, no ice, and the
+    // C holds neither instance of `mk`. Their names are ASKED of the registry
+    // (the row under a substitution, `c_callable`), not read back out of C.
+    ro decl_only = "${declaration}${mk}${main_body}"
+    ro (decl_diags, decl_c) = compile_to_c(decl_only, std_decls())
+    assert(decl_diags.len() == 0, messages(decl_diags))
+    assert(!decl_c.contains("internal compiler error"), decl_c)
+    ro ctx = context(parse(tokens_of(decl_only)), parse_decls(std_decls()), InteropTable.new())
+    ro row = own_row_of(parse(tokens_of(decl_only)), ctx, "mk")
+    ro at_str = c_callable(ctx, row, []TyId.of(ctx.prims.str_id))
+    ro at_int = c_callable(ctx, row, []TyId.of(ctx.prims.int_id))
+    assert(at_str != at_int, "one callable, two substitutions -- and one C name")
+    assert(!decl_c.contains(at_str), "an instance of `mk` reached C for a call nobody made")
+    assert(!decl_c.contains(at_int), "an instance of `mk` reached C for a call nobody made")
+
+    // CALLED under a written substitution: exactly the instance the call
+    // names is generated and called; the other substitution is not.
+    ro called = "${declaration}${mk}fn main() {\n ro pg = Pg[str].mk(\"s\")\n println(pg.fst)\n}"
+    ro (idiags, ic) = compile_to_c(called, std_decls())
+    assert(idiags.len() == 0, messages(idiags))
+    assert(!ic.contains("internal compiler error"), ic)
+    ro called_tree = parse(tokens_of(called))
+    ro cctx = context(called_tree, parse_decls(std_decls()), InteropTable.new())
+    ro crow = own_row_of(called_tree, cctx, "mk")
+    ro called_at_str = c_callable(cctx, crow, []TyId.of(cctx.prims.str_id))
+    ro called_at_int = c_callable(cctx, crow, []TyId.of(cctx.prims.int_id))
+    assert(ic.contains("pg = ${called_at_str}("), "the static instance is not called")
+    assert(!ic.contains("${called_at_int}("), "an instance nobody called is generated")
+
+    // THE INSTANCE FORM of the same class stays refused: ONE diagnostic, its
+    // cause, at the carrier brackets of the receiver.
+    ro inst = "${declaration}fn Pg[A] @fst() -> A => @fst\n${main_body}"
+    ro (mdiags, _) = compile_to_c(inst, std_decls())
+    assert(mdiags.len() == 1, messages(mdiags))
+    assert(mdiags[0].code == "E_NOVAC_SUBSET")
+    assert(mdiags[0].message.contains("generic parameters are not compiled yet"))
+    assert(!mdiags[0].message.contains("internal compiler error"))
+    assert(mdiags[0].lo == declaration.byte_len() + "fn Pg".byte_len())
+}
+
+test "D499, every supplied argument fits the substituted static method parameter" {
+    ro head = "type Pairing[A, B] { left A, right B }\n"
+    ro mk = "fn Pairing[A, B].new(a A, b B) -> Self => { left: a, right: b }\n"
+    ro call = "fn main() {\n ro p = Pairing[int, str].new(2, 3)\n println(p.left)\n}"
+    ro (bad, c) = compile_to_c("${head}${mk}${call}", std_decls())
+    assert(bad.len() == 1 && c == "", messages(bad))
+    assert(messages(bad).contains("cannot pass `int` as argument `b` of type `str` (E7301)"), messages(bad))
+    ro ctrl = "fn main() {\n ro p = Pairing[int, str].new(2, \"ok\")\n println(p.left)\n}"
+    ro (ok, good) = compile_to_c("${head}${mk}${ctrl}", std_decls())
+    assert(ok.len() == 0 && good != "", messages(ok))
+    ro dup = "fn Pairing[A, A].new(a A, b A) -> Self => { left: a, right: b }\n"
+    ro ds = compile("${head}${dup}fn main() { println(0) }", std_decls())
+    assert(ds.len() == 1 && messages(ds).contains("generic parameters are not compiled yet"), messages(ds))
+}
+
+test "D489, static arguments are range checked under the owner substitution" {
+    ro head = "type Octet[T] { b T }\nfn Octet[T].of(b T) -> Self => { b }\n"
+    ro yes = "fn main() {\n ro n = Octet[u8].of(255)\n println(n.b)\n}"
+    ro ok = compile("${head}${yes}", std_decls())
+    assert(ok.len() == 0, messages(ok))
+    ro no = "fn main() {\n ro n = Octet[u8].of(256)\n println(n.b)\n}"
+    ro bad = compile("${head}${no}", std_decls())
+    assert(bad.len() == 1 && messages(bad).contains("E_LIT_OUT_OF_RANGE"), messages(bad))
+}
+
+test "D102, named values meet their slot even under if and grouping" {
+    ro a = "type Scale { value int }\nfn Scale.of(n u8 = 3) -> Scale => { value: n as int }\n"
+    ro b = "fn Scale @apply(x u8 = 1) -> int => @value * (x as int)\n"
+    ro c = "fn mix(a u8 = 0, b u16 = 0) -> int => (a as int) + (b as int)\n"
+    ro head = "${a}${b}${c}fn main() {\n ro f = Scale.of()\n"
+    for expr in []str.of("Scale.of(n: 256)", "f.apply(x: if false { 1 } else { 256 })",
+                         "mix(b: 500, a: if true { 256 } else { 1 })") {
+        ro bad = compile("${head} ro x = ${expr}\n}", std_decls())
+        assert(bad.len() == 1 && messages(bad).contains("E_LIT_OUT_OF_RANGE"), messages(bad))
+    }
+    ro good = compile("${head} println(mix(b: 500, a: (if true { (255) } else { 0 })))\n}", std_decls())
+    assert(good.len() == 0, messages(good))
 }

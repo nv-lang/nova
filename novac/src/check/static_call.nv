@@ -23,6 +23,7 @@ import ../sem.{is_arg_node, arg_expr_of}
 import ../sem.{branch_children, leaf_text, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
 import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
 import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
+import ../sem.{SlotBind, type_admits, lit_admits}
 import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND, FnLookup}
 import ../diag.{ice_at}
 import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow}
@@ -89,14 +90,10 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     // THE ROW, by name and written arity among the type's static methods --
     // asked BEFORE the arguments are walked, so a spelling that is not a static
     // call leaves them to the door that owns it.
-    mut written = 0
-    mut at = 0
-    for c in kids {
-        // A NAMED argument is written too (registry 1650: `Tb.row(h: "s")`
-        // counted none, and the row was refused as taking no such call).
-        written += if at > 2 && is_arg_node(c) { 1 } else { 0 }
-        at += 1
-    }
+    // A named value is written too. The shape records names and classes once,
+    // before types are available, just as on a method or a free call.
+    ro shape = unknown_args(kids, 3, @scope)
+    ro written = shape.len()
     mut row = no_row()
     mut cnt = 0
     mut named = 0
@@ -143,16 +140,17 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     // The row is KNOWN here when one static method takes this arity: each
     // argument meets its parameter's type as its expectation (part 7,
     // arg_expect.nv); several rows give none.
-    ro arg_row = if cnt == 1 { row } else { no_row() }
+    ro arg_row = if cnt == 1 && @binding_refusal(row, shape).is_none() { row } else { no_row() }
     ro pre = @expected_ids(arg_row, saved_expect)
     mut argi = 0
-    at = 0
+    mut at = 0
     for c in kids {
         if at > 2 && is_arg_node(c) {
             // A NAMED argument's value too (registry 1630: std's
             // `StringBuilder.new(cap: s.byte_len() + 2)` in `str @pad_start`);
-            // it binds by name, so it meets no positional expectation.
-            ro want = if c.kind_of() == NodeKind.NamedArg { no_ty() } else { @param_expect(arg_row, argi, pre) }
+            // it binds by name and gets its own slot's expectation.
+            ro slot = if c.kind_of() == NodeKind.NamedArg { @named_arg_slot(arg_row, shape, argi) } else { argi }
+            ro want = @static_arg_want(arg_row, slot, pre, applied)
             @type_arg_expecting(arg_expr_of(c), want)
             argi += 1
         } else {
@@ -221,6 +219,9 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     // only READS the interner -- asked before the term existed, it iced
     // ("a substituted type the checker never interned") on every generic
     // static call that fit.
+    ro slots = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
+    // SILENT-OK: a mismatch is reported with the instantiated parameter type.
+    if !@instance_args_fit(kids, row, key, slots, ids) { return true }
     // SILENT-OK: the shared D72 judge names the first unmet obligation.
     if !@bounds_hold(kids, row, ids) { return true }
     @intern_instance_sig(row, ids)
@@ -235,9 +236,11 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     } else {
         // Callable: recorded below.
     }
-    @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), ids,
-        bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key))
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), ids, slots)
     @record(e, @ctx.tys.subst(fd.ret_id, ids))
+    // A named or overloaded argument may first acquire its type here.
+    // The slot map starts at zero: the receiver is a type, not a value.
+    @adapt_literal_args(e, kids, 3, 0)
     true
 }
 
@@ -377,7 +380,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:379",
+                "novac/src/check/static_call.nv:382",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false
@@ -389,11 +392,51 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
     ro at = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)[miss].arg_row
     ro got = key[at]
     if mode_admits(p.mode, got.cls) {
-        ro gn = ty_source_name(@ctx, got.type_id)
-        ro wn = ty_source_name(@ctx, p.type_id)
-        @reject_first_leaf_of(kids, "cannot pass `${gn}` as argument `${p.name}` of type `${wn}` (E7301)")
+        @static_arg_mismatch(kids, p.name, got.type_id, p.type_id)
     } else {
         @reject_first_leaf_of(kids, mode_refusal_msg(p, got.cls))
     }
     false
+}
+
+/// An explicit owner supplies a complete substitution, including for
+/// compound parameter types. A call without one may have only a partial
+/// expectation from its result, which is not an argument to subst (D499).
+fn Checker mut @static_arg_want(row FnRow, at int, pre []TyId, applied []TyId) -> TyId {
+    if at < 0 || raw_row(row) < 0 { return no_ty() }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if applied.len() == 0 || applied.len() != fd.tparam_cnt { return @param_expect(row, at, pre) }
+    if at >= fd.param_cnt { return no_ty() }
+    ro t = @ctx.fns.params[fd.param_off + at].type_id
+    if !is_ty(t) { return no_ty() }
+    @ctx.tys.subst(t, applied)
+}
+
+/// During lookup a free parameter admits any candidate type. Once a row
+/// and its substitution are known, every supplied argument must also fit
+/// its concrete slot. Binding already validated the modes and defaults.
+fn Checker mut @instance_args_fit(kids []Node, row FnRow, key []ArgSpec, slots []SlotBind, ids []TyId) -> bool {
+    if ids.len() == 0 { return true }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    for s in 0..slots.len() {
+        ro at = slots[s].arg_row
+        if at < 0 { continue }
+        ro p = @ctx.fns.params[fd.param_off + s]
+        if !is_ty(p.type_id) || @ctx.tys.is_concrete(p.type_id) { continue }
+        ro expected = @ctx.tys.subst(p.type_id, ids)
+        ro actual = key[at]
+        if type_admits(@ctx.tys, expected, actual.type_id) || lit_admits(@ctx.tys, actual.lit, expected) {
+            continue
+        }
+        @static_arg_mismatch(kids, p.name, actual.type_id, expected)
+        return false
+    }
+    true
+}
+
+/// Diagnose both a concrete signature and an instantiated signature alike.
+fn Checker mut @static_arg_mismatch(kids []Node, param str, actual TyId, expected TyId) -> () {
+    ro gn = ty_source_name(@ctx, actual)
+    ro wn = ty_source_name(@ctx, expected)
+    @reject_first_leaf_of(kids, "cannot pass `${gn}` as argument `${param}` of type `${wn}` (E7301)")
 }

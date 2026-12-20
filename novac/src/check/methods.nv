@@ -65,25 +65,30 @@ fn Checker @method_call_key(kids []Node, recv_t TyId) -> []ArgSpec {
 /// "no such method" here, not "wrong arguments".
 fn Checker @method_arity_key(kids []Node, recv_t TyId) -> []ArgSpec {
     mut out = []ArgSpec.new()
+    @fill_method_key(kids, recv_t, out)
+    out
+}
+
+/// Fill the same arity key for lookup, argument expectations or a diagnostic.
+fn Checker @fill_method_key(kids []Node, recv_t TyId, mut out []ArgSpec) -> () {
     // The receiver is parameter zero (plan 273) and carries a CLASS: `mut b`
     // then `b.m()` selects the `mut @m` overload, which is the precedent the
     // whole mode axis generalizes from (P14 rule 2).
     ro recv_it = impl_of_proto(@ctx, recv_t)
     out.push(ArgSpec { type_id: recv_it, cls: recv_class(arg_class(kids[0], @scope)), name: "", lit: LitArg.NotLit })
     out.append(unknown_args(kids, 3, @scope))
-    out
 }
 
-/// The one row a method call can mean BEFORE its arguments are typed -- the
-/// receiver's type and the written arity -- or `no_row()`: the receiver was
-/// refused or untyped (`rmark`: refusals since its walk began), or the name
-/// and arity leave an overload set. What `@type_arg_expecting` asks.
+/// The one method row the receiver and arity can mean. Keep the key
+/// for looking up named slots (D102). A refused or untyped receiver leaves
+/// the key empty and the arguments without a parameter expectation.
 #realtime nogc
-fn Checker @method_arg_row(kids []Node, rmark int) -> FnRow {
+fn Checker @method_arg_row(kids []Node, rmark int, mut key []ArgSpec) -> FnRow {
     if @out.len() > rmark { return no_row() }
     ro recv_t = type_of(kids[0], @ctx, @scope, @chan)
     if !is_ty(recv_t) || kids[2].kind_of() != NodeKind.LeafNode { return no_row() }
-    match @res.lookup(@ctx.fns, @ctx.tys, leaf_text(kids[2]), @method_arity_key(kids, recv_t), CallForm.MethodCall) {
+    @fill_method_key(kids, recv_t, key)
+    match @res.lookup(@ctx.fns, @ctx.tys, leaf_text(kids[2]), key, CallForm.MethodCall) {
         FnFound(r) => r
         FnUnknown | FnOverloaded(_) => no_row()
     }
@@ -621,7 +626,8 @@ fn Checker mut @type_method_call(e Node) -> () {
         @value_expect = saved_expect
         return
     }
-    ro arg_row = @method_arg_row(kids, rmark)
+    mut shape = []ArgSpec.new()
+    ro arg_row = @method_arg_row(kids, rmark, shape)
     ro pre = @expected_ids(arg_row, saved_expect)
     mut argi = 1
     mut i = 0
@@ -652,8 +658,8 @@ fn Checker mut @type_method_call(e Node) -> () {
                 i += 1
                 continue
             }
-            ro want = if c.kind_of() == NodeKind.NamedArg { no_ty() } else { @param_expect(arg_row, argi, pre) }
-            @type_arg_expecting(ae, want)
+            ro slot = if c.kind_of() == NodeKind.NamedArg { @named_arg_slot(arg_row, shape, argi) } else { argi }
+            @type_arg_expecting(ae, @param_expect(arg_row, slot, pre))
             argi += 1
         } else if i > 2 && is_arg_node(c) {
             // A deferred `None` still holds its parameter's place.
@@ -764,7 +770,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     if handler == "" && !@effect_op_head(kids) { return false }
     ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:766",
+        "novac/src/check/methods.nv:772",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -772,7 +778,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:774",
+        "novac/src/check/methods.nv:780",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two

@@ -22,6 +22,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{FnRow, raw_row, slot_binding_in, branch_children}
+import ../sem.{ArgSpec, bind_slot_of, slot_is_required}
 import ../types.{TyId, no_ty, is_ty}
 
 /// The type arguments the CALL'S POSITION fixes: for each type parameter of
@@ -36,6 +37,21 @@ fn Checker @expected_ids(row FnRow, expect TyId) -> []TyId {
         out.push(if is_ty(expect) { slot_binding_in(@ctx.tys, fd.ret_id, expect, slot) } else { no_ty() })
     }
     out
+}
+
+/// A named value can take an expectation only from the slot it actually
+/// binds (D102). Ask the same allocation-free slot map as the resolver,
+/// using the key built before typing. A method key includes the receiver.
+/// Missing, required and duplicate names are diagnosed by the call.
+fn Checker @named_arg_slot(row FnRow, key []ArgSpec, at int) -> int {
+    if raw_row(row) < 0 { return -1 }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro params = @ctx.fns.params
+    for s in 0..fd.param_cnt {
+        if slot_is_required(params, fd.param_off, s) { continue }
+        if bind_slot_of(params, fd.param_off, fd.param_cnt, key, s) == at { return s }
+    }
+    -1
 }
 
 /// The expectation of the argument standing at parameter `at` of `row`: a

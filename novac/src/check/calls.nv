@@ -807,7 +807,8 @@ fn Checker mut @type_free_call(e Node) -> () {
     // THE ONE ROW this name and arity can mean, asked before the arguments are
     // typed, so each argument meets its PARAMETER's type as its expectation
     // (part 7, `@type_arg_expecting`); an overload set gives none.
-    ro arg_row = match @res.lookup(@ctx.fns, @ctx.tys, cname, free_call_key(kids, @scope), CallForm.FreeCall) {
+    ro shape = free_call_key(kids, @scope)
+    ro arg_row = match @res.lookup(@ctx.fns, @ctx.tys, cname, shape, CallForm.FreeCall) {
         FnFound(r) => r
         FnUnknown | FnOverloaded(_) => no_row()
     }
@@ -824,11 +825,11 @@ fn Checker mut @type_free_call(e Node) -> () {
     for c in kids {
         // A NAMED argument's value is typed like a positional one (registry
         // 1630): `g(2, by: s.byte_len())` left the inner call undecided, and
-        // the key's `type_of` iced on it. It binds by name, not by place: no
-        // positional expectation (part 7 of p274-carina-k1).
+        // the key's `type_of` iced on it. Its expectation comes from its
+        // named slot even when the arguments are written in reverse order.
         if !is_arg_node(c) { continue }
         ro want = if c.kind_of() == NodeKind.NamedArg {
-            no_ty()
+            @param_expect(arg_row, @named_arg_slot(arg_row, shape, argi), pre)
         } else if argi == 0 && is_ty(rep) {
             // The newtype's ONE argument meets its representation (№1705):
             // `Wrap({ n: 1 })` types `{ n: 1 }` as `Bag` before the
@@ -861,7 +862,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:863",
+        "novac/src/check/calls.nv:864",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nine 9
+// EXPECT_STDOUT 42 250
+module standalone.d499_static_owner_instances
+
+type Boxed[T] { item T }
+fn Boxed[T].wrap(item T) -> Self => { item }
+
+type Pairing[A, B] { left A, right B }
+fn Pairing[A, B].new(a A, b B) -> Self => { left: a, right: b }
+
+fn main() Io {
+    ro a = Pairing[str, int].new("nine", 9)
+    ro b = Pairing[int, u8].new(42, 250)
+    ro label = Boxed[str].wrap(a.left)
+    println("${label.item} ${a.right}")
+    println("${b.left} ${b.right}")
+}
