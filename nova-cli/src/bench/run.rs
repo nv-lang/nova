@@ -162,6 +162,8 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     emitter.set_select_endpoints(&bench_env.select_endpoints);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
+    // №2593: feed the proven-constant channel the checker populated.
+    emitter.set_proven_const_values(&bench_env.proven_const_values);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
     emitter.fixed_views.clone_from(&bench_env.fixed_views);
     emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
@@ -460,6 +462,8 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     emitter.set_select_endpoints(&bench_env.select_endpoints);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
+    // №2593: feed the proven-constant channel the checker populated.
+    emitter.set_proven_const_values(&bench_env.proven_const_values);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
     emitter.fixed_views.clone_from(&bench_env.fixed_views);
     emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);

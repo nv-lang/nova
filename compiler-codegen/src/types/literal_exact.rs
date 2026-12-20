@@ -86,11 +86,16 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         use BinOp::*;
-        if !matches!(op, Add | Sub | Mul | Div | Mod | Eq | Neq | Lt | Le | Gt | Ge) {
+        if !matches!(op, Add | Sub | Mul | Div | Mod | BitAnd | BitOr | BitXor | Eq | Neq | Lt | Le | Gt | Ge) {
             return;
         }
         for (lit, other) in [(left, right), (right, left)] {
-            if !is_number_literal(lit) || is_number_literal(other) {
+            // Keep an untyped tree exact until it meets a typed operand.
+            // Coercing its subexpressions separately can overflow before
+            // the final constant value is formed (D489, D491).
+            if !(is_number_literal(lit) || loop_exit_const::is_computed_exit(lit))
+                || numeric_change::is_const_number_expr(other)
+            {
                 continue;
             }
             let Some(ty) = self.infer_expr_type(other, scope) else { continue };
@@ -109,6 +114,10 @@ impl<'a> TypeCheckCtx<'a> {
             }
             if let Compat::OutOfRange { msg } = self.assignable(lit, &ty, gs, gs, scope) {
                 errors.push(Diagnostic::new(literal_diag(&msg), lit.span));
+            } else {
+                // The emitter cannot reconstruct the maximal exact subtree
+                // from the integer type of its containing operation.
+                self.record_proven_const(lit, &ty);
             }
         }
     }

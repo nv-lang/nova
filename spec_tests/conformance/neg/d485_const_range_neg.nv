@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d485_const_range_neg
+fn over() -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the computed exit is 256
+    loop { break 250 + 6 }
+}
+fn negative() -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- a computed -1 never fits an unsigned type
+    loop { break 0 - 1 }
+}
+fn shifted() -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- (1 << 7) + 128 is 256
+    loop { break (1 << 7) + 128 }
+}
+fn signed_over() -> i8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- 0 - 129 is below i8.MIN
+    loop { break 0 - 129 }
+}
+fn beside_minimum(b bool) -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the bare 0 fits, the computed 300 does not
+    loop {
+        if b { break 0 }
+        break 100 + 200
+    }
+}
+fn int_over() -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MAX + 1 is exactly 9223372036854775808, far above u8.MAX
+    loop { break 9223372036854775807 + 1 }
+}

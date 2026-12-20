@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.d485_const_ctor_neg
+fn tail(n int) -> Option[u8] {
+    // nova:expect E7301
+    loop { break Some(n - 45) }
+}
+fn explicit(n int) -> Option[u8] {
+    // nova:expect E7301
+    return loop { break Some(n - 45) }
+}
+fn argument(n int) -> () {
+    // nova:expect E7301
+    take(loop {
+        break Some(n - 45)
+    })
+}
+fn take(v Option[u8]) -> () {}

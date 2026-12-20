@@ -1,0 +1,55 @@
+// EXPECT_STDOUT 255 255 1 255 255 255 255 true 18446744073709551615 ok
+module standalone.d485_const_payload
+// A constructor exit whose payload is a constant takes the element type when the
+// value fits; the operands keep `int` and only the value is placed.
+fn tail() -> Option[u8] {
+    loop { break Some(300 - 45) }
+}
+fn arrow() -> Option[u8] => loop { break Some(250 + 5) }
+fn explicit(b bool) -> Option[u8] {
+    return loop { break Some(if b { 255 } else { 1 }) }
+}
+fn shadowed(n int) -> Option[u8] {
+    loop {
+        ro n u8 = 255
+        break Some(n)
+    }
+}
+fn wide_operands() -> Option[u8] {
+    loop { break Some((255 + 1) - 1) }
+}
+fn argument() -> u8 {
+    take(loop { break Some(0xFF) })
+}
+fn take(v Option[u8]) -> u8 => v ?? 0
+fn result() -> Result[int, u8] {
+    loop { break Err(300 - 45) }
+}
+fn error_channel() -> u8 {
+    match result() {
+        Err(e) => e
+        Ok(_) => 0
+    }
+}
+fn wide() -> Option[u64] {
+    loop { break Some(18446744073709551615) }
+}
+fn flag(b bool) -> Option[bool] {
+    loop { break Some(b) }
+}
+fn main() Io -> () {
+    ro a = tail()
+    ro b = arrow()
+    ro c1 = explicit(true)
+    ro c2 = explicit(false)
+    ro d = shadowed(7)
+    ro e = wide_operands()
+    ro f u8 = argument()
+    ro h = wide()
+    ro g = error_channel()
+    ro i = flag(true)
+    assert((a ?? 0) == 255 && (b ?? 0) == 255 && (c1 ?? 0) == 255 && (c2 ?? 0) == 1)
+    assert((d ?? 0) == 255 && (e ?? 0) == 255 && f == 255)
+    assert((h ?? 0) == 18446744073709551615 && i == Some(true) && g == 255)
+    println("${a ?? 0} ${b ?? 0} ${c2 ?? 0} ${d ?? 0} ${e ?? 0} ${f} ${g} ${i == Some(true)} ${h ?? 0} ok")
+}

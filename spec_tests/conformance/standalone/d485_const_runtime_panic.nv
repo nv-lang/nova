@@ -1,0 +1,11 @@
+// EXPECT_RUNTIME_PANIC division by zero
+module standalone.d485_const_runtime_panic
+// The constant has no value the evaluator can give, so into a wide `int` the exit
+// is computed as written and fails at run time, as the same division outside a loop does.
+fn divide() -> int {
+    loop { break 1 / 0 }
+}
+fn main() Io -> () {
+    ro v = divide()
+    println("${v}")
+}

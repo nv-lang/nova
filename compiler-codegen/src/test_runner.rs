@@ -3434,6 +3434,8 @@ fn codegen_to_c(
         // simple name, variant decl index)) — consulted before the name-based
         // debt_find_variant_ctx heuristics.
         emitter.set_resolved_variant_ctors(&module_env.resolved_variant_ctors);
+        // №2593: feed the proven-constant channel the checker populated.
+        emitter.set_proven_const_values(&module_env.proven_const_values);
         // Plan 172.1 U.4.3: feed the resolved-callee channel (ExprId → chosen callee
         // FnDecl.span) so codegen reads its OWN view of the chosen callee instead of
         // re-resolving the overload (§0). Stage (a): equivalence-assert (debug).

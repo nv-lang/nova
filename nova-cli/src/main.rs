@@ -5649,6 +5649,8 @@ fn cmd_build_oracle(
                 // this list in lockstep with test_runner.rs.
                 emitter.set_pattern_variant_types(&build_env.pattern_variant_types);
                 emitter.set_resolved_variant_ctors(&build_env.resolved_variant_ctors);
+                // №2593: feed the proven-constant channel the checker populated.
+                emitter.set_proven_const_values(&build_env.proven_const_values);
                 // Plan 196.5 subst channel -- same omission, same fix.
                 emitter.set_node_substs(&build_env.node_substs);
                 // Окно p401b-p67-class: same per-unit panic net test_runner.rs

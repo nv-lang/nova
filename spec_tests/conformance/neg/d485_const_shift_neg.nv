@@ -1,0 +1,27 @@
+// EXPECT_COMPILE_ERROR E_IMPLICIT_NARROWING
+module neg.d485_const_shift_neg
+// A constant is proven only when every step of it is exact (D489). A shift
+// count is the one an `int` operand is defined for, and a shift that would
+// lose a bit of its result is not a value: such an exit keeps the judgement of
+// a computed `int` at a sized position. It must not come out as the negative
+// number a bare shift-count check (`checked_shl`) hands back for 2^127.
+fn shift_losing_a_bit() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING -- (3 * 2^63) << 63 is 3 * 2^126, one bit past the exact value
+    loop { break (3 << 63) << 63 }
+}
+fn product_past_the_value() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING -- (3 * 2^63) * 2^63 is the same 3 * 2^126
+    loop { break (3 << 63) * (1 << 63) }
+}
+fn sum_past_the_value() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING -- 2^126 + 2^126 is 2^127, the sign bit of the exact value
+    loop { break ((1 << 63) << 63) + ((1 << 63) << 63) }
+}
+fn shift_count_too_wide() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING -- a shift by 64 is not defined for the `int` operands
+    loop { break 255 << 64 }
+}
+fn shift_count_of_a_nested_shift() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING -- 2^100 is exact as a number and not a shift an `int` operand has
+    loop { break (1 << 100) << 1 }
+}

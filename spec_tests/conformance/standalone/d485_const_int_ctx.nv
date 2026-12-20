@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 255 4611686018427387904 -4 9223372036854775807 -9223372036854775808 18446744073709551615 ok
+module standalone.d485_const_int_ctx
+// A computed constant the checker proved for an `int`/`i64` position is its value wherever
+// it stands: the operands may overflow on the way (`i64::MAX + 1`), the value does not.
+fn take(v int) -> int => v
+fn argument() -> int { take((9223372036854775807 + 1) - 1) }
+fn tail() -> int { (9223372036854775807 + 1) - 1 }
+fn payload() -> Option[int] { Some((9223372036854775807 + 1) - 1) }
+// The proven part is the constant subexpression only: it is MAX, then `- n + n` is
+// typed arithmetic (D491) and stays exact. `... + n - n` would be MAX + 5 first and
+// must trap -- that is `d485_const_typed_first_op_panic`.
+fn part(n int) -> int { (9223372036854775807 + 1) - 1 - n + n }
+fn sized(v i64) -> i64 => v
+fn minimum() -> i64 { sized(0 - 9223372036854775807 - 1) }
+fn main() Io -> () {
+    ro a = argument()
+    ro b = tail()
+    ro c = payload()
+    ro d = part(5)
+    ro e u8 = 300 - 45
+    ro f int = 1 << 62
+    ro g int = -7 >> 1
+    ro h i64 = 9223372036854775807
+    ro i = minimum()
+    ro k uint = 18446744073709551615
+    assert(a == 9223372036854775807 && b == a && (c ?? 0) == a && d == a)
+    assert(e == 255 && f == 4611686018427387904 && g == -4)
+    assert(h == 9223372036854775807 && i == -9223372036854775807 - 1 && k == 18446744073709551615)
+    println("${a} ${b} ${c ?? 0} ${d} ${e} ${f} ${g} ${h} ${i} ${k} ok")
+}

@@ -1,0 +1,18 @@
+// EXPECT_STDOUT 255 9223372036854775807 7 255 255 255
+// Computed and bare payloads must use the same Option instance as the target.
+module standalone.d485_const_signed_option
+
+fn via_loop() -> Option[i64] { loop { break Some(300 - 45) } }
+fn via_arg(x Option[i64]) -> i64 => x ?? 0
+fn via_tail() -> Option[i64] { Some(300 - 45) }
+fn via_return() -> Option[i64] { return Some(300 - 45) }
+
+fn main() Io -> () {
+    ro a = via_loop() ?? 0
+    ro b Option[i64] = loop { break Some((9223372036854775807 + 1) - 1) }
+    ro c Option[i64] = loop { break Some(7) }
+    ro d = via_arg(Some(300 - 45))
+    ro e = via_tail() ?? 0
+    ro f = via_return() ?? 0
+    println("${a} ${b ?? 0} ${c ?? 0} ${d} ${e} ${f}")
+}

@@ -50,6 +50,7 @@ mod variant_ctor; // #1517: a variant constructor against the sum instance it bu
 mod static_ctor; // #2055: a generic type's bracket-less static constructor with nothing to type it
 mod numeric_change; // #1611: a value does not change numeric kind implicitly (D491)
 mod assign_value; // #1611: `target = value` judged by `assignable`, as a declaration
+pub(crate) mod loop_exit_const; // №2593: a `loop` value is its exits; a constant integer expression is its value
 #[cfg(test)]
 mod handler_scope_tests;
 
@@ -1025,6 +1026,11 @@ pub struct ModuleEnv {
     /// exclusive. Lifted from `TypeCheckCtx::resolved_variant_ctors_buf`
     /// after the check pass (mirrors `pattern_variant_types`).
     pub resolved_variant_ctors: HashMap<crate::ast::ExprId, (String, usize)>,
+    /// №2593 (D485 §3, D489): computed integer constants the checker proved fit
+    /// their position (`ExprId` to exact `i128` value). The emitter materializes
+    /// exactly these, as a literal of the target type; anything absent is emitted
+    /// as before. Lifted from `TypeCheckCtx::proven_const_values_buf`.
+    pub proven_const_values: HashMap<crate::ast::ExprId, i128>,
     /// Registry 221.1 #1260: per-expr sum-coercion kind channel. When `assignable`
     /// accepts an expression by the D55 single-wrapper SUM rule, the checker's own
     /// verdict about that expression's `WrapKind` (from the scope-aware
@@ -2351,6 +2357,8 @@ fn check_module_impl(
     env.pattern_variant_types = type_check_ctx.pattern_variant_types_buf.take();
     // №658: lift the bare-variant-ctor channel (mirrors pattern_variant_types).
     env.resolved_variant_ctors = type_check_ctx.resolved_variant_ctors_buf.take();
+    // №2593: lift the proven-constant channel (mirrors resolved_variant_ctors).
+    env.proven_const_values = type_check_ctx.proven_const_values_buf.take();
     // #1260: lift the sum-coercion kind channel (read by `annotate_map_literals`).
     env.sum_slots = type_check_ctx.sum_slots_buf.take();
     env.sum_name_wraps = type_check_ctx.sum_name_wraps_buf.take();
@@ -4825,6 +4833,10 @@ struct TypeCheckCtx<'a> {
     sum_slots_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     sum_name_wraps_buf: std::cell::RefCell<HashMap<Span, SumNameWrap>>,
     sum_wrap_kinds_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, WrapKind>>,
+    /// №2593: the proven-constant channel (computed integer constant `ExprId` to
+    /// its exact `i128` value), written only where `record_proven_const` judged that
+    /// value against a position's type. Lifted into `ModuleEnv.proven_const_values`.
+    proven_const_values_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, i128>>,
     fixed_views: std::cell::RefCell<HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>>,
     /// Registry 221.1 #1451/#1452: lifted into `ModuleEnv.coerce_sites` (see there).
     coerce_sites_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, coerce_door::CoerceSite>>,
@@ -5909,6 +5921,7 @@ impl<'a> TypeCheckCtx<'a> {
             sum_slots_buf: Default::default(),
             sum_name_wraps_buf: Default::default(),
             sum_wrap_kinds_buf: std::cell::RefCell::new(HashMap::new()),
+            proven_const_values_buf: std::cell::RefCell::new(HashMap::new()),
             fixed_views: Default::default(),
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
@@ -11615,11 +11628,14 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     let rt = self.infer_expr_type(v, scope).map(|t| ResolvedType::from_type_ref(&t))
                         .or_else(|| self.resolved_types_buf.borrow().get(&v.id).cloned())?;
+                    // №2593 (D485 §3): a value with no type of its own (a bare
+                    // literal, a constant integer expression) takes the expected type
+                    // when it fits, and is as flexible as a literal when the exits join.
+                    let flexible = loop_exit_const::exit_value(v);
                     let rt = expected.as_ref().map(ResolvedType::from_type_ref)
-                        .filter(|target| Self::bare_int_literal_value(v)
-                            .is_some_and(|n| Self::literal_fits_scalar(n, target)))
+                        .filter(|target| flexible.is_some_and(|n| Self::literal_fits_scalar(n, target)))
                         .unwrap_or(rt);
-                    Some((rt, Self::bare_int_literal_value(v)))
+                    Some((rt, flexible))
                 });
                 let mut frames = self.f1_loop_breaks.borrow_mut();
                 if value.is_some() && frames.last().is_some_and(|f| !f.accepts_value) {
@@ -24897,6 +24913,9 @@ impl<'a> TypeCheckCtx<'a> {
             }
             _ => {}
         }
+        // №2593: a computed constant that fits this position is proven here, for
+        // the emitter to materialize as a literal of the position's type.
+        self.record_proven_const(value, expected);
         self.note_expected_lock_callback(value, expected);
         match &value.kind {
             ExprKind::Loop { body, .. } => {
@@ -24910,8 +24929,10 @@ impl<'a> TypeCheckCtx<'a> {
                     let Some(v) = v else { incompatible = true; return false };
                     saw_value = true;
                     self.materialize_literal_coercion(v, expected);
-                    incompatible |= if let Some(n) = Self::bare_int_literal_value(v) {
-                        !Self::literal_fits_scalar(n, &rt)
+                    // №2593 (D485 §3): a constant integer expression is
+                    // contextualized by its value; its operands keep `int`.
+                    incompatible |= if let Some(n) = loop_exit_const::exit_value(v) {
+                        !Self::literal_fits_scalar(i128::from(n), &rt)
                     } else {
                         !matches!(self.resolved_types_buf.borrow().get(&v.id),
                             Some(found) if *found == rt || *found == ResolvedType::Never)
@@ -25061,7 +25082,11 @@ impl<'a> TypeCheckCtx<'a> {
                                         let rt = ResolvedType::from_type_ref(g);
                                         Self::ctor_arg_concrete(&rt)
                                     });
-                                if all_concrete {
+                                // №2593: the constructor takes the expected type only
+                                // when its payload can. A payload of a proven other
+                                // numeric type (`Some(n - 45)`, `n int`, for `Option[u8]`)
+                                // does not narrow inside the constructor.
+                                if all_concrete && loop_exit_const::payload_takes_elem(self, args[0].expr(), elem) {
                                     let rt = ResolvedType::from_type_ref(expected);
                                     self.resolved_types_buf.borrow_mut().insert(value.id, rt);
                                 }
@@ -25823,6 +25848,13 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        // №2593 (D485 §3): the return type reaches a `loop` tail before the tail
+        // is judged, as it reaches the exits of `return loop { … }` in the walk:
+        // a constructor exit takes it (`break Some(1)` for `Option[u8]`).
+        if matches!(e.kind, ExprKind::Loop { .. }) {
+            self.materialize_literal_coercion(e, ret);
+            self.record_bare_variant_ctor(e, ret, scope);
+        }
         // #1451: a container whose own value reaches `ret` through `#coerce` is
         // coerced whole, like the same value in a `let`.
         if self.coerce_return_container(e, ret, gs, scope) {
@@ -27839,6 +27871,19 @@ impl<'a> TypeCheckCtx<'a> {
                 if let ExprKind::Ident(ctor) = &func.kind {
                     if let Some(elem) = ctor_payload_expected(ctor, expected) {
                         let payload = args[0].expr();
+                        // №2593 (D485 §3): a constant integer expression
+                        // (`Some(255 + 1)`) is judged by its exact value through the
+                        // same range rule; `Some(256)` stays the bare literal it is.
+                        if loop_exit_const::is_computed_exit(payload) {
+                            if let Some(n) = loop_exit_const::const_int_value(payload) {
+                                if let c @ Compat::OutOfRange { .. } = loop_exit_const::const_compat(
+                                    n,
+                                    &ResolvedType::from_type_ref(elem),
+                                ) {
+                                    return c;
+                                }
+                            }
+                        }
                         let is_bare_lit = matches!(&payload.kind, ExprKind::IntLit(_))
                             || matches!(&payload.kind, ExprKind::Unary { op: UnOp::Neg, operand }
                                 if matches!(operand.kind, ExprKind::IntLit(_)));
@@ -27857,6 +27902,30 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::RecordLit { type_name: None, fields, .. } => {
                 if let Some(v) = self.anon_record_lit_compat(expr, fields, expected, expr_gs, exp_gs, scope) {
                     return v;
+                }
+            }
+            // №2593 (D489): a computed constant integer expression is its exact
+            // value at every position, not only as a `loop` exit: a value the
+            // position cannot hold is refused here, as a bare literal is.
+            ExprKind::Binary { .. } if loop_exit_const::is_computed_exit(expr) => {
+                if let Some(n) = loop_exit_const::const_int_value(expr) {
+                    if let c @ Compat::OutOfRange { .. } =
+                        loop_exit_const::const_compat(n, &ResolvedType::from_type_ref(expected))
+                    {
+                        return c;
+                    }
+                }
+            }
+            // №2593 (D485 §3): a loop with an exit that is not a bare literal is its
+            // exits, each judged against the position (see `loop_exit_const`).
+            ExprKind::Loop { body, .. } if Self::literal_tails(expr).is_none() => {
+                if let Some(verdict) = self.const_exits_compat(body, expected, expr_gs, exp_gs, scope) {
+                    return verdict;
+                }
+                // A loop with any other exit: every tail of every exit is judged
+                // as the same value written directly here (`exit_refusal`).
+                if let Some(verdict) = self.exit_refusal(expr, expected, expr_gs, exp_gs, scope) {
+                    return verdict;
                 }
             }
             // #1692 (D489): an `if`/`match` value made of numeric literals is its literals.

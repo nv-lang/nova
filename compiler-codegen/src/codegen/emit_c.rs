@@ -20,6 +20,7 @@ mod detach_eager; // №2058: a detach-captured mut local boxed at its declarati
 // №658: setter + channel-first lookup of `resolved_variant_ctors` live in the
 // child module (same ratchet rule; see its doc). Field + two consult sites stay.
 mod variant_ctor_channel;
+mod proven_const;
 mod variant_ctor_disarm; // #666, see its doc
 mod literal_contains;
 mod sum_placement;
@@ -1443,6 +1444,7 @@ pub struct CEmitter {
     /// heuristics (emit_call + `infer_expr_c_type` Channel 6); ANY miss falls
     /// back to those untouched (strangler-fig, mirrors the 196 channels).
     resolved_variant_ctors: std::collections::HashMap<crate::ast::ExprId, (String, usize)>,
+    proven_const_values: std::collections::HashMap<crate::ast::ExprId, i128>,
     /// Plan 196.5 Stage-A: the subst-value channel (call-site `ExprId` → ordered
     /// `(generic-param name → concrete ResolvedType)`) the checker populated
     /// (`ModuleEnv.node_substs`). Mirrors `resolved_callees`'s plumbing. Stage-B1
@@ -3189,6 +3191,7 @@ impl CEmitter {
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
             resolved_variant_ctors: std::collections::HashMap::new(),
+            proven_const_values: std::collections::HashMap::new(),
             node_substs: std::collections::HashMap::new(),
             fn_ret_by_span: std::collections::HashMap::new(),
             proven_overflow_sites: std::collections::HashSet::new(),
@@ -37180,7 +37183,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .ok_or("valued break without a loop result")?;
                     self.mark_return_branches(v);
                     let moves = self.collect_reconsume_disarm_names(v, &self.reconsume_active_names());
-                    let val = if moves.is_empty() || matches!(v.kind, ExprKind::Ident(_)) {
+                    let val = if let Some(literal) = self.proven_const_literal(v.id, &ty) {
+                        literal
+                    } else if crate::types::loop_exit_const::is_computed_exit(v) {
+                        // Not in the channel (no exact value, `1 / 0`): computed by
+                        // its own checked `int` operands, as before this change.
+                        self.emit_expr(v)?
+                    } else if moves.is_empty() || matches!(v.kind, ExprKind::Ident(_)) {
                         self.emit_expr_with_target_type(v, &ty)?
                     } else {
                         self.emit_expr_with_reconsume_disarm(v, &moves)?
@@ -37985,7 +37994,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let inner = target_ty_c
                             .strip_prefix("NovaOpt_")
                             .unwrap_or(target_ty_c);
-                        if Self::is_typed_integer(inner) {
+                        // The arithmetic promotion table excludes i64, but a
+                        // constructor must retain the named payload type. An
+                        // exact expression still defaults to nova_int without
+                        // its context and would build a different Option struct.
+                        if Self::is_typed_integer(inner) || inner == "int64_t" {
                             let arg_v = self
                                 .emit_expr_with_target_type(args[0].expr(), inner)?;
                             self.register_novaopt_decl(inner, inner);
@@ -38132,6 +38145,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
+        // №2593: a constant the checker proved here is its value (`proven_const.rs`),
+        // for the wide types too (`int`, `i64`): computed by its operands, `(i64::MAX + 1) - 1`
+        // overflowed at run time for a value the checker had just proven to fit.
+        // Consulted before the typed-integer gate; nothing else is in the channel.
+        if let Some(literal) = self.proven_const_literal(expr.id, target_ty_c) {
+            return Ok(literal);
+        }
         // Только typed-integer target пропагируем — для nova_int/struct/etc.
         // обычный emit_expr уже корректен.
         if !Self::is_typed_integer(target_ty_c) {
@@ -38263,6 +38283,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// node).
     fn emit_expr(&mut self, expr: &Expr) -> Result<String, String> {
         self.disarm_auto_cleanup_receiver_call(expr);
+        // №2593 (D489): a computed constant the checker proved for an `int`/`i64`
+        // position is its value wherever it is emitted -- a call argument, a
+        // return tail, a constructor payload, a part of a larger expression --
+        // not only where a sized type asks for it: computed by its operands,
+        // `(i64::MAX + 1) - 1` overflowed at run time. Only channel entries change.
+        if let Some(literal) = self.proven_int_const_literal(expr) {
+            return Ok(literal);
+        }
         // #1627 (D484): a call whose later operand writes statements evaluates
         // the earlier operands first, in order -- see `emit_c/eval_order.rs`.
         if let Some(ordered) = self.order_operands(expr)? {
@@ -43362,6 +43390,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             //   только одну сторону, вторая берётся из rt. Fallback на
             //   legacy flow если rt не Result-like.
             if name == "Some" && args.len() == 1 {
+                if let Some((ty, literal)) = self.proven_option_payload(call_id, args[0].expr().id) {
+                    self.register_novaopt_decl(ty, ty);
+                    return Ok(self.option_some_expr(ty, &literal));
+                }
                 let arg_ty = self.infer_expr_c_type(args[0].expr());
                 let arg_v = self.emit_expr(args[0].expr())?;
                 if !arg_ty.is_empty() && arg_ty != "void*" {

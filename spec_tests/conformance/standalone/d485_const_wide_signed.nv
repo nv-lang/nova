@@ -1,0 +1,35 @@
+// A computed constant at a wide position is its exact value: the operands may
+// overflow `int` on the way (`i64::MAX + 1`), the value does not.
+// EXPECT_STDOUT 9223372036854775806 18446744073709551614 9223372036854775807 255000000000000000 -9223372036854775808 -9223372036854775808 9223372036854775807 0 18446744073709551614 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775806 ok
+module standalone.d485_const_wide_signed
+fn a() -> int { loop { break 9223372036854775807 - 1 } }
+fn b() -> uint { loop { break 18446744073709551615 - 1 } }
+fn c() -> uint { loop { break 18446744073709551615 / 2 } }
+fn d() -> int { loop { break (300 - 45) * 1000000000000000 } }
+fn e() -> i64 { loop { break 0 - 9223372036854775807 - 1 } }
+fn f() -> i64 { loop { break -9223372036854775807 - 1 } }
+fn g() -> int { loop { break (9223372036854775807 + 1) - 1 } }
+fn h() -> int { loop { break (9223372036854775807 + 1) * 2 - 18446744073709551615 - 1 } }
+fn j() -> Result[uint, int] { loop { break Ok(18446744073709551615 - 1) } }
+fn main() Io -> () {
+    ro ra = a()
+    ro rb = b()
+    ro rc = c()
+    ro rd = d()
+    ro re = e()
+    ro rf = f()
+    ro rg = g()
+    ro rh = h()
+    ro rj = j()
+    ro rk = k()
+    ro rl = l()
+    ro rm = m()
+    ro rn = n()
+    assert(rk == 9223372036854775807 && rl == 9223372036854775807 && rn == 9223372036854775806)
+    assert(re == -9223372036854775807 - 1 && (rm ?? 0) == 9223372036854775807)
+    println("${ra} ${rb} ${rc} ${rd} ${re} ${rf} ${rg} ${rh} ${rj ?? 0} ${rk} ${rl} ${rm ?? 0} ${rn} ok")
+}
+fn k() -> int { loop { break (9223372036854775807 + 1) - 1 } }
+fn l() -> i64 { loop { break (9223372036854775807 + 1) - 1 } }
+fn m() -> Option[int] { loop { break Some((9223372036854775807 + 1) - 1) } }
+fn n() -> i64 { loop { break (9223372036854775807 + 1) - 2 } }
