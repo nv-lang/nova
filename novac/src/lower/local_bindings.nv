@@ -332,7 +332,8 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
         }
         if parameter {
             ro name = if b.name == RECV_BINDING { RECV_C_NAME } else { c_ident(b.name) }
-            @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name, indirect: b.indirect)
+            ro place = if b.indirect { "(*${name})" } else { name }
+            @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name, access: place)
         } else {
             // A body binding gets its local when lowered, not a reserved formal name.
         }

@@ -34,7 +34,7 @@ import ../sem.{c_tag, c_maker, VariantRow, raw_vrow, no_vrow, call_arg_at, raw_r
 import ../sem.{is_value_record, slice_shape_of, is_value_sum, is_payload_free_sum, row_recv_by_pointer}
 import ../sem.{row_returns_recv_pointer}
 import ../builtins.{EQUAL_METHOD, RECV_C_NAME, VEC_INDEX_METHOD, PANIC_FN}
-import ../builtins.{is_print_fn}
+import ../builtins.{is_print_fn, option_variant}
 import ../types.{TyId, is_ty}
 import ../sem.{prim_row_of, is_int_prim}
 import ../sem.{is_const_int_expr}
@@ -897,7 +897,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         } else if is_option_equality(op) && @is_option_inst(@out.type_of(kids[0].id_of())) {
             // The checker admits only a comparison against bare None. Read
             // the other operand exactly once, including a call or an index.
-            ro left_none = kids[0].kind_of() == NodeKind.Name && expr_leaf_name(kids[0]) == "None"
+            ro left_none = kids[0].kind_of() == NodeKind.Name && expr_leaf_name(kids[0]) == option_variant(false)
             ro operand = if left_none { kids[2] } else { kids[0] }
             @emit_none_comparison(operand, op_is_not_equal(op))
         } else if is_sum_equality(op, @ctx, @out.type_of(kids[0].id_of())) {

@@ -21,6 +21,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../types.{no_ty, is_ty}
+import ../sem.{embed_utf8_bad_at}
 import ../sem.{is_arg_node, arg_expr_of, branch_children, leaf_text, leaf_kind, interp_slices, slice_term_of}
 import ../sem.{EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE, embed_dir_of, embed_lit_path, raw_row}
 import ../builtins.{SIZE_OF_FN, ASSERT_FN, PANIC_FN, embed_name, BYTE_TYPE}
@@ -156,7 +157,7 @@ fn Checker mut @type_embed(e Node, kids []Node, name str) -> () {
 /// CALL, not of the row. Then the type is `str` and the row is noted: the
 /// emitter prints the pooled string literal from it (emit_c/emit_embed.nv).
 fn Checker mut @type_embed_str(e Node, kids []Node, path str, row int) -> () {
-    ro bad = @ctx.embeds.utf8_bad_at(row)
+    ro bad = embed_utf8_bad_at(@ctx.embeds, row)
     if bad >= 0 {
         @reject_first_leaf_of(kids, "embedded file `${path}` is not valid UTF-8 (first invalid byte at offset ${bad}) -- `embed_str` requires text content; use `embed(...)` for raw bytes (E_EMBED_NOT_UTF8, D412 amendment)")
         return

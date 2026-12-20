@@ -267,7 +267,7 @@ fn harvest_types(decls []Node, imports []RelativeModule, mut types []TypeDef, mu
 /// private ones of other modules, each under its module (`DefTable` home).
 fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDef, mut gates []str, mut defs DefTable,
                       mut tys Interner, mut fx EffectTable, own_module str, privates bool) -> () {
-    mut effects = []Node.new()
+    mut effect_decls = []Node.new()
     for d in decls {
         // WHICH declarations of this file other modules may NAME (D281, registry
         // 221.1 #1491): the exported ones -- a type not exported is its module's
@@ -375,7 +375,7 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
                                      gate_cnt: push_gates(gates, decls_here, c.id_of()),
                                      copy_pinned: false,
                                      must_consume: false, share: false, rows: TypeRows.NoRows })
-                effects.push(c)
+                effect_decls.push(c)
                 continue
             }
             // AFTER the effect test on purpose: `type Fs effect { .. }` reads as a
@@ -414,7 +414,7 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
     }
     // Resolve operation signatures after all names of this visibility are
     // registered. The return type may live in a later file of the module.
-    for decl in effects {
+    for decl in effect_decls {
         fill_harvested_effect_ops(fx, decl, leaf_text(branch_children(decl)[1]), types, defs, tys)
     }
 }

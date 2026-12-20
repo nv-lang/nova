@@ -10,11 +10,11 @@
 //       about any other slot.
 // Used by: check/exprs.nv (the InterpStr arm, after the slot is typed; the
 //          slot's spec is read by sem/interp_spec.nv).
-// Guarded by: check/interp_debug_test.nv, check-novac-ice-messages.
+// Guarded by: nova test novac/src/check/interp_debug_test.nv.
 //
 // THE CLASS this door closes: a written `:?` used to be ONE blanket refusal
 // (`INTERP_SPEC_MSG`, "a format specifier ... is not compiled yet"), made
-// before the slot was typed. Now the slot is judged by its TYPE, through
+// before typing. Now @judge_debug_slot checks the inferred type through
 // the Debug route and never through Display (a str under Debug is quoted
 // and escaped; Display would print it bare and compile clean).
 

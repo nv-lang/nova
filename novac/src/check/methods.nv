@@ -191,7 +191,7 @@ fn Checker mut @refuse_method_call(e Node, t Token, key []ArgSpec) -> () {
             // CLASS -- so a receiver-and-arity match whose only fault is a
             // `mut`/`ro`/`consume` mismatch (P14) reached this arm too, and
             // "no such method" named the wrong axis. When the one known
-            // method's own receiver already fits (checked by `only_row_of` +
+            // method's own receiver already fits (checked by candidate filtering +
             // `@binding_refusal` above), `@refuse_arg_type` names the real
             // slot -- type or class.
             if raw_row(single_row) >= 0 {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// D60: a spread copies the whole record, including its type arguments.
+// Donor: none -- D60 rules 1 and 5 require identical source and destination types.
+// Role: check a spread against the complete constructed instance.
+// Used by: binds.nv for an explicit or inferred record constructor.
+// Guarded by: acceptance probes for generic record spreads and nominal mismatches.
 
 module novac.check
 

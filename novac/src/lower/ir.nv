@@ -736,8 +736,8 @@ export fn FnBuilder mut @remember_source_binding(identity int, l Local) -> () {
 
 /// Parameters reserve names without changing locals.len-based temporary numbering.
 export fn FnBuilder mut @reserve_source_parameter(identity int, scope int, source_name str, c_name str,
-                                                  indirect bool = false) -> () {
-    ro place = if indirect { "(*${c_name})" } else { c_name }
+                                                  access str = "") -> () {
+    ro place = if access == "" { c_name } else { access }
     ro parameter = BindingParameter { identity, scope, source_name, c_name, place }
     ro at = @parameter_index.find(identity)
     if at >= 0 {

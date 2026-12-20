@@ -27,7 +27,7 @@ module novac.emit_c
 
 import ../tree.{Node}
 import ../types.{TyId, is_ty}
-import ../builtins.{OPTION_SOME_VARIANT}
+import ../builtins.{option_variant}
 import ../sem.{VariantRow, raw_vrow, c_shell_tag, c_maker, c_struct, is_shell_applied_sum}
 import ../sem.{c_type, call_arg_at, is_shell_outcome}
 import ../sem.{c_instance_maker}
@@ -52,7 +52,7 @@ fn Emitter @applied_sum_tag_after(scr_ty TyId, vrow VariantRow) -> str {
     if @is_option_inst(scr_ty) {
         // The Option door spells "<operand><access>"; asked with an empty
         // operand, it answers the access alone.
-        if @ctx.variant_rows[raw_vrow(vrow)].name == OPTION_SOME_VARIANT {
+        if @ctx.variant_rows[raw_vrow(vrow)].name == option_variant(true) {
             return @option_some_test(scr_ty, "")
         }
         return @option_none_test(scr_ty, "")

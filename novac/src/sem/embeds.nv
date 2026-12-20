@@ -88,9 +88,9 @@ export fn EmbedTable @len_at(i int) -> int => @len[i]
 /// or -1 when it is all valid -- `embed_str`'s one extra question (D412
 /// amendment: E_EMBED_NOT_UTF8 names this offset). Asked only of a READ row.
 /// The decode is std's (`[]u8.to_str()`); the str it builds is not kept.
-export fn EmbedTable @utf8_bad_at(i int) -> int {
-    ro stop = @off[i] + @len[i]
-    match @data[@off[i]..stop].to_str() {
+export fn embed_utf8_bad_at(rows EmbedTable, i int) -> int {
+    ro stop = rows.off[i] + rows.len_at(i)
+    match rows.data[rows.off[i]..stop].to_str() {
         Ok(_) => {
             // Valid: the str is not kept, the question was yes or no.
             0 - 1
@@ -104,11 +104,11 @@ export fn EmbedTable @utf8_bad_at(i int) -> int {
 /// Spell a validated row for the literal pool. Fixed-width octal preserves
 /// every byte including NUL, quotes, backslashes, dollar signs and newlines.
 /// An adjacent digit cannot change the length of the preceding escape.
-export fn EmbedTable @str_lit(i int) -> str {
+export fn embed_text_literal(rows EmbedTable, i int) -> str {
     consume out = StringBuilder.new()
     out.append("\"")
-    for k in 0..@len[i] {
-        ro b = @byte_at(i, k) as int
+    for k in 0..rows.len_at(i) {
+        ro b = rows.byte_at(i, k) as int
         append_octal_byte(out, b)
     }
     out.append("\"")

@@ -32,7 +32,7 @@ module novac.emit_c
 import ../tree.{Node}
 import ../types.{TyId, is_ty}
 import ../lower.{no_local}
-import ../builtins.{TypeKind, OPTION_SUM, OPTION_SOME_TAG_C, OPTION_NONE_TAG_C}
+import ../builtins.{TypeKind, OPTION_SUM, option_tag}
 import ../sem.{c_type, decl_of_ty, c_is_pointer}
 
 /// Is this type an INSTANCE of the language's Option -- the shell's
@@ -57,7 +57,7 @@ fn Emitter mut @emit_option_some(inst TyId, payload Node) -> () {
     if @option_payload_is_pointer(inst) {
         @body.append("((${ct}){.value = (")
     } else {
-        @body.append("((${ct}){.tag = ${OPTION_SOME_TAG_C}, .value = (")
+        @body.append("((${ct}){.tag = ${option_tag(true)}, .value = (")
     }
     // A payload the lowering laid down first (`unsafe { .. }`, an `if`, a
     // `??` -- `@hoist_sealed_args`) is READ from its local, exactly as
@@ -78,7 +78,7 @@ fn Emitter mut @emit_option_none(inst TyId) -> () {
     if @option_payload_is_pointer(inst) {
         @body.append("((${ct}){.value = NULL})")
     } else {
-        @body.append("((${ct}){.tag = ${OPTION_NONE_TAG_C}})")
+        @body.append("((${ct}){.tag = ${option_tag(false)}})")
     }
 }
 
@@ -90,7 +90,7 @@ fn Emitter @option_none_test(inst TyId, tmp str) -> str {
     if @option_payload_is_pointer(inst) {
         "${tmp}.value == NULL"
     } else {
-        "${tmp}.tag == ${OPTION_NONE_TAG_C}"
+        "${tmp}.tag == ${option_tag(false)}"
     }
 }
 
@@ -99,7 +99,7 @@ fn Emitter @option_some_test(inst TyId, tmp str) -> str {
     if @option_payload_is_pointer(inst) {
         "${tmp}.value != NULL"
     } else {
-        "${tmp}.tag == ${OPTION_SOME_TAG_C}"
+        "${tmp}.tag == ${option_tag(true)}"
     }
 }
 

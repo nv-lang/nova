@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Donor: D62 rule 2 and compiler-codegen/src/types/fail_reach.rs. Use a
-// reverse work list over resolved rows. Keep the error type on each path.
+// Donor: D62 rule 2 and its transitive Fail amendment. Compute the least
+// fixed point over resolved callers. Preserve each error type on each path.
 // Role: reject a public entry that lets an undeclared Fail escape (D28, D85).
 // Used by: typing, calls, throw_rules and the end of the file check.
-// Guarded by: spec_tests/conformance/neg/d85_bang_requires_fail_transitive_neg.nv.
+// Guarded by: nova test spec_tests --filter d85_bang_requires_fail_transitive_neg.
+// Comparison: compiler-codegen/src/types/fail_reach.rs. The graph here
+// uses exact callee rows and typed barriers rather than bare call names.
 module novac.check
 
 import ../tree.{Node}

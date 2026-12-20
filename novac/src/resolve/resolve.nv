@@ -303,26 +303,22 @@ export fn FnIndex @next_row_of(row FnRow) -> FnRow {
     @next[raw_row(row)]
 }
 
-/// The SINGLE row of this name, when the name carries exactly one.
-///
-/// `None` when the name is unknown OR overloaded, and the difference matters to
-/// the caller that asks: a refusal may name a parameter only of a declaration
-/// that is the one this call could have meant. With two candidates, "parameter
-/// `by` is passed by name only" would be a statement about a row nobody chose.
+/// Free-call diagnostics must count visible free candidates. A method
+/// sharing the name does not make an otherwise unique signature ambiguous.
 #realtime nogc
-export fn FnIndex @only_row_of(name str) -> Option[FnRow] {
-    ro head = FnRow(@heads.find(name))
-    if raw_row(head) < 0 {
-        return None
-    } else {
-        // A row of this name exists; whether it is alone is the next question.
+export fn FnIndex @only_free_row(fns FnTable, name str) -> Option[FnRow] {
+    mut at = @first_row_of(name)
+    mut answer = no_row()
+    while raw_row(at) >= 0 {
+        ro row = at
+        at = @next_row_of(row)
+        ro fd = fns.rows[raw_row(row)]
+        if fd.has_recv || is_ty(fd.owner) || !@free_candidate(fns, row) { continue }
+        if raw_row(answer) >= 0 { return None }
+        answer = row
     }
-    if raw_row(@next[raw_row(head)]) >= 0 {
-        return None
-    } else {
-        // No second row carries this name.
-    }
-    Some(head)
+    if raw_row(answer) < 0 { return None }
+    Some(answer)
 }
 
 /// Whether a callable with this name exists at all.
@@ -454,7 +450,7 @@ export fn FieldIndex @field_type(fields FieldTable, owner_id TyId, fname str) ->
     // An INVARIANT (#700 triage 2026-09-30): a typo in a field name is refused
     // by check (`unknown field`, check/exprs.nv), and every caller of this
     // door asks `@has_field` first. Pinned by pipeline/handed_fields_test.nv.
-    ice_at("novac/src/resolve/resolve.nv:457", "resolve: unknown field past check -- every caller asks has_field first")
+    ice_at("novac/src/resolve/resolve.nv:453", "resolve: unknown field past check -- every caller asks has_field first")
 }
 
 /// Does this row take a call with these argument types?

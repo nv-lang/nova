@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// D131 and D429: the implicit method consumes its own receiver.
+// Donor: none -- D131 and D429 define the ownership credit of a selected conversion.
+// Role: extend local flow with conversion receiver consumption.
+// Used by: consume_flow.nv when following resolved argument slots.
+// Guarded by: nova test spec_tests --filter p520_coerce_consume_use_after_neg.
+
 module novac.check
 
 import ../sem.{FnRow, raw_row, ParamMode}

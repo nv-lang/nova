@@ -22,7 +22,7 @@
 module novac.emit_c
 
 import ../tree.{Node}
-import ../sem.{c_type, EmbedTable}
+import ../sem.{c_type, EmbedTable, embed_text_literal}
 
 /// `embed("path")` as a `[]u8` value: a view of the static blob, or a copy of it
 /// at a `mut`/`consume` binding. An empty file has no array to point at.
@@ -30,7 +30,7 @@ import ../sem.{c_type, EmbedTable}
 fn Emitter mut @emit_embed(e Node) -> () {
     ro row = @out.embed_row_at(e.id_of())
     if @out.type_of(e.id_of()) == @ctx.prims.str_id {
-        ro idx = @pool.slot(@ctx.embeds.str_lit(row))
+        ro idx = @pool.slot(embed_text_literal(@ctx.embeds, row))
         @body.append("_novac_strlit_${@tag}${idx}")
         return
     }

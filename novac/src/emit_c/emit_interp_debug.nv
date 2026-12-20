@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // novac/src/emit_c/emit_interp_debug.nv -- a `${expr:?}` slot through Debug.
 //
-// Donor: the runtime entries and their default arguments are the oracle's
-//        own bare-interpolation calls (emit_c.rs, Plan 208, step 4R: a str
-//        and a char go to the `*_debug_display_spec` siblings, int/f64/f32/
-//        bool to the same entries as Display), read for the BYTES of the
-//        behaviour; the `Option` shape is the std body's (protocols.nv:
-//        `Some(` v `)` / `None`), spelled inline because the shell carries
-//        no instance of it.
+// Donor: D229 and the std implementations in runtime/fmt_buf and
+// protocols.nv. Strings and chars use their debug formatting routines.
+// Primitive numbers use Display. Option wraps the payload's Debug form.
 // Role: backend A (layer 11) -- renders the checker's decision
 //       (`check/interp_debug.nv`); decides nothing.
 // Used by: emit_c/emit_interp.nv (one slot of the builder chain).
-// Guarded by: check/interp_debug_test.nv (the admitted set, at the checker),
-//             the i116 probes (stdout), check-novac-ice-messages.
+// Guarded by: nova test spec_tests --filter d229_debug_option_once.
 //
 // INTEROP, named as such: `nova_fn_7runtime14string_builder22str_debug_
 // display_spec` and `...23char_debug_display_spec`, spelled as the shell
@@ -22,7 +17,7 @@ module novac.emit_c
 
 import ../sem.{Ctx, prim_row_of, quoted_fragment_c_text, escaped_byte_len}
 import ../sem.{c_shell_display, option_payload, c_type}
-import ../builtins.{BuiltinType}
+import ../builtins.{BuiltinType, option_variant}
 import ../types.{TyId}
 import ../tree.{Node}
 import ../diag.{ice_at}
@@ -41,7 +36,7 @@ fn Emitter mut @emit_debug_slot(c Node, t TyId, sb str) -> () {
             match prim_row_of(@ctx.tys, option_payload(@ctx, t)) {
                 Some(prow) => @emit_debug_option(c, t, prow, sb)
                 None => ice_at(
-                    "novac/src/emit_c/emit_interp_debug.nv:43",
+                    "novac/src/emit_c/emit_interp_debug.nv:38",
                     "emit_c: a Debug slot of a type the checker's debug judge did not admit reached the emitter")
             }
         }
@@ -61,12 +56,12 @@ fn Emitter mut @emit_debug_option(c Node, t TyId, prow BuiltinType, sb str) -> (
     @body.append(";\n")
     @print_if_head(false)
     @body.append("${@option_some_test(t, tmp)}) {\n")
-    @append_debug_lit(sb, "Some(")
+    @append_debug_lit(sb, "${option_variant(true)}(")
     ro call = debug_call_of(@ctx, prow)
     @body.append("        ${call.head}(${sb}, ${call.cast}(${tmp}.value)${call_suffix(call)});\n")
     @append_debug_lit(sb, ")")
     @body.append("    } else {\n")
-    @append_debug_lit(sb, "None")
+    @append_debug_lit(sb, option_variant(false))
     @body.append("    }\n")
 }
 
@@ -93,13 +88,13 @@ fn debug_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
         PfFloat => display_call_of(ctx, row)
         PfBool => display_call_of(ctx, row)
         PfUnit => ice_at(
-            "novac/src/emit_c/emit_interp_debug.nv:95",
+            "novac/src/emit_c/emit_interp_debug.nv:90",
             "emit_c: a unit Debug slot passed the checker")
         PfAny => ice_at(
-            "novac/src/emit_c/emit_interp_debug.nv:98",
+            "novac/src/emit_c/emit_interp_debug.nv:93",
             "emit_c: an any Debug slot passed the checker")
         PfNever => ice_at(
-            "novac/src/emit_c/emit_interp_debug.nv:101",
+            "novac/src/emit_c/emit_interp_debug.nv:96",
             "emit_c: a never Debug slot passed the checker")
     }
 }

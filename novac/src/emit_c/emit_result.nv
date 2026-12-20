@@ -2,21 +2,23 @@
 // Role: emit concrete program Result instances with the shell's ABI.
 // Donor: the Result union and typed error metadata in shell.tpl.c.
 // Used by: emit_decls.nv before signatures and instance bodies.
-// Guarded by: the D85 Result propagation fixtures.
+// Guarded by: nova test spec_tests --filter d85_result_value_payload.
 
 module novac.emit_c
 
-import ../types.{TyId}
-import ../names.{NameTable}
+import ../types.{TyId, raw_ty}
 import ../sem.{VariantRow, raw_vrow, coalesce_ok_variant, result_err_variant}
 import ../sem.{c_type, c_struct, c_instance_maker, c_shell_tag}
 
-/// Result names are shared across units. Deduplicate within each unit too.
-fn Emitter @note_result_layout(t TyId, mut by_name NameTable, mut results []TyId) -> () {
-    ro name = c_struct(@ctx, t)
-    if @ctx.c_name_body_defined(name) { return }
-    if by_name.find(name) >= 0 { return }
-    by_name.put(name, results.len())
+/// Concrete type IDs are canonical within this unit. Visit each once,
+/// preserving first-use order even when both a field and a call name it.
+/// The C definition guard handles repeats across separately compiled units.
+fn Emitter @note_result_layout(t TyId, mut seen []bool, mut results []TyId) -> () {
+    ro id = raw_ty(t)
+    while seen.len() <= id { seen.push(false) }
+    if seen[id] { return }
+    seen[id] = true
+    if @ctx.c_name_body_defined(c_struct(@ctx, t)) { return }
     results.push(t)
 }
 

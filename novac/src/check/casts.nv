@@ -21,7 +21,7 @@
 module novac.check
 
 import ../tree.{Node}
-import ../builtins.{TypeKind}
+import ../builtins.{TypeKind, fixed_address_integer}
 import ../sem.{Ctx, carrier_of, decl_of_ty, representation_of, branch_children, ty_of_type_ref, raw_row}
 import ../sem.{leaf_kind, prim_row_of, option_payload}
 import ../lex.{TokenKind}
@@ -193,7 +193,7 @@ fn Checker mut @report_cast_target_unknown(kids []Node) -> () {
 /// D214 integer representations of an address. Narrowing requires a separate cast.
 fn Checker @address_integer(t TyId) -> bool {
     if Some(row) = prim_row_of(@ctx.tys, t) {
-        return t == @ctx.prims.int_id || row.name == "i64" || row.name == "u64"
+        return t == @ctx.prims.int_id || fixed_address_integer(row.name)
     } else {
         return false
     }

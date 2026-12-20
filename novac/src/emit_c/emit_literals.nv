@@ -29,7 +29,6 @@ import ../sem.{recv_by_pointer_of}
 import ../sem.{vec_op_c}
 import ../sem.{decl_index_of_ty}
 import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR, VEC_LEN_METHOD, VEC_INDEX_METHOD}
-import ../builtins.{OPTION_SOME_TAG_C}
 import ../types.{TyId, is_ty, raw_ty}
 import ../types.{no_ty}
 import ../lower.{FnBuilder, Lowerer, Local, Cond, no_local}

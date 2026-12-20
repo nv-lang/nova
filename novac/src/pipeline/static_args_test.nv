@@ -102,13 +102,18 @@ test "a HANDED overloaded static method: both rows are chosen, and the body of o
     std.push("module std.sbx\nexport type Sbx { n int }\n")
     std.push("export fn Sbx.make(a int) -> Sbx => { n: a }\n")
     std.push("export fn Sbx.make(s str) -> Sbx => Sbx.make(3)\n")
-    ro (good, c) = compile_to_c("import std.sbx.{Sbx}\nfn main() {\n ro a = Sbx.make(5)\n ro b = Sbx.make(\"q\")\n println(a.n)\n println(b.n)\n}", std)
+    ro prog = "import std.sbx.{Sbx}\nfn main() {\n ro a = Sbx.make(5)\n ro b = Sbx.make(\"q\")\n println(a.n)\n println(b.n)\n}"
+    ro (good, c) = compile_to_c(prog, std)
     assert(good.len() == 0, messages(good))
     // A type that is not the program's is the SHELL's spelling, the scheme
     // `plain_overload_test.nv` measures on the same shape: the first overload
     // bare, a later one with its parameter's type.
-    assert(c.contains("Nova_Sbx_static_make("), c)
-    assert(c.contains("Nova_Sbx_static_make__nova_str("), c)
+    ro by_int = static_symbol_of(prog, std, "std.sbx", "make", 0)
+    ro by_str = static_symbol_of(prog, std, "std.sbx", "make", 1)
+    assert(by_int == "Nova_Sbx_static_make", by_int)
+    assert(by_str == "Nova_Sbx_static_make__nova_str", by_str)
+    assert(c.contains("${by_int}("), c)
+    assert(c.contains("${by_str}("), c)
 }
 
 test "a NAMED argument does not reach a parameter without a default (D102: required is positional)" {

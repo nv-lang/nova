@@ -33,7 +33,7 @@ module novac.sem
 
 import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
-import ../builtins.{TypeKind, OPTION_SUM, OPTION_SOME_VARIANT, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
+import ../builtins.{TypeKind, OPTION_SUM, option_variant, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
 import ../builtins.{OUTCOME_TYPE}
 import ../builtins.{BuiltinType, prim_row}
 
@@ -83,7 +83,7 @@ export fn option_payload(ctx Ctx, t TyId) -> TyId {
 /// Is this pattern `Some(..)` over an Option -- the one test the Option door
 /// keeps its own spelling for (`if Some(x) = ..`, lower's `Cond.IsSome`).
 export fn is_option_some_pattern(ctx Ctx, pat Node, t TyId) -> bool =>
-    is_ty(option_payload(ctx, t)) && pattern_head_text(pat) == OPTION_SOME_VARIANT
+    is_ty(option_payload(ctx, t)) && pattern_head_text(pat) == option_variant(true)
 
 /// THE VARIANT THAT CARRIES A VALUE in a container `??` unwraps -- `Some` for `Option`,
 /// `Ok` for `Result` -- or no variant when this type is not such a container.
@@ -116,7 +116,7 @@ export fn coalesce_ok_variant(ctx Ctx, t TyId) -> VariantRow {
     // reddening the Option case this wave must not touch.
     ro sum_t = decl.ty_id
     if name == OPTION_SUM && arity == 1 {
-        return variant_in_sum(ctx, sum_t, OPTION_SOME_VARIANT) ?? no_vrow()
+        return variant_in_sum(ctx, sum_t, option_variant(true)) ?? no_vrow()
     }
     if name == RESULT_SUM && arity == 2 {
         return variant_in_sum(ctx, sum_t, RESULT_OK_VARIANT) ?? no_vrow()

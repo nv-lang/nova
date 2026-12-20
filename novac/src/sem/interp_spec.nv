@@ -7,8 +7,7 @@
 //        then the close.
 // Role: sem (layer 8) -- answers which slot carries `:?`; judges nothing.
 // Used by: check/interp_debug.nv (the judge), emit_c/emit_interp.nv (the route).
-// Guarded by: parse/interp_spec_test.nv (the leaf sequence, and the forms
-//             that are NOT the spec), check/interp_debug_test.nv.
+// Guarded by: nova test novac/src/check/interp_debug_test.nv.
 //
 // The parser reads only the exact pair. Any other spec (`${x:5}`, `${x:}`,
 // `${x:x}`) is not taken by it and stays the parser's own refusal ("did not

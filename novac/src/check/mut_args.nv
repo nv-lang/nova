@@ -19,7 +19,6 @@ module novac.check
 import ../sem.{ArgSpec, ArgClass, CallForm, is_heap_type}
 import ../resolve.{FnLookup}
 import ../tree.{Node, NodeKind}
-import ../types.{is_ty}
 import ../sem.{FnRow, raw_row, no_row, branch_children, inout_param, call_arg_at, subst_type, ParamMode}
 
 /// Does any argument of this key stand as an owned temporary of a heap type?
@@ -68,23 +67,6 @@ fn Checker @lookup_call(name str, key []ArgSpec, form CallForm) -> FnLookup {
     }
     if !@has_heap_temp(key) { return strict }
     @res.lookup(@ctx.fns, @ctx.tys, name, @heap_temps_as_places(key), form)
-}
-
-/// Free-call diagnostics must count visible free candidates. A method
-/// sharing the name does not make an otherwise unique signature ambiguous.
-fn Checker @only_free_row(name str) -> Option[FnRow] {
-    mut at = @res.first_row_of(name)
-    mut answer = no_row()
-    while raw_row(at) >= 0 {
-        ro row = at
-        at = @res.next_row_of(row)
-        ro fd = @ctx.fns.rows[raw_row(row)]
-        if fd.has_recv || is_ty(fd.owner) || !@res.free_candidate(@ctx.fns, row) { continue }
-        if raw_row(answer) >= 0 { return None }
-        answer = row
-    }
-    if raw_row(answer) < 0 { return None }
-    Some(answer)
 }
 
 /// Both checks require the resolved declaration, including overload selection.

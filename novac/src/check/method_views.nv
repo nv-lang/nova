@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// D429 R4-R7: one declared read-only view per argument after exact lookup.
+// Donor: none -- D429 rules 4 through 7 specify the second overload step.
+// Role: choose at most one read-only view per argument after exact lookup.
+// Used by: methods.nv when no exact row takes the call.
+// Guarded by: acceptance probes for D429 exact lookup, views and mut parameters.
+
 module novac.check
 
 import ../types.{is_ty}

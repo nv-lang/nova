@@ -116,11 +116,19 @@ export const OPTION_SUM = "Option"
 /// only the LANGUAGE name is data here (plan 274.7 wave U).
 export const RANGE_TYPE = "Range"
 export const OPTION_FAMILY_C = "NovaOpt_"
-export const OPTION_SOME_TAG_C = "NOVA_TAG_Option_Some"
-/// The shell's tag of an absent Option (read off shell.tpl.c, wave W4): the
-/// emitter builds `None` as a compound literal carrying it.
-export const OPTION_NONE_TAG_C = "NOVA_TAG_Option_None"
-export const OPTION_SOME_VARIANT = "Some"
+/// D85: the shell's tag constants and the source variant names are
+/// different namespaces. Keep the two pairs in one place.
+#realtime nogc
+export fn option_tag(present bool) -> str =>
+    if present { "NOVA_TAG_Option_Some" } else { "NOVA_TAG_Option_None" }
+
+/// Source spelling of one Option alternative.
+#realtime nogc
+export fn option_variant(present bool) -> str => if present { "Some" } else { "None" }
+
+/// The fixed-width integer types permitted for addresses alongside int (D214).
+#realtime nogc
+export fn fixed_address_integer(name str) -> bool => name == "i64" || name == "u64"
 
 /// THE OTHER CONTAINER `??` UNWRAPS (D86: the operator is a fallback for `Result` AND
 /// `Option`). Written 2026-09-13 for registry 1084: `Result` had no name here at all,

@@ -72,7 +72,7 @@ fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
     // `bump(5)` writes fewer and is legal. The binding names which rule it is,
     // and it may only do so when the name carries ONE declaration: with two, a
     // message about `by` would be a statement about a candidate nobody chose.
-    if Some(row) = @only_free_row(cname) {
+    if Some(row) = @res.only_free_row(@ctx.fns, cname) {
         if Some(why) = @binding_refusal(row, key) {
             @report_first_leaf_of(kids, why)
             return

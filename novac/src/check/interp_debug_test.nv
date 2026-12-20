@@ -55,7 +55,7 @@ test "Debug slot `:?`: a type without a Debug route is refused by name, never pr
     ro plain = slot_src("\${r}")
     ro pmsg = diagnose_first_msg(plain)
     assert(pmsg.contains("@display"), "a plain slot of a record is the Display refusal -- got: ${pmsg}")
-    // A Debug slot after a plain one is still judged, and judged by itself.
+    // A plain slot must not hide a later Debug error (@judge_debug_slot in interp_debug.nv).
     ro mixed = slot_src("\${n}\${r:?}")
     ro mmsg = diagnose_first_msg(mixed)
     assert(mmsg.contains("Debug slot"), "the Debug slot after a plain one is refused by its own name")

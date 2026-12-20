@@ -33,7 +33,7 @@ import ../lex.{Token}
 import ../tree.{Node, NodeKind}
 import ../names.{DeclId}
 import ../types.{TyId, no_ty, is_ty}
-import ../builtins.{TypeKind, OPTION_SUM, RESULT_SUM}
+import ../builtins.{TypeKind, OPTION_SUM, RESULT_SUM, option_variant}
 import ../sem.{CalleeTarget, VariantRow, raw_vrow, decl_of_ty, decl_index_of_ty, identity_slots, ArgSpec}
 import ../sem.{program_result}
 import ../sem.{FnRow, raw_row, bind_slots, call_arg_at, expr_leaf_name, is_arg_node, c_struct}
@@ -353,7 +353,7 @@ fn Checker mut @type_deferred_args(kids []Node, from int, recv bool, row FnRow, 
 /// D46: a bare None takes the opposite operand's Option instance. A local
 /// named None is an ordinary operand and never goes through this door.
 fn Checker @is_none_operand(n Node) -> bool =>
-    n.kind_of() == NodeKind.Name && expr_leaf_name(n) == "None" && @is_deferred_variant(n)
+    n.kind_of() == NodeKind.Name && expr_leaf_name(n) == option_variant(false) && @is_deferred_variant(n)
 
 /// Type only the bare variant here. The other operand was visited once.
 fn Checker mut @type_none_comparison(e Node, other Node, absent Node, t TyId) -> () {

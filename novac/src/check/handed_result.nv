@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// D45: resolve expression-bodied methods before their callers consume the type.
+// Donor: none -- D45 applies the same return inference to a handed expression body.
+// Role: resolve expression-bodied methods before their callers need the type.
+// Used by: methods.nv when a handed row has no written return.
+// Guarded by: nova test spec_tests --filter d45_handed_time_methods.
+
 module novac.check
 
 import ../tree.{raw_node}
