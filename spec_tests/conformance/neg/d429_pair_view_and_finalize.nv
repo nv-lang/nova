@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_COERCE_DUPLICATE_PAIR
+module neg.d429_pair_view_and_finalize
+
+type Source { n int }
+type Target { n int }
+#coerce
+fn Source consume @finish() -> Target => { @n }
+#coerce
+// nova:expect E_COERCE_DUPLICATE_PAIR -- check this declaration even if unused
+fn Source @other() -> ro Target => { @n }
+fn main() Io -> () { println(42) }

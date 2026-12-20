@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/conversion_decls.nv -- conversion declarations (D429).
+// Donor: D429 R1-R3 and sem/coerce.nv's association of attributes with declarations.
+// Role: check the selected conversion signatures before inspecting their uses.
+// Used by: check/run.nv at the file boundary.
+// Guarded by: check-novac-module-tests.sh and the D429 conformance fixtures.
+
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../sem.{coerce_marked, decl_fn_row, FnRow, raw_row, branch_children, coerce_row}
+import ../types.{is_ty}
+
+/// The collector's ordered marks include sums (D496). Only a function
+/// declares a conversion pair. Inactive definitions cannot conflict with
+/// an active method even if their source and target types are identical.
+fn Checker mut @judge_conversion_decls(decls []Node) -> () {
+    ro marks = coerce_marked(decls)
+    mut mark_at = 0
+    for d in decls {
+        if mark_at == marks.len() { return }
+        if d.id_of() != marks[mark_at] { continue }
+        mark_at += 1
+        if d.kind_of() != NodeKind.FnDecl || @is_inactive_fn_node(d.id_of()) { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if !@has_selected_fn(row) { continue }
+            @judge_conversion(d, row)
+        } else {
+            // An unreadable signature receives its own diagnostic during the walk.
+        }
+    }
+}
+
+/// R1 fixes the shape. R2 pairs ownership transfer with an owned result
+/// and a borrowed receiver with a read-only result. R3 compares type IDs
+/// through the same active-pair lookup that resolves implicit calls.
+fn Checker mut @judge_conversion(d Node, row FnRow) -> () {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro kids = branch_children(d)
+    if !fd.has_recv && is_ty(fd.owner) && fd.param_cnt == 1 {
+        @reject_first_leaf_of(kids,
+            "E_COERCE_RECEIVER_FORM_DEFERRED: declare #coerce on a method of the source type (D429 R1)")
+        return
+    }
+    if !fd.has_recv || fd.param_cnt != 1 {
+        @reject_first_leaf_of(kids, "E_COERCE_NOT_UNARY: #coerce requires a method with no arguments (D429 R1)")
+        return
+    }
+    if @conversion_consumes(row) == fd.ret_ro {
+        @reject_first_leaf_of(kids,
+            "E_COERCE_NOT_ZERO_COST: a view returns ro, a consuming conversion returns an owned value (D429 R2)")
+        return
+    }
+    if fd.tparam_cnt != 0 || !is_ty(fd.ret_id) { return }
+    ro source = @ctx.fns.params[fd.param_off].type_id
+    if Some(first) = coerce_row(@ctx, source, fd.ret_id) {
+        if first == row { return }
+        ro prior = @ctx.fns.rows[raw_row(first)].name
+        @reject_first_leaf_of(kids,
+            "E_COERCE_DUPLICATE_PAIR: `${prior}` and `${fd.name}` declare the same conversion (D429 R3)")
+    } else {
+        // A pair with no active target is unavailable at this site.
+    }
+}

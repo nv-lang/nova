@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_COERCE_RECEIVER_FORM_DEFERRED
+module neg.d429_pair_static_one
+
+type Source { n int }
+type Target { n int }
+#coerce
+// nova:expect E_COERCE_RECEIVER_FORM_DEFERRED -- check this declaration even if unused
+fn Target.new(v Source) -> Self => { n: v.n }
+fn main() Io -> () { println(42) }

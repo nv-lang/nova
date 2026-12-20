@@ -19,11 +19,8 @@
 // crossed the thousand-line limit when this arrived, which is what made the
 // seam visible rather than what created it.
 //
-// What is NOT judged here, and is named rather than left to be discovered:
-// D429's R2 (the two zero-cost lanes, view and finalize) and R3 (one
-// declaration per pair). Both need parameter MODES, and a callable row does not
-// carry them -- `consume` and `ro` are invisible to this registry. Recorded in
-// plan 274 section 9.1d.
+// The collector makes unary pairs available. The file checker diagnoses
+// invalid declarations and repeated active pairs (D429 R1-R3).
 
 module novac.sem
 
@@ -396,13 +393,8 @@ fn is_attr_marked(marked []NodeId, id NodeId) -> bool {
 /// Register the pair a `#coerce` declaration declares (D429 V1, form-source):
 /// receiver -> return, performed by this row.
 ///
-/// R1 (unary source form) is the ONE rule enforced here, because it is the one
-/// this registry can see: a method with the receiver and nothing else. A form
-/// outside V1 registers no pair, so a call that would need it is refused as an
-/// ordinary type mismatch rather than accepted by a rule novac cannot check.
-/// R2 (the zero-cost lanes) and R3 (one declaration per pair) are NOT judged
-/// here: the row does not carry parameter modes, so `consume` and `ro` are
-/// invisible to it -- named in plan 274 section 9.1d, not left to be discovered.
+/// Keep the same shape for handed and local signatures. Validation is
+/// attached to the declaring file so even an unused conversion is checked.
 fn harvest_coerce_pair(fns FnTable, mut coerces []CoercePair, via_row FnRow) -> () {
     ro fd = fns.rows[raw_row(via_row)]
     if !fd.has_recv || fd.param_cnt != 1 || !is_ty(fd.ret_id) {

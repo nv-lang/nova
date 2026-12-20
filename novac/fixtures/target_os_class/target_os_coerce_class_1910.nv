@@ -10,7 +10,7 @@ import ../../../novac/src/sem.{InteropTable, EmbedTable, collect, coerce_row, ra
 import ../../../novac/src/pipeline.{compile_to_c_with_embeds}
 
 fn coerce_declaration(target str, name str) -> str =>
-    "#cfg(target_os = \"${target}\")\n#coerce\nfn Meter @${name}() -> int => @n\n"
+    "#cfg(target_os = \"${target}\")\n#coerce\nfn Meter consume @${name}() -> int => @n\n"
 
 fn pair_case(label str, own str, handed str, target str, expected str, count int) Io -> () {
     println("COERCE_ENTER ${label}")
@@ -49,7 +49,7 @@ fn main() Io -> () {
     ro base = "type Meter { n int }\n"
     ro win = coerce_declaration("windows", "as_windows")
     ro lin = coerce_declaration("linux", "as_linux")
-    ro unknown = "#cfg(feature = \"missing\")\n#coerce\nfn Meter @as_unknown() -> int => @n\n"
+    ro unknown = "#cfg(feature = \"missing\")\n#coerce\nfn Meter consume @as_unknown() -> int => @n\n"
     pair_case("own-inactive", "${base}${win}", "", "linux", "", 1)
     pair_case("own-unknown", "${base}${unknown}", "", "linux", "", 1)
     pair_case("active-after-inactive", "${base}${win}${lin}", "", "linux", "as_linux", 2)
@@ -61,8 +61,8 @@ fn main() Io -> () {
     pair_case("handed-inactive", base, "${win}", "linux", "", 1)
     pair_case("handed-active-tail", base, "${win}${lin}", "linux", "as_linux", 2)
     pair_case("own-inactive-handed-active", "${base}${win}", lin, "linux", "as_linux", 2)
-    position_case("return-position", "fn converted(x Meter) -> int => x")
-    position_case("argument-position", "fn take(n int) -> int => n\nfn converted(x Meter) -> int => take(x)")
-    position_case("field-position", "type Box { n int }\nfn converted(x Meter) -> Box => Box { n: x }")
+    position_case("return-position", "fn converted(consume x Meter) -> int => x")
+    position_case("argument-position", "fn take(n int) -> int => n\nfn converted(consume x Meter) -> int => take(x)")
+    position_case("field-position", "type Box { n int }\nfn converted(consume x Meter) -> Box => { n: x }")
     println("target-coerce-class-ok")
 }

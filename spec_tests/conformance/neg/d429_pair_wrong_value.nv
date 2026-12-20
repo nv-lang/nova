@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_COERCE_NOT_ZERO_COST
+module neg.d429_pair_wrong_value
+
+type Source { n int }
+type Target { n int }
+#coerce
+// nova:expect E_COERCE_NOT_ZERO_COST -- check this declaration even if unused
+fn Source @finish() -> Target => { @n }
+fn main() Io -> () { println(42) }

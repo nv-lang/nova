@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.d429_pair_same_output
+
+type Source { n int }
+type Target { n int }
+#coerce
+fn Source consume @finish() -> Target => { @n }
+type Other { k int }
+#coerce
+fn Other consume @finish() -> Target => { n: @k }
+fn main() Io -> () { println(42) }

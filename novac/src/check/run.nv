@@ -125,6 +125,7 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
     // unwraps it and keeps the order, which is what a run of attributes needs.
     c.reject_repeated_impl(file_decls(file))
     // D341: a Serialize opt-in the synthesis did not spell is refused by its cause.
+    c.judge_conversion_decls(file_decls(file))
     c.judge_serde_fields(file_decls(file))
     c.walk(file)
     if c.out.len() == 0 {
