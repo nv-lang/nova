@@ -316,6 +316,8 @@ export const END_INDEX_METHOD = "end_index"
 /// The method `==` lowers to. A NAME OF THE LANGUAGE, so it lives here with
 /// the others (P5): the emitter must not spell std names itself, and the
 /// registry is asked for the row under this name.
+export const PLUS_METHOD = "plus"
+export const MINUS_METHOD = "minus"
 export const EQUAL_METHOD = "equal"
 
 /// The method a `for` over an ITERATOR calls each turn (D58: `Iter[T]` is

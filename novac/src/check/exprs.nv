@@ -820,7 +820,7 @@ fn Checker mut @type_expr(e Node) -> () {
             // The bare variant takes its type below, after the other operand.
         }
         if @out.len() > before { return }
-        if !against_none && @report_if_operator_needs_protocol(kids) { return }
+        if !against_none && @report_if_operator_needs_protocol(e, kids) { return }
         ro first_ty = type_of(first, @ctx, @scope, @chan)
         if against_none {
             @type_none_comparison(e, first, second, first_ty)

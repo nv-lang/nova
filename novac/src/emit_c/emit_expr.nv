@@ -839,6 +839,20 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // K1, P1) read the previous wording here as a promise to look at the
         // operand and found the code reading the node: the code was right,
         // the words were not.
+        if !is_truth_infix(op) && @out.has_callee(e.id_of()) {
+            ro target = @out.callee_of(e.id_of()).callable_row()
+            if @ctx.in_program(target) {
+                @body.append(c_callable(@ctx, target, no_subst()))
+            } else {
+                @body.append(c_overload_symbol(@ctx, target, @out.type_of(kids[0].id_of()), []TyId.new()))
+            }
+            @body.append("(")
+            @emit_expr(kids[0])
+            @body.append(", ")
+            @emit_expr(kids[2])
+            @body.append(")")
+            return
+        }
         ro row = @arith_row(@out.type_of(e.id_of()))
         ro is_float = is_float_row(row)
         ro form = c_binary_form(op, row)
@@ -928,7 +942,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             @body.append(")")
         }
     } else {
-        ice_at("novac/src/emit_c/emit_expr.nv:931", "emit: expression kind outside the subset")
+        ice_at("novac/src/emit_c/emit_expr.nv:945", "emit: expression kind outside the subset")
     }
 }
 
@@ -954,7 +968,7 @@ fn Emitter mut @emit_call_stmt(call Node) -> () {
         // of step 3b. A dead printer that restores retired behaviour is worse than none -- it
         // turns a hole into a silent divergence.
         ice_at(
-            "novac/src/emit_c/emit_expr.nv:956",
+            "novac/src/emit_c/emit_expr.nv:970",
             "emit_c: a println reached the call-statement door -- it is lowered, not printed (M3a)")
     } else {
         // An ordinary call: the lines below own it.

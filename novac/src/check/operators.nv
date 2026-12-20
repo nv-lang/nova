@@ -17,6 +17,9 @@ import ../tree.{Node, BinOp, bin_op_of, un_op_of}
 import ../sem.{LitArg, leaf_kind, leaf_text}
 import ../sem.{carrier_of, is_int_prim, is_numeric_prim, prim_row_of}
 import ../types.{TyId, no_ty, is_ty}
+import ../lex.{TokenKind}
+import ../builtins.{PLUS_METHOD, MINUS_METHOD}
+import ../sem.{row_recv_by_pointer, c_overload_symbol}
 import ../builtins.{EQUAL_METHOD, EQUAL_PROTO, BuiltinType, TypeKind, SLICE_HEAD, COMPARE_METHOD}
 import ../sem.{gate_names, decl_of_ty, is_payload_free_sum}
 import ../resolve.{FnLookup}
@@ -214,7 +217,7 @@ fn equality_key(lhs_t TyId, rhs_t TyId) -> []ArgSpec => [
 /// at the operator's own position -- not the ice the lattice would raise one
 /// level down, and not a silently wrong primitive emission.
 /// Returns whether it refused.
-fn Checker mut @report_if_operator_needs_protocol(kids []Node) -> bool {
+fn Checker mut @report_if_operator_needs_protocol(e Node, kids []Node) -> bool {
     ro lt0 = type_of(kids[0], @ctx, @scope, @chan)
     ro rt0 = type_of(kids[2], @ctx, @scope, @chan)
     // A POISONED OPERAND is a cause already spoken (one cause, one diagnostic):
@@ -225,6 +228,7 @@ fn Checker mut @report_if_operator_needs_protocol(kids []Node) -> bool {
     // of another module, refused) drew it in every function of check/. The
     // operator counts as refused, so nothing downstream records it.
     if !is_ty(lt0) || !is_ty(rt0) { return true }
+    if @try_record_arithmetic(e, kids, lt0, rt0) { return true }
     // D227/D405: a bare numeric literal takes the OTHER operand's type. The
     // lattice's door decides (adapt_operand, one door for both readers); the
     // walk RECORDS the decision here and judges the literal's range against
@@ -409,4 +413,34 @@ fn Checker mut @report_if_sum_lacks_equal(op_leaf Node, t TyId) -> bool {
     }
     @reject_first_leaf_of([]Node.of(op_leaf), SUM_EQ_NEEDS_EQUAL_MSG)
     true
+}
+
+/// D46: dispatch concrete arithmetic through the exact method row. Other
+/// shapes still reach the protocol diagnostic. No conversion or move here.
+fn Checker mut @try_record_arithmetic(e Node, kids []Node, lt TyId, rt TyId) -> bool {
+    ro op = leaf_kind(kids[1])
+    if op != TokenKind.Plus && op != TokenKind.Minus { return false }
+    if !is_ty(lt) || @ctx.tys.kind_of(lt) != TypeKind.TkRecord { return false }
+    if !is_ty(rt) { return false }
+    ro name = if op == TokenKind.Plus { PLUS_METHOD } else { MINUS_METHOD }
+    match @res.lookup(@ctx.fns, @ctx.tys, name, equality_key(lt, rt), CallForm.MethodCall) {
+        FnUnknown | FnOverloaded(_) => false
+        FnFound(row) => {
+            ro fd = @ctx.fns.rows[raw_row(row)]
+            if fd.param_cnt != 2 || fd.ret_self || fd.ret_id != lt { return false }
+            if !@ctx.fns.plain_call[raw_row(row)] || row_recv_by_pointer(@ctx, row) { return false }
+            ro a = @ctx.fns.params[fd.param_off]
+            ro b = @ctx.fns.params[fd.param_off + 1]
+            if a.mode != ParamMode.ModeRo || b.mode != ParamMode.ModeRo { return false }
+            if a.type_id != lt || b.type_id != rt { return false }
+            if !@ctx.in_program(row) && !@ctx.interop.has(c_overload_symbol(@ctx, row, lt, []TyId.new())) {
+                return false
+            }
+            @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(), identity_slots(2))
+            @record(kids[0], lt)
+            @record(kids[2], rt)
+            @record(e, lt)
+            true
+        }
+    }
 }
