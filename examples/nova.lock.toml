@@ -16,17 +16,17 @@ commit = "c68b9be340450d385cfc5c53146e719f30c66d51"
 name = "http"
 source = "git"
 git = "https://github.com/nv-lang/nova-http"
-pin = "version:>=0.4.0, <0.5.0"
-version = "0.4.0"
-commit = "c31d1f22fae85b965b9a32ad1b4cc5b5475057a2"
+pin = "version:>=0.4.1, <0.5.0"
+version = "0.4.1"
+commit = "ccc480a454bd7a875d7cd332daef9fe72838fe00"
 
 [[package]]
 name = "polaris"
 source = "git"
 git = "https://github.com/nv-lang/nova-polaris"
-pin = "version:>=0.3.0, <0.4.0"
-version = "0.3.0"
-commit = "739f60a2826af5a23498e67431557e466c07b400"
+pin = "version:>=0.3.1, <0.4.0"
+version = "0.3.1"
+commit = "f03236a6541e0bfc20bd9df2759aec3c132b65e5"
 
 [[package]]
 name = "socks"
