@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BANG_REQUIRES_FAIL
+
+module neg.d62_fail_recursive_path_neg
+
+type Fault { code int }
+fn one(x int) -> int {
+    if x == 0 { return 7 }
+    two(x - 1)
+}
+fn two(x int) -> int {
+    if x == 0 { return fail_value(x)!! }
+    one(x - 1)
+}
+fn fail_value(x int) -> Result[int, Fault] => Ok(x)
+export fn api(x int) -> int => one(x)
+fn main() Io {}

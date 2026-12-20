@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+
+module standalone.d62_fail_boundary_protected
+
+type Bad { code int }
+fn get(v int) -> Result[int, Bad] {
+    if v < 0 { return Err(Bad { code: -v }) }
+    Ok(v)
+}
+fn level3(v int) -> int => get(v)!!
+fn level2(v int) -> int => level3(v) + 1
+fn level1(v int) -> int => level2(v) + 1
+export fn via(v int) Fail[Bad] -> int => level1(v)
+export fn local(v int) Io {
+    with Fail[Bad] = |e| { println(e.code); interrupt () } { println(level1(v)) }
+}
+fn main() Io { local(40) local(-7) }

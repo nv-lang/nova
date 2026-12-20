@@ -256,3 +256,7 @@ export fn CheckOut @store_base(ctx Ctx, target Node) -> ro Node {
     if !is_value_record(ctx, @type_if_known(base.id_of())) { return target }
     @store_base(ctx, base)
 }
+
+/// The parser preserves one suffix leaf for return propagation and two
+/// for throw propagation. The prefix Bang operator never builds a Try.
+export fn try_throws(kids []Node) -> bool => kids.len() == 3 && leaf_kind(kids[1]) == TokenKind.Bang

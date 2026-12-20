@@ -6,6 +6,7 @@
 //   its payload: `a ?? b` (D86), `X ?? return R` (D86 amended 2026-09-01) and `x?` (D85).
 //   The last two leave the body from their failing branch through the return place and
 //   `Return` (`?` over a Result: the body's own `Err(e)`, cleanups handed `Failure(e)`).
+//   The failure branch of D85 `!!` instead transfers the error with Raise.
 // Used by: lowering.nv -- `@lower_value_source` (every value position) and
 //   `@hoist_sealed_args` (an argument); emit_c.nv's print-time hoist for `??`.
 // Guarded by: check-novac-differential.sh (the try_option, try_result, cleanup_try_outcome
@@ -19,7 +20,7 @@ module novac.lower
 
 import ../tree.{Node}
 import ../sem.{branch_children, is_coalesce_return, coalesce_ok_variant, option_payload, VariantRow}
-import ../sem.{result_err_variant, result_error, is_any_ty}
+import ../sem.{result_err_variant, result_error, is_any_ty, try_throws, bang_error}
 import ../types.{is_ty}
 
 /// `a ?? b` as a VALUE: the Option into a temporary, then the payload or the
@@ -138,6 +139,22 @@ export fn Lowerer mut @lower_try(e Node) -> Local {
         @ir.take_field(lr, lo, ok, 0)
     }
     @ir.begin_else(c)
+    if try_throws(tk) {
+        // Err has a typed payload. None raises the unit marker, represented
+        // by a zero-initialized value of its own type. Both raise through
+        // exactly the same terminator as a written throw (D65).
+        ro failure = @ir.temp(bang_error(@ctx, ot))
+        if is_opt {
+            @ir.declare_zeroed(failure)
+        } else {
+            @ir.take_field(failure, lo, result_err_variant(@ctx, ot), 0)
+        }
+        @lower_cleanups(e.id_of(), ExitOutcome.FailureExit(failure))
+        ro next = @ir.reserve()
+        @ir.close(Terminator.Raise(failure), next)
+        @ir.end_if(c)
+        return lr
+    }
     // The failing path is an exit (D85: `return None` / `return Err(e)`): what the checker
     // found owned there is cleaned before it leaves (D432), each cleanup handed D314's
     // outcome for `?` (amended 2026-10-03) -- `Success` over an `Option` (`None` is "no

@@ -327,6 +327,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
         no_ty()
     }
     @push_throw_keys(kids)
+    @begin_fail_row(row, exported)
     if !exported && @scope.fail_keys.len() == 0 {
         // D28 permits private inference. A callable boundary hides this
         // marker exactly as it hides an explicitly declared Fail.

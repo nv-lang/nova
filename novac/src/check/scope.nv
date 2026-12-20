@@ -38,6 +38,7 @@ import ../tree.{NodeId, no_node}
 /// binding — one record, they only travel together. Shadowing = last bind
 /// wins (the door's put overwrites).
 type Scope {
+    fail_row int /// Enclosing declaration for D62, -1 outside an ordinary body.
     fail_base int /// First visible key in this callable or child fiber.
     fail_keys []TyId /// D65 keys in scope, innermost last. Bare Fail contributes any.
     owner NodeId /// the function whose scope rows identify these bindings
@@ -64,7 +65,7 @@ type Scope {
 /// Empty scope with the NsLocals namespace.
 fn Scope.new() -> Scope =>
     {
-        fail_base: 0, fail_keys: []TyId.new(),
+        fail_row: -1, fail_base: 0, fail_keys: []TyId.new(),
         owner: no_node(), lexical: no_node(), binding_site: no_node(),
         names: NameTable.new(NamespaceId.NsLocals),
         binds: []Binding.new(),

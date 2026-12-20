@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT n=1 v=41
+// EXPECT_STDOUT ok=42
+// EXPECT_STDOUT caught 7
+// EXPECT_STDOUT n=2
+
+module standalone.d85_bang_payload_once
+
+type Issue { code int }
+fn get(mut n int, fail bool) -> Result[int, Issue] {
+    n += 1
+    if fail { return Err(Issue { code: 7 }) }
+    Ok(41)
+}
+fn add_one(v int) -> int => v + 1
+fn opt(v int) -> Option[int] => Some(v)
+fn main() Io {
+    mut n = 0
+    ro first = get(n, false)!!
+    println("n=${n} v=${first}")
+    println("ok=${add_one(opt(first)!!)}")
+    with Fail[Issue] = |e| { println("caught ${e.code}"); interrupt () } {
+        println(get(n, true)!!)
+        println("fell through")
+    }
+    println("n=${n}")
+}

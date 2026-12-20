@@ -170,7 +170,7 @@ fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, defs 
 ///
 /// Called BEFORE the collector asks `defs` for the declaration's owner, because
 /// a contract has no row in `types` and that lookup would skip it.
-export fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
+fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
                           types []TypeDef, defs DefTable, mut tys Interner) -> () {
     mut si = 0
     if Some(pd) = protos.def_of(tname) {

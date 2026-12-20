@@ -87,11 +87,8 @@ fn Checker @only_free_row(name str) -> Option[FnRow] {
     Some(answer)
 }
 
-/// D326 R9/R12: a mutable value parameter must not alias another
-/// value argument at this call. Compare source paths, including through
-/// parentheses. A heap handle lends its object, not the caller's slot.
-/// The checker admits no indexed in-out place (an index is a temporary).
-fn Checker mut @judge_inout_args(e Node) -> () {
+/// Both checks require the resolved declaration, including overload selection.
+fn Checker mut @judge_resolved_call(e Node) -> () {
     ro id = e.id_of()
     if !@chan.has_callee(id) { return }
     ro row = match @chan.callee_of(id).target {
@@ -99,6 +96,16 @@ fn Checker mut @judge_inout_args(e Node) -> () {
         CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => no_row()
     }
     if raw_row(row) < 0 || @ctx.fns.extern_c(row) { return }
+    @note_fail_edge(e, row)
+    @judge_inout_args(e, row)
+}
+
+/// D326 R9/R12: a mutable value parameter must not alias another
+/// value argument at this call. Compare source paths, including through
+/// parentheses. A heap handle lends its object, not the caller's slot.
+/// The checker admits no indexed in-out place (an index is a temporary).
+fn Checker mut @judge_inout_args(e Node, row FnRow) -> () {
+    ro id = e.id_of()
     ro fd = @ctx.fns.rows[raw_row(row)]
     ro first = if fd.has_recv { 1 } else { 0 }
     ro slots = @chan.callee_slots_of(id)

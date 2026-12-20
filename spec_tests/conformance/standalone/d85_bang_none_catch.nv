@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT missing
+// EXPECT_STDOUT done
+
+module standalone.d85_bang_none_catch
+
+fn lookup(present bool) -> Option[int] {
+    if present { return Some(7) }
+    None
+}
+export fn required(present bool) Fail[RuntimeNoneError] -> int => lookup(present)!!
+fn main() Io {
+    with Fail[RuntimeNoneError] = |_e| { println("missing"); interrupt () } {
+        println(required(true))
+        println(required(false))
+        println("fell through")
+    }
+    println("done")
+}

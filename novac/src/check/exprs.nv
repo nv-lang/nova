@@ -193,7 +193,7 @@ fn Checker @display_row_of(key []ArgSpec) -> Option[FnRow] {
 fn Checker mut @type_expr(e Node, result_slot bool = false) -> () {
     ro k = e.kind_of()
     if k == NodeKind.Try {
-        // `a?` (D85): its own door, with `?? return` (try_rules.nv).
+        // D85: `a?` returns, `a!!` throws. Both expose the payload.
         @type_try(e)
     } else if k == NodeKind.Unsafe {
         @type_unsafe(e)
@@ -720,10 +720,10 @@ fn Checker mut @type_expr(e Node, result_slot bool = false) -> () {
         }
     } else if k == NodeKind.MethodCall {
         @type_method_call(e)
-        @judge_inout_args(e)
+        @judge_resolved_call(e)
     } else if k == NodeKind.Call {
         @type_free_call(e)
-        @judge_inout_args(e)
+        @judge_resolved_call(e)
     } else if k == NodeKind.Cast {
         @type_cast(e)
     } else if k == NodeKind.IsTest {

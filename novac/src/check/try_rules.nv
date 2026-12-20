@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// novac/src/check/try_rules.nv -- the two value forms that RETURN from the body
-// out of an expression: `x?` (D85) and `X ?? return R` (D86 amended 2026-09-01).
+// novac/src/check/try_rules.nv -- D85 and D86: test a container, expose
+// the payload or leave via a return ('?' or '?? return') or typed Fail ('!!').
 //
 // Donor: rustc `check_expr_try` / the `?` desugaring's typing -- the operand's
 //        container and the enclosing fn's return are judged TOGETHER, and the
 //        expression's type is the payload; NOT taken: `From` on the error (D85
 //        rejects auto-conversion) and the `Try` trait (two fixed containers).
-// Role: check (layer 7) -- one door for both forms: which container, which
+// Role: check (layer 7) -- one door for these forms: which container, which
 //       return, which code when the pair is not the language's.
 // Used by: exprs.nv (the Try arm, and the Coalesce arm for a `return` fallback).
 // Guarded by: check-novac-differential.sh (fixtures try_option/, try_result/ and
@@ -14,14 +14,14 @@
 //             check-novac-fixture-expect.sh (the neg pins), and
 //             nova test novac/src/pipeline/try_test.nv.
 //
-// WHY ONE FILE: the two forms are one mechanism -- an Option tested, its payload
-// the value, the None branch leaving the body (lower/lower_coalesce.nv) -- and
-// they share the question the oracle answers by code: what the body returns.
+// Success shares the operand and payload check. A returning failure must
+// match the function return. A throwing failure must match a visible Fail.
 
 module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, no_ty, is_ty}
+import ../sem.{try_throws, bang_error}
 import ../sem.{branch_children, coalesce_payload, option_payload, is_coalesce_return, raw_row}
 import ../sem.{result_error, is_any_ty, ty_source_name, c_struct, Ctx, program_result}
 import ../sem.{decl_of_ty, variant_range_of, raw_vrow, no_vrow, subst_type}
@@ -76,6 +76,11 @@ fn Checker mut @type_try(e Node) -> () {
         return
     } else {
         // A typed operand, or one with no poisoned read: judged below.
+    }
+    if try_throws(tk) {
+        // SILENT-OK: the throwing form records the success type or refuses the error transfer.
+        @type_bang(e, tk, ot, payload)
+        return
     }
     if !is_ty(payload) {
         @reject_first_leaf_of(tk, TRY_NOT_CONTAINER_MSG)
@@ -217,4 +222,35 @@ fn Checker mut @type_coalesce_return(e Node, qk []Node) -> bool {
     if @out.len() > mark { return false }
     @judge_return(qk[3], @tail_type_of(qk[3], TypeRead.Tail))
     @out.len() == mark
+}
+
+/// D85: the success payload is the value, the other path raises a typed
+/// failure. A private function's D28 inference marker is a visible key.
+fn Checker mut @type_bang(e Node, tk []Node, ot TyId, payload TyId) -> () {
+    if !is_ty(payload) {
+        @reject_first_leaf_of(tk, "`!!` takes an `Option` or a `Result` (D85), and this operand is neither")
+        return
+    }
+    ro actual = @concrete(ot)
+    ro err = bang_error(@ctx, actual)
+    if !@throw_payload(err) {
+        @reject_first_leaf_of(tk, "cannot infer a concrete error type for `!!` (D85)")
+        return
+    }
+    mut caught = false
+    for i in @scope.fail_base..@scope.fail_keys.len() {
+        ro key = @scope.fail_keys[i]
+        if !is_ty(key) || key == err || is_any_ty(@ctx.tys, key) {
+            caught = true
+            break
+        }
+    }
+    if !caught {
+        ro need = ty_source_name(@ctx, err)
+        @reject_first_leaf_of(tk, "`!!` can throw `${need}` here -- declare Fail[${need}] or handle it with a matching `with Fail` (E_BANG_REQUIRES_FAIL, D85)")
+        return
+    }
+    if !@transfer_to_fail(tk, err) { return }
+    @record(tk[0], actual)
+    @record(e, @concrete(payload))
 }

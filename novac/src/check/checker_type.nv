@@ -55,6 +55,7 @@ type Checker {
     pool_checked int /// Count of validated local blocking declarations.
     pool_attrs []Node /// Defer the backend refusal until D493 has run.
     inactive_fn_nodes []NodeId /// inactive function/attribute nodes: syntax is read, semantic and subset checks are skipped
+    fail_reach FailReach /// D62 local call edges and propagated error keys.
     scope Scope /// locals of the function body being typed; reset per function
     /// Top-level names already seen in THIS file (#811). sem cannot report --
     /// it holds no diagnostics -- and it silently keeps the FIRST declaration

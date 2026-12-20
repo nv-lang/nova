@@ -357,3 +357,9 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
     }
     local
 }
+
+/// D85 throws Err's own payload or the prelude's absence marker for None.
+export fn bang_error(ctx Ctx, container TyId) -> TyId {
+    if is_ty(option_payload(ctx, container)) { return ctx.ty_of_name("RuntimeNoneError") ?? no_ty() }
+    result_error(ctx, container)
+}

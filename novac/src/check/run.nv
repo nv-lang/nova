@@ -85,7 +85,7 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         chan: CheckOut.new(raw_node(file.id_of()) + 1),
         entry_defers: []NodeId.new(), owner_native: false, owner_proven: false,
         pool_checked: 0, pool_attrs: []Node.new(), inactive_fn_nodes: []NodeId.new(),
-        scope: Scope.new(),
+        scope: Scope.new(), fail_reach: FailReach.new(),
         seen_decls: NameTable.new(NamespaceId.NsDefs),
         tail_value_body: no_node(),
         ret_expect: no_ty(),
@@ -151,6 +151,11 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         // The must-consume types, known before typing: the `mut` door asks (D476).
         c.consume_kinds = c.must_consume_kinds()
         c.type_file(file)
+        if c.out.len() == 0 {
+            c.check_fail_reach()
+        } else {
+            // An incomplete call graph cannot establish an effect path.
+        }
         // A non-literal default of another file, left to a call (registry 1578),
         // asked once the callees are recorded.
         c.refuse_foreign_defaults(file)
@@ -359,7 +364,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         chan: CheckOut.new(cap),
         entry_defers: []NodeId.new(), owner_native: false, owner_proven: false,
         pool_checked: 0, pool_attrs: []Node.new(), inactive_fn_nodes: []NodeId.new(),
-        scope: Scope.new(),
+        scope: Scope.new(), fail_reach: FailReach.new(),
         seen_decls: NameTable.new(NamespaceId.NsDefs),
         tail_value_body: no_node(),
         ret_expect: no_ty(),

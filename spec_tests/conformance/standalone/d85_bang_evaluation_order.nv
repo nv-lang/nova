@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 123
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT false
+// EXPECT_STDOUT 3
+
+module standalone.d85_bang_evaluation_order
+
+type Fault { n int }
+fn step(mut n int) -> Result[int, Fault] {
+    n += 1
+    Ok(n)
+}
+fn concat(a int, b int, c int) -> int => a * 100 + b * 10 + c
+fn main() Io {
+    mut count = 0
+    ro total = concat(step(count)!!, step(count)!!, step(count)!!)
+    println(total)
+    println(count)
+    ro skip = false && step(count)!! == 4
+    println(skip)
+    println(count)
+}

@@ -192,18 +192,7 @@ fn Checker mut @type_throw(st Node) -> () {
         @reject_first_leaf_of(kids, "cannot infer a concrete error type for throw (D25)")
         return
     }
-    // Fail's handler parameter is a view. It cannot inherit a linear
-    // obligation, even when the payload is hidden inside a generic.
-    if @is_owned_kind(@consume_kinds, have) {
-        @report_first_leaf_of(kids, untracked_consume_msg("transferred to a Fail handler (274.7 B13, D133)"))
-        return
-    }
-    if @ctx.tys.kind_of(have) == TypeKind.TkRecord && decl_of_ty(@ctx, have).copy_pinned &&
-            is_value_record(@ctx, have) {
-        @reject_first_leaf_of(kids, "throw would copy a pinned value into the failure frame (D488)")
-        return
-    }
-    @chan.layout_types.push(have)
+    if !@transfer_to_fail(kids, have) { return }
     mut accepted = broad
     for key_at in @scope.fail_base..@scope.fail_keys.len() {
         ro key = @scope.fail_keys[key_at]
@@ -228,5 +217,24 @@ fn Checker @catch_all_type() -> TyId {
     for row in BuiltinType.ALL {
         if is_any_family(row.family) { return @ctx.ty_of_name_or_ice(row.name) }
     }
-    ice_at("novac/src/check/throw_rules.nv:231", "check: missing catch-all primitive")
+    ice_at("novac/src/check/throw_rules.nv:220", "check: missing catch-all primitive")
+}
+
+/// Explicit throws and D85 failures transfer a payload to a view in the
+/// same failure frame. Neither can copy a pinned value or lose an owner.
+fn Checker mut @transfer_to_fail(kids []Node, have TyId) -> bool {
+    // Fail's handler parameter is a view. It cannot inherit a linear
+    // obligation, even when the payload is hidden inside a generic.
+    if @is_owned_kind(@consume_kinds, have) {
+        @report_first_leaf_of(kids, untracked_consume_msg("transferred to a Fail handler (274.7 B13, D133)"))
+        return false
+    }
+    if @ctx.tys.kind_of(have) == TypeKind.TkRecord && decl_of_ty(@ctx, have).copy_pinned &&
+            is_value_record(@ctx, have) {
+        @reject_first_leaf_of(kids, "throw would copy a pinned value into the failure frame (D488)")
+        return false
+    }
+    @note_fail_key(have)
+    @chan.layout_types.push(have)
+    true
 }

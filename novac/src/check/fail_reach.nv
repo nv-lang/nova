@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D62 rule 2 and compiler-codegen/src/types/fail_reach.rs. Use a
+// reverse work list over resolved rows. Keep the error type on each path.
+// Role: reject a public entry that lets an undeclared Fail escape (D28, D85).
+// Used by: typing, calls, throw_rules and the end of the file check.
+// Guarded by: spec_tests/conformance/neg/d85_bang_requires_fail_transitive_neg.nv.
+module novac.check
+
+import ../tree.{Node}
+import ../sem.{FnRow, raw_row, branch_children, is_any_ty, ty_source_name}
+import ../types.{TyId, is_ty}
+
+/// One error that can escape this function.
+type FailNeed value {
+    row int /// Local declaration index.
+    err TyId /// Concrete or universal failure key.
+}
+
+/// One local call. Keep the visible handlers at the call site: two calls
+/// to the same function can have different sets of protected failures.
+type FailEdge value {
+    caller int /// Function containing the call.
+    target int /// Resolved function, including overload selection.
+    site Node /// The diagnostic belongs to the call, not the private helper.
+    keys []TyId /// Typed handlers visible at the call.
+}
+
+/// Monotone summaries of the file's own callable rows.
+type FailReach {
+    exported []int /// Public boundaries to check after typing.
+    needs []FailNeed /// Work list of distinct (row, error) facts.
+    calls []FailEdge /// Calls outside a catch-all.
+}
+
+/// No signatures, calls or paths have been seen.
+fn FailReach.new() -> FailReach =>
+    { exported: []int.new(), needs: []FailNeed.new(), calls: []FailEdge.new() }
+
+/// Each (row, key) is processed at most once, including recursive groups.
+fn FailReach mut @require_key(row int, err TyId) -> () {
+    for old in @needs {
+        if old.row == row && old.err == err { return }
+    }
+    @needs.push(FailNeed { row, err })
+}
+
+/// A declared effect is required even if this body never raises it.
+fn Checker mut @begin_fail_row(row FnRow, exported bool) -> () {
+    if raw_row(@inst_row) >= 0 { return }
+    ro r = raw_row(row)
+    @scope.fail_row = r
+    if exported {
+        @fail_reach.exported.push(r)
+    } else {
+        // Private rows infer their effects.
+    }
+    for key in @scope.fail_keys {
+        @fail_reach.require_key(r, key)
+    }
+}
+
+/// A private throw that is already caught cannot escape via a caller.
+fn Checker mut @note_fail_key(err TyId) -> () {
+    if @scope.fail_row < 0 { return }
+    for i in @scope.fail_base..@scope.fail_keys.len() {
+        ro key = @scope.fail_keys[i]
+        if is_ty(key) && (key == err || is_any_ty(@ctx.tys, key)) { return }
+    }
+    @fail_reach.require_key(@scope.fail_row, err)
+}
+
+/// Freeze the handler stack before the next sibling can pop it.
+fn Checker mut @note_fail_edge(site Node, target FnRow) -> () {
+    if @scope.fail_row < 0 || !@ctx.fns.compiles_body(target) { return }
+    mut keys = []TyId.new()
+    for i in @scope.fail_base..@scope.fail_keys.len() {
+        ro key = @scope.fail_keys[i]
+        if !is_ty(key) { continue }
+        if is_any_ty(@ctx.tys, key) { return }
+        keys.push(key)
+    }
+    @fail_reach.calls.push(FailEdge { caller: @scope.fail_row, target: raw_row(target), site, keys })
+}
+
+/// Can this specific error pass through this call?
+fn FailEdge @passes(err TyId) -> bool {
+    for key in @keys {
+        if key == err { return false }
+    }
+    true
+}
+
+/// Index incoming edges by callee once. Propagate only new keys and report
+/// one witness per public function, in source order of its calls.
+fn Checker mut @check_fail_reach() -> () {
+    ro fl = @fail_reach
+    if fl.needs.len() == 0 || fl.exported.len() == 0 { return }
+    mut head = []int.new()
+    mut prev = []int.new()
+    for _ in 0..@ctx.fns.own_cnt { head.push(-1) }
+    for i in 0..fl.calls.len() {
+        ro row = fl.calls[i].target
+        prev.push(head[row])
+        head[row] = i
+    }
+    mut at = 0
+    while at < fl.needs.len() {
+        ro need = fl.needs[at]
+        at += 1
+        mut i = head[need.row]
+        while i >= 0 {
+            ro edge = fl.calls[i]
+            i = prev[i]
+            if !edge.passes(need.err) { continue }
+            @fail_reach.require_key(edge.caller, need.err)
+        }
+    }
+    mut pending = []bool.new()
+    for _ in 0..@ctx.fns.own_cnt { pending.push(false) }
+    for boundary in fl.exported { pending[boundary] = true }
+    for edge in fl.calls {
+        if !pending[edge.caller] { continue }
+        for need in fl.needs {
+            if need.row != edge.target || !edge.passes(need.err) { continue }
+            ro err = ty_source_name(@ctx, need.err)
+            @reject_first_leaf_of(branch_children(edge.site), "this call can propagate Fail[${err}] -- the exported function must declare it or handle it locally (E_BANG_REQUIRES_FAIL, D62)")
+            pending[edge.caller] = false
+            break
+        }
+    }
+}

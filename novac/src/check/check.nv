@@ -153,11 +153,11 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 // own to say and the children are walked like anyone else's.
                 Block => {}
                 DeferStmt => {
-                    // D90 requires LIFO cleanup on every exit. The dedicated wrapper
-                    // already handles its closed output prefix. Reject all other
+                    // D90 requires LIFO cleanup on every exit. The wrapper and proved
+                    // direct output scopes support it. Report the other
                     // defers once without cascading through their bodies (#1089).
                     if @entry_defer(n) { return }
-                    @reject_first_leaf_of(children, DEFER_MSG)
+                    @report_first_leaf_of(children, DEFER_MSG)
                     return
                 }
                 MethodCall => {
@@ -347,8 +347,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // the slot expressions like anyone else's children.
                 }
                 Coalesce | Try => {
-                    // `a ?? b` (the coalesce wave) and `a?` (D85): typing judges
-                    // the container and the body's return (try_rules.nv); the
+                    // D85/D86: typing judges the container and, for an early
+                    // exit, its return or Fail boundary (try_rules.nv). The
                     // lowering lays them down in any position (lower_hoist.nv,
                     // registry 1619). The walk descends like anyone else's.
                 }

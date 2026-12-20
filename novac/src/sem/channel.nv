@@ -904,7 +904,7 @@ export fn CalleeRef @synth_display_type() -> Option[TyId] {
 
 /// The effect operation this reference names, or None -- the same exclusivity
 /// as `synth_display_type`: `@callable_row` ices exactly where this answers.
-export fn CalleeRef @effect_op_of() -> Option[EffectOpRef] {
+fn CalleeRef @effect_op_of() -> Option[EffectOpRef] {
     match @target {
         CalleeEffectOp(o) => Some(o)
         CalleeFn(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeLocal(_) => None
