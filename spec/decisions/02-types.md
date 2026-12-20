@@ -35,6 +35,8 @@
 | [D246](#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee) | Три оси мутабельности (L1 binding / L2 view / L3 pointee); restores `*T ≡ *ro T` universally; `E_REDUNDANT_POINTER_RO` (Plan 147) | active |
 | [D281](#d281-module-level-field-privacy--type-x-priv---plan-160) | Module-level field privacy `type X priv { … }` — bare `priv` = module-private (Plan 160, D281) | active |
 | [D355](#d355--blanket-protocol-receiver-methods-plan-161-2026-06-15) | Blanket protocol-receiver methods (ex-D282, renumber 2026-07-03) `fn[I Next[T]] I @m` — typevar-ресивер + bound-dispatch (Plan 161, G-F) | active |
+| [D514](#current-d514) | Параметры типа на месте входа и получателя, связь с `Self` | active |
+| [D515](#current-d515) | Скрытый конкретный тип результата | active |
 | [D284](#d284-enumerateiter--zero-cost-enumerate-adapter-plan-162) | `EnumerateIter[I, T]` — zero-cost enumerate adapter; per-type `@zenumerate()` dispatch; tuple parametric return (Plan 162) | active |
 | [D290](#d290--value-record-iterator-types-plan-165-2026-06-16) | Iterator value-records: `VecIter[T] value` (GC-pointer fields covered by fiber arena) + `Range`/`RangeIter`/`StepRangeIter`/`ReverseRangeIter value` (int-only, pure stack) — zero malloc in adapter chain (Plan 165) | active |
 | [D307](#d307-file-private-visibility--privfile-plan-170) | File-private visibility `priv(file) fn`/`type`/`const` — лесенка `priv(file)` ⊂ module ⊂ export; `E_FILE_PRIV_LEAK`; file-discriminated codegen; dedup одноимённых в peer-файлах (Plan 170) | active |
@@ -1120,6 +1122,10 @@ type Tracer effect {
     measure[U](body fn() -> U) -> Duration
 }
 ```
+
+Обе модели можно совместить. В `Stream[T]` у метода
+`mut @fold[A](mut init A, f fn(A, T) -> A) -> A` тип элемента `T` задаёт
+поток, а тип накопителя `A` выбирается при каждом вызове метода.
 
 #### Структурная совместимость — без изменений
 
@@ -2565,11 +2571,11 @@ T для каждого вызова.
 ```nova
 type Stream[T] protocol {
     mut @next() -> Option[T]                  // T на protocol-уровне
-    @fold[Acc](init Acc, f fn(Acc, T) -> Acc) -> Acc  // Acc на методе
+    mut @fold[A](mut init A, f fn(A, T) -> A) -> A  // A на методе
 }
 ```
 
-`T` фиксирован для stream (`Stream[int]`), `Acc` независим — fold
+`T` фиксирован для stream (`Stream[int]`), `A` независим — fold
 может собирать в разные accumulator-типы из одного и того же stream'а.
 
 ### Почему
@@ -4477,7 +4483,11 @@ type-arg внутри **multi-param** адаптера (`MapIter[Self, T, U]`),
 
 ## D72. Generic bounds через `[T Protocol]` — protocol как тип
 <a name="current-d72"></a>
-<!-- feature: syntax; revised-by: D497; revises: - -->
+<!-- feature: syntax; revised-by: D497 D514 D515; revises: - -->
+
+> [D514](#current-d514) добавляет ограничения на месте входа и получателя.
+> [D515](#current-d515) применяет ограничение к скрытому типу результата.
+
 > **Уточнено [D499](02-types.md#d499) (2026-11-29):** источники типо-аргументов генерика расширены —
 > использование значения в теле той же функции; невыведенный аргумент — ошибка компиляции
 > с лечением (аннотация или turbofish). Вывод из аннотации остаётся частным случаем.
@@ -4539,46 +4549,28 @@ type HashMap[K Hash, V] {
     ...
 }
 
-fn fold[T, Acc](xs Iter[T], init Acc, f fn(Acc, T) -> Acc) -> Acc
-//      ^^^^^^ ни T, ни Acc bound'а не имеют
+fn fold[T, A](xs Iter[T], mut init A, f fn(A, T) -> A) -> A
+//      ^^^^ Для T и A ограничения не заданы.
 ```
 
-#### `fn[T] ReceiverType @method` префикс (Plan 101.1 partial, 2026-05-24)
+#### Ограничения на тип получателя
 
-Generic-параметры также декларируются через **`fn[T]` префикс** —
-для receiver'ов без carrier-brackets (`[]T`, bare T, tuple). Параллель
-[D145](#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101).
-Bound syntax из D72 применим в этой позиции — `fn[T Hash] []T @method`.
+В методе с обобщённым получателем ограничение ставят в месте
+объявления параметра по [D514](#current-d514). В именованном типе
+его по-прежнему можно указать в скобках после имени типа.
 
 ```nova
-fn[T] []T @map[U](f fn(T) -> U) -> []U          // T через fn[T] (нет carrier)
-fn[T Hash] []T @dedup() -> []T              // bound в fn[T] (D72 + Plan 101.2)
+fn []gen[T] @map[U](f fn(T) -> U) -> []U
+fn []gen[T Hash] @dedup() -> []T
+fn HashMap[K Hash, V] @keys() -> []K
 ```
-
-**Plan 101.1 status (2026-05-24):** parser + базовый codegen работают
-для `[]int` element type. Codegen mono-per-T для других element-types
-(`[]str`, `[]User`) — marker `[M-fn-prefix-int-only-mono]`
-✅ RESOLVED (Plan 101 Group I, vec_map_int_str fix).
 
 #### Порядок объявления параметров
 
-Generic-параметры читаются **слева направо**. Имя в bound'е должно
-быть **уже объявлено** — либо ранее в том же списке `[...]`, либо в
-type-контексте (top-level type, окружающий тип для метода).
-
-```nova
-fn func[K, T From[K]](v K) -> T => T.from(v)
-//      ^                          ^
-//      объявлен раньше            используется в bound
-
-fn func[T From[K], K](v K) -> T          // ОШИБКА: K используется до объявления
-fn func[T Test[K]](v K) -> T             // ОШИБКА: K не объявлен вообще
-```
-
-Это согласовано с правилом параметров функции: `fn f(x int, y T)` —
-имена читаются слева направо, ранее объявленные доступны позже.
-Forward-references запрещены ради простоты type-checker'а и
-читаемости (LLM не нужно держать «отложенный контекст»).
+Имена в явном списке параметров типа видны во всём списке. Допустимы
+оба порядка, `[K, T From[K]]` и `[T From[K], K]`. Порядок параметров
+определяет порядок явных аргументов при вызове. У объявлений через
+`gen` действует правило первого использования по [D514](#current-d514).
 
 > ⚠️ **D72 §«Порядок объявления параметров» — ПРАВИЛО СНЯТО (решение владельца
 > 2026-08-16; реестр №702).** Имена одного generic-списка видны друг другу
@@ -4593,8 +4585,7 @@ Forward-references запрещены ради простоты type-checker'а 
 > справляется без него. Снятие не меняет ни одной компилирующейся программы;
 > реализация правила сломала бы std и D145. **Что НЕ затронуто:** D88
 > (forward-ref в ДЕФОЛТАХ `[T = X]`) остаётся запретом — там порядок нужен для
-> вычисления значения, здесь — нет. Пример-ошибка выше сохранён как ИСТОРИЯ и
-> более не нормативен.
+> вычисления значения, здесь — нет.
 
 #### Bound — это protocol-тип
 
@@ -4632,7 +4623,7 @@ fn dump_one(x Hash) -> u64 => x.hash()
 
 > **Амендмент 2026-12-10 (план 279, поток П31; решение владельца
 > 2026-12-09).** До него норма называла три позиции только для протокола без
-> параметров; пример `fn fold[T, Acc](xs Iter[T], …)` выше — о списке параметров и
+> параметров; пример `fn fold[T, A](xs Iter[T], …)` выше — о списке параметров и
 > правилом не был. Компилятор молча пропускал формы, которые не может снизить в C.
 > Правило одно: **в позиции значения пишется полный тип**.
 
@@ -8056,6 +8047,14 @@ Codepoint-indexed (как существующий `nova_str_slice` метод).
 
 
 ## D145. `fn[T]` префикс — receiver-generic decl + bounds (Plan 101)
+<a name="current-d145"></a>
+<!-- feature: syntax; revised-by: D514; revises: - -->
+
+> [D514](#current-d514) изменяет правило объявления параметров получателя.
+> Для голого параметра, среза и кортежа используйте `gen` в месте первого
+> использования. У именованных типов сохраняются скобки в `Pair[A, B]`.
+> В описании реализации плана 101 и его дополнений примеры с префиксом
+> `fn[T]` показывают прежнюю запись.
 
 > **Status:** MOSTLY CLOSED (2026-05-25, ред. 6 — Plan 101.1/2/3/4 ✅,
 > 101.5 partial). Plan 101.1 codegen для non-int mono-dispatch —
@@ -8113,39 +8112,21 @@ Codepoint-indexed (как существующий `nova_str_slice` метод).
 
 ### Что
 
-Generic-параметры функции в receiver-position декларируются по
-**одному из двух механизмов**, в зависимости от формы receiver'а:
-
-1. **Carrier-brackets на named generic-типе** — existing
-   [D119](#d119-method-level-type-parameters-в-generic-methods):
-   - `fn Option[T] @map[U]` — T в `Option[T]` декларирует T.
-   - `fn HashMap[K, V] @keys()` — K, V в `HashMap[K, V]`.
-   - `fn Result[T, E] @ok()` — T, E.
-   - **С bound (D72):** `fn HashMap[K Hash, V] @from_pairs(...)`.
-2. **`fn[T]` префикс** (новое, D145) — для receiver'ов **без carrier
-   brackets**: bare T, `[]T`, tuple `(T, U)`, composite без carrier:
-   - `fn[T] T @identity() -> T => @` — bare typevar.
-   - `fn[T] []T @map[U](f fn(T) -> U) -> []U => ...` — array.
-   - `fn[T, U] (T, U) @swap() -> (U, T) => (@1, @0)` — tuple.
-   - `fn[T Hash] []T @dedup() -> []T => ...` — bounds через D72.
-   - `fn[T A + B] []T @method() => ...` — multi-bound через `+` (Plan 101.3).
+В методе именованного обобщённого типа параметры получателя объявляются
+в скобках после имени типа по [D119](#current-d119). В голом параметре,
+срезе или кортеже их объявляют при первом использовании в типе получателя
+по [D514](#current-d514). Собственные параметры метода пишут после его имени.
 
 ### Правило
 
-#### Когда `fn[T]` обязателен
-
-`fn[T1, ..., Tn]` префикс **обязателен** для каждого typevar в
-receiver-position, который **не декларируется через carrier-brackets**
-именованного generic-типа. Конкретно:
-
-| Receiver-shape | Carrier? | `fn[T]` нужен? |
-|---|---|---|
-| `Option[T]`, `HashMap[K, V]` | да named-brackets | нет |
-| `[]T` | нет — `[]` not bracket-decl | да `fn[T] []T` |
-| `T` bare | нет | да `fn[T] T` |
-| `(T, U)` tuple | нет — tuple-parens not bracket-decl | да `fn[T, U] (T, U)` |
-| `(T, Option[U])` mix | T нет, U через Option | да `fn[T] (T, Option[U])` |
-| `[]Option[T]` composite | T через Option[T] | нет |
+| Получатель | Объявление |
+| --- | --- |
+| Именованный тип | `fn Option[T] @map[U]`, `fn HashMap[K Hash, V] @keys()` |
+| Параметр типа | `fn gen[T] @identity() -> T => @` |
+| Срез | `fn []gen[T] @map[U](f fn(T) -> U) -> []U` |
+| Вложенный срез | `fn [][]gen[T] @flatten() -> []T` |
+| Кортеж | `fn (gen[T], gen[U]) @swap() -> (U, T) => (@1, @0)` |
+| Кортеж с повтором типа | `fn (gen[T], T) @first() -> T => @0` |
 
 #### Запрет дублирования
 
@@ -8158,34 +8139,27 @@ fn[K Hash, V] HashMap[K, V] @method   // ERROR E_DUPLICATE_GENERIC_DECL
 // fn HashMap[K Hash, V] @method
 ```
 
-#### Disambiguation: bare T vs named type
+#### Диагностика
 
-| `fn`-prefix | Receiver | `type T` в scope? | Result |
-|---|---|---|---|
-| — | `T` | да | OK — метод на named T (D35 status quo) |
-| — | `T` | нет | error `E_BARE_TYPEVAR_NEEDS_PREFIX` |
-| `[T]` | `T` | нет | OK — generic, T = typevar |
-| `[T]` | `T` | да | error `E_PREFIX_SHADOWS_NAMED_TYPE` |
-| — | `[]T` | да или нет | parse OK — но если есть named T, T = named (silent miscompile risk; см. ниже) |
-| `[T]` | `[]T` | да или нет | OK — explicit prefix wins, T = fn-generic |
+Если параметр не объявлен, в `fn T @method` компилятор указывает
+`E_BARE_TYPEVAR_NEEDS_PREFIX` и предлагает `fn gen[T] @method`.
+В `fn []T @method` он указывает `E_UNDECLARED_TYPEVAR_IN_RECEIVER`
+и предлагает `fn []gen[T] @method`. Для прежнего префикса перед
+такими получателями и перед кортежем действует
+`E_RETRACTED_RECEIVER_PREFIX` по [D514](#current-d514).
 
-**Critical:** `fn []T @method` без `fn[T]` префикса и без `type T в scope` —
-**type-check error**: «`T` не объявлен ни через carrier-brackets, ни через
-`fn[T]` префикс, ни как named type». Закрывает silent-miscompile gap
-(vec.nv pre-Plan-101 поведение).
-
-#### Bound syntax (через D72)
+#### Ограничения по D72
 
 ```nova
-fn[T Hash] []T @dedup() -> []T => ...
-fn[T A + B] []T @method() => ...                    // multi-bound (Plan 101.3)
-fn[K Hash, V] (K, V) @key_value() -> (K, V) => @
-fn[T From[K], K] T @construct_from(v K) -> T => T.from(v)   // parametric protocol
+fn []gen[T Hash] @dedup() -> []T => ...
+fn []gen[T Hash + Compare] @method(x T) => ...
+fn (gen[K Hash], gen[V]) @key_value() -> (K, V) => @
+fn gen[T From[K]] @construct_from[K](v K) -> T => T.from(v)
 ```
 
 **Bound = protocol-тип (D72) ИЛИ type-set ([D310](#d310-type-set-bounds-plan-1723), Plan 172.3).** Type-set — именованное
 множество конкретных типов (`type SignedInts set i8 | i16 | …`), используемое как bound:
-`fn[T SignedInts] T.parse(...)`. Композиция type-set ∧ protocol — через тот же `+`
+`fn gen[T SignedInts].parse(...)`. Композиция type-set ∧ protocol — через тот же `+`
 (`[T SignedInts + Hash]`): T ∈ set И реализует protocol, проверки независимы per-member;
 не более одного type-set в одном bound-листе (`E_MULTIPLE_TYPE_SETS`). Произвольные
 **representation/underlying** bounds (`~int`, structural) — по-прежнему **open question**
@@ -8232,8 +8206,8 @@ type Complex protocol {
 fn process(rw protocol { use Reader, Writer }) { ... }
 
 // 6. Использование как bound — composed protocol работает как named:
-fn[T ReadWriter] []T @process() => ...
-// эквивалентно fn[T Reader + Writer] []T @process() (101.3 multi-bound)
+fn []gen[ReadWriter] @process() => ...
+// эквивалентно fn []gen[Reader + Writer] @process() (101.3 multi-bound)
 ```
 
 **Семантика:**
@@ -8292,12 +8266,16 @@ protocol composition = decl-time method-set union. Разные scopes,
 
 ### Многократное использование одного имени
 
-Одно имя — один generic во всей сигнатуре (existing D119 / D72 convention):
+Один параметр связывает все упоминания своего имени в сигнатуре.
 
 ```nova
-fn[T] (T, T) @duplicate(a T) -> (T, T) => (a, a)   // T дважды → один T
-fn[T] [][]T @flatten() -> []T => ...                // T в receiver и return — один T
+fn (gen[T], T) @duplicate(a T) -> (T, T) => (a, a)
+fn [][]gen[T] @flatten() -> []T => ...
 ```
+
+В исторических дополнениях ниже замените прежнюю запись префикса
+для срезов и кортежей по D514. Правила структурного сопоставления
+продолжают действовать.
 
 ### AMEND (2026-06-14, Plan 153.5 commit `1c323d0e`): вложенные generic-ресиверы произвольной глубины
 
@@ -16447,8 +16425,9 @@ fn BoxIter[T] mut @collect() -> Vec[T]               // терминатор д�
 collections.vec_lazy`), доступном через `import std.collections.vec_lazy`, **НЕ** внутри
 prelude folder-модуля `collections.vec`. Причина та же, что у eager `vec_seq` (D239
 status-note): prelude-global generic-type-метод с CLOSURE-телом утекает свои method-level
-generics (`[U]`/`[Acc]`) и callback-параметры (`f`/`pred`) в merged-body КАЖДОГО юнита →
-коллизия с top-level `fn f`/`type Acc` ([M-codegen-var-types-fn-scope] + D145). Адаптеры
+generics (`[U]`/`[A]`) и callback-параметры (`f`/`pred`) в merged-body КАЖДОГО юнита →
+коллизия с top-level `fn f` (до переименования накопителя также с `type Acc`,
+[M-codegen-var-types-fn-scope] + D145). Адаптеры
 closure-dense → opt-in import.
 
 ### Eager `vec_seq` сосуществует
@@ -16987,12 +16966,20 @@ export     fn api() …           // публичный (как сейчас)
 ---
 
 ## D355 — Blanket protocol-receiver methods (Plan 161, 2026-06-15)
+<a name="current-d355"></a>
+<!-- feature: syntax; revised-by: D514; revises: - -->
+
+> [D514](#current-d514). Запись `gen[View]` также объявляет обобщённый получатель.
 
 > **Renumber 2026-07-03:** блок был **D282** — номер коллидировал с [D282 extern "nova"/"C" fn](08-runtime.md#d282) (двух-ABI FFI, Plan 91.12; тот сохраняет D282 — канон README-индекса, амендится Plan 174.6). Перенумерован в D355 (Plan 174 §6).
 
 **Status:** ACTIVE (Plan 161 Ф.0-Ф.4, 2026-06-15). **Amends:** [D241](03-syntax.md#d241) (добавлен §3 «≤1 impl, cross-ref D355 (ex-D282)»). **Зависит от:** [D72](#d72-generic-bounds-через-t-protocol--protocol-как-тип) (generic bounds), [D119](#d119-method-level-type-parameters-в-generic-methods) (method-level type params), [D277](#d277-by-value-мономорфизация-generic-value-records--generic-over-source-zero-cost-адаптеры-plan-1532-ф2) (D277/vec_iter_zc). **Маркеры:** `[M-161-blanket-receiver]` → ✅ Ф.0-Ф.4 CLOSED; `[M-161-parametric-return]` (V2 followup).
 
-**§1 Синтаксис.** `fn[I Proto[T₁,…,Tₙ]] I @name[U₁,…](params) -> R { body }` — blanket-объявление: `I` — typevar-ресивер, `Proto[…]` — bound. `T₁,…,Tₙ` выводятся из bound (не нужно объявлять явно). Запись `fn[…]` (glued, без пробела) = prefixed-generic header (уже разобрана парсером).
+**§1 Синтаксис.** В `fn gen[I Proto[T]] @name[U](params) -> R { body }`
+имя `I` обозначает тип получателя, `Proto[T]` задаёт ограничение,
+`U` принадлежит методу. Тип `T` выводится из соответствия протоколу,
+в том числе из сигнатур методов при структурном соответствии.
+Если имя `I` больше не используется, пишут `fn gen[Proto[T]] @name[U]`.
 
 **§2 Диспетч.** При вызове `expr.name(args)`, где тип `expr` — конкретный `C`, реализующий `Proto[…]`: blanket-метод виден на `C`, typevar `I` биндится в `C`. Конкретный метод (`method_table[C]`) всегда имеет приоритет над blanket.
 
@@ -17245,10 +17232,10 @@ D373 добавляет полный generic API поверх Compare.
 #### Bound-based (T Compare)
 
 ```nova
-fn[T Compare] []T mut @sort_of() -> @
-fn[T Compare] []T @min_of() -> Option[T]
-fn[T Compare] []T @max_of() -> Option[T]
-fn[T Compare] []T @binary_search_of(target T) -> Option[int]
+fn []gen[T Compare] mut @sort_of() -> @
+fn []gen[T Compare] @min_of() -> Option[T]
+fn []gen[T Compare] @max_of() -> Option[T]
+fn []gen[T Compare] @binary_search_of(target T) -> Option[int]
 ```
 
 Суффикс `_of` избегает name collision с concrete `[]int @sort()` / `@min()` / `@max()`
@@ -17257,9 +17244,9 @@ fn[T Compare] []T @binary_search_of(target T) -> Option[int]
 #### Callback-based (без bound на T)
 
 ```nova
-fn[T] []T mut @sort_by_of(cmp fn(T, T) -> int) -> @
-fn[T] []T @min_by_of(cmp fn(T, T) -> int) -> Option[T]
-fn[T] []T @max_by_of(cmp fn(T, T) -> int) -> Option[T]
+fn []gen[T] mut @sort_by_of(cmp fn(T, T) -> int) -> @
+fn []gen[T] @min_by_of(cmp fn(T, T) -> int) -> Option[T]
+fn []gen[T] @max_by_of(cmp fn(T, T) -> int) -> Option[T]
 ```
 
 `_by_of` variants не требуют Compare — порядок задаётся callback'ом.
@@ -17267,10 +17254,10 @@ fn[T] []T @max_by_of(cmp fn(T, T) -> int) -> Option[T]
 #### Utility (без bound на T)
 
 ```nova
-fn[T] []T mut @reverse_of() -> @
-fn[T] []T @position_of(pred fn(T) -> bool) -> Option[int]
-fn[T] []T @count_of(pred fn(T) -> bool) -> int
-fn[T] []T @find_of(pred fn(T) -> bool) -> Option[T]
+fn []gen[T] mut @reverse_of() -> @
+fn []gen[T] @position_of(pred fn(T) -> bool) -> Option[int]
+fn []gen[T] @count_of(pred fn(T) -> bool) -> int
+fn []gen[T] @find_of(pred fn(T) -> bool) -> Option[T]
 ```
 
 ### Алгоритмы
@@ -19868,7 +19855,11 @@ record, sum, named tuple, newtype, external opaque (то же множество
 
 ## D450. Контракт `#from_fields`/`#from_pairs` — один конструктор `new(cap:)`
 <a name="current-d450"></a>
-<!-- feature: syntax; revised-by: -; revises: D108 -->
+<!-- feature: syntax; revised-by: D511; revises: D108 -->
+
+> **Уточнено [D511](03-syntax.md#current-d511)** (2026-12-19): `#from_items` — третий член
+> семейства, с тем же контрактом конструктора `new(cap int = d)` и обязательной
+> диагностикой; `cap` там — подсказка о вместимости.
 
 > Решение владельца 2026-08-09: «по нашей текущей концепции мы вызываем
 > `new(cap:)` одной функцией, предлагаю это перенести в
@@ -21592,3 +21583,173 @@ multi-TU; `nova-driver-support/src/native_build.rs`, один TU, clang и gcc)
 
 Размер и выравнивание включают тег, данные и заполнение между полями.
 Размещение и передача определяются [D488](#d488).
+
+## D514. Параметр типа на месте входа и получателя — `gen` и `Self` (план 301)
+<a name="current-d514"></a>
+<!-- feature: syntax; revised-by: -; revises: D30 D72 D145 D355 -->
+
+Решение владельца от 2026-12-19. `gen` — сокращение от *generic*
+(«обобщённый»). В сигнатуре функции или метода `gen[…]` в позиции
+типа получателя или входного параметра объявляет параметр типа.
+Конкретный тип определяет вызов.
+
+Слово `gen` контекстное. Чтобы прежнее обращение к типу вроде
+`x gen[int]` не сменило смысл молча, объявлять параметризованный тип
+или псевдоним с именем `gen` запрещено. Компилятор указывает на имя
+в объявлении, например `type gen[T] alias T`, и предлагает переименовать
+тип и ссылки на него в `Gen` по D30. Остальные употребления имени
+сохраняются, включая тип без параметров, функцию, имя параметра,
+локальную переменную и индексирование `gen[i]` в выражении.
+
+### Объявление и повторное использование
+
+При объявлении имени параметра типа сначала проверяются зарезервированные
+префиксы по D487. Для `__T` приоритет имеет `E_RESERVED_NAME`.
+
+Пусть `View` — протокол. Для каждого входа действуют следующие правила.
+
+| Запись | Что связывается при вызове |
+| --- | --- |
+| `x gen[View], y gen[View]` | Два независимых типа, каждый удовлетворяет `View`. Они могут совпасть. |
+| `x gen[T View], y T` | Один тип `T`, удовлетворяющий `View`, для обоих аргументов. |
+| `x gen[T], y T` | Один тип `T` без заданного ограничения для обоих аргументов. |
+| `x View` | Обычное значение протокольного типа по D53. Параметра типа нет. |
+
+Ограничение проверяется по [D72](#current-d72), включая подстановку
+аргументов обобщённого протокола и проверку полной сигнатуры.
+Каждое безымянное вхождение создаёт свежий параметр даже при одинаковом
+тексте ограничения. Замена его на отдельный параметр в списке с тем же
+ограничением сохраняет проверку аргументов и специализацию.
+
+Имя вводится при первом использовании. В следующих параметрах, результате,
+контрактах и теле пишется просто `T`. Повторное объявление через `gen`,
+в том числе для уже объявленного в списке параметра, и ссылка на ещё
+не объявленный таким способом параметр ошибочны. Внутри явного списка
+сохраняется взаимная видимость ограничений по D72. У каждого метода
+свои параметры. Совпадение букв в разных методах протокола их не связывает.
+
+Если после связывания имён `T` из `gen[T View]` нигде больше не используется,
+компилятор выдаёт предупреждение и предлагает точную замену на `gen[View]`.
+Учитываются ссылки на этот параметр в ограничениях, всей сигнатуре, теле
+и контрактах, в том числе в явных аргументах типа. Случайное совпадение
+текста с чужим именем не считается. Само объявление имени,
+`Self` и `@` ссылками на имя не считаются. Для `gen[T]` такой замены нет.
+
+### Получатель и вызов
+
+Префикс `fn[…]` перед голым параметром, срезом или кортежем
+ретрактирован. Во всех трёх формах параметр объявляется на месте
+первого использования в типе получателя. Вложенность среза сохраняется,
+например `fn[T] [][]T` заменяется на `fn [][]gen[T]`. Собственные параметры
+именованного типа по-прежнему объявляются в его скобках, как в `Pair[A, B]`.
+Изменение не затрагивает свободные функции.
+
+| Прежняя форма | Замена |
+| --- | --- |
+| `fn[T] []T @map[U](f fn(T) -> U) -> []U` | `fn []gen[T] @map[U](f fn(T) -> U) -> []U` |
+| `fn[T] T @id() -> T` | `fn gen[T] @id() -> T` |
+| `fn[T View] T mut @merge(other T) -> @` | `fn gen[View] mut @merge(other Self) -> @` |
+| `fn[T, U] (T, U) @swap() -> (U, T)` | `fn (gen[T], gen[U]) @swap() -> (U, T)` |
+| `fn[T View] T @pair(other T) -> T` | `fn gen[T View] @pair(other T) -> T` |
+
+В `(gen[T View], T)` оба элемента имеют один тип. В
+`(gen[View], gen[View])` каждый элемент объявляет независимый параметр.
+Ограничение не может ссылаться на параметр, который впервые объявляется
+через `gen` в следующем элементе кортежа. Например, запись
+`(gen[T From[K]], gen[K])` ошибочна. Для параметров явного списка
+метода действует взаимная видимость по D72. В
+`fn gen[C Iter[I]] @min[I Next[T], T Compare]() -> Option[T]` ограничение
+получателя ссылается на `I` из списка метода. Перестановка этого списка
+в `[T Compare, I Next[T]]` сохраняет зависимость и меняет порядок
+явных аргументов при вызове.
+
+Замена для `@pair` сохраняет имя для использования в сигнатуре и теле.
+Диагностика указывает на префикс и показывает соответствующую замену,
+например `fn gen[T]` или `fn []gen[T]`.
+Если в префиксе несколько параметров, сообщение не предлагает
+автоматически удалять объявления остальных параметров. При миграции
+сохраняются их ограничения, вывод и порядок явных аргументов метода.
+
+Действуют правила
+видимости, выбора метода и специализации [D355](#current-d355).
+Подходящий собственный метод конкретного типа имеет приоритет.
+По [D66](#current-d66) `Self` обозначает полный конкретный тип получателя
+с теми же аргументами типа. Поэтому при получателе `Panel[int]` аргумент
+`Panel[str]` ошибочен даже при соответствии обоих типов `View`.
+Если написать `other gen[View]`, такой связи нет. Доступ через `@`,
+режим получателя и смысл `-> @` по [D458](#current-d458) сохраняются.
+
+При вызове сначала связываются параметры получателя из самого получателя
+(D119). Для явных аргументов после имени функции или метода (D38) сначала
+идут параметры собственного явного списка в порядке объявления, затем
+именованные входные `gen` слева направо. Повторы `T`, `Self`, безымянные
+входы и скрытый результат (D515) позиций не занимают. Так, для
+`fn pick[U](x gen[View], y gen[T], z U) -> ro T` скобки в
+`pick[int, str](panel, "x", 1)` задают `U = int` и `T = str`.
+Порядок передачи именованных аргументов на это не влияет. Вывод и
+проверка согласованности подстановок следуют D499. В специализацию
+входят и конкретные типы безымянных входов.
+
+### Что заменено
+
+- [D30](03-syntax.md#current-d30). Имя объявляемого параметра типа
+  обязательно состоит из одной прописной латинской буквы. Многобуквенное
+  имя — ошибка во всех формах объявления, включая списки типов, функций,
+  методов, префикс перед получателем и именованный параметр внутри `gen`.
+  Наличие одноимённого видимого типа на правило длины не влияет. Поэтому
+  `gen[T]` вводит имя, а `gen[View]` требует разрешить ограничение.
+  Запрет `type T` сохраняется. До включения ошибки нужно проверить
+  корпус и переименовать существующие параметры вместе с их ссылками
+  (реестр 221.1 №2540).
+- [D72](#current-d72), [D145](#current-d145), [D355](#current-d355).
+  Добавляется способ явно объявить параметр на месте использования.
+  Списки после имени и параметры в типе получателя сохраняются.
+  Ретракция префикса D145 у кортежа включается после миграции.
+
+## D515. Скрытый конкретный тип результата — `-> gen[View]` (план 301)
+<a name="current-d515"></a>
+<!-- feature: syntax; revised-by: -; revises: D72 -->
+
+Решение владельца от 2026-12-19. При объявленном результате `-> gen[View]`
+реализация определяет один конкретный тип, удовлетворяющий ограничению
+`View` по [D72](#current-d72). Выбор фиксируется для каждой специализации
+функции или метода. Он может зависеть от типов входов и получателя.
+Значения аргументов во время исполнения на выбор не влияют.
+
+Все пути, возвращающие значение, включая явный `return`, ветви и итоговое
+выражение, должны согласоваться с одним конкретным типом. Если тип
+нельзя установить, ограничение нарушено или разные ветви возвращают
+разные конкретные типы, это ошибка компиляции. Например, при соответствии
+`Label` и `Panel` протоколу `View` можно вернуть две разные метки `Label`.
+Возвращать то `Label`, то `Panel` в зависимости от входного флага нельзя.
+Путь, который не возвращает значение из-за прерывания вычисления,
+не задаёт дополнительный тип.
+
+Для вызывающего кода тип скрыт. Доступны гарантии объявленного ограничения.
+Повторные вызовы одной специализации дают один и тот же скрытый тип.
+Совпадение ограничений разных объявлений не даёт равенства типов.
+Вызов, ожидаемый тип и последующее использование результата не выбирают
+скрытый тип. Компилятор сохраняет конкретное представление и статическую
+специализацию. Подменять результат значением протокола, `any` или иным
+динамическим контейнером нельзя.
+
+| Объявление результата | Кто определяет тип |
+| --- | --- |
+| `fn make[T View]() -> T` | Вызывающий код задаёт или выводит `T` по D499. |
+| `fn copy(x gen[T View]) -> T` | Тип входа связывает `T` по [D514](#current-d514). |
+| `fn make() -> gen[View]` | Реализация определяет скрытый тип. |
+| `fn make() -> View` | Объявлен протокольный тип значения по D53. |
+
+Вводить именованный параметр в результате через `-> gen[T View]` или
+`-> gen[T]` запрещено. Диагностика предлагает объявить его в списке
+или на входе и вернуть `T`. Для скрытого результата пишется `-> gen[View]`.
+Одинаковая запись `gen[View]` на входе и выходе не связывает эти типы.
+
+### Построение результата
+
+Само ограничение `View` не включает сбор элементов блока. Для требования
+метода протокола с `#from_items(Builder)` реализация наследует построитель
+по правилам D516. Конкретный результат `finish()` должен удовлетворять
+объявленному ограничению и правилу единственного типа. На самом протоколе
+этот атрибут недопустим. Для записей с `#from_items` или
+`#from_items(Builder)` сохраняются обе формы D511.

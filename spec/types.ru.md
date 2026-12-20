@@ -330,7 +330,10 @@ fn main() Io -> () {
 Пустому массиву можно задать тип аннотацией `[]T`. Для создания
 с резервом используйте `[]T.new(cap: …)`. В `HashMap[str, int].new()`
 скобки задают параметры типа. В `rows[i].len()` они индексируют
-значение. [D38](decisions/03-syntax.md#current-d38) ·
+значение. Если метод объявлен как `@fold[A](mut init A, f fn(A, T) -> A) -> A`,
+то в `rows.fold[int](0, add)` скобки задают тип накопителя `A`.
+Тип элемента `T` уже определён типом `rows`.
+[D38](decisions/03-syntax.md#current-d38) ·
 [D372](decisions/02-types.md#current-d372).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_value_construction_example.nv -->

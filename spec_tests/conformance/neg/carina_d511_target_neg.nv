@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_TARGET
+module neg.carina_d511_target_neg
+
+// nova:expect E_FROM_ITEMS_TARGET -- the attribute requires a supported target and one builder type name
+#from_items(1)
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n += x }
+fn main() -> () {}

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 13
+// EXPECT_STDOUT 7
+module standalone.p301_slot_mixed
+
+#from_items
+type Total { n int }
+fn Total.new(cap int = 0) -> Self => { n: 10 }
+fn Total mut @push(x int) -> () { @n += x }
+
+fn query(kind str, body fn() -> int) -> int => body()
+fn query(kind int, body fn() -> Total) -> int => body().n
+
+fn main() Io -> () {
+    ro key = 1
+    println(query(key) { 1; 2 })
+    println(query("direct") { 7 })
+}

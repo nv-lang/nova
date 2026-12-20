@@ -320,7 +320,10 @@ For example, `ro c = Red` is ambiguous when both `Color.Red` and `Signal.Red` ar
 An annotation `[]T` can supply the type of an empty array.
 Use `[]T.new(cap: …)` to reserve capacity. In
 `HashMap[str, int].new()`, brackets supply type arguments.
-In `rows[i].len()`, they index a value.
+In `rows[i].len()`, they index a value. For a method declared as
+`@fold[A](mut init A, f fn(A, T) -> A) -> A`, the brackets in
+`rows.fold[int](0, add)` specify the accumulator type `A`.
+The type of `rows` already determines the element type `T`.
 [D38](decisions/03-syntax.md#current-d38) ·
 [D372](decisions/02-types.md#current-d372).
 

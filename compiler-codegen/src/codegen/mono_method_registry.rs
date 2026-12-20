@@ -58,7 +58,7 @@ fn signature_shape(f: &FnDecl) -> String {
     let recv = f
         .receiver
         .as_ref()
-        .map(|r| format!("mut={} consume={}", r.mutable, r.consume))
+        .map(|r| format!("mut={} consume={} shape={:?}", r.mutable, r.consume, r.receiver_ty))
         .unwrap_or_default();
     let params: Vec<String> = f.params.iter().map(|p| format!("{:?}", p.ty)).collect();
     format!(
@@ -88,22 +88,10 @@ pub(crate) fn check_mono_method_decl_collision(
         return Ok(()); // легальный D84-overload — оси различают, вставка разрешена.
     }
     Err(format!(
-        "[E_MONO_METHOD_KEY_COLLISION] два РАЗНЫХ объявления метода `@{method}()` \
-         делят один ключ (получатель=`{recv_type_name}`, метод=`{method_name}`) в реестре \
-         generic-методов кодогена (`mono_method_decls`), который хранит РОВНО ОДНО FnDecl на \
-         ключ — например, два blanket-объявления (`fn[{recv_type_name} Proto[T]] \
-         {recv_type_name} @{method}(...)`), связанных РАЗНЫМИ протоколами, но использующих ОДНУ \
-         и ту же букву типопараметра-получателя и одно имя метода (D355 §5 ловит только \
-         конфликт в пределах ОДНОГО протокола — разные протоколы под тем же \
-         `{recv_type_name}` сюда не попадают), либо валидный по D84 overload (арность / \
-         мутабельность получателя / тип возврата — чекер разрешает как отдельные записи в \
-         `env.fns`, но здесь для них ровно одно место). Второе объявление молча вытеснило бы \
-         первое (last-wins): диспетч по ЛЮБОМУ из двух получателей ошибочно исполнял бы тело \
-         ВТОРОГО.\n  первое объявление: {existing_span}\n  второе объявление: {new_span}\n  \
-         fix: дай получателю-typevar РАЗНУЮ букву в одной из деклараций (например, `fn[J \
-         ДругойProto[T]] J @{method}(...)`), либо переименуй один из методов — реестр кодогена \
-         не различает две декларации с одним и тем же (получатель, имя метода), даже если \
-         чекер считает их валидными отдельными объявлениями.",
+        "[E_MONO_METHOD_KEY_COLLISION] duplicate generic method `{recv_type_name}.{method}` \
+         at {existing_span:?} and {new_span:?}. Both declarations have the same signature. \
+         Keep one definition or give the methods distinct signatures (D84). \
+         Declare a generic receiver in place, e.g. `fn gen[T Protocol] @{method}(...)` (D514).",
         method = method_name,
         recv_type_name = recv_type_name,
         existing_span = existing.span,

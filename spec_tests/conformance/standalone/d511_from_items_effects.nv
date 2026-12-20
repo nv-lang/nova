@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT x
+// EXPECT_STDOUT z
+// EXPECT_STDOUT direct 0
+
+// D511 (spec/decisions/03-syntax.md): effects and ownership. An element may
+// consume a local exactly as in a hand-written call; the body after `=>`
+// yields its value directly and builds no wrapper.
+
+module standalone.d511_from_items_effects
+
+#from_items
+type View {
+    label str
+    kids []View
+}
+
+type Tag consume { s str }
+
+fn Tag.new(s str) -> Self => { s }
+
+fn Tag consume @text() -> str {
+    ro s = @s
+    consume @
+    s
+}
+
+fn View.new(cap int = 0) -> View => { label: "", kids: Vec[View].new(cap: cap) }
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Plain(s str) -> View => { label: s, kids: [] }
+
+fn App() -> View {
+    consume t = Tag.new("x")
+    Plain(t.text())
+    Plain("z")
+}
+
+fn Direct() -> View => Plain("direct")
+
+fn main() Io -> () {
+    ro v = App()
+    for k in v.kids { println(k.label) }
+    ro d = Direct()
+    println("${d.label} ${d.kids.len()}")
+}

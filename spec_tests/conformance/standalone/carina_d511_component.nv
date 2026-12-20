@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 17 18
+module standalone.carina_d511_component
+
+#from_items
+type View { n int }
+fn View.new(cap int = 0) -> Self => { n: cap }
+fn View mut @push(child View) -> () { @n = @n * 10 + child.n }
+fn text(v int) -> View => { n: v }
+fn component() -> View { text(7) }
+fn record_child() -> View { { n: 8 } }
+fn main() Io -> () { println("${component().n} ${record_child().n}") }

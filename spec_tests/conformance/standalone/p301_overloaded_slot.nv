@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 15
+module standalone.p301_overloaded_slot
+
+#from_items
+type Count { value int }
+fn Count.new(cap int = 0) -> Self => { value: 0 }
+fn Count mut @push(x int) -> () { @value += x }
+
+#from_items
+type Score { value int }
+fn Score.new(cap int = 0) -> Self => { value: 10 }
+fn Score mut @push(x int) -> () { @value += x }
+
+fn collect(tag int, children fn() -> Count) -> int => children().value
+fn collect(tag str, children fn() -> Score) -> int => children().value
+fn main() Io -> () {
+    println(collect(0) { 1; 2 })
+    println(collect("x") { 2; 3 })
+}

@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 3 -7 41 -17
+module standalone.p895_nested_blanket_self
+
+// D66. The signature scan must keep the receiver when Self appears
+// below the outer result, including before any call is specialized.
+fn gen[SignedInts].p895_maybe(i int) -> Option[Self] => Some(i as Self)
+fn gen[T SignedInts].p895_checked(i int) -> Result[Self, str] => Ok(i as T)
+
+fn main() Io -> () {
+    ro a = i64.p895_maybe(3).unwrap()
+    ro b = i32.p895_maybe(-7).unwrap()
+    ro c = i32.p895_checked(41).unwrap()
+    ro d = i64.p895_checked(-17).unwrap()
+    println("${a} ${b} ${c} ${d}")
+}

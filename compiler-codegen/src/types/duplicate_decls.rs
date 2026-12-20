@@ -68,6 +68,15 @@ pub(crate) fn same_overload_sig(a: &FnDecl, b: &FnDecl) -> bool {
     if mode(a) != mode(b) || linearity_pair_differs(a, b) {
         return false;
     }
+    // D514: declarations on one tuple arity are told apart by their elements.
+    if let (Some(shape @ TypeRef::Tuple(..)), Some(other @ TypeRef::Tuple(..))) = (
+        a.receiver.as_ref().and_then(|r| r.receiver_ty.as_ref()),
+        b.receiver.as_ref().and_then(|r| r.receiver_ty.as_ref()),
+    ) {
+        if !typeref_equal(shape, other) {
+            return false;
+        }
+    }
     let args_equal = a.params.len() == b.params.len()
         && a.params.iter().zip(b.params.iter()).all(|(p, q)| {
             typeref_equal(&p.ty, &q.ty) && p.is_mut == q.is_mut && p.consume == q.consume
@@ -102,6 +111,17 @@ fn decl_of(item: &Item) -> Option<(String, Decl<'_>)> {
         }
         _ => None,
     }
+}
+
+fn anonymous_receiver_label(f: &FnDecl) -> Option<String> {
+    let recv = f.receiver.as_ref()?;
+    let param = f.generics.iter().find(|p| {
+        p.origin == GenericOrigin::Receiver
+            && p.name == recv.type_name
+            && p.name.starts_with("__gen")
+    })?;
+    let bounds = param.bounds.iter().map(render_type_ref).collect::<Vec<_>>().join(" + ");
+    Some(format!("gen[{bounds}].{}", f.name))
 }
 
 fn collides(a: &Decl, b: &Decl) -> bool {
@@ -153,8 +173,10 @@ pub(super) fn check_duplicate_decls(module: &Module, errors: &mut Vec<Diagnostic
         for (key, decls) in keys {
             for (i, d) in decls.iter().enumerate().skip(1) {
                 let Some(first) = decls[..i].iter().find(|e| collides(e, d)) else { continue };
+                let source_label = d.func.and_then(anonymous_receiver_label);
+                let label = source_label.as_deref().unwrap_or(key);
                 let head = if d.kind == Kind::Fn {
-                    format!("duplicate definition `{}` with same signature", key)
+                    format!("duplicate definition `{label}` with same signature")
                 } else {
                     format!("duplicate top-level name `{}`", key)
                 };
@@ -174,7 +196,7 @@ pub(super) fn check_duplicate_decls(module: &Module, errors: &mut Vec<Diagnostic
                         ),
                         first.span,
                     )
-                    .with_note_at(format!("`{}` is declared again here", key), d.span),
+                    .with_note_at(format!("`{label}` is declared again here"), d.span),
                 );
                 refused.insert(key.clone());
             }

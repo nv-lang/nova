@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p301_gen_bad_panel
+
+type View protocol { @size() -> int }
+type Panel[T] { n T }
+#impl(View)
+fn Panel[T] @size() -> int => 1
+fn gen[View] mut @merge(other Self) -> @ {}
+fn probe(mut a Panel[int], b Panel[str]) {
+    // nova:expect E7301 -- the actual argument disagrees with the fixed type parameter
+    a.merge(b)
+}
+fn main() {}

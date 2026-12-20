@@ -157,6 +157,11 @@ impl CEmitter {
                 self.current_emit_file_id = Some(fid);
             }
         }
+        // D515: keep the complete registry for static method lookup. Only
+        // the object-safe slots enter the box and its companion thunks.
+        let methods: Vec<_> = methods.iter().filter(|m|
+            m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_none()
+        ).collect();
         let method_param_c: Vec<(String, Vec<String>)> = methods.iter().map(|m| {
             let pts: Vec<String> = m.params.iter()
                 .filter_map(|p| {

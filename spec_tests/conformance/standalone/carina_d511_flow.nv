@@ -1,0 +1,22 @@
+// EXPECT_STDOUT 612134 6514
+module standalone.carina_d511_flow
+
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n = @n * 10 + x }
+fn skip() -> () {}
+fn collect(flag bool) -> Digits {
+    skip()
+    match flag {
+        true => { 1; 2 }
+        false => 5
+    }
+    mut i = 0
+    while i < 1 { i += 1; i }
+    if flag { 3 }
+    4
+}
+fn main() Io -> () {
+    println("${collect(true).n} ${collect(false).n}")
+}

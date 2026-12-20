@@ -570,6 +570,7 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     // (generic-param name → concrete ResolvedType)) so codegen can, in a later stage, read
     // it instead of re-deriving mono/method-generic subst from C-types.
     emitter.set_node_substs(&module_env.node_substs);
+    emitter.set_tuple_call_choices(&module_env.tuple_call_choices);
     // Plan 140.4 ([M-opt-elide-proven-overflow-checks]): proven `int`-overflow сайты
     // для элизии `nova_int_checked_*`.
     emitter.set_proven_overflow_sites(

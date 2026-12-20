@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+// Required hint: fn gen[T]
+module neg.p301_receiver_oracle_retracted_bare
+
+// D514: the parameter of a bare receiver is declared in the receiver type.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- declare the receiver parameters in the receiver type
+fn[T] T @same() -> T => @
+fn main() {}

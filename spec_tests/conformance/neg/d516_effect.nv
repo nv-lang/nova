@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_IMPL_SIGNATURE_MISMATCH
+module neg.d516_effect
+
+type Counter { n int }
+fn Counter.new(cap int = 0) -> Self => { n: 0 }
+fn Counter mut @push(x int) -> () { @n += x }
+fn Counter consume @finish() -> int => @n
+type PureCount protocol {
+    #from_items(Counter)
+    @content() -> int
+}
+
+#impl(PureCount)
+type Part { id int }
+// nova:expect E_IMPL_SIGNATURE_MISMATCH -- the implementation introduces an effect absent from the requirement
+fn Part @content() Io -> int { println(@id); 1 }
+
+fn main() -> () {}

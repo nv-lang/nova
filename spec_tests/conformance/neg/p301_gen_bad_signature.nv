@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_gen_bad_signature
+
+type View protocol { @size() -> int }
+type Left { n int }
+type Right { m int, x int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+
+type Wrong { n int }
+fn Wrong @size() -> str => "bad"
+fn size(x gen[View]) -> int => 1
+fn probe(x Wrong) {
+    // nova:expect E_BOUND_NOT_SATISFIED -- the implementation does not supply the required protocol signature
+    ro item = size(x)
+}
+fn main() {}

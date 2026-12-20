@@ -1,0 +1,18 @@
+// EXPECT_STDOUT 42 42 42 42
+module standalone.p301_receiver_tuple_dependent
+
+type Source[K] protocol { @read() -> K }
+type Counter { x int }
+#impl(Source[int])
+fn Counter @read() -> int => @x
+
+// T's constraint uses K before the second element. Declare K in the
+// method's own list, where all entries are visible to the constraint.
+fn (gen[T Source[K]], K) @left[K]() -> K => @0.read()
+fn (gen[K], gen[T Source[K]]) @right() -> K => @1.read()
+
+fn main() {
+    ro a = (Counter{x: 42}, 1)
+    ro b = (1, Counter{x: 42})
+    println("${a.left()} ${a.left[int]()} ${b.right()} ${a.left()}")
+}

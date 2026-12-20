@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_GEN_FORWARD
+module neg.p301_receiver_tuple_forward
+
+// nova:expect E_GEN_FORWARD -- `T` is used in the first element before `gen[T]` declares it
+fn (T, gen[T]) @swap() -> (T, T) => ((@).1, (@).0)
+fn main() {}

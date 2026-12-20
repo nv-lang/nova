@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_slice_element_bound_neg
+
+type Countable protocol { @count_it() -> int }
+
+fn []gen[U Countable] @one_count() -> int => @[0].count_it()
+fn [][]gen[V Countable] @nested_count() -> int => @[0][0].count_it()
+
+fn main() Io -> () {
+    ro a = [1]
+    ro b = [[1]]
+    // nova:expect E_BOUND_NOT_SATISFIED -- int does not implement Countable
+    println(a.one_count())
+    // nova:expect E_BOUND_NOT_SATISFIED -- check the innermost element
+    println(b.nested_count())
+}

@@ -1745,8 +1745,7 @@ fn cmd_check_explain_cache(
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
         nova_codegen::callnorm::normalize_module(&mut module, &check_env.resolved_callees);
-        nova_codegen::chain_norm::normalize_chains_module(
-            &mut module, &check_env.resolved_types);
+        nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &check_env);
         let report = nova_codegen::field_cache::analyze_module(&module, &cfg);
         if !report.per_fn.is_empty() {
             println!("=== {} ===", file.display());
@@ -1857,8 +1856,7 @@ fn cmd_check_telemetry_cache(
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
         nova_codegen::callnorm::normalize_module(&mut module, &check_env.resolved_callees);
-        nova_codegen::chain_norm::normalize_chains_module(
-            &mut module, &check_env.resolved_types);
+        nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &check_env);
         let report = nova_codegen::field_cache::analyze_module(&module, &cfg);
         // Count total instance methods in module for ratio.
         let module_methods_count: usize = count_instance_methods(&module);
@@ -2571,6 +2569,20 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
                         return CheckResult {
                             file: path.to_path_buf(),
                             error: Some(format!("import resolution: {:#}", e)),
+                            warnings: Vec::new(),
+                            elapsed_ms: measure(t0),
+                        };
+                    }
+                    Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags)) => {
+                        return CheckResult {
+                            file: path.to_path_buf(),
+                            error: Some(
+                                diags
+                                    .iter()
+                                    .map(|d| d.render(&src, &path.to_string_lossy()))
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            ),
                             warnings: Vec::new(),
                             elapsed_ms: measure(t0),
                         };
@@ -5295,7 +5307,9 @@ fn cmd_build_oracle(
         )
         .map_err(|e| match e {
             nova_codegen::check_pipeline::PrepareError::Import(e) => e,
-            nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
+            nova_codegen::check_pipeline::PrepareError::FromItems(diags)
+            // D511: rendered like embed diagnostics.
+            | nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
                 // [M-diag-dep-file-span-misattribution]: same file_id-aware
                 // fix as the type-check error path below — an `embed(...)`
                 // diagnostic's span may belong to a peer/dependency file,
@@ -5513,8 +5527,7 @@ fn cmd_build_oracle(
                 nova_codegen::callnorm::normalize_module(&mut module, &build_env.resolved_callees);
                 // Plan 184 (Р7): REAL resolved_types — the value-root guard must
                 // be live on `nova build` (defect-B fix), not just `nova test`.
-                nova_codegen::chain_norm::normalize_chains_module(
-                    &mut module, &build_env.resolved_types);
+                nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &build_env);
             }
             // Plan 123.1 (D217) / 221.1 №304: method-local receiver field
             // caching. `cmd_build` (`nova build`) NEVER called this —
@@ -5637,6 +5650,7 @@ fn cmd_build_oracle(
                 emitter.set_resolved_types(&build_env.resolved_types);
                 emitter.set_select_endpoints(&build_env.select_endpoints);
                 emitter.set_resolved_callees(&build_env.resolved_callees);
+                emitter.set_tuple_call_choices(&build_env.tuple_call_choices);
                 emitter.fixed_views.clone_from(&build_env.fixed_views);
                 emitter.set_lock_codegen_facts(&build_env.lock_transfer_calls, &build_env.lock_synchronous_callbacks);
                 // #669 (2026-08-15, third occurrence of the F.4c class): the two

@@ -6,7 +6,7 @@
 // Первая версия правки №712 аннотировала вызов blanket-метода ПО ИМЕНИ: если
 // имя есть в карте blanket'ов — записать её тип возврата. Но имя blanket'а
 // НЕ ПРИНАДЛЕЖИТ blanket'у. `to_str` — одновременно имя прелюдного
-// `fn[T] T @to_str() -> str` и имя КОНКРЕТНЫХ методов с ДРУГИМ возвратом:
+// `fn gen[T] @to_str() -> str` и имя КОНКРЕТНЫХ методов с ДРУГИМ возвратом:
 // `HeaderValue @to_str() -> Result[str, HttpError]` (nova-http),
 // `Path @to_str() -> Option[str]` (`std/src/fs/path.nv`). Конкретный метод
 // получал тип возврата blanket'а, и флагман `aggregator` падал СЕМНАДЦАТЬЮ
@@ -76,4 +76,4 @@ fn main() Io -> () {
     print("${b.own_str()} blanket=${b.plain_tag()} ok")
 }
 
-fn[T] T @d712_plain_tag() -> str => "tag"
+fn gen[T] @d712_plain_tag() -> str => "tag"

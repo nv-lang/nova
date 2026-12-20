@@ -41,12 +41,12 @@ export const EPOCH Timestamp = { nanos: 0 }
 
 /// `T.to_unix_seconds()` — construct Timestamp from Unix epoch seconds.
 #stable(since = "0.1")
-export fn[T Ints] T @to_unix_seconds() -> Timestamp =>
+export fn gen[Ints] @to_unix_seconds() -> Timestamp =>
     { nanos: (@ as i64) * 1_000_000_000 }
 
 /// `T.to_unix_millis()` — construct Timestamp from Unix epoch milliseconds.
 #stable(since = "0.1")
-export fn[T Ints] T @to_unix_millis() -> Timestamp =>
+export fn gen[Ints] @to_unix_millis() -> Timestamp =>
     { nanos: (@ as i64) * 1_000_000 }
 
 /// Convert Unix epoch milliseconds to a Timestamp, returning None outside
@@ -60,7 +60,7 @@ export fn[T Ints] T @to_unix_millis() -> Timestamp =>
 /// assert(u64.MAX.checked_to_unix_millis().is_none())
 /// ```
 #stable(since = "0.1")
-export fn[T Ints] T @checked_to_unix_millis() -> Option[Timestamp] =>
+export fn gen[Ints] @checked_to_unix_millis() -> Option[Timestamp] =>
     match @to_i64() {
         Ok(ms) => match ms.checked_mul(1_000_000) {
             Some(ns) => Some(ns.to_unix_nanos())
@@ -71,7 +71,7 @@ export fn[T Ints] T @checked_to_unix_millis() -> Option[Timestamp] =>
 
 /// `T.to_unix_nanos()` — construct Timestamp from Unix epoch nanoseconds (raw value).
 #stable(since = "0.1")
-export fn[T Ints] T @to_unix_nanos() -> Timestamp =>
+export fn gen[Ints] @to_unix_nanos() -> Timestamp =>
     { nanos: @ as i64 }
 
 /// Current wall-clock time (Unix epoch).

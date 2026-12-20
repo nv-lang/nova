@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_GEN_ARGUMENT_COUNT
+module neg.p301_tuple_wrong_arity
+fn (gen[T], gen[U]).keep[V](v V) -> ro V => v
+fn (gen[T], gen[U]) @retain[V](v V) -> ro V => v
+fn main() Io -> () {
+    ro p = (1, "x")
+    // nova:expect E_GEN_ARGUMENT_COUNT -- the tuple supplies T and U, so only V is written
+    println((int, str).keep[str, int]("word"))
+    // nova:expect E_GEN_ARGUMENT_COUNT -- the instance receiver has the same arity
+    println(p.retain[int, int](3))
+}

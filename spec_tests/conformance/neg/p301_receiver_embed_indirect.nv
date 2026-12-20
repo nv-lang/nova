@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PROTOCOL_EMBED_CYCLE
+module neg.p301_receiver_embed_indirect
+
+// nova:expect E_PROTOCOL_EMBED_CYCLE -- this path comes back through the other protocol
+type Alpha protocol { use Other }
+type Other protocol { use Alpha }
+fn main() -> () {}

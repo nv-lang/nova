@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_BARE_TYPEVAR_NEEDS_PREFIX
+// Required hint: fn gen[T]
+module neg.p301_receiver_bare_undeclared
+
+// nova:expect E_BARE_TYPEVAR_NEEDS_PREFIX -- a bare parameter must be declared in place
+fn T @answer() -> int => 42

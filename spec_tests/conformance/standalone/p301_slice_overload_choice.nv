@@ -1,0 +1,31 @@
+// EXPECT_STDOUT 3 12 3 12|14 text
+module standalone.p301_slice_overload_choice
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+type Right { n int }
+#impl(View)
+fn Right @size() -> int => @n
+
+fn []gen[T] @pick[U View](item U) -> int => item.size()
+fn []gen[T] @pick[U View, V View](x U, y V) -> int => x.size() + y.size()
+fn []gen[T] @plain[U View, V View](x U, y V) -> int => x.size() + y.size()
+fn []gen[T] @plain[U View](item U) -> int => item.size()
+
+// Both overloads specialize for the same element. Distinct arguments
+// and return types must not collapse to one symbol.
+fn []gen[T] @mark(x int) -> int => x + 1
+fn []gen[T] @mark(x str) -> str => "text"
+
+fn main() Io -> () {
+    ro xs = [1, 2, 3]
+    ro a = xs.pick[Left](Left { n: 3 })
+    ro b = xs.pick[Left, Right](Left { n: 5 }, Right { n: 7 })
+    ro c = xs.plain[Left](Left { n: 3 })
+    ro d = xs.plain[Left, Right](Left { n: 5 }, Right { n: 7 })
+    ro e = xs.mark(13)
+    ro f = xs.mark("s")
+    println("${a} ${b} ${c} ${d}|${e} ${f}")
+}

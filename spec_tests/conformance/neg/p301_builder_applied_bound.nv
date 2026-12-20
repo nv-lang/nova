@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+
+module neg.p301_builder_applied_bound
+type Renderable[T] protocol { @size() -> T }
+type Total { n int }
+fn Total @size() -> int => @n
+type Collector { n int }
+fn Collector.new(cap int = 0) -> Self => { n: 0 }
+fn Collector mut @push(x int) -> () { @n += x }
+fn Collector consume @finish() -> Total => { @n }
+type Content protocol {
+    // nova:expect E_BOUND_NOT_SATISFIED -- the implementation does not supply the required protocol signature
+    #from_items(Collector)
+    @content() -> gen[Renderable[str]]
+}
+fn main() -> () {}

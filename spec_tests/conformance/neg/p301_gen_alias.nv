@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_GEN_TYPE_NAME
+module neg.p301_gen_alias
+
+type View protocol { @size() -> int }
+
+// nova:expect E_GEN_TYPE_NAME -- a parameterized type named gen would conflict with the inline binder
+type gen[T] alias T

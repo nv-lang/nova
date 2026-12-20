@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E_GEN_ARGUMENT_COUNT
+module neg.p301_receiver_oracle_extra_argument_overloads
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+
+// D514: the element parameter takes no explicit slot. With overloads the
+// count is judged on the overload the call selects, never on the one
+// declared first: the one-argument declaration comes first, and a call with
+// two values and two explicit arguments is not reported.
+fn []gen[T] @pick[U View](item U) -> int => item.size()
+fn []gen[T] @pick[U View, V View](x U, y V) -> int => x.size() + y.size()
+// Without bounds the checker selects no candidate; one overload that
+// accepts the count is enough to leave it to the call.
+fn []gen[T] @plain[U, V](x U, y V) -> int => x.size() + y.size()
+fn []gen[T] @plain[U View](item U) -> int => item.size()
+
+fn main() Io -> () {
+    ro xs = [1, 2, 3]
+    ro a = xs.pick[Left, Left](Left { n: 1 }, Left { n: 2 })
+    ro b = xs.plain[Left, Left](Left { n: 1 }, Left { n: 2 })
+    // nova:expect `pick` accepts at most 2 explicit -- both overloads bind and are exceeded
+    ro c = xs.pick[Left, Left, Left](Left { n: 1 }, Left { n: 2 })
+    // nova:expect `plain` accepts at most 2 explicit -- no bounds: every bindable overload is exceeded
+    ro d = xs.plain[Left, Left, Left](Left { n: 1 }, Left { n: 2 })
+    println("${a} ${b} ${c} ${d}")
+}

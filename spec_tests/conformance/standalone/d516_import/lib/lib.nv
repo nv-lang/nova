@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Imported by the D516 cross-module conformance case.
+module d516_import.lib
+export type Count { n int }
+export fn Count.new(cap int = 0) -> Self => { n: 0 }
+export fn Count mut @push(x int) -> () { @n += x }
+export fn Count consume @finish() -> int => @n + 10
+export type Shared protocol {
+    #from_items(Count)
+    @amount() -> int
+}

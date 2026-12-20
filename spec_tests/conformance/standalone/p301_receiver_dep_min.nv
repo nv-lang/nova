@@ -1,0 +1,49 @@
+// EXPECT_STDOUT 2 1 0 1
+module standalone.p301_receiver_dep_min
+
+// D514: the element type T is introduced by the receiver bound `I Src[T]`
+// and constrained in the method's own list (formerly `fn[I Src[T], T Cmp]`).
+// Inference from the receiver and the explicit form agree; the method's own
+// value parameters keep their positions.
+
+type Src[T] protocol {
+    mut @next() -> Option[T]
+}
+
+type Cmp protocol {
+    @less(other Self) -> bool
+}
+
+type Countdown {
+    mut left int
+}
+
+#impl(Src[int])
+fn Countdown mut @next() -> Option[int] {
+    if @left == 0 { return None }
+    @left -= 1
+    Some(@left)
+}
+
+#impl(Cmp)
+fn int @less(other Self) -> bool => @ < other
+
+fn gen[I Src[T]] mut @count_above[T Cmp](floor T) -> int {
+    mut n = 0
+    while true {
+        match @next() {
+            Some(x) => { if floor.less(x) { n += 1 } }
+            None => return n
+        }
+    }
+    n
+}
+
+fn main() {
+    mut a = Countdown { left: 3 }
+    mut b = Countdown { left: 3 }
+    mut c = Countdown { left: 3 }
+    mut d = Countdown { left: 3 }
+    println("${a.count_above(0)} ${b.count_above(1)} ${c.count_above(2)} ${d.count_above[int](1)}")
+    assert(a.left == 0 && b.left == 0 && c.left == 0 && d.left == 0)
+}

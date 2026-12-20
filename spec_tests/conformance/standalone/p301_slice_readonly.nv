@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT linked 41
+module standalone.p301_slice_readonly
+
+fn []gen[T] @pick_ro[U](u U) -> ro U => u
+
+fn main() Io -> () {
+    ro t = [2]
+    ro picked = t.pick_ro(41)
+    ro direct = [7].pick_ro[str]("linked")
+    println("${direct} ${picked}")
+}

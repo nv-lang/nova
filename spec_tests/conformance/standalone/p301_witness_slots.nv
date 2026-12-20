@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left=7 right=text
+module standalone.p301_witness_slots
+
+type Source[T] protocol { @read() -> T }
+type NumberSource { value int }
+type TextSource { value str }
+fn NumberSource @read() -> int => @value
+fn TextSource @read() -> str => @value
+fn gen[Source[T]] @pair[V](v V) -> ro (V, T) => (v, @read())
+
+fn main() Io -> () {
+    ro a = NumberSource { value: 7 }
+    ro b = TextSource { value: "text" }
+    ro p = a.pair[str]("left")
+    ro q = b.pair("right")
+    println("${p.0}=${p.1} ${q.0}=${q.1}")
+}

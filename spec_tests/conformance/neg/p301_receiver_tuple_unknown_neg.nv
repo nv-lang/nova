@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E7320
+module neg.p301_receiver_tuple_unknown_neg
+
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+
+fn main() {
+    ro a = (1, "x")
+    // nova:expect E7320 -- a tuple has only the methods declared on a tuple receiver of its arity, and no blanket of that name
+    ro b = a.roundtrip()
+}

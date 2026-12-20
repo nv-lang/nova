@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 12
+module standalone.p301_gen_panel
+
+type View protocol { @size() -> int }
+type Panel[T] { n T, width int }
+#impl(View)
+fn Panel[T] @size() -> int => @width
+fn gen[View] mut @merge(other Self) -> @ {}
+fn probe(mut a Panel[int], b Panel[int]) -> int {
+    a.merge(b)
+    a.size()
+}
+fn main() Io -> () {
+    mut a Panel[int] = { n: 1, width: 12 }
+    ro b Panel[int] = { n: 2, width: 7 }
+    println("${probe(a, b)}")
+}

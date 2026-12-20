@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_PUSH
+module neg.p301_items_unused
+
+// nova:expect E_FROM_ITEMS_NO_PUSH -- push requires a mutable receiver and a single positional argument
+#from_items type Bag[T] { n int }
+fn Bag[T].new(cap int = 0) -> Self => { n: cap }
+fn main() {}
+// SPDX-License-Identifier: MIT OR Apache-2.0

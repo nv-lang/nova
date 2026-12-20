@@ -210,6 +210,10 @@ language explicitly optimized for the pair "LLM writes, human reviews".
 
 A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. A block after `)` fills the final parameter in the declaration. It must accept a function. This rule also applies to a trailing `fn` during migration.
 
+For a result type marked with [`#from_items`](decisions/03-syntax.md#current-d511), a block collects items in order. An expression body after `=>` returns a value directly. In the development branch, Oracle supports collected slots. Carina supports local record builders and trailing blocks for local free functions whose last parameter is `fn() -> T`.
+
+Under [D516](decisions/03-syntax.md#current-d516), a protocol method requirement can specify `#from_items(Builder)`. The implementing block inherits the builder. Its `finish()` yields the concrete result even for an empty block. The protocol itself cannot carry this attribute.
+
 ## What it borrows from whom
 
 | Feature | Source |
@@ -324,6 +328,7 @@ but the compiler knows their special meaning in certain contexts.
 
 | Identifier | Category | Where valid | See |
 |---|---|---|---|
+| `gen` (short for *generic*) | Contextual keyword | For a `gen[View]` input or receiver the caller selects the type. For `-> gen[View]` the implementation selects one hidden type per specialization. In both cases the type must satisfy `View`. Declare receiver parameters in the type itself, as in `[]gen[T]` or `(gen[T], T)`. | [D514](decisions/02-types.md#current-d514) · [D515](decisions/02-types.md#current-d515) |
 | `Self` | referential type | in any type context — refers to the receiver type of a method / the type satisfying a protocol | [D66](decisions/02-types.md#current-d66) |
 | `any` | top type | everywhere; runtime type-tag for downcasts | [D54](decisions/03-syntax.md#current-d54) |
 | `never` | bottom type | return type of non-returning functions (`throw`, `panic`, `loop`) | [D26](decisions/08-runtime.md#current-d26) |

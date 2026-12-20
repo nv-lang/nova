@@ -1,0 +1,52 @@
+// EXPECT_STDOUT 7 7 7 7
+module standalone.p301_receiver_dep_order
+
+// D514 receiver parameter with a bound that names further parameters. The
+// remaining parameters move to the method's own list. Both orders of the
+// dependent declarations are legal inside that list (D72 mutual visibility):
+//   A. `I Src[T]` first: the bound names T before `T Cmp` declares it.
+//   B. `T Cmp` first: the receiver bound refers back to an earlier T.
+// Inference and the explicit argument order are both checked.
+
+type Src[T] protocol {
+    mut @next() -> Option[T]
+}
+
+type Cmp protocol {
+    @less(other Self) -> bool
+}
+
+type Countdown {
+    mut left int
+}
+
+#impl(Src[int])
+fn Countdown mut @next() -> Option[int] {
+    if @left == 0 { return None }
+    @left -= 1
+    Some(@left)
+}
+
+#impl(Cmp)
+fn int @less(other Self) -> bool => @ < other
+
+type Stream[I] protocol {
+    @ticks() -> int
+}
+
+// The field keeps `Tap { .. }` a record literal, not a bare `Tap` type.
+type Tap { n int }
+
+#impl(Stream[Countdown])
+fn Tap @ticks() -> int => 7
+
+// A. forward: the bound of I names T, T is constrained after it.
+fn gen[C Stream[I]] @forward[I Src[T], T Cmp]() -> int => @ticks()
+
+// B. backward: T is declared first, the bound of I refers to it.
+fn gen[C Stream[I]] @backward[T Cmp, I Src[T]]() -> int => @ticks()
+
+fn main() {
+    ro tap = Tap { n: 0 }
+    println("${tap.forward()} ${tap.forward[Countdown, int]()} ${tap.backward()} ${tap.backward[int, Countdown]()}")
+}

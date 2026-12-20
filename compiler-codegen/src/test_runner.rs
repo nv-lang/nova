@@ -1323,7 +1323,7 @@ impl ExpectMismatch {
             ExpectMismatch::WrongCompileLine { expected_pat, expected_line, got_line, got } => {
                 match got_line {
                     Some(line) => format!(
-                        "`nova:expect {expected_pat}` pinned to line {expected_line}, but an unmatched error has that pattern on line {line}"
+                        "`nova:expect {expected_pat}` pinned to line {expected_line}, but an unmatched diagnostic has that pattern on line {line}"
                     ),
                     None => {
                         let snippet: String = got.chars().take(120).collect();
@@ -1738,9 +1738,15 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
 
     // Reasoned pins cover exactly one diagnostic each in the entry file.
     // Every error must be covered. Bare file markers keep the legacy match.
-    let pinned_expect: Vec<&crate::lints::NovaExpectEntry> =
-        nova_expect.iter().filter(|e| e.has_reason).collect();
     let file_pat = find_compile_error();
+    let expected_warnings = find_compile_warnings();
+    // A warning pin on an EXPECT_COMPILE_WARNING program requires a
+    // successful compilation. W_* explicitly promoted to a compile error
+    // (EXPECT_COMPILE_ERROR) still goes through the exact error check.
+    let pins: Vec<_> = nova_expect.iter().filter(|e| e.has_reason).collect();
+    let warning_fixture = file_pat.is_none() && !expected_warnings.is_empty()
+        && pins.iter().all(|e| e.rule_ids.iter().all(|id| id.starts_with("W_")));
+    let (warning_pins, pinned_expect) = pins.split_at(if warning_fixture { pins.len() } else { 0 });
     if file_pat.is_some() || !pinned_expect.is_empty() {
         let display_pat = || -> String {
             if let Some(p) = file_pat { return p.clone(); }
@@ -1759,7 +1765,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             },
             Err(msg) => {
                 if !pinned_expect.is_empty() {
-                    match check_pinned_compile_errors(opts.nv_file, &pinned_expect, msg) {
+                    match check_pinned_diagnostics(opts.nv_file, pinned_expect, msg, PinKind::Error) {
                         Ok(()) => make_pass("(negative)".to_string(), start.elapsed(), None, None),
                         Err(mismatch) => Outcome::Fail {
                             stage: Stage::Expectation { mismatch },
@@ -1801,7 +1807,6 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // Если ВСЕ warning'и найдены — early return Pass (lint-only тест, без
     // запуска runtime). Если есть хоть один pending warning — продолжаем
     // обычный flow (тест может комбинировать WARNING + RUNTIME_PANIC).
-    let expected_warnings = find_compile_warnings();
     if !expected_warnings.is_empty() {
         // Plan 59 Ф.7.3: codegen_warnings (e.g. sizeof warning для big
         // mono'd tuples из register_mono_tuple) тоже учитываются для
@@ -1810,6 +1815,16 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         let mut combined = lint_warnings.clone();
         combined.extend(codegen_warnings.iter().cloned());
         let all_lints_str = combined.join("\n");
+        if !warning_pins.is_empty() {
+            if let Err(mismatch) = check_pinned_diagnostics(
+                opts.nv_file, warning_pins, &all_lints_str, PinKind::Warning,
+            ) {
+                return Outcome::Fail {
+                    stage: Stage::Expectation { mismatch },
+                    elapsed: start.elapsed(),
+                };
+            }
+        }
         for pat in &expected_warnings {
             if !all_lints_str.contains(*pat) {
                 return Outcome::Fail {
@@ -2791,19 +2806,25 @@ fn nv_dir_index(dir: &Path) -> std::sync::Arc<Vec<NvDirEntry>> {
 
 /// Parse only diagnostic headers, not source snippets or notes. Split the
 /// location from the right so Windows drive letters are handled.
-fn compile_error_header(line: &str) -> Option<(&Path, usize, &str)> {
+fn diagnostic_header(line: &str, kind: PinKind) -> Option<(&Path, usize, &str)> {
     if line.starts_with(char::is_whitespace) {
         return None;
     }
-    let (location, message) = line.split_once(": error: ")?;
+    let (location, message) = match kind {
+        PinKind::Error => line.split_once(": error: ")?,
+        // The lint stream also uses Diagnostic::render_with_map, whose
+        // location format is fixed to `: error: ` even for lint warnings.
+        PinKind::Warning => line.split_once(": warning: ")
+            .or_else(|| line.split_once(": error: "))?,
+    };
     let mut parts = location.rsplitn(3, ':');
     parts.next()?.parse::<usize>().ok()?;
     let line_no = parts.next()?.parse().ok()?;
     Some((Path::new(parts.next()?), line_no, message))
 }
 
-fn compile_error_matches(message: &str, pattern: &str) -> bool {
-    if pattern.starts_with("E_") || pattern.strip_prefix('E').is_some_and(|s| {
+fn diagnostic_matches(message: &str, pattern: &str) -> bool {
+    if pattern.starts_with("E_") || pattern.starts_with("W_") || pattern.strip_prefix('E').is_some_and(|s| {
         !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
     }) {
         message
@@ -2814,13 +2835,20 @@ fn compile_error_matches(message: &str, pattern: &str) -> bool {
     }
 }
 
-fn check_pinned_compile_errors(
+#[derive(Clone, Copy)]
+enum PinKind {
+    Error,
+    Warning,
+}
+
+fn check_pinned_diagnostics(
     entry: &Path,
     pins: &[&crate::lints::NovaExpectEntry],
     rendered: &str,
+    kind: PinKind,
 ) -> Result<(), ExpectMismatch> {
     let entry_path = entry.canonicalize().ok();
-    let errors: Vec<_> = rendered.lines().filter_map(compile_error_header).collect();
+    let errors: Vec<_> = rendered.lines().filter_map(|line| diagnostic_header(line, kind)).collect();
     let mut matched = vec![false; errors.len()];
     let is_entry = |file: &Path| file == entry || entry_path.as_ref().is_some_and(|entry| {
         file.canonicalize().is_ok_and(|p| p == *entry)
@@ -2828,7 +2856,7 @@ fn check_pinned_compile_errors(
     for pin in pins {
         let expected_line = pin.line + 1;
         let code_matches = |message: &str| pin.rule_ids.iter()
-            .any(|id| compile_error_matches(message, id));
+            .any(|id| diagnostic_matches(message, id));
         if let Some(i) = errors.iter().enumerate().position(|(i, (file, line, msg))| {
             !matched[i] && *line == expected_line && is_entry(file) && code_matches(msg)
         }) {
@@ -2848,6 +2876,9 @@ fn check_pinned_compile_errors(
             got: rendered.to_owned(),
         });
     }
+    // Error fixtures specify the entire error set. Warnings use the
+    // existing additive contract, so other warnings are independent.
+    if matches!(kind, PinKind::Warning) { return Ok(()); }
     if let Some((i, _)) = matched.iter().enumerate().find(|(_, used)| !**used) {
         let (file, line, message) = errors[i];
         return Err(ExpectMismatch::WrongCompileMsg {
@@ -3164,6 +3195,7 @@ fn codegen_to_c(
         )
         .map_err(|e| match e {
             crate::check_pipeline::PrepareError::Import(e) => format!("import resolution: {:#}", e),
+            crate::check_pipeline::PrepareError::FromItems(diags) |
             crate::check_pipeline::PrepareError::Embed(diags) => {
                 // module.peer_files is already populated (import-resolve —
                 // step 1 of `prepare_module_for_check_with` — succeeded
@@ -3259,7 +3291,12 @@ fn codegen_to_c(
     // Plan 210: embed_dir's W_EMBED_DIR_* (captured earlier, before this
     // pipeline point) join the same lint_warnings stream — this is what
     // `EXPECT_COMPILE_WARNING` matches against (§9.1 warning-канал fix).
-    lint_warnings.extend(parser_warnings.into_iter().map(|w| w.message));
+    // Preserve the entry location for reasoned warning pins. Include
+    // only the header, so marker text in source snippets cannot match.
+    lint_warnings.extend(parser_warnings.into_iter().map(|w| {
+        let (line, col) = crate::diag::byte_to_line_col(src, w.span.start);
+        format!("{}:{line}:{col}: warning: {}", path.display(), w.message)
+    }));
     for w in &embed_dir_warnings {
         lint_warnings.push(w.diag.render_with_map(&source_map));
     }
@@ -3334,7 +3371,7 @@ fn codegen_to_c(
     {
         let _t = crate::perf_timer::PerfTimer::new("callnorm");
         crate::callnorm::normalize_module(&mut module, &module_env.resolved_callees);
-    crate::chain_norm::normalize_chains_module(&mut module, &module_env.resolved_types);
+    crate::chain_norm::normalize_checked_chains_module(&mut module, &module_env);
     }
     // Plan 123.1 (D217): method-local receiver field caching. AST-pass
     // вставляет prefix-let `let _at_<F> = @<F>` для ro-fields accessed
@@ -3445,6 +3482,7 @@ fn codegen_to_c(
         // Plan 196.5 Stage-A: feed the per-call subst-value channel (mirrors
         // set_resolved_callees above).
         emitter.set_node_substs(&module_env.node_substs);
+        emitter.set_tuple_call_choices(&module_env.tuple_call_choices);
         // Plan 209 Ф.2: `emit_module_multi_tu` back-compat wrapper — runs the
         // IDENTICAL emission `emit_module` always ran, then only if
         // `NOVA_MULTI_TU=1` AND the CU exceeds the Ф.1 threshold does it hand
@@ -5654,6 +5692,22 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 mod tests {
 
     #[test]
+    fn warning_pins_check_the_entry_line_and_complete_code() {
+        let entries = crate::lints::parse_nova_expect_comments(
+            "// nova:expect W_ONE -- first\nfirst\n",
+        );
+        let pins: Vec<_> = entries.iter().collect();
+        let entry = std::path::Path::new("entry.nv");
+        let check = |text: &str| super::check_pinned_diagnostics(entry, &pins, text, super::PinKind::Warning);
+        assert!(check("entry.nv:2:1: warning: [W_ONE] first\nentry.nv:5:1: warning: other").is_ok());
+        assert!(check("entry.nv:1:1: warning: [W_ONE] first").is_err());
+        assert!(check("peer.nv:2:1: warning: [W_ONE] first").is_err());
+        assert!(check("entry.nv:2:1: warning: [W_ONE_EXTRA] first").is_err());
+        assert!(check("entry.nv:2:1: warning: different\n    | W_ONE").is_err());
+        assert!(check("entry.nv:2:1: error: [W_ONE] lint stream").is_ok());
+    }
+
+    #[test]
     fn exact_negative_pins_require_one_entry_error_each() {
         let entries = crate::lints::parse_nova_expect_comments(
             "// nova:expect E_ONE -- first\nfirst\n// nova:expect E_TWO -- second\nsecond\n",
@@ -5662,7 +5716,7 @@ mod tests {
         let entry = std::path::Path::new("entry.nv");
         let first = "entry.nv:2:1: error: [E_ONE] first";
         let second = "entry.nv:4:1: error: [E_TWO] second";
-        let check = |text: &str| super::check_pinned_compile_errors(entry, &pins, text);
+        let check = |text: &str| super::check_pinned_diagnostics(entry, &pins, text, super::PinKind::Error);
         assert!(check(&format!("{second}\n{first}")).is_ok());
         assert!(check(first).is_err());
         assert!(check(&format!("{first}\n{second}\n{second}")).is_err());

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_tuple_nested_bounds_neg
+
+type Sized protocol { @size() -> int }
+type Metric { n int }
+#impl(Sized)
+fn Metric @size() -> int => @n
+fn (gen[T], gen[U]) @measure[V Sized](xs Vec[V]) -> int => xs[0].size()
+fn (gen[T], gen[U]).measure_type[V Sized](xs Vec[V]) -> int => xs[0].size()
+
+type Empty { n int }
+fn main() Io -> () {
+    ro p = (1, "x")
+    // nova:expect E_BOUND_NOT_SATISFIED -- infer V from a literal passed to a method
+    println(p.measure([Empty { n: 1 }]))
+    ro values = ["word"]
+    // nova:expect E_BOUND_NOT_SATISFIED -- infer V from a local passed to a static method
+    println((int, str).measure_type(values))
+}

@@ -110,13 +110,13 @@ export fn int @to_i128() -> i128 =>
 /// "concrete beats generic"); the blanket actually dispatches for the three
 /// narrow widths.
 #stable(since = "0.1")
-export fn[S SignedInts] S @to_i128() -> i128 =>
+export fn gen[SignedInts] @to_i128() -> i128 =>
     i128(if @ < 0 { -1 } else { 0 }, @ as u64)
 
 /// Any other unsigned width (`u8`/`u16`/`u32`/`uint`) -> `i128`, zero
 /// extension. `u64` is covered by its own concrete overload above.
 #stable(since = "0.1")
-export fn[U UnsignedInts] U @to_i128() -> i128 => i128(0, @ as u64)
+export fn gen[UnsignedInts] @to_i128() -> i128 => i128(0, @ as u64)
 
 /// The lower 64 bits as `u64` (truncation — the upper bits are dropped).
 #stable(since = "0.1")

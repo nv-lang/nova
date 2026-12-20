@@ -1,7 +1,7 @@
 // no-marker: the first call returns a vector, the second a scalar
 module standalone.p1801_generic
 
-fn[T] []T @head1801() -> T => @[0]
+fn []gen[T] @head1801() -> T => @[0]
 
 test "bind the immediate element at each call without serde" {
     ro grid [][]str = [["first", "second"], ["third"]]

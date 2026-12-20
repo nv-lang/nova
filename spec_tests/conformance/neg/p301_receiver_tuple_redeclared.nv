@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_GEN_REDECLARED
+module neg.p301_receiver_tuple_redeclared
+
+// nova:expect E_GEN_REDECLARED -- the second element repeats a name; write the bare `T` there
+fn (gen[T], gen[T]) @swap() -> (T, T) => ((@).1, (@).0)
+fn main() {}

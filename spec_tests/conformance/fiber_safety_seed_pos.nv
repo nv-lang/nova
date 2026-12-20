@@ -53,7 +53,7 @@ fn Linear @value() -> int => @n
 
 fn Linear consume @discard() { consume @ }
 
-fn[T Ints] T @doubled() -> int => (@ as int) * 2
+fn gen[Ints] @doubled() -> int => (@ as int) * 2
 
 test "spawn calling Atomic*'s own extern methods — легально (share_verified_extern)" {
     mut ctr = AtomicInt.new(0)

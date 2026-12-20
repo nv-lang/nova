@@ -241,7 +241,7 @@ export fn []u8 @to_str() -> Result[str, Utf8Error] {
 }
 
 // Один публичный вход «скаляр → строка» — `@to_str()`. Bare-T blanket
-// (зеркалит `fn[T] T @identity() -> T => @`): "строка из значения = подставить
+// (зеркалит `fn gen[T] @identity() -> T => @`): "строка из значения = подставить
 // значение в интерполяцию". Инвариант рекурсии: `"${@}"` для ПРИМИТИВА
 // лоуэрится ПРЯМО в Display-хелпер (`nova_int_to_str`/`nova_f64_to_str`/…) —
 // НЕ через `.to_str()` снова, цикла нет. Для НЕ-примитива `"${@}"` идёт через
@@ -250,7 +250,7 @@ export fn []u8 @to_str() -> Result[str, Utf8Error] {
 // `[]u8 @to_str() -> Result[str, Utf8Error]` выше — другая arity/семантика,
 // decode а не format) ВСЕГДА побеждает этот blanket по receiver-типу —
 // blanket применяется только когда конкретной перегрузки на T нет.
-export fn[T] T @to_str() -> str => "${@}"
+export fn gen[T] @to_str() -> str => "${@}"
 
 // `@to_chars()` (materializing-copy twin of `@chars()`) RETRACTED — its exact
 // meaning is `@chars().collect()`, spelled explicitly at the call site now.

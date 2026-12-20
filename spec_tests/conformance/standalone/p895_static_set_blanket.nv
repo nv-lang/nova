@@ -1,7 +1,7 @@
 // EXPECT_STDOUT i64=3 i32=-7 sum=-4
 //
 // Registry 221.1 #895, second carrier: a STATIC type-set blanket, the form
-// D310 spells out (`fn[T SignedInts] T.parse(...)`). No static blanket
+// D310 describes, now written `fn gen[T SignedInts].parse(...)`. No static blanket
 // existed in std or spec_tests, so the form had never run: `nova check` was
 // green and `nova build` died with
 // `[INTERNAL-PANIC] [E_CODEGEN_TYPE_UNKNOWN] Path call return type unknown`.
@@ -14,8 +14,8 @@
 // is called on each result, and the sum crosses both.
 module standalone.p895_static_set_blanket
 
-fn[T SignedInts] T @p895_ordinal() -> int => @ as int
-fn[T SignedInts] T.p895_from_ordinal(i int) -> T => i as T
+fn gen[SignedInts] @p895_ordinal() -> int => @ as int
+fn gen[T SignedInts].p895_from_ordinal(i int) -> T => i as T
 
 fn main() Io -> () {
     ro x = i64.p895_from_ordinal(3)

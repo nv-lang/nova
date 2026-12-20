@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E7320
+module neg.p301_receiver_tuple_arity_neg
+
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+
+fn main() {
+    ro a = (1, 2, 3)
+    // nova:expect E7320 -- the method is declared for two elements; this receiver has three
+    ro b = a.swap()
+}

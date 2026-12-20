@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 4123 4923 0 17 81
+module standalone.carina_d511_digits
+
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits { { n: cap } }
+fn Digits mut @push(x int) -> () { @n = @n * 10 + x }
+fn empty() -> Digits {}
+fn one() -> Digits { 7 }
+fn direct() -> Digits => { n: 81 }
+fn make(flag bool) -> Digits {
+    ro first = 1
+    if flag { first } else { 9 }
+    for i in 2..3 { i }
+    3
+}
+fn main() Io -> () {
+    println("${make(true).n} ${make(false).n} ${empty().n} ${one().n} ${direct().n}")
+}

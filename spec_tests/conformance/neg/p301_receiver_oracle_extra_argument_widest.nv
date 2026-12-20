@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_GEN_ARGUMENT_COUNT
+module neg.p301_receiver_oracle_extra_argument_widest
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+
+// D514: no overload is selected and every overload the call can bind is
+// exceeded. The count the message names is the widest list among them,
+// whichever was declared first.
+fn []gen[T] @psum[U View](x U, d int = 0) -> int => x.size() + d
+fn []gen[T] @psum[U View, V View](x U, y V) -> int => x.size() + y.size()
+fn main() Io -> () {
+    ro xs = [1, 2, 3]
+    // nova:expect `psum` accepts at most 2 explicit -- the widest list is named
+    ro r = xs.psum[Left, Left, Left](Left { n: 1 }, Left { n: 2 })
+    println("${r}")
+}

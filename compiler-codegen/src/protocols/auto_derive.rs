@@ -2679,6 +2679,7 @@ fn make_serde_method(
             span: fn_span,
         }),
         generics: vec![GenericParam {
+            origin: crate::ast::GenericOrigin::List,
             name: generic_name.to_string(),
             bounds: vec![type_ref_named(bound_name)],
             default: None,

@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 42
+module standalone.p301_gen_protocol
+
+type Reader[T] protocol { @read() -> T }
+type Number { n int }
+fn Number @read() -> int => @n
+fn measure(x gen[Reader[int]]) -> int => x.read()
+fn main() Io -> () {
+    ro n = Number { n: 42 }
+    println("${measure(n)}")
+}

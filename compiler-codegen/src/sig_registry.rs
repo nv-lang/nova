@@ -131,6 +131,9 @@ impl MethodVisibility {
 ///   `CapabilityCtx` field types byte-for-byte, in declaration order.
 #[derive(Default)]
 pub struct SigRegistry<'a> {
+    /// D515: protocol conformance compares declared signatures even after
+    /// the implementation result has been lowered to its representation.
+    pub(crate) gen_declarations: HashMap<crate::diag::Span, &'a FnDecl>,
     visibility: MethodVisibility,
     pub by_key: HashMap<(Option<String>, String), Vec<SigEntry<'a>>>,
     /// Nested checker index: `type → method → overloads`. BASE ONLY — synthesized
@@ -142,6 +145,10 @@ pub struct SigRegistry<'a> {
 }
 
 impl<'a> SigRegistry<'a> {
+    pub(crate) fn declared_method<'b>(&'b self, f: &'b FnDecl) -> &'b FnDecl {
+        self.gen_declarations.get(&f.span).copied().unwrap_or(f)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -230,7 +237,7 @@ impl<'a> SigRegistry<'a> {
         reg.visibility = MethodVisibility::new(module);
         for item in &module.items {
             if let Item::Fn(f) = item {
-                let receiver = f.receiver.as_ref().map(|r| r.type_name.clone());
+                let receiver = f.receiver.as_ref().map(|r| f.receiver_key(r));
                 // Nested checker indexes (legacy shapes, declaration order).
                 match &receiver {
                     Some(recv) => {
@@ -266,7 +273,7 @@ impl<'a> SigRegistry<'a> {
             self.method_table.keys().cloned().collect();
         for item in &module.items {
             if let Item::Fn(f) = item {
-                let Some(recv) = f.receiver.as_ref().map(|r| r.type_name.clone()) else {
+                let Some(recv) = f.receiver.as_ref().map(|r| f.receiver_key(r)) else {
                     continue; // methods only
                 };
                 if known_types.contains(&recv) {

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_TRAILING_NON_FUNCTION
+module neg.carina_d43_not_last_neg
+
+fn Column(content fn() -> int, offset int = 0) -> int => content() + offset
+fn main() Io -> () {
+    // nova:expect E_TRAILING_NON_FUNCTION -- the trailing block needs a callable final parameter
+    ro a = Column() { 1 }
+    println(a)
+}

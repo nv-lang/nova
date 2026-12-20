@@ -35,11 +35,15 @@ fn P129CountA mut @pull_a() -> Option[int] {
     else { @n -= 1; Some(@n) }
 }
 
-fn[I P129SourceA[T]] I @summarize() -> int {
+// D514: both receivers are declared in place and keep the one letter `I`.
+// The pair differs only in the protocol of the bound, so the key is still
+// `I.summarize` and the signature dedup refuses it.
+// nova:expect E_DUPLICATE_DECL -- one letter `I`, one method name, the same signature shape
+fn gen[I P129SourceA[T]] @summarize() -> int {
     111
 }
 
-fn[I P129SourceB[T]] I @summarize() -> int {
+fn gen[I P129SourceB[T]] @summarize() -> int {
     222
 }
 

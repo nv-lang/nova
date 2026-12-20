@@ -1,0 +1,34 @@
+// EXPECT_COMPILE_ERROR E_GEN_RESULT
+module neg.d515_gen_result_paths_neg
+
+type View protocol { @read() -> int }
+type Label { n int }
+type Panel { n int }
+fn Label @read() -> int => @n
+fn Panel @read() -> int => @n
+
+fn mismatch(flag bool) -> gen[View] {
+    if flag { return Label { n: 1 } }
+    // nova:expect E_GEN_RESULT -- the tail differs from the explicit return
+    Panel { n: 2 }
+}
+fn nested(flag bool) -> gen[View] {
+    return if flag { Label { n: 3 } } else {
+        // nova:expect E_GEN_RESULT -- both arms of a returned expression must agree
+        Panel { n: 4 }
+    }
+}
+// nova:expect E_GEN_RESULT -- no returning path establishes a type
+fn no_witness() -> gen[View] => panic("no result")
+fn dynamic(v View) -> gen[View] =>
+    // nova:expect E_GEN_RESULT -- a protocol value is already erased
+    v
+fn erased(v any) -> gen[View] =>
+    // nova:expect E_GEN_RESULT -- any is not a concrete result
+    v
+fn alternatives(flag bool) -> gen[View] => match flag {
+    true => Label { n: 1 }
+    // nova:expect E_GEN_RESULT -- the other match arm returns Label
+    false => Panel { n: 1 }
+}
+fn main() -> () {}

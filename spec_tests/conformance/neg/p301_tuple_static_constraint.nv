@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_tuple_static_constraint
+type Sized protocol { @size() -> int }
+fn (gen[T Sized], gen[U]).tag() -> int => 1
+fn main() Io -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED -- int does not implement the required method
+    println((int, str).tag())
+}

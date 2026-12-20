@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 5
+module standalone.p301_items_explicit
+
+#from_items(Build)
+type Bag[T] { n int }
+type Build { n int }
+fn Build.new(cap int = 0) -> Self => { n: cap }
+fn Build mut @push(x int) -> () { @n += x }
+fn Build consume @finish() -> Bag[int] => { @n }
+fn make() -> Bag[int] { 1; 2 }
+fn main() Io -> () { println(make().n) }
+// SPDX-License-Identifier: MIT OR Apache-2.0

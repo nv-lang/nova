@@ -75,6 +75,9 @@ struct ChainNormCtx<'a> {
     /// unit tests / cache-explain path → every root treated as reference-typed
     /// (hoist as before), so behaviour is byte-identical there.
     resolved: &'a HashMap<ExprId, ResolvedType>,
+    /// Tuple methods can share a name with a fluent builtin. Each such call
+    /// receives the previous result by value, never a copy of the chain root.
+    tuple_calls: Option<&'a HashMap<ExprId, crate::types::TupleCallChoice>>,
 }
 
 impl ChainNormCtx<'_> {
@@ -217,10 +220,25 @@ pub fn normalize_chains_module(
     module: &mut Module,
     resolved: &HashMap<ExprId, ResolvedType>,
 ) {
+    normalize_chains(module, resolved, None);
+}
+
+/// Post-check form. A tuple method shares neither value identity nor the
+/// fluent contract of an unrelated method that happens to have its name.
+pub fn normalize_checked_chains_module(module: &mut Module, env: &crate::types::ModuleEnv) {
+    normalize_chains(module, &env.resolved_types, Some(&env.tuple_call_choices));
+}
+
+fn normalize_chains(
+    module: &mut Module,
+    resolved: &HashMap<ExprId, ResolvedType>,
+    tuple_calls: Option<&HashMap<ExprId, crate::types::TupleCallChoice>>,
+) {
     let ctx = ChainNormCtx {
         registry: build_fluent_registry(module),
         value_names: collect_value_type_names(module),
         resolved,
+        tuple_calls,
     };
     let mut counter = ChainCounter { next: 0 };
     for item in &mut module.items {
@@ -536,6 +554,9 @@ fn try_extract_outer_fluent_chain(e: &Expr, ctx: &ChainNormCtx<'_>) -> Option<Fl
     loop {
         if let ExprKind::Call { func, args, trailing } = &cur.kind {
             if let ExprKind::Member { obj, name } = &func.kind {
+                if ctx.tuple_calls.is_some_and(|calls| calls.contains_key(&cur.id)) {
+                    return None;
+                }
                 if !is_fluent_method(name, &ctx.registry) {
                     // Method not в fluent set — abort (we only hoist
                     // chains of known-safe fluent calls).

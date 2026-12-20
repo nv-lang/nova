@@ -1,0 +1,23 @@
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 1
+module standalone.p301_receiver_oracle_hidden
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+type Box[T] { v T }
+
+// D514: a hidden result takes no explicit slot. The element parameter of a
+// slice and the carrier parameter of a named receiver are bound by the
+// receiver; only the method's own list is explicit.
+fn []gen[T] @pick[V](f fn(T) -> V) -> gen[View] => Left { n: 1 }
+fn Box[T] @pick[V](x V) -> gen[View] => Left { n: 1 }
+fn main() Io -> () {
+    ro xs = [1]
+    ro b = Box { v: 1 }
+    println("${xs.pick[int](fn(x int) -> int => x).size()}")
+    println("${b.pick[int](1).size()}")
+    println("${xs.pick(fn(x int) -> int => x).size()}")
+}

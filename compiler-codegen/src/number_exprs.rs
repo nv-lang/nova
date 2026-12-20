@@ -440,9 +440,14 @@ impl Numberer {
                     self.stmt(s);
                 }
             }
-            // Mirror desugar: Type has no exprs; Lemma body is spec-only
-            // (erased in codegen) — left UNSET, which is sound (no annotation).
-            Item::Type(t) => for ac in &mut t.assoc_consts { self.expr(&mut ac.value) }, // #1412: a `const/ro Type.NAME` initializer is a module value's initializer too.
+            Item::Type(t) => {
+                for ac in &mut t.assoc_consts { self.expr(&mut ac.value) }
+                if let TypeDeclKind::Protocol { methods, .. } = &mut t.kind {
+                    for m in methods.iter_mut().filter(|m| m.items_builder.is_some()) {
+                        if let Some(body) = &mut m.default_body { self.block(body) }
+                    }
+                }
+            }
             Item::Lemma(_) => {}
         }
     }

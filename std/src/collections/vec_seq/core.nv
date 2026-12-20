@@ -35,7 +35,7 @@ import std.collections.vec.{Vec}
 /// assert(v.map(|x| x * 2) == [2, 4, 6])
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @map[U](f fn(T) -> U) -> []U {
+export fn []gen[T] @map[U](f fn(T) -> U) -> []U {
     mut out []U = []U.new(cap: @len())
     for x in @ {                          // implicit iter (D58)
         out.push(f(x))
@@ -52,7 +52,7 @@ export fn[T] []T @map[U](f fn(T) -> U) -> []U {
 /// assert(v.filter(|x| x % 2 == 0) == [2, 4])
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @filter(pred fn(T) -> bool) -> []T {
+export fn []gen[T] @filter(pred fn(T) -> bool) -> []T {
     mut out []T = []
     for x in @ {
         if pred(x) { out.push(x) }
@@ -73,7 +73,7 @@ export fn[T] []T @filter(pred fn(T) -> bool) -> []T {
 // value-safe (public API — этот `@fold` уже #stable, но параметр-mutability
 // НЕ часть publicly-observable API contract у caller'а, кроме требования
 // mut-совместимого источника).
-export fn[T] []T @fold[A](mut init A, f fn(A, T) -> A) -> A {
+export fn []gen[T] @fold[A](mut init A, f fn(A, T) -> A) -> A {
     mut acc = init
     for x in @ {
         acc = f(acc, x)
@@ -91,7 +91,7 @@ export fn[T] []T @fold[A](mut init A, f fn(A, T) -> A) -> A {
 /// assert(!v.any(|x| x > 10))
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @any(pred fn(T) -> bool) -> bool {
+export fn []gen[T] @any(pred fn(T) -> bool) -> bool {
     for x in @ {
         if pred(x) { return true }
     }
@@ -107,7 +107,7 @@ export fn[T] []T @any(pred fn(T) -> bool) -> bool {
 /// assert(v.all(|x| x % 2 == 0))
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @all(pred fn(T) -> bool) -> bool {
+export fn []gen[T] @all(pred fn(T) -> bool) -> bool {
     for x in @ {
         if !pred(x) { return false }
     }

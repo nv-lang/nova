@@ -1,0 +1,24 @@
+// EXPECT_STDOUT 1234 0
+module standalone.carina_d43_items
+
+#from_items
+type View { n int }
+fn View.new(cap int = 0) -> Self => { n: 0 }
+fn View mut @push(child View) -> () { @n += child.n }
+fn Text(n int) -> View => { n }
+fn Column(content fn() -> View) -> View => content()
+fn Row(content fn() -> View) -> View => content()
+fn App() -> View {
+    Column() {
+        Text(1000)
+        Row() {
+            Text(200)
+            Text(30)
+        }
+        Text(4)
+    }
+}
+fn empty() -> View => Column() {}
+fn main() Io -> () {
+    println("${App().n} ${empty().n}")
+}

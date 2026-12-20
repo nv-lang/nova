@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_WARNING W_GEN_UNUSED_NAME
+// EXPECT_COMPILE_WARNING gen[View]
+module neg.p301_gen_warn
+
+type View protocol { @size() -> int }
+
+// nova:expect W_GEN_UNUSED_NAME -- the parameter name is unused and can be dropped while keeping its bound
+fn size(x gen[T View]) -> int => x.size()
+fn main() {}

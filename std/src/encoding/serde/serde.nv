@@ -316,7 +316,7 @@ export fn deser_option[T Deserialize, D Deserializer](mut d D) -> Result[Option[
 
 /// []T → data-model Seq. Deser: length + a per-index sub-cursor.
 #unstable
-fn[T Serialize] []T @serialize[S Serializer](mut s S) -> Result[(), SerError] {
+fn []gen[Serialize] @serialize[S Serializer](mut s S) -> Result[(), SerError] {
     s.begin_seq(@len())?
     for v in @ {
         v.serialize(s)?
@@ -325,7 +325,7 @@ fn[T Serialize] []T @serialize[S Serializer](mut s S) -> Result[(), SerError] {
 }
 
 #unstable
-fn[T Deserialize] []T.deserialize[D Deserializer](mut d D) -> Result[[]T, DeError] {
+fn []gen[T Deserialize].deserialize[D Deserializer](mut d D) -> Result[[]T, DeError] {
     ro n = d.seq_len()?
     mut out []T = []
     for i in 0..n {

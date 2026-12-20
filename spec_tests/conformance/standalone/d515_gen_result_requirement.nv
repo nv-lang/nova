@@ -1,0 +1,32 @@
+// EXPECT_STDOUT ok
+module standalone.d515_gen_result_requirement
+
+type View protocol { @read() -> int }
+type Producer protocol { @create() -> gen[View] }
+type Label { n int }
+type Builder { n int }
+fn Label @read() -> int => @n
+fn Builder @finish() -> Label => { n: @n + 1 }
+
+#impl(Producer)
+fn Label @create() -> gen[View] {
+    ro b = Builder { @n }
+    b.finish()
+}
+
+type Other { n int }
+fn Other @read() -> int => @n + 10
+fn Other @create() -> gen[View] => Other { @n }
+
+fn forwarded[T Producer](x T) -> gen[View] => x.create()
+fn build[T Producer](x T) -> int => x.create().read()
+
+fn main() Io -> () {
+    ro l = Label { n: 3 }
+    assert(l.create().read() == 4)
+    assert(build(l) == 4)
+    ro other = Other { n: 1 }
+    assert(forwarded(l).read() == 4)
+    assert(forwarded(other).read() == 11)
+    print("ok")
+}

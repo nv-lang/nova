@@ -399,8 +399,28 @@ not in a function declaration.
 Receiver type parameters follow the receiver type name. A method’s
 own type parameters follow the method name, as in
 `fn VecIter[T] @map[U](f fn(T) -> U) -> MapIter[VecIter[T], T, U]`.
-For an array receiver, declare the element parameter before the receiver,
-as in `fn[T] []T @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
+For an array receiver, declare the parameter in the element type,
+as in `fn []gen[T] @map[U](f fn(T) -> U) -> []U`. [D35](decisions/03-syntax.md#current-d35)
+
+To define a method for every type satisfying the `View` protocol,
+put the bound directly on the receiver. In
+`fn gen[View] @pair(other Self) -> bool`, `gen` is short for *generic*.
+For a receiver of type `Panel[int]`, `other` requires that same
+`Panel[int]`. Writing `other gen[View]` allows a different type that
+satisfies `View`. The receiver mode and the meaning of `-> @` stay the
+same. An applicable method of the concrete type takes priority.
+
+In `fn gen[Next[T]] mut @collect() -> Vec[T]` the receiver's implementation
+of `Next[T]` determines the element type `T`. For example, a method
+`mut @next() -> Option[int]` supplies `T = int`.
+
+Move each declaration from the prefix into the receiver type.
+Replace `fn[T] T @id() -> T` with `fn gen[T] @id() -> T` and
+`fn[T] []T` with `fn []gen[T]`. In a tuple, declare each parameter once,
+as in `fn (gen[T], gen[U]) @swap() -> (U, T) => (@1, @0)`.
+The receiver `(gen[T], T)` requires both elements to have the same type.
+In `(gen[View], gen[View])` each element independently satisfies `View`.
+[D145](decisions/02-types.md#current-d145) · [D355](decisions/02-types.md#current-d355) · [D514](decisions/02-types.md#current-d514)
 
 For a user-defined receiver, infer the two sets of arguments independently
 (D119). In `fn Box[T] @map[U](f fn(T) -> U) -> Box[U]`, the receiver

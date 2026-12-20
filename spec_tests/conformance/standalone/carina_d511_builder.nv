@@ -1,0 +1,18 @@
+// EXPECT_STDOUT 120 100
+module standalone.carina_d511_builder
+
+#from_items(Accumulator)
+type Total { n int }
+type Accumulator consume { n int }
+fn Accumulator.new(cap int = 0) -> Self => { n: cap }
+fn Accumulator mut @push(v int) -> () { @n += v }
+fn Accumulator consume @finish() -> Total {
+    ro n = 100 + @n
+    consume @
+    return Total { n }
+}
+fn make() -> Total { 8; 10 }
+fn empty() -> Total {}
+fn main() Io -> () {
+    println("${make().n} ${empty().n}")
+}

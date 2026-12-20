@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_TUPLE_RECEIVER_MISMATCH
+module neg.p301_receiver_tuple_explicit_neg
+
+type Source[K] protocol { @read() -> K }
+type Counter { x int }
+#impl(Source[int])
+fn Counter @read() -> int => @x
+
+fn (gen[T Source[K]], K) @left[K]() -> K => @0.read()
+
+fn main() {
+    ro a = (Counter{x: 42}, 1)
+    // nova:expect E_TUPLE_RECEIVER_MISMATCH -- the second element binds K to int
+    println(a.left[str]())
+}

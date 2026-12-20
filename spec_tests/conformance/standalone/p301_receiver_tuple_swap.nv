@@ -1,0 +1,20 @@
+// EXPECT_STDOUT x 1|1 x|7 7|7|y 2
+module standalone.p301_receiver_tuple_swap
+
+// D514: the parameters are declared where the receiver first uses them.
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+// A repeated parameter fixes both elements to one type.
+fn (gen[T], T) @same_first() -> T => (@).0
+
+fn main() Io -> () {
+    ro a = (1, "x")
+    ro b = a.swap()
+    ro c = b.swap()
+    print("${b.0} ${b.1}|${c.0} ${c.1}")
+    ro d = (7, 7)
+    ro e = d.swap()
+    print("|${e.0} ${e.1}|${d.same_first()}")
+    ro f = ("y", 2)
+    ro g = f.swap()
+    print("|${g.1} ${g.0}")
+}

@@ -1,0 +1,20 @@
+// EXPECT_STDOUT str str|str str
+module standalone.p301_receiver_tuple_order
+
+// Two declarations of the same generality and one more specific: the specific
+// one answers whichever order they are declared in.
+fn (gen[T], gen[U]) @name() -> str => "two"
+fn (gen[U], gen[T]) @name() -> str => "also two"
+fn (gen[T], str) @name() -> str => "str"
+
+fn (gen[T], str) @label() -> str => "str"
+fn (gen[T], gen[U]) @label() -> str => "two"
+fn (gen[U], gen[T]) @label() -> str => "also two"
+
+fn main() Io -> () {
+    ro a = (1, "k")
+    print("${a.name()} ${a.label()}")
+    ro b = (2, "k")
+    print("|${b.name()} ${b.label()}")
+    println("")
+}

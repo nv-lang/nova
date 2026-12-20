@@ -331,6 +331,10 @@ fn resolve_for_check(
             ));
             None
         }
+        Ok(Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags))) => {
+            import_diags.extend(diags);
+            None
+        }
         Ok(Err(nova_codegen::check_pipeline::PrepareError::Embed(diags))) => {
             import_diags.extend(diags);
             None

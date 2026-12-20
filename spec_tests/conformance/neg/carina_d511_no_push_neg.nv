@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_PUSH
+module neg.carina_d511_no_push_neg
+
+#from_items
+// nova:expect E_FROM_ITEMS_NO_PUSH -- push requires a mutable receiver and a single positional argument
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits @push(x int) -> () {}
+fn main() -> () {}

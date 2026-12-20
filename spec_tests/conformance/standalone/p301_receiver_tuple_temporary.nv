@@ -1,0 +1,25 @@
+// EXPECT_STDOUT x 1|5|2 1 x|once: |y 7
+module standalone.p301_receiver_tuple_temporary
+
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+fn (gen[T], int) @adjust() -> (int, T) => ((@).1, (@).0)
+
+fn loud() -> int {
+    print("once: ")
+    7
+}
+
+fn main() Io -> () {
+    // The receiver is a tuple literal; its elements type the call.
+    ro a = (1, "x").swap()
+    print("${a.0} ${a.1}")
+    // A fixed element, and the result read by position.
+    print("|${("x", 5).adjust().0}")
+    // A nested tuple and an element that is a call, evaluated once.
+    ro p = (1, "x")
+    ro b = (p, 2).swap()
+    print("|${b.0} ${b.1.0} ${b.1.1}|")
+    ro c = (loud(), "y").swap()
+    print("|${c.0} ${c.1}")
+    println("")
+}

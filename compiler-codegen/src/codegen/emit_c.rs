@@ -25,6 +25,7 @@ mod variant_ctor_disarm; // #666, see its doc
 mod literal_contains;
 mod sum_placement;
 mod generic_type_instance;
+mod blanket_bindings;
 pub use sum_placement::ValueSumPlan; // Plan 172.14 F.2 A4, see its doc
 mod mono_nominal; // registry 221.1 #895, see its doc
 mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
@@ -48,7 +49,7 @@ mod fn_value; // #1640: the result type of a function VALUE passed to a generic 
 mod atomic_ordering;
 mod result_ctor; // 221.1 №2590: a bare `Ok`/`Err` built as the payload slot's own Result instance, see its doc
 mod variant_ctor_expected; // 221.1 №2599: a generic user sum's constructor as the instance the checker read, see its doc
-mod slice_recv_dispatch; // No.2165: a slice receiver re-routes to its own slice registration; the guard's rendered location, see its doc
+mod slice_recv_dispatch; mod tuple_recv_dispatch; // No.2165: a slice receiver re-routes to its own registration; D514: a tuple receiver to its specialization
 
 /// Plan 11 Ф.1: одна signature метода в multi-overload registry (`method_overloads`).
 ///
@@ -1457,6 +1458,11 @@ pub struct CEmitter {
     /// against the legacy re-inference, `NOVA_NODE_SUBSTS_TRACE` hit/fallback tally) — no
     /// longer dead in release. [M-196.5-node-substs]
     node_substs: std::collections::HashMap<crate::ast::ExprId, Vec<(String, crate::types::ResolvedType)>>,
+    /// D514: the tuple receiver declaration the checker chose per call, with
+    /// its receiver parameter bindings (`ModuleEnv.tuple_call_choices`).
+    tuple_call_choices: std::collections::HashMap<crate::ast::ExprId, crate::types::TupleCallChoice>,
+    /// D514: the receiver expressions of the static tuple calls among them.
+    tuple_static_receivers: std::collections::HashSet<crate::ast::ExprId>,
     /// Plan 172.1 U.4.3 (stages a+b+c1): codegen's OWN view of a callee's return C-type,
     /// keyed by the declaration `Span`. Built from the same `ret` codegen registers as
     /// `fn_ret_<name>` / `fn_ret_<recv>_<name>` (the CONCRETE non-mono forward-decl pass)
@@ -3219,6 +3225,8 @@ impl CEmitter {
             resolved_variant_ctors: std::collections::HashMap::new(),
             proven_const_values: std::collections::HashMap::new(),
             node_substs: std::collections::HashMap::new(),
+            tuple_call_choices: std::collections::HashMap::new(),
+            tuple_static_receivers: std::collections::HashSet::new(),
             fn_ret_by_span: std::collections::HashMap::new(),
             proven_overflow_sites: std::collections::HashSet::new(),
             proven_overflow_sites_contract: std::collections::HashSet::new(),
@@ -4020,6 +4028,16 @@ impl CEmitter {
         self.node_substs = m.clone();
     }
 
+    /// D514: feed the tuple receiver choices the checker made (mirrors
+    /// `set_resolved_callees`).
+    pub fn set_tuple_call_choices(
+        &mut self,
+        m: &std::collections::HashMap<crate::ast::ExprId, crate::types::TupleCallChoice>,
+    ) {
+        self.tuple_static_receivers = m.values().filter_map(|choice| choice.static_receiver).collect();
+        self.tuple_call_choices = m.clone();
+    }
+
     /// Plan 172.1 U.4.1: lower a checker `ResolvedType` to its C-type string — the
     /// thin lowering that will replace codegen's re-derivation (`infer_expr_c_type`,
     /// §0/§1). Reuses the single primitive table `primitive_name_to_c` (§0/§2 — no
@@ -4511,7 +4529,7 @@ impl CEmitter {
         args: &[crate::types::ResolvedType],
         full: bool,
     ) -> bool {
-        let full_name = if module.is_empty() {
+        let full_name = if module.is_empty() || self.has_single_nominal_definition(name) {
             name.to_string()
         } else {
             format!("{}_{}", module.join("_"), name)
@@ -5116,6 +5134,20 @@ impl CEmitter {
             // `resolved_type_to_c` = `c` guarantees byte-identity while the subst carrier
             // is `ResolvedType`-typed. Removed when A1″ populates real `ResolvedType`.
             R::Raw(s) => s.clone(),
+            R::Named { name, module, args } if name == crate::types::gen_result::PROJECTION => {
+                let ([method], [receiver, _]) = (module.as_slice(), args.as_slice()) else {
+                    return Err("invalid hidden result projection".into());
+                };
+                let recv = self.resolved_type_to_c(receiver)?;
+                let key = (self.recv_key_from_c(&recv), method.clone());
+                let concrete = self.method_overloads.get(&key)
+                    .and_then(|methods| match methods.as_slice() {
+                        [m] if m.is_instance => Some(m.return_c_type.clone()),
+                        _ => None,
+                    });
+                concrete.or_else(|| self.infer_mono_method_ret_with_args(&recv, method, &[]))
+                    .ok_or_else(|| format!("cannot specialize hidden result of `{method}` on `{recv}`"))?
+            }
             R::Named { name, module, args } => {
                 if !module.is_empty() && self.generic_colliding_names.contains(name) {
                     let key = self.qualified_generic_key(module, name).ok_or_else(|| {
@@ -5593,7 +5625,7 @@ impl CEmitter {
         };
         // #2236: a qualifier selects a declaration. It is not a prefix
         // of a registered template's key or its monomorphized C name.
-        let full = if module.is_empty()
+        let full = if module.is_empty() || self.has_single_nominal_definition(name)
             || (!args.is_empty() && self.generic_type_templates.contains_key(name))
         {
             name.to_string()
@@ -9286,6 +9318,12 @@ impl CEmitter {
                 {
                     continue;
                 }
+                // D515: an associated result has no C signature before the
+                // receiver is specialized. The mono registry owns these calls.
+                if !f.generics.is_empty() && f.return_type.as_ref()
+                    .and_then(crate::types::gen_result::projected_bound).is_some() {
+                    continue;
+                }
                 // === D84: free-function overload registration ===
                 if f.receiver.is_none() {
                     // Plan 70 PhaseA1.3: strict mode — free-fn overload registration
@@ -9485,10 +9523,9 @@ impl CEmitter {
                     // Plan 70 PhaseA1.3: strict mode — method overload registration.
                     // Generic-recv path uses erased_type_ref_c (preserves type-param erasure,
                     // intentional Cat B). Non-generic-recv: strict translation required.
-                    // Plan 91.8a.2 (D183 amendment): set current_receiver_type для
-                    // resolution Self в param-type position (mirror return-type path
-                    // на line 2148+). Без этого `fn T @method(other Self)` даёт E7001.
-                    let prev_recv_for_params = self.current_receiver_type.replace(recv.type_name.clone());
+                    // D66 and D183: Self can appear inside either half of the
+                    // signature, including nested results such as Option[Self].
+                    let prev_receiver = self.current_receiver_type.replace(recv.type_name.clone());
                     self.sync_receiver_rt();
                     let param_c_types: Vec<String> = f.params.iter()
                         .map(|p| if is_generic_recv {
@@ -9500,8 +9537,6 @@ impl CEmitter {
                             ))
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    self.current_receiver_type = prev_recv_for_params;
-                    self.sync_receiver_rt();
                     // Resolve return type. `Self` → recv.type_name.
                     // Plan 55 Ф.3: для `=> expr` body инфирим (см. free-fn выше).
                     let return_c_type = match &f.return_type {
@@ -9520,21 +9555,17 @@ impl CEmitter {
                             // Plan 55 Ф.3 + field_cache fix: match both FnBody::Expr AND
                             // FnBody::Block(stmts=[], trailing=Some) — the latter is the
                             // field_cache (Plan 123.1) coercion of a `=> expr` body.
-                            // D215: restore current_receiver_type + pre-populate
+                            // D215: pre-populate
                             // var_types["nova_self"] around return_type_c so that
                             // SelfAccess in `=> expr` bodies (e.g. `=> @n`) can derive
                             // the correct field C-type during the fwd-decl scan pass.
                             let is_expr_like = matches!(&f.body, FnBody::Expr(_))
                                 || matches!(&f.body, FnBody::Block(b) if b.stmts.is_empty());
                             if is_expr_like && matches!(recv.kind, ReceiverKind::Instance) {
-                                let prev_recv_for_ret = self.current_receiver_type.replace(recv.type_name.clone());
-                                self.sync_receiver_rt();
                                 let recv_c = self.receiver_c_type_for(&recv.type_name, recv.mutable, Self::recv_forced_ptr_decl(f));
                                 let prev_nova_self = self.var_types.insert("nova_self".into(), recv_c);
                                 let ret = self.return_type_c(f)
                                     .unwrap_or_else(|_| "nova_unit".into());
-                                self.current_receiver_type = prev_recv_for_ret;
-                                self.sync_receiver_rt();
                                 match prev_nova_self {
                                     Some(prev) => { self.var_types.insert("nova_self".into(), prev); }
                                     None => { self.var_types.remove("nova_self"); }
@@ -9542,18 +9573,14 @@ impl CEmitter {
                                 ret
                             } else if is_expr_like {
                                 // Static receiver or no receiver: just set receiver type.
-                                let prev_recv_for_ret = self.current_receiver_type.replace(recv.type_name.clone());
-                                self.sync_receiver_rt();
-                                let ret = self.return_type_c(f)
-                                    .unwrap_or_else(|_| "nova_unit".into());
-                                self.current_receiver_type = prev_recv_for_ret;
-                                self.sync_receiver_rt();
-                                ret
+                                self.return_type_c(f).unwrap_or_else(|_| "nova_unit".into())
                             } else {
                                 "nova_unit".into()
                             }
                         },
                     };
+                    self.current_receiver_type = prev_receiver;
+                    self.sync_receiver_rt();
                     // For array extension methods, use the C-identifier form as the key so that
                     // call-site lookups (which derive the key from "NovaArray_nova_int*" → "NovaArray_nova_int")
                     // can find the registration. For regular types, keep the Nova type name.
@@ -12600,6 +12627,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             );
             let mut field_inits = Vec::new();
             for m in &methods {
+                // D515: a hidden result is specialized with its receiver.
+                // It has no erased ABI or matching vtable slot.
+                if m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some() {
+                    continue;
+                }
                 let thunk_name = format!(
                     "_thunk_{}{}_{}__{}", proto_name, suffix, m.name, concrete_name
                 );
@@ -19098,11 +19130,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Регистрируем все generic methods (включая `[]T`-ext) в mono_method_decls.
                 // №129: коллизия ОДИНАКОВОЙ формы = ошибка; легальный D84-overload
                 // проходит и вставляется прежним last-wins (mono_method_registry.rs).
-                let key = (recv.type_name.clone(), f.name.clone());
+                let key = (f.receiver_key(recv), f.name.clone());
                 super::mono_method_registry::check_mono_method_decl_collision(
                     self.mono_method_decls.get(&key), f.span, &recv.type_name, &f.name, f,
                 )?;
-                self.mono_method_decls.insert(key, f.clone());
+                self.mono_method_decls.insert(key.clone(), f.clone());
                 self.mono_method_decls_by_span.insert(f.span, f.clone()); // №130
                 // Register sentinel MethodSig so call sites can find and mono-route this method.
                 let sentinel_name = format!("__mono_method__{}__{}", recv.type_name, f.name);
@@ -19128,7 +19160,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // concrete dispatch target — channel records only non-generic callees.
                     fn_span: None,
                 };
-                let key = (recv.type_name.clone(), f.name.clone());
                 self.register_method_overload(key, sig);
                 return Ok(());
             } else {
@@ -26557,12 +26588,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// layers for structural binding of T. Use the same key for inference and emission.
     fn slice_sentinel_key_for_rt(&self, rt: &str, method: &str, instance: bool) -> Option<String> {
         (1..=self.vec_nesting_depth(rt)).rev().find_map(|depth| {
-            let key = (format!("{}T", "[]".repeat(depth)), method.to_owned());
+            let key = (crate::ast::slice_receiver_key(depth), method.to_owned());
             let overloads = self.method_overloads.get(&key)?;
             overloads.iter().any(|sig| {
                 sig.is_instance == instance && sig.c_name.starts_with("__mono_method__")
             }).then_some(key.0)
         })
+    }
+
+    /// The slice table has one slot per shape and name. The selected
+    /// declaration, when known, also distinguishes its overloads.
+    fn slice_method_decl(&self, call: crate::ast::ExprId, key: &(String, String)) -> Option<&crate::ast::FnDecl> {
+        if let Some(span) = self.resolved_callees.get(&call) {
+            let f = self.mono_method_decls_by_span.get(span)?;
+            return (f.name == key.1 && f.receiver_key(f.receiver.as_ref()?) == key.0).then_some(f);
+        }
+        self.mono_method_decls.get(key)
     }
 
     /// Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: collect every
@@ -26677,8 +26718,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Some(t) if Self::receiver_ty_is_nested(t) => t,
             _ => return,
         };
-        let mut tvars: Vec<String> = Vec::new();
-        Self::collect_receiver_typevars(recv_ty, &mut tvars);
+        let tvars = Self::receiver_parameters(fn_decl, recv_ty);
         if tvars.is_empty() {
             return;
         }
@@ -27194,8 +27234,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let mut subst: Vec<(String, Option<String>)> = Vec::new();
         let recv_prefixed = format!("Nova_{}*", recv_instance_rt);
         if let Some(recv_ty) = recv_ty {
-            let mut tvars: Vec<String> = Vec::new();
-            Self::collect_receiver_typevars(recv_ty, &mut tvars);
+            let tvars = Self::receiver_parameters(callee, recv_ty);
             subst = tvars.iter().map(|n| (n.clone(), None)).collect();
             self.infer_type_param_binding(recv_ty, &recv_prefixed, &mut subst);
             if subst.iter().any(|(_, c)| c.is_none()) {
@@ -27244,7 +27283,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // step 1 above — disjoint namespace in practice, but the guard is
         // cheap insurance).
         if !turbofish_args.is_empty() {
-            for (g, tr) in callee.generics.iter().zip(turbofish_args.iter()) {
+            for (g, tr) in callee.explicit_generics().iter().zip(turbofish_args.iter()) {
                 if let Ok(c) = self.type_ref_to_c(tr) {
                     if !c.is_empty() && c != "void*" {
                         if let Some(slot) = subst.iter_mut().find(|(n, _)| n == &g.name) {
@@ -27430,10 +27469,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // VALUE — the checker already folded any explicit turbofish into
         // the subst it wrote to `node_substs` at this SAME `call_id` (same
         // AST node, same source text) — only the CLEARING side-effect;
-        // the taken value itself is now dead (196 GEN-final snos below,
-        // 2026-07-20) — the clear MUST still run unconditionally so an
-        // outer turbofish never leaks into a nested call.
-        let _explicit_tf = std::mem::take(&mut self.current_method_turbofish);
+        // D514 still needs explicit arguments in the partial-channel fallback.
+        let explicit_tf = std::mem::take(&mut self.current_method_turbofish);
         // Channel-first: the checker (`f1_check_call` / `resolve_return_
         // channel`, 196.5 §6.2) already solved this call-site's FULL subst
         // (receiver-carrier ++ method-level, in declaration order) into
@@ -27490,14 +27527,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // ---- legacy fallback (Steps 1/2/2f/3, unchanged) ----
         // Set receiver-only subst как окружающий контекст для
         // type_ref_to_c / infer_expr_c_type вызовов внутри.
+        let mut seed = HashMap::new();
+        if fn_decl.has_gen_inputs() {
+            seed.extend(receiver_subst.iter().cloned());
+            for (g, ty) in fn_decl.explicit_generics().iter().zip(&explicit_tf) {
+                seed.entry(g.name.clone()).or_insert(self.type_ref_to_c(ty)?);
+            }
+        }
         let saved_outer = std::mem::replace(
             &mut self.current_type_subst,
             Self::subst_map_from_c_pairs(receiver_subst.iter().cloned()),
         );
-        // Type-param slots, initially None.
         let mut subst_slots: Vec<(String, Option<String>)> =
             fn_decl.generics.iter()
-                .map(|g| (g.name.clone(), None))
+                .map(|g| (g.name.clone(), seed.remove(&g.name)))
                 .collect();
         // [M-196.5-stage-c2] Pre-seed any names the channel DID resolve, even
         // though the whole-map completeness gate above rejected the entry (a
@@ -42617,11 +42660,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("{}->{} = (void*)0;", clos_tmp, "env"));
             }
 
-            // For Member/Path calls (method calls), route through emit_call so that
-            // the receiver is properly prepended and method dispatch resolves correctly.
-            // The closure is passed as an additional synthetic argument (an Ident expr
-            // referencing the just-emitted closure variable).
-            if matches!(func_stripped.kind, ExprKind::Member { .. } | ExprKind::Path(_)) {
+            // D43/D84: a resolved free call needs the same overload dispatch
+            // as an ordinary call. Pass the built closure as the final argument
+            // and keep the original call id for the declaration-span lookup.
+            if matches!(func_stripped.kind, ExprKind::Member { .. } | ExprKind::Path(_))
+                || self.resolved_callees.contains_key(&call_id)
+            {
                 // Register the closure variable type so infer_expr_c_type returns
                 // a pointer type (which emit_call then casts to void* when needed).
                 let prev_ty = self.var_types.insert(
@@ -46486,11 +46530,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                         fn_decl.receiver.as_ref().map(|r| &r.kind),
                                                         Some(crate::ast::ReceiverKind::Static));
                                                     if is_static {
-                                                        let mut subst_pending: Vec<(String, Option<String>)> =
-                                                            fn_decl.generics.iter().enumerate()
-                                                                .map(|(i, g)| (g.name.clone(),
-                                                                    if i == 0 { Some(elem_c.clone()) } else { None }))
-                                                                .collect();
+                                                        let mut subst_pending = Self::slice_subst(&fn_decl, &elem_c);
                                                         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
                                                             let arg_c = self.infer_expr_c_type(arg.expr());
                                                             self.infer_type_param_binding(&param.ty, &arg_c, &mut subst_pending);
@@ -47599,6 +47639,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let slice_key = self.slice_sentinel_key_for_rt(&rt, method, want_instance);
                         let overloads_opt = self.method_overloads.get(&key).cloned()
                             .or_else(|| {
+                                // A selected carrier declaration is emitted by the nominal
+                                // path below. A slice sentinel is not a callable C symbol.
+                                if self.resolved_callees.get(&call_id).is_some_and(|sp|
+                                    !self.mono_method_decls_by_span.contains_key(sp)) {
+                                    return None;
+                                }
                                 slice_key.as_ref().and_then(|sk|
                                     self.method_overloads
                                         .get(&(sk.clone(), method.clone()))
@@ -47658,7 +47704,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         .or_else(|| {
                                             if rt_is_array_ext {
                                                 slice_key.as_ref().and_then(|sk|
-                                                    self.mono_method_decls.get(&(sk.clone(), method.clone())).cloned())
+                                                    self.slice_method_decl(call_id, &(sk.clone(), method.clone())).cloned())
                                             } else {
                                                 None
                                             }
@@ -47786,8 +47832,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // (e.g. a `NovaArray_` receiver, or a receiver with no
                                         // preserved structured type).
                                         if !bound_structurally && !elem_c.is_empty() {
-                                            if let Some(slot) = subst_pending.first_mut() {
-                                                if slot.1.is_none() {
+                                            if let Some(g) = fn_decl.slice_element() {
+                                                if let Some(slot) = subst_pending.iter_mut().find(|(n, _)| *n == g.name) {
                                                     slot.1 = Some(elem_c.clone());
                                                 }
                                             }
@@ -48038,8 +48084,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         let recv_rt_slots = self.rt_slots_from_call(
                                             call_id, fn_decl.params.iter().map(|p| &p.ty), args, &recv_slot_names);
                                         // №130: ≥2 generic siblings sharing (rt,method,type_subst) mangle to ONE name — dedup collapses DIFFERENT bodies onto ONE symbol (RUN-FAIL OOM, live-confirmed) — disambiguate by span.
-                                        let sib_n = self.method_overloads.get(&(rt.clone(), method.clone())).map_or(0, |v| v.len());
-                                        let base_c_name = if sib_n > 1 { format!("Nova_{}_method_{}__ov{}", rt, method, fn_decl.span.start) } else { format!("Nova_{}_method_{}", rt, method) };
+                                        let base_c_name = if fn_decl.slice_element().is_some() && candidates.len() > 1 {
+                                            format!("Nova_{}_method_{}__ov{}_{}", rt, method, fn_decl.span.file_id, fn_decl.span.start)
+                                        } else if self.method_overloads.get(&key).is_some_and(|v| v.len() > 1) {
+                                            format!("Nova_{}_method_{}__ov{}", rt, method, fn_decl.span.start)
+                                        } else { format!("Nova_{}_method_{}", rt, method) };
                                         let mono_name = Self::compute_mono_name(&base_c_name, &type_subst);
                                         // Plan 101 [M-fn-prefix-int-only-mono]: register с recv_type
                                         // "[]T" (или depth-matched "[][]T"… — Plan 153.5) если
@@ -48058,7 +48107,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // []Record) — used to re-type receiver-typevar
                                         // closure params and to propagate the result elem.
                                         let recv_elem_real = self.channel_array_elem_c(obj);
-                                        let recv_tvar = fn_decl.generics.first().map(|g| g.name.clone());
+                                        let recv_tvar = fn_decl.slice_element().map(|g| g.name.clone());
                                         let mut arg_strs = Vec::new();
                                         for (param_decl, a) in fn_decl.params.iter().zip(args.iter()) {
                                             if let crate::ast::TypeRef::Func { params: fp, return_type, .. } = &param_decl.ty {
@@ -49166,8 +49215,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
 
-                // Plan 164 Ф.3: protocol-aware blanket dispatch.
-                // Before falling into the single-key method_receivers fallback (last-wins),
+                // D514: a tuple receiver is the most specific form; it answers before any blanket.
+                if let Some(call) = self.emit_tuple_receiver_call(obj, method, args, call_id)? { return Ok(call); }
+                // Plan 164 Ф.3: protocol-aware blanket dispatch. Before falling into the single-key fallback (last-wins),
                 // check whether any bare-typevar blanket in mono_method_decls matches this
                 // call site better than the registered concrete type would.
                 //
@@ -49271,7 +49321,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             })
                             .map(|(key, _)| key.clone())
                             .collect();
-                        blanket_keys.sort_by_key(|(tv, _)| (self.mono_method_decls.get(&(tv.clone(), method.to_string())).and_then(|fd| fd.generics.iter().find(|g| &g.name == tv)).map_or(false, |g| g.bounds.iter().any(|b| matches!(b, crate::ast::TypeRef::Named { path, .. } if path.last().map(|s| s.as_str()) == Some("Iter")))), tv.clone()));
+                        // D355 is structural. A checked receiver may implement
+                        // its protocol without declaring #impl; in that case
+                        // the nominal table below has no entry for the witness.
+                        let chosen = self.resolved_callees.get(&call_id).copied();
+                        let selected = chosen.and_then(|span| blanket_keys.iter().position(|key|
+                            self.mono_method_decls.get(key).is_some_and(|f| f.span == span)));
+                        if let Some(i) = selected {
+                            blanket_keys.swap(0, i);
+                            blanket_keys.truncate(1);
+                        } else {
+                            blanket_keys.sort_by_key(|key| {
+                                let delegate = self.mono_method_decls.get(key)
+                                    .and_then(|fd| fd.generics.iter().find(|g| g.name == key.0))
+                                    .is_some_and(|g| g.bounds.iter().any(|b| matches!(b,
+                                        crate::ast::TypeRef::Named { path, .. }
+                                            if path.last().is_some_and(|name| name == "Iter"))));
+                                (delegate, key.0.clone())
+                            });
+                        }
                         for blanket_key in blanket_keys {
                             if let Some(fn_decl) = self.mono_method_decls.get(&blanket_key).cloned() {
                                 // Check: does the receiver's protocol set satisfy the
@@ -49279,7 +49347,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 let tvname = &blanket_key.0;
                                 let recv_g_opt = fn_decl.generics.iter()
                                     .find(|g| &g.name == tvname);
-                                let protocols_match = if let Some(recv_g) = recv_g_opt {
+                                let protocols_match = if selected.is_some() {
+                                    true
+                                } else if let Some(recv_g) = recv_g_opt {
                                     if recv_g.bounds.is_empty() {
                                         // Unconstrained blanket — always applies.
                                         true
@@ -49327,7 +49397,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             // #2553: only the symbol drops the pointer. T in the
                                             // signature and body needs the actual receiver representation.
                                             type_subst.push((recv_g.name.clone(), recv_obj_ty.clone()));
-                                            type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &recv_obj_ty));
+                                            type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &recv_obj_ty, call_id));
                                             let mono_name = self.specialize_blanket_inputs(
                                                 &fn_decl, args, &mut type_subst, &concrete_t, method, call_id)?;
                                             let recv_type_key = tvname.clone();
@@ -49477,7 +49547,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     .or_else(|| fn_decl.generics.first());
                                 if let Some(recv_g) = recv_g {
                                     type_subst.push((recv_g.name.clone(), obj_ty.clone()));
-                                    type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &obj_ty));
+                                    type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &obj_ty, call_id));
                                 }
                                 let mono_name = self.specialize_blanket_inputs(
                                     &fn_decl, args, &mut type_subst, &concrete_t, method, call_id)?;
@@ -56904,19 +56974,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn register_literal_vec(&mut self, elem_c: &str) -> String {
-        let type_args_c = vec![elem_c.to_string()];
-        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
+        let mangled = self.literal_vec_type(elem_c);
         if !self.emitted_generic_type_instances.contains(&mangled) {
             let mut wl = self.generic_type_worklist.borrow_mut();
             if !wl.iter().any(|(_, _, m)| m == &mangled) {
-                wl.push(("Vec".to_string(), Self::args_lift(&type_args_c), mangled.clone()));
+                wl.push(("Vec".to_string(), Self::args_lift(&[elem_c.to_string()]), mangled.clone()));
             }
         }
-        self.generic_type_instance_info
-            .borrow_mut()
-            .entry(mangled.clone())
-            .or_insert_with(|| ("Vec".to_string(), Self::args_lift(&type_args_c)));
-
         mangled
     }
 
@@ -60030,63 +60094,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.infer_mono_method_ret_with_args(obj_ty, method, &[])
     }
 
-    /// #2556: different input types on the same receiver need different C
-    /// symbols. Reuse method inference with the receiver binding already set.
-    fn specialize_blanket_inputs(
-        &mut self, f: &FnDecl, args: &[CallArg], subst: &mut Vec<(String, String)>,
-        receiver: &str, method: &str, call_id: ExprId,
-    ) -> Result<String, String> {
-        let base = format!("Nova_{}_method_{}", receiver, method);
-        if !self.node_substs.contains_key(&call_id)
-            || f.generics.iter().all(|g| subst.iter().any(|(n, _)| n == &g.name)) {
-            return Ok(base);
-        }
-        let mut extra = self.resolve_method_level_subst(f, args, subst, method, call_id)?;
-        extra.retain(|(n, _)| !subst.iter().any(|(bound, _)| bound == n));
-        let name = Self::compute_mono_name(&base, &extra);
-        subst.extend(extra);
-        Ok(name)
-    }
-
-    /// Bindings of a blanket's bound typevars from the receiver `recv_c`, CHAINED
-    /// through sibling bounds: `fn[C Iter[I], I Next[T]] C @collect()` binds `I` from
-    /// `C`'s `@iter()` and then `T` from `I`'s `@next()` (registry 221.1 #1403 -- the
-    /// three call sites each copied the one-level half, `T` stayed free and every
-    /// `[]X.collect()` typed `Vec[nova_int]`: a `[]Rec` sorted with the int stride).
-    /// Per bound: the generic-instance `@<proto>()` return (Option payload), else the
-    /// receiver's own `#impl(Proto[<elem>])` spec, for a CONCRETE implementor like
-    /// `CharsIter` with no type-args ([M-next-collect-value-record]).
-    fn blanket_bound_elem_bindings(&self, fd: &FnDecl, recv_tv: &str, recv_c: &str) -> Vec<(String, String)> {
-        let mut out: Vec<(String, String)> = Vec::new();
-        let mut work = vec![(recv_tv.to_string(), recv_c.to_string())];
-        while let Some((tv, c)) = work.pop() {
-            let Some(g) = fd.generics.iter().find(|g| g.name == tv) else { continue };
-            let key = self.recv_key_from_c(&c);
-            let base = key.find("____").map_or(key.as_str(), |i| &key[..i]);
-            for bound in &g.bounds {
-                let TypeRef::Named { path: bpath, generics: bgens, .. } = bound else { continue };
-                let proto = bpath.last().cloned().unwrap_or_default();
-                let elem = self.infer_mono_method_ret_with_args(&c, &proto.to_lowercase(), &[]).or_else(|| {
-                    let specs = self.type_impl_protocols.get(&key).or_else(|| self.type_impl_protocols.get(base))?;
-                    let s = specs.iter().find(|s| impl_spec_base_name(s) == proto.as_str())?;
-                    let arg = s[s.find('[')? + 1..s.rfind(']')?].split(',').next()?.trim().to_string();
-                    let tr = TypeRef::Named { path: vec![arg], generics: vec![], span: crate::diag::Span::dummy() };
-                    self.type_ref_to_c(&tr).ok().filter(|c| !c.is_empty() && c != "void*")
-                });
-                let Some(elem) = elem.map(|r| r.strip_prefix("NovaOpt_").map_or(r.clone(), str::to_string)) else { continue };
-                for bg in bgens {
-                    let TypeRef::Named { path: gp, generics: gg, .. } = bg else { continue };
-                    let Some(v) = gp.last().filter(|v| gg.is_empty() && v.len() <= 2 && v.chars().all(|c| c.is_ascii_uppercase())) else { continue };
-                    if v != recv_tv && !out.iter().any(|(t, _)| t == v) {
-                        out.push((v.clone(), elem.clone()));
-                        work.push((v.clone(), elem.clone()));
-                    }
-                }
-            }
-        }
-        out
-    }
-
     /// Plan 48 method-param mono (Plan 63 followup, 2026-05-17 EOD): variant
     /// `infer_mono_method_ret` that takes call args чтобы resolve method-level
     /// type params (`@map[U]` где U inferred из closure return type).
@@ -61479,7 +61486,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             fn_decl.receiver.as_ref().map(|r| &r.kind),
             Some(crate::ast::ReceiverKind::Static));
         if !is_static { return None; }
-        let recv_tv = fn_decl.generics.first()?.name.clone();
+        let recv_tv = fn_decl.slice_element()?.name.clone();
         let elem_tr = type_args.first()?.clone();
         let ret_tr = fn_decl.return_type.clone()?;
         let subst = std::collections::HashMap::from([(recv_tv, elem_tr)]);
@@ -64153,6 +64160,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// (2485 строк × 2) в channel-6q и в финальном legacy-match Call-арме;
     /// оба сайта теперь зовут этот хелпер.
     fn infer_call_ret_c(&self, expr: &Expr, func: &Expr, args: &[CallArg]) -> String {
+        // D514: use the declaration chosen for the tuple receiver.
+        if let ExprKind::Member { name, .. } = &func.kind {
+            if let Some(ret_c) = self.tuple_call_ret_c(expr, name) { return ret_c; }
+        }
                     if let Some((_, ret_ty)) = self.returned_callback_sig(func) {
                         return ret_ty;
                     }
@@ -64314,11 +64325,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                     fd.receiver.as_ref().map(|r| &r.kind),
                                                     Some(crate::ast::ReceiverKind::Static));
                                                 if !is_static { return None; }
-                                                let arr_subst: Vec<(String, Option<String>)> = fd.generics
-                                                    .iter().enumerate()
-                                                    .map(|(i, g)| (g.name.clone(),
-                                                        if i == 0 { type_args_c.first().cloned() } else { None }))
-                                                    .collect();
+                                                let arr_subst = Self::slice_subst(fd, type_args_c.first()?);
                                                 let rt = fd.return_type.as_ref()?;
                                                 self.apply_type_subst_to_ref(rt, &arr_subst)
                                                     .or_else(|| self.type_ref_to_c(rt).ok())
@@ -64544,7 +64551,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 if let Some(slice_key_ret) = self.slice_sentinel_key_for_rt(&rt, &mn, want_inst) {
                                     self.icr_trace("B05_array_ext_slice_sentinel_mono");
                                     let recv_key = (slice_key_ret, mn.clone());
-                                    if let Some(fn_decl) = self.mono_method_decls.get(&recv_key).cloned() {
+                                    if let Some(fn_decl) = self.slice_method_decl(expr.id, &recv_key).cloned() {
                                         // Plan 196.5 §W1-i.B (flip+retire, B05): единый
                                         // POST-mono резолвер resolve_instance_call_subst
                                         // (nested/structural carrier bind + method-level
@@ -64829,7 +64836,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // overrides and emits the properly typed mono tuple.
                                         // Restore overrides afterwards. String-subst below is
                                         // kept as a fallback for pointer-return shapes.
-                                        let tv_elem_bindings = self.blanket_bound_elem_bindings(&fd, &blanket_tvname, &format!("Nova_{}*", rt));
+                                        let tv_elem_bindings = self.blanket_bound_elem_bindings(&fd, &blanket_tvname, &format!("Nova_{}*", rt), expr.id);
                                         // Install bindings in type_subst_overrides so
                                         // type_ref_to_c (and its Tuple arm) sees them.
                                         let saved_overrides = if !tv_elem_bindings.is_empty() {
@@ -66594,6 +66601,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     return if name == "compare_bytes" { "nova_int" } else { "nova_unit" }
                         .to_string();
                 }
+            }
+        }
+        // D514: the receiver of a static method is a tuple of written types
+        // (`(int, str).make(..)`), not a value built from its elements. Only the
+        // expression the checker chose a static declaration for is such a type.
+        if self.tuple_static_receivers.contains(&expr.id) {
+            if let Some(TypeRef::Tuple(types, _)) = crate::ast::written_tuple_type(expr) {
+                if let Some(tuple_c) = self.written_tuple_c(&types) { return tuple_c; }
             }
         }
         // Use the same expected constructor type for inference and emission (#658).
@@ -68576,8 +68591,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             });
                             if let Some(ec) = elem_c {
                                 if ec != "void*" && ec != "void_p" {
-                                    let mangled = self.compute_generic_type_c_name(
-                                        "Vec", &[ec]);
+                                    let mangled = self.literal_vec_type(&ec);
                                     return self.value_aware_generic_c_type(&format!("{}*", mangled));
                                 }
                             }

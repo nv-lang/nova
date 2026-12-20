@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12 7 11 8
+module standalone.p301_tuple_static_witness
+
+type Sized protocol { @size() -> int }
+type Metric { n int }
+#impl(Sized)
+fn Metric @size() -> int => @n
+fn (gen[T Sized], gen[U]).amount(x T) -> int => x.size()
+fn (gen[T Sized], gen[U]) @amount() -> int => @0.size()
+fn (gen[T Sized], gen[U]).pick(x int) -> int => x
+fn (gen[T], gen[U]).pick(x str) -> int => 8
+
+fn main() Io -> () {
+    ro a = (Metric, str).amount(Metric { n: 12 })
+    ro b = (Metric { n: 7 }, "text").amount()
+    ro c = (Metric, bool).pick(11)
+    ro d = (int, str).pick("text")
+    println("${a} ${b} ${c} ${d}")
+}

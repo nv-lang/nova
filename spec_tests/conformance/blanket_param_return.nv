@@ -7,7 +7,7 @@ import std.collections.vec_iter.{FilterIter}
 
 // ── Vec[T] return ──────────────────────────────────────────────────────────
 
-fn[I Next[T]] I mut @bcollect2() -> Vec[T] {
+fn gen[Next[T]] mut @bcollect2() -> Vec[T] {
     mut out = Vec[T].new()
     while true {
         match @next() {
@@ -33,7 +33,7 @@ test "blanket collect Vec[T] on FilterIter" {
 
 // ── Option[T] return (existing — verify still works) ──────────────────────
 
-fn[I Next[T]] I mut @bfind2(pred fn(T) -> bool) -> Option[T] {
+fn gen[Next[T]] mut @bfind2(pred fn(T) -> bool) -> Option[T] {
     while true {
         match @next() {
             Some(x) => { if pred(x) { return Some(x) } }

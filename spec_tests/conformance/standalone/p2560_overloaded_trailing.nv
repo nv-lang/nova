@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 15
+module standalone.p2560_overloaded_trailing
+
+type Count { value int }
+
+type Score { value int }
+
+fn collect(tag int, children fn() -> Count) -> int => children().value
+fn collect(tag str, children fn() -> Score) -> int => children().value
+fn main() Io -> () {
+    println(collect(0) { Count { value: 3 } })
+    println(collect("x") { Score { value: 15 } })
+    ro key = "score"
+    assert(collect(key) { Score { value: 17 } } == 17)
+}

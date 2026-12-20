@@ -129,6 +129,12 @@ fn written_at(name: &str, decl: Span, tokens: &[Token], src: &str, src_base: usi
     None
 }
 
+/// D487 for a name the parser rejects before `check_parsed_module` can
+/// see the module: the same diagnostic, on the name token.
+pub(crate) fn reserved_name_diagnostic(name: &str, kind: &str, at: Span) -> Diagnostic {
+    diagnostic(name, kind, at)
+}
+
 fn diagnostic(name: &str, kind: &str, at: Span) -> Diagnostic {
     let prefix = reserved_prefix(name).unwrap_or("__");
     let stripped = name.trim_start_matches('_');

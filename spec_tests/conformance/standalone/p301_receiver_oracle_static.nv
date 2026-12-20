@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT c
+module standalone.p301_receiver_oracle_static
+
+// D514: the element parameter of a static slice receiver and the parameter of
+// a bare receiver are declared where the receiver type uses them.
+fn []gen[T] .pfill(n int, v T) -> []T => {
+    mut out []T = []T.new(cap: n)
+    for i in 0..n { out.push(v) }
+    out
+}
+fn gen[C] @plabel() -> str => "c"
+fn main() Io -> () {
+    println("${[]int.pfill(2, 7)[1]}")
+    println("${42.plabel()}")
+}

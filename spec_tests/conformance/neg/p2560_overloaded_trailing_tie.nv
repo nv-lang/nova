@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_OVERLOAD_AMBIGUOUS
+module neg.p2560_overloaded_trailing_tie
+type One { value int }
+type Two { value int }
+fn with_tag(tag int, body fn() -> One) -> int => body().value
+fn with_tag(tag int, body fn() -> Two) -> int => body().value
+fn main() -> () {
+    // nova:expect E_OVERLOAD_AMBIGUOUS -- neither overload dominates
+    ro x = with_tag(1) { panic("never") }
+}

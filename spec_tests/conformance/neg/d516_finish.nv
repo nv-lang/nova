@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_FINISH
+module neg.d516_finish
+
+type Builder { n int }
+fn Builder.new(cap int = 0) -> Self => { n: 0 }
+fn Builder mut @push(x int) -> () { @n += x }
+fn Builder consume @finish() -> int => @n
+
+type Unused protocol {
+    // nova:expect E_FROM_ITEMS_NO_FINISH -- the consuming finish method must return the required type
+    #from_items(Builder)
+    @content() -> str
+}
+
+fn main() -> () {}

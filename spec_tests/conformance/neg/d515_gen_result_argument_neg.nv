@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_GEN_RESULT
+module neg.d515_gen_result_argument_neg
+
+type View protocol { @read() -> int }
+type Label { n int }
+fn Label @read() -> int => @n
+fn make() -> gen[View] => Label { n: 1 }
+
+fn main() -> () {
+    // nova:expect E_GEN_RESULT -- a result does not introduce a caller-selected parameter
+    ro a = make[Label]()
+}

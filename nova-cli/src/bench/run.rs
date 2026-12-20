@@ -135,8 +135,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     nova_codegen::types::annotate_map_literals(&mut module, &bench_env);
     nova_codegen::desugar::desugar_module(&mut module);
     nova_codegen::callnorm::normalize_module(&mut module, &bench_env.resolved_callees);
-    nova_codegen::chain_norm::normalize_chains_module(
-        &mut module, &bench_env.resolved_types);
+    nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &bench_env);
 
     // Codegen with bench_mode = true.
     let mut emitter = nova_codegen::codegen::CEmitter::new();
@@ -165,6 +164,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     // №2593: feed the proven-constant channel the checker populated.
     emitter.set_proven_const_values(&bench_env.proven_const_values);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
+    emitter.set_tuple_call_choices(&bench_env.tuple_call_choices);
     emitter.fixed_views.clone_from(&bench_env.fixed_views);
     emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
     emitter.set_node_substs(&bench_env.node_substs);
@@ -442,8 +442,7 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     nova_codegen::types::annotate_map_literals(&mut module, &bench_env);
     nova_codegen::desugar::desugar_module(&mut module);
     nova_codegen::callnorm::normalize_module(&mut module, &bench_env.resolved_callees);
-    nova_codegen::chain_norm::normalize_chains_module(
-        &mut module, &bench_env.resolved_types);
+    nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &bench_env);
 
     let mut emitter = nova_codegen::codegen::CEmitter::new();
     emitter.set_source_for_annotations(src.clone());
@@ -465,6 +464,7 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     // №2593: feed the proven-constant channel the checker populated.
     emitter.set_proven_const_values(&bench_env.proven_const_values);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
+    emitter.set_tuple_call_choices(&bench_env.tuple_call_choices);
     emitter.fixed_views.clone_from(&bench_env.fixed_views);
     emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
     emitter.set_node_substs(&bench_env.node_substs);

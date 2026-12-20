@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 9
+module standalone.p301_carina_applied
+
+type Readable[T] protocol {
+    @read() -> T
+}
+
+type Counter {
+    n int
+}
+
+fn Counter @read() -> int => @n
+fn read_int(x gen[Readable[int]]) -> int => x.read()
+fn wrap(mut x gen[Readable[int]]) -> gen[Readable[int]] => x
+
+fn main() {
+    ro x = wrap(Counter { n: 9 })
+    println(read_int(x))
+}
