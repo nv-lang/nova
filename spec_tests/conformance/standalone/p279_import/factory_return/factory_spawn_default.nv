@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 7 7 7 0
+// The omitted callbacks of both factories are known to be safe.
+module factory_return.factory_spawn_default
+import ./leaf
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            leaf.named(task: leaf.noop)()
+            leaf.once()()
+            print("${leaf.seven()()} ${leaf.make(task: leaf.seven())()} ${leaf.add(2)(5)} ${leaf.make()()}")
+        }
+    }
+}

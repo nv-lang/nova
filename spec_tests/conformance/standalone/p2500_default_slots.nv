@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// Two slots forbid different markers; both defaults satisfy their own slot.
+module standalone.p2500_default_slots
+
+fn pinned2500() SameThread -> () {}
+fn holder2500() Exclusive -> () {}
+fn clean2500() -> () {}
+fn two2500(first fn() forbid Exclusive -> () = pinned2500,
+           second fn() forbid SameThread -> () = holder2500) -> () { first(); second() }
+
+fn main() Io {
+    supervised {
+        spawn { two2500(first: clean2500, second: clean2500) }
+        spawn { two2500(second: clean2500, first: clean2500) }
+    }
+    print("ok")
+}

@@ -1,0 +1,8 @@
+// no-marker: Imported by same_names.nv, which checks resolution across module boundaries.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Callee module of `same_names`: the names it shares with its caller are affine.
+module p2500_transitive_return.names_leaf
+
+export fn pinned() SameThread -> () {}
+export fn clean() -> () {}
+export fn relay(task fn() -> ()) -> () { task() }

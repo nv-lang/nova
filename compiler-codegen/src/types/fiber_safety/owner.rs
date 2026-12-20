@@ -67,6 +67,9 @@ enum Payload {
 struct Summary {
     main_only: bool,
     launches: bool,
+    // D493 §3: this instance calls something that requires `SameThread`,
+    // a callable parameter included, judged by its actual value here.
+    same_thread: bool,
     result: Flow,
     // Preserve the throwing expression identity for typed D65 dispatch.
     // The normal return and each exceptional exit have independent origins.
@@ -155,9 +158,19 @@ pub(super) fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
 // Build separate call edges for invoke(create, ...) and invoke(use, ...).
 // Specializations contain only resolved declaration identities. Recursive
 // calls therefore revisit finite keys instead of expanding a call stack.
+/// Only sites marked in some instance need a caller-specific lookup.
+#[derive(Default)]
+pub(super) struct CallMarks(HashMap<ExprId, HashSet<Instance>>);
+
+impl CallMarks {
+    pub(super) fn requires_owner(&self, site: &ExprId, caller: &Instance) -> bool {
+        self.0.get(site).is_some_and(|clean| !clean.contains(caller))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Instance {
-    frame: usize,
+pub(super) struct Instance {
+    pub(super) frame: usize,
     bindings: Vec<(usize, Span)>,
 }
 
@@ -200,13 +213,52 @@ impl Instance {
         }
     }
 
+    pub(super) fn unbound(frame: usize) -> Self {
+        Self { frame, bindings: vec![] }
+    }
+
+    /// The graph and the return-value judge must agree on the same
+    /// ordered bindings, including aliases and skipped defaults.
+    pub(super) fn for_call<'a>(
+        &self, cx: &'a JudgeCtx<'a>, frame: usize, fd: &'a FnDecl,
+        args: &'a [crate::ast::CallArg], trailing: bool,
+    ) -> Self {
+        let mut bindings = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let Some(j) = Pass::arg_index(fd, arg, i) else {
+                continue;
+            };
+            if !fd
+                .params
+                .get(j)
+                .is_some_and(|p| matches!(peel_ty(&p.ty), TypeRef::Func { .. }))
+            {
+                continue;
+            }
+            if let Some(actual) = self.callable(cx, arg.expr()) {
+                bindings.push((j, actual.span));
+            }
+        }
+        // Omitted callbacks execute at this call. Resolve their names
+        // in the callee's frame, with earlier supplied parameters bound.
+        let mut target = Instance { frame, bindings };
+        for (i, p, value) in Judge::default_args(fd, args, trailing) {
+            if matches!(peel_ty(&p.ty), TypeRef::Func { .. }) {
+                if let Some(actual) = target.callable(cx, value) {
+                    target.bindings.push((i, actual.span));
+                }
+            }
+        }
+        target
+    }
+
     fn edges(&self, cx: &JudgeCtx<'_>) -> Vec<(ExprId, Instance)> {
         let mut edges = Vec::new();
         for site in &cx.all[self.frame].sites {
             let Site::Call { call, func, .. } = site else {
                 continue;
             };
-            let ExprKind::Call { args, .. } = &call.kind else {
+            let ExprKind::Call { args, trailing, .. } = &call.kind else {
                 continue;
             };
             let Some(fd) = cx
@@ -221,23 +273,8 @@ impl Instance {
             let Some(&frame) = cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) else {
                 continue;
             };
-            let mut bindings = Vec::new();
-            for (i, arg) in args.iter().enumerate() {
-                let Some(j) = Pass::arg_index(fd, arg, i) else {
-                    continue;
-                };
-                if !fd
-                    .params
-                    .get(j)
-                    .is_some_and(|p| matches!(peel_ty(&p.ty), TypeRef::Func { .. }))
-                {
-                    continue;
-                }
-                if let Some(actual) = self.callable(cx, arg.expr()) {
-                    bindings.push((j, actual.span));
-                }
-            }
-            edges.push((call.id, Instance { frame, bindings }));
+            let target = self.for_call(cx, frame, fd, args, trailing.is_some());
+            edges.push((call.id, target));
         }
         edges
     }
@@ -520,6 +557,38 @@ impl Pass<'_> {
         before != self.locals[i].len()
     }
 
+    /// D493 §3: is the call made where the fn itself executes — in its own
+    /// body, or in a closure its body runs (called where created, or by its
+    /// bound name in the same body)? A closure the fn only creates (returns,
+    /// stores, hands on) is a value of its own: its calls give the fn nothing
+    /// and are judged where the value is read.
+    fn reaches_here(&self, site: &Site<'_>) -> bool {
+        let Site::Call { func, bd, .. } = site else { return false };
+        if bd.is_some() {
+            return false;
+        }
+        let f = &self.item.frame;
+        let Some(c) = f.closures.iter().rev().find(|c| c.span.start <= func.span.start && func.span.end <= c.span.end)
+        else {
+            return true;
+        };
+        if c.immediate {
+            return true;
+        }
+        // The binding is not visible in its own initializer. Identify it
+        // by the declaration we recorded, then resolve uses after its end.
+        let Some(name) = c.bound_name.as_deref() else { return false };
+        let Some(d) = f.decls.iter().position(|d| d.name == name && Some(d.span) == c.bound)
+        else { return false };
+        f.uses.iter().any(|u| {
+            &u.name == name
+                && u.span.start >= c.span.end
+                && binding(f, name, u.span.start) == Some(d)
+                && u.depth == f.decls[d].depth
+                && matches!(u.role, Role::Call)
+        })
+    }
+
     fn run(&mut self, diagnostics: &mut Vec<Diagnostic>) -> Summary {
         let mut result = Summary::default();
         result.launches = self.item.fd.is_some_and(dedicated);
@@ -528,6 +597,7 @@ impl Pass<'_> {
             .fd
             .filter(|fd| matches!(fd.body, FnBody::External))
         {
+            result.same_thread = marked(fd);
             match &fd.owner_contract {
                 Some(OwnerContract::CreateMain | OwnerContract::CreateCurrent) => {
                     result.main_only = matches!(fd.owner_contract, Some(OwnerContract::CreateMain));
@@ -547,6 +617,7 @@ impl Pass<'_> {
         }
         let f = &self.item.frame;
         let entry = self.item.fd.is_some_and(dedicated);
+        result.same_thread = self.item.fd.is_some_and(marked);
         let mut transfers = Vec::new();
         loop {
             let mut changed = false;
@@ -716,6 +787,9 @@ impl Pass<'_> {
                 ));
             }
             if let Some((fd, summary)) = target {
+                if summary.same_thread && !dedicated(fd) && self.reaches_here(site) {
+                    result.same_thread = true;
+                }
                 if summary.main_only && !dedicated(fd) {
                     if entry {
                         diagnostics.push(Diagnostic::new(
@@ -759,15 +833,20 @@ impl Pass<'_> {
     }
 }
 
-pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) -> HashSet<ExprId> {
+/// Returns the calls that launch a fiber and, separately, the calls whose
+/// target instance requires `SameThread` (D493 §3: the requirement of a
+/// callable parameter follows its actual value, so it is a property of the
+/// call, never of the callee's declaration).
+/// `(launches, same_thread calls, same_thread declarations)`.
+pub(super) fn check(
+    cx: &JudgeCtx<'_>,
+    errors: &mut Vec<Diagnostic>,
+) -> (HashSet<ExprId>, CallMarks, HashSet<Span>) {
     if cx.affine.is_empty() && !cx.by_span.values().any(|fd| dedicated(fd)) {
-        return HashSet::new();
+        return (HashSet::new(), CallMarks::default(), HashSet::new());
     }
     let mut instances: Vec<_> = (0..cx.all.len())
-        .map(|frame| Instance {
-            frame,
-            bindings: vec![],
-        })
+        .map(Instance::unbound)
         .collect();
     let mut index: HashMap<_, _> = instances
         .iter()
@@ -833,9 +912,49 @@ pub(super) fn check(cx: &JudgeCtx<'_>, errors: &mut Vec<Diagnostic>) -> HashSet<
             .flatten()
             .filter(|d| seen.insert(d.span)),
     );
-    edges
+    let launches = edges
         .iter()
         .flat_map(|m| m.iter())
         .filter_map(|(id, i)| summaries[*i].launches.then_some(*id))
-        .collect()
+        .collect();
+    // A dedicated entry runs its calls on the thread it owns.
+    let marked: HashSet<_> = edges
+        .iter()
+        .flat_map(|m| m.iter())
+        .filter(|&(_, i)| {
+            summaries[*i].same_thread
+                && cx.all[instances[*i].frame].fd.is_some_and(|fd| !dedicated(fd))
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    // Only a known edge of the current caller is positive evidence.
+    // Unbound or absent cases keep the conservative declaration result.
+    let mut same_thread = CallMarks::default();
+    for id in marked {
+        same_thread.0.insert(id, HashSet::new());
+    }
+    for (caller, calls) in instances.iter().zip(&edges) {
+        if caller.bindings.is_empty() { continue; }
+        for (id, &target) in calls {
+            if let Some(clean) = same_thread.0.get_mut(id) {
+                if !summaries[target].same_thread {
+                    clean.insert(caller.clone());
+                }
+            }
+        }
+    }
+    // A declaration carries the requirement as a VALUE only when no actual is
+    // needed to get it: the instance with no binding. `relay(clean)` is a call
+    // and is judged as one; the fn `relay` itself stays clean.
+    let decls = instances
+        .iter()
+        .zip(&summaries)
+        .filter(|(k, s)| {
+            k.bindings.is_empty()
+                && s.same_thread
+                && cx.all[k.frame].fd.is_some_and(|fd| !dedicated(fd))
+        })
+        .filter_map(|(k, _)| cx.all[k.frame].fd.map(|fd| fd.span))
+        .collect();
+    (launches, same_thread, decls)
 }

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D441 Э5: every execution boundary without an owner guarantee — `detach`
+// and `parallel for` refuse the wrapper exactly as `spawn` does.
+module neg.p2500_transitive_unit_detach_neg
+
+fn pinned2500() SameThread -> () {}
+fn relay2500(task fn() -> ()) -> () { task() }
+fn wrap2500() -> () { relay2500(pinned2500) }
+
+fn main() Io Detach {
+    supervised { wrap2500() }
+    // nova:expect E_FIBER_UNSAFE_CALL -- the orphan body is a boundary without an owner guarantee
+    detach { wrap2500() }
+    // nova:expect E_FIBER_UNSAFE_CALL -- each iteration runs in a child fiber
+    parallel for i in 0..4 { wrap2500() }
+}

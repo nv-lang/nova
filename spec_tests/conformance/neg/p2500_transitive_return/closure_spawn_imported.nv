@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: the callee is resolved across modules by target, never by name
+// (the caller declares same-named clean fns). Explicit twin of №2500 C6x.
+module p2500_transitive_return.closure_spawn_imported
+
+import ./leaf
+
+fn pinned() -> () {}
+fn relay(task fn() -> ()) -> () {}
+fn wrap() -> fn() -> () {
+    return || { leaf.relay(leaf.pinned) }
+}
+fn main() Io -> () {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the returned closure requires `SameThread`
+        spawn { wrap()() }
+    }
+    print("ok")
+}

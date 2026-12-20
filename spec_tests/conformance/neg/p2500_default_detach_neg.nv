@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// The orphan body is a boundary without an owner guarantee.
+module neg.p2500_default_detach_neg
+
+fn pinned2500() SameThread -> () {}
+fn relay2500(task fn() -> () = pinned2500) -> () { task() }
+
+fn main() Detach -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- the default crosses the boundary with the call
+    detach { relay2500() }
+}

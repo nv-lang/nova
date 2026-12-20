@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// D493 §4: the other marker is checked independently.
+module neg.p2500_default_contract_exclusive_neg
+
+fn holder2500() Exclusive -> () {}
+
+// nova:expect E_FIBER_UNSAFE_ARG -- the default meets the slot's forbidden marker
+fn take2500(task fn() forbid Exclusive -> () = holder2500) -> () { task() }
+
+fn main() Io {
+    take2500()
+}

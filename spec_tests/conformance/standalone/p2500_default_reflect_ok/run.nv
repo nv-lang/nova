@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// A default's call or closure handing a clean value crosses freely; so does the same call with the argument written out.
+module p2500_default_reflect_ok.run
+
+import ./leaf
+
+fn wrap2500(task fn() -> () = leaf.good2500()) -> () { task() }
+fn wrapc2500(task fn() -> () = || { leaf.clean2500() }) -> () { task() }
+
+fn main() Io {
+    supervised {
+        spawn { wrap2500() }
+        spawn { wrapc2500() }
+        spawn { wrap2500(task: leaf.clean2500) }
+        spawn { wrapc2500(task: leaf.clean2500) }
+    }
+    print("ok")
+}

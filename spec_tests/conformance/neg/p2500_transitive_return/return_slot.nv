@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// D493 §4 (the explicit twin of №2500 R5): the judgement is the STORE into the return slot with an explicit forbid, where the callee returns; the open parameter row proves nothing there — the cure is `task fn() forbid SameThread -> ()`
+module p2500_transitive_return.return_slot
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn make(task fn() -> ()) -> fn() forbid SameThread -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the returned closure is not proven free of `SameThread`
+    return || { task() }
+}
+fn main() Io -> () {
+    ro _g = make(pinned)
+    print("ok")
+}

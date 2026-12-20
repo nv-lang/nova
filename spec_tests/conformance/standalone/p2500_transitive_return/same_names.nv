@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: same simple names in two modules; the target decides, never the name
+module p2500_transitive_return.same_names
+
+import ./names_leaf
+fn pinned() -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn store(task fn() -> ()) -> () { ro _kept = task }
+fn pass_hold(task fn() -> ()) -> () { store(task) }
+fn main() Io -> () {
+    supervised {
+        // local clean `pinned` through the local storing `relay`
+        spawn { relay(pinned) }
+        // imported clean through the local storing `relay`
+        spawn { relay(names_leaf.clean) }
+    }
+    print("ok")
+}

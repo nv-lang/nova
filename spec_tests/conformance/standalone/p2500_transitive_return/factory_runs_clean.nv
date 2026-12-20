@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: the fn runs a closure, but the closure hands `relay` a clean actual
+module p2500_transitive_return.factory_runs_clean
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn runs() -> () {
+    ro c = || { relay(clean) }
+    c()
+}
+fn main() Io -> () {
+    supervised { spawn { runs() } }
+    print("ok")
+}

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// A method's default is read from the method's own declaration.
+module neg.p2500_default_method_neg
+
+fn pinned2500() SameThread -> () {}
+type Jobs2500 value { count int }
+fn Jobs2500 @relay2500(task fn() -> () = pinned2500) -> () { task() }
+
+fn main() Io {
+    ro jobs = Jobs2500 { count: 0 }
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the default crosses the boundary with the call
+        spawn { jobs.relay2500() }
+    }
+}

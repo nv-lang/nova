@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493: the target of a call inside a default is the declaration the checker resolved, also when another module exports the same name.
+module p2500_default_reflect_same_name.use_neg
+
+import ./a
+import ./b
+
+fn pinned2500() SameThread -> () {}
+fn wrap2500(task fn() -> () = || { pinned2500() }) -> () { task() }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the closure default calls this module's pinned2500
+        spawn { wrap2500() }
+    }
+}

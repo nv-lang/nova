@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3 through a recursive relay: `rec2500` hands its parameter to
+// itself and calls it at the bottom. The instance key (`rec2500`,
+// `pinned2500`) is finite, so the requirement settles.
+module neg.p2500_transitive_unit_recursion_neg
+
+fn pinned2500() SameThread -> () {}
+fn rec2500(task fn() -> (), n i32) -> () {
+    if n > 0 { rec2500(task, n - 1) } else { task() }
+}
+fn wrap2500() -> () { rec2500(pinned2500, 3) }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the parameter reaches the bottom of the recursion
+        spawn { wrap2500() }
+    }
+}

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: «для вызываемого параметра требование зависит от фактического
+// значения». The declaration of a relay is never marked: a clean actual, a
+// parameter the relay never calls, and a parameter still open at the call
+// all cross the boundary.
+module standalone.p2500_transitive_unit_safe
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+fn relay2500(task fn() -> ()) -> () { task() }
+fn silent2500(task fn() -> ()) -> () {}
+fn outer2500(task fn() -> ()) -> () { relay2500(task) }
+fn wrapClean2500() -> () { relay2500(clean2500) }
+fn wrapSilent2500() -> () { silent2500(pinned2500) }
+fn wrapOuter2500(task fn() -> ()) -> () { outer2500(task) }
+
+fn main() Io {
+    wrapClean2500()
+    wrapSilent2500()
+    supervised {
+        spawn { wrapClean2500() }
+        spawn { wrapSilent2500() }
+        spawn { wrapOuter2500(clean2500) }
+        spawn { outer2500(clean2500) }
+    }
+    parallel for i in 0..2 { wrapClean2500() }
+    print("ok")
+}

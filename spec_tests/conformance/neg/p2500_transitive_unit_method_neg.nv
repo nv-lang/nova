@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D441 Э5: «правило охватывает все пути §3, включая параметр» — also when
+// the relay is a method of a value type. The local receiver is no excuse:
+// the requirement is the method's actual, not the receiver.
+module neg.p2500_transitive_unit_method_neg
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+
+type Runner2500 value { ro tag i32 }
+
+fn Runner2500 @relay2500(task fn() -> ()) -> () { task() }
+fn Runner2500 @wrap2500() -> () { self.relay2500(pinned2500) }
+
+fn main() Io {
+    ro runner = Runner2500 { tag: 1 }
+    runner.relay2500(clean2500)
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the method wrapper transfers its actual's requirement
+        spawn { runner.wrap2500() }
+    }
+}

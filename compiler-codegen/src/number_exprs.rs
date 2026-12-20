@@ -414,6 +414,14 @@ impl Numberer {
     fn item(&mut self, item: &mut Item) {
         match item {
             Item::Fn(f) => {
+                // D102: a default is evaluated at a call, but its names
+                // resolve at the declaration. Give it the same identity
+                // as a written argument before resolving imported values.
+                for p in &mut f.params {
+                    if let Some(value) = &mut p.default {
+                        self.expr(value);
+                    }
+                }
                 match &mut f.body {
                     FnBody::Expr(e) => self.expr(e),
                     FnBody::Block(b) => self.block(b),

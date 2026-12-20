@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3 + D441 Э5: «Вызов переносит требование по разрешённой цели до
+// границы исполнения»; «для вызываемого параметра требование зависит от
+// фактического значения». The wrapper returns `()` and declares nothing:
+// the requirement of `pinned2500` reaches the boundary through
+// `relay2500`'s callable parameter. One refusal, at the boundary call.
+module neg.p2500_transitive_unit_wrap_neg
+
+fn pinned2500() SameThread -> () {}
+fn relay2500(task fn() -> ()) -> () { task() }
+fn wrap2500() -> () { relay2500(pinned2500) }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the wrapper's signature carries nothing; the actual does
+        spawn { wrap2500() }
+    }
+}

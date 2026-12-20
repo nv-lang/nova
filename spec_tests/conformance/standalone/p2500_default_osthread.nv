@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// An explicit clean argument replaces the marked default; the local call in the body stays legal.
+module standalone.p2500_default_osthread
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+
+#os_thread
+fn job2500(task fn() -> () = pinned2500) -> () { task() }
+
+fn main() Io -> () {
+    job2500(task: clean2500)
+    print("ok")
+}

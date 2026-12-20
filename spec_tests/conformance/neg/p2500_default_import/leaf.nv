@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module p2500_default_import.leaf
+
+export fn pinned2500() SameThread -> () {}
+
+export fn relay2500(task fn() -> () = pinned2500) -> () { task() }

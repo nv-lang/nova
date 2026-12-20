@@ -10463,6 +10463,20 @@ impl<'a> TypeCheckCtx<'a> {
         }
         // [#441] Нагрузка `Fail[E]` этой функции — на время её тела.
         let _fail_payload = self.enter_fail_payload(&fd.effects, fd.span);
+        // D102: defaults are evaluated in the declaring context and may
+        // refer to earlier parameters. Give nested calls the same resolution
+        // channels and diagnostics as explicit calls, without leaking locals.
+        if fd.params.iter().any(|p| p.default.is_some()) {
+            let mut earlier = HashMap::new();
+            for p in &fd.params {
+                if let Some(dv) = &p.default {
+                    if dv.id.is_set() {
+                        self.f1_expr(dv, &gs, &mut earlier.clone(), errors);
+                    }
+                }
+                earlier.insert(p.name.clone(), p.ty.clone());
+            }
+        }
         match &fd.body {
             FnBody::Expr(e) => {
                 self.f1_expr(e, &gs, &mut scope, errors);

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// Both markers of D493 travel the same road.
+module neg.p2500_default_exclusive_neg
+
+fn holder2500() Exclusive -> () {}
+fn relay2500(task fn() -> () = holder2500) -> () { task() }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the default crosses the boundary with the call
+        spawn { relay2500() }
+    }
+}

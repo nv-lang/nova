@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: a call inside a closure the fn RUNS gives the fn the requirement
+module p2500_transitive_return.factory_runs_closure
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn runs() -> () {
+    ro c = || { relay(pinned) }
+    c()
+}
+fn immediate() -> () {
+    (|| { relay(pinned) })()
+}
+fn main() Io -> () {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the fn runs the closure it creates
+        spawn { runs() }
+        // nova:expect E_FIBER_UNSAFE_CALL -- called where created
+        spawn { immediate() }
+    }
+    print("ok")
+}

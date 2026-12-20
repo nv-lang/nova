@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// The declaration's identity, with its imports, is what is judged.
+module p2500_default_import.use_neg
+
+import ./leaf
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the imported default crosses the boundary
+        spawn { leaf.relay2500() }
+    }
+}

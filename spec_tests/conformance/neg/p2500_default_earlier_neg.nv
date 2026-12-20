@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D102, D493. Substituting a clean argument at one call cannot bless another.
+module neg.p2500_default_earlier_neg
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+fn three2500(a fn() -> () = pinned2500, b fn() -> () = a, c fn() -> () = b) -> () { c() }
+fn call2500() -> () { three2500() }
+
+fn main() Io {
+    supervised {
+        spawn { three2500(a: clean2500) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the wrapper reaches pinned2500 through two earlier parameters
+        spawn { call2500() }
+        spawn { three2500(a: clean2500) }
+    }
+}

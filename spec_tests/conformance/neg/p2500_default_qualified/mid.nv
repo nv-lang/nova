@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module p2500_default_qualified.mid
+
+import ./leaf
+
+// The default names a function of another module, by its qualified name.
+export fn wrap2500(task fn() -> () = leaf.pinned2500) -> () { task() }

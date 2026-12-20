@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// A parameter left to its default reaches the returned value with its row.
+module neg.p2500_default_factory_neg
+
+fn pinned2500() SameThread -> () {}
+fn make2500(task fn() -> () = pinned2500) -> fn() -> () {
+    return || { task() }
+}
+
+fn main() Io {
+    ro task = make2500()
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the returned value keeps the default's row
+        spawn { task() }
+    }
+}

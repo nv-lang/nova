@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// D493 §4: every call that omits the argument stores the default in the slot.
+module neg.p2500_default_contract_neg
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+
+// nova:expect E_FIBER_UNSAFE_ARG -- the default meets the slot's forbidden marker
+fn take2500(task fn() forbid SameThread -> () = pinned2500) -> () { task() }
+
+fn main() Io {
+    take2500()
+}

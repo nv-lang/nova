@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: the callee only stores the value, the call never reaches it
+module p2500_transitive_return.not_invoked
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn ignore(task fn() -> ()) -> () {
+    ro _kept = task
+}
+fn wrap_stored() -> fn() -> () {
+    return || { ignore(pinned) }
+}
+fn main() Io -> () {
+    supervised { spawn { wrap_stored()() } }
+    print("ok")
+}

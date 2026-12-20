@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D102, D493. The second and third slots must see the values of this call.
+module standalone.p2500_default_earlier
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+fn two2500(a fn() -> () = clean2500, b fn() -> () = a) -> () { a(); b() }
+fn three2500(a fn() -> () = pinned2500, b fn() -> () = a, c fn() -> () = b) -> () { c() }
+
+fn main() Io {
+    supervised {
+        spawn { two2500() }
+        spawn { two2500(a: clean2500) }
+        spawn { three2500(a: clean2500) }
+    }
+    print("ok")
+}

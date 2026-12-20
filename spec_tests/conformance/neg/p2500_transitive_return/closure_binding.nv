@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: the requirement follows the value through an argument
+module p2500_transitive_return.closure_binding
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn wrap() -> fn() -> () {
+    return || { relay(pinned) }
+}
+fn main() Io -> () {
+    ro g = wrap()
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the same value through a binding
+        spawn { g() }
+    }
+    print("ok")
+}
