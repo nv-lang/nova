@@ -97,10 +97,15 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     mut row = no_row()
     mut cnt = 0
     mut named = 0
-    for i in 0..@ctx.fns.rows.len() {
-        if !@has_selected_fn(FnRow(i)) { continue }
-        ro fd = @ctx.fns.rows[i]
-        if fd.name != mname || !is_ty(fd.owner) { continue }
+    // The index already contains exactly the selected rows. Follow just
+    // this name, as for instance methods. The order cannot choose a row:
+    // only a unique match is used, otherwise overload resolution decides.
+    mut candidate = @res.first_row_of(mname)
+    while raw_row(candidate) >= 0 {
+        ro here = candidate
+        candidate = @res.next_row_of(candidate)
+        ro fd = @ctx.fns.rows[raw_row(here)]
+        if !is_ty(fd.owner) { continue }
         // A nominal head matches by its declaration (`Vec[T]` and `Vec[int]`
         // are one head); a primitive one (`int.max_value()`) by the type itself.
         if head_nominal {
@@ -120,7 +125,7 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
             rest_defaulted = rest_defaulted && @ctx.fns.params[fd.param_off + k].default_expr.is_some()
         }
         if !rest_defaulted { continue }
-        row = FnRow(i)
+        row = here
         cnt += 1
     }
     // SILENT-OK: no static method of this name -- the variant and method doors judge it.
@@ -380,7 +385,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:382",
+                "novac/src/check/static_call.nv:387",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false
