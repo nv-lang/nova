@@ -294,6 +294,11 @@ paths to the intended slow files and enable their categories with `--full`.
 
 ## Known issues
 
+When a function takes a mutable protocol parameter, storing the function
+in a local variable can hide that requirement from the callback checker.
+This can allow a callback to modify a read-only value. Pass the function
+directly so the compiler can check the parameter mode.
+
 [Managed shutdown and protected file input](https://github.com/nv-lang/nova/blob/oracle-v0.1.19/std/src/os/proc.nv) for child processes are Linux
 features. On Windows and macOS, use platform-specific shutdown handling
 and keep using the existing child stream APIs. The `no_follow_final` option protects
