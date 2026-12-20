@@ -104,6 +104,28 @@ fn is_hoistable(e: &Expr) -> bool {
 }
 
 impl super::CEmitter {
+    /// A call can live entirely in a C expression, with no emitted statements.
+    /// C may evaluate it after its siblings. Look through eager operands only:
+    /// a closure body does not execute at the point where the closure is made.
+    pub(super) fn inline_call(&self, e: &Expr) -> bool {
+        match &e.kind {
+            // A captured precondition value has already been evaluated.
+            ExprKind::Call { .. } => !self.old_snapshots.contains_key(&(e as *const Expr as usize)),
+            ExprKind::Member { obj, .. } | ExprKind::TurboFish { base: obj, .. }
+            | ExprKind::As(obj, _) | ExprKind::Is(obj, _)
+            | ExprKind::Unary { operand: obj, .. } => self.inline_call(obj),
+            ExprKind::Index { obj, index } => self.inline_call(obj) || self.inline_call(index),
+            ExprKind::Binary { left, right, .. } => self.inline_call(left) || self.inline_call(right),
+            _ => false,
+        }
+    }
+
+    fn is_scalar_read(&self, op: &Expr) -> bool {
+        let ty = self.infer_expr_c_type(op);
+        Self::is_typed_integer(&ty) || matches!(ty.as_str(),
+            "nova_int" | "int64_t" | "nova_bool" | "nova_float" | "float" | "double" | "nova_str")
+    }
+
     /// #1627, the door for a call. Operands in evaluation order: the receiver
     /// of a method call, then the arguments. When an operand after the first
     /// may write statements, every hoistable operand up to and including the
@@ -128,13 +150,33 @@ impl super::CEmitter {
         for a in args {
             ops.push(a.expr());
         }
-        let Some(last) = ops.iter().rposition(|o| may_write_statements(o)) else { return Ok(None) };
-        if last == 0 {
+        // #685 (D484). Even a plain identifier can observe a preceding
+        // call's effect (a counter copied by value). Finish such calls
+        // before the next observable operand, including another inline call.
+        let statement = ops.iter().rposition(|o| may_write_statements(o)).filter(|i| *i != 0);
+        let last_read = ops.iter().rposition(|o| !is_literal(o)).unwrap_or(0);
+        let last_call = ops.iter().rposition(|o| self.inline_call(o)).unwrap_or(0);
+        if statement.is_none() && last_call == 0 && !(last_read > 0 && self.inline_call(ops[0])) {
             return Ok(None);
         }
+        // Read scalar arguments before a later call can change their
+        // source. Reuse the normal by-reference lowering: mut parameters
+        // need the original place, as do method receivers.
+        let refs = if last_call > offset {
+            let wrapped = self.synthesize_inout_refargs(func, args, e.id);
+            self.synthesize_method_byref_at_callsite(func, wrapped.as_deref().unwrap_or(args))
+                .or(wrapped)
+        } else {
+            None
+        };
         let mut hoisted: Vec<Option<Expr>> = vec![None; ops.len()];
-        for (i, op) in ops.iter().enumerate().take(last + 1) {
-            if is_hoistable(op) {
+        for (i, op) in ops.iter().enumerate() {
+            let before_read = i < last_read && self.inline_call(op);
+            let snapshot = i >= offset && i < last_call
+                && op.id.is_set() && is_place(op)
+                && !matches!(refs.as_deref().unwrap_or(args)[i - offset].expr().kind, ExprKind::RefArg(_))
+                && self.is_scalar_read(op);
+            if snapshot || ((before_read || statement.is_some_and(|last| i <= last)) && is_hoistable(op)) {
                 hoisted[i] = Some(self.hoist_operand(op)?);
             }
         }
@@ -197,7 +239,7 @@ impl super::CEmitter {
     /// the base, so statements the index writes ran before a base with an
     /// effect. Such a base is evaluated first, into a temporary.
     fn order_index_operands(&mut self, e: &Expr, obj: &Expr, index: &Expr) -> Result<Option<Expr>, String> {
-        if !may_write_statements(index) || !is_hoistable(obj) {
+        if !(may_write_statements(index) || self.inline_call(obj) && !is_literal(index)) || !is_hoistable(obj) {
             return Ok(None);
         }
         let base = self.hoist_operand(obj)?;

@@ -38977,6 +38977,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         return Ok(self.lazy_right(at, op, &l, &r));
                     }
                     self.spill_before(at, &l, &lty)?
+                } else if !matches!(op, BinOp::And | BinOp::Or | BinOp::Implies)
+                    && ((self.inline_call(left) && !eval_order::is_literal(right))
+                        || (self.inline_call(right) && !eval_order::is_literal(left))) {
+                    // #685: C arithmetic operators do not sequence their operands.
+                    self.spill_before(at, &l, &lty)?
                 } else {
                     l
                 };
