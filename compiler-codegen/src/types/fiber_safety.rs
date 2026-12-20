@@ -92,6 +92,7 @@
 // silent gap — see the PROGRESS doc's numbers.
 
 mod callbacks;
+mod receiver;
 mod resources;
 mod owner;
 
@@ -562,7 +563,8 @@ struct FnFacts {
     /// INCLUDING nested closure-literal bodies it constructs (a deliberate
     /// OVER-approximation — see module doc "touches inside nested closures
     /// count toward the enclosing fn").
-    local_callees: HashSet<Span>,
+    local_callees: HashSet<receiver::Edge>,
+    receiver_results: receiver::Results,
     /// A touch (write or `mut @method` call) rooted at `@`/a `mut` param.
     touches: Vec<Touch>,
     /// At least one resolved call whose target is outside THIS module's
@@ -590,6 +592,7 @@ struct FnFacts {
 }
 
 struct Touch {
+    view_load: bool,
     guarded: bool,
     share_ok: bool,
     /// Приёмка интегратора 2026-08-06 (третий раунд) — distinguishes the
@@ -630,6 +633,8 @@ fn integer_receiver(fd: &FnDecl, checker: &super::TypeCheckCtx) -> bool {
 }
 
 struct PassBCtx<'a> {
+    library: &'a receiver::Library<'a>,
+    vector_reader: bool,
     integer_receiver: bool,
     resolved_callees: &'a HashMap<ExprId, Span>,
     fn_index: &'a HashMap<Span, &'a FnDecl>,
@@ -786,10 +791,16 @@ fn field_call_is_func_type(root: &PlaceRoot, name: &str, ctx: &PassBCtx) -> bool
     field_type_of(td, name).map(|ft| is_func_type(&ft)).unwrap_or(false)
 }
 
-fn record_call_edge(e: &Expr, ctx: &PassBCtx, facts: &mut FnFacts) {
+fn record_call_edge(
+    e: &Expr,
+    producer: Option<receiver::Producer>,
+    ctx: &PassBCtx,
+    facts: &mut FnFacts,
+) {
     if let Some(span) = ctx.resolved_callees.get(&e.id).copied() {
-        if ctx.fn_index.contains_key(&span) {
-            facts.local_callees.insert(span);
+        if let Some(fd) = ctx.fn_index.get(&span) {
+            let edge = facts.receiver_results.record(e.id, producer, fd, ctx.library);
+            facts.local_callees.insert(edge);
         } else {
             facts.cross_module_callee = true;
         }
@@ -835,6 +846,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             pb_walk_expr(value, ctx, guards, facts);
             if let Some(root) = place_root(target, ctx.mut_params) {
                 facts.touches.push(Touch {
+                    view_load: false,
                     guarded: !guards.is_empty(),
                     share_ok: touch_share_ok(&root, ctx),
                     is_self: place_root_is_self(&root),
@@ -850,6 +862,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             for e in lhs {
                 if let Some(root) = place_root(e, ctx.mut_params) {
                     facts.touches.push(Touch {
+                        view_load: false,
                         guarded: !guards.is_empty(),
                         share_ok: touch_share_ok(&root, ctx),
                         is_self: place_root_is_self(&root),
@@ -1037,6 +1050,7 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                     };
                     if mutates {
                         facts.touches.push(Touch {
+                            view_load: resolved.is_none() && receiver::view_load(obj, name, ctx),
                             guarded: !guards.is_empty(),
                             share_ok: if guards.is_empty() { touch_share_ok(&root, ctx) } else { false },
                             is_self: place_root_is_self(&root),
@@ -1138,10 +1152,13 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                     }
                 }
             }
-            if !skip_edge {
-                record_call_edge(e, ctx, facts);
-            }
+            // The receiver's result must be known before judging this use.
+            // A factory may return an existing alias, unlike a local place.
             pb_walk_expr(func, ctx, guards, facts);
+            let producer = receiver::producer(func);
+            if !skip_edge || producer.is_some() {
+                record_call_edge(e, producer, ctx, facts);
+            }
             pb_walk_call_args(e, args, trailing, ctx, guards, facts);
             // Consume-the-guard bookkeeping (mirrors Pass A exactly).
             if let ExprKind::Member { obj, .. } = &func.kind {
@@ -1283,7 +1300,7 @@ fn facts_to_intra(facts: &FnFacts) -> Intra {
     if facts.touches.iter().any(|t| !t.guarded && !t.share_ok && t.is_self) {
         return Intra::Fixed(FnSafety {
             tag: Tag::Unsafe,
-            reason: "unguarded_mutation",
+            reason: receiver::unguarded_reason(facts),
             detail_span: None,
         });
     }
@@ -1332,9 +1349,10 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Spa
     }
     let guarded_params = compute_guarded_params(module);
     let type_decls = build_type_decls(module);
+    let library = receiver::Library::new(module, &fn_index, resolved_callees);
 
     let mut candidates: HashMap<Span, &'static str> = HashMap::new();
-    let mut local_callees_of: HashMap<Span, HashSet<Span>> = HashMap::new();
+    let mut local_callees_of: HashMap<Span, HashSet<receiver::Edge>> = HashMap::new();
     let mut final_tag: HashMap<Span, FnSafety> = HashMap::new();
 
     for (&span, fd) in &fn_index {
@@ -1344,6 +1362,8 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Spa
         let param_types: HashMap<String, TypeRef> =
             fd.params.iter().map(|p: &Param| (p.name.clone(), p.ty.clone())).collect();
         let ctx = PassBCtx {
+            library: &library,
+            vector_reader: receiver::vector_reader(fd, module),
             integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
@@ -1575,11 +1595,13 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Spa
                 continue;
             }
             let callees = local_callees_of.get(&span).cloned().unwrap_or_default();
-            if callees.iter().all(|c| final_tag.contains_key(c)) {
+            if callees.iter().all(|c| final_tag.contains_key(&c.target)) {
                 let mut worst = Tag::Safe;
                 let mut worst_detail: Option<(&'static str, Span)> = None;
-                for c in &callees {
+                for edge in &callees {
+                    let c = &edge.target;
                     if let Some(cfs) = final_tag.get(c) {
+                        if edge.proves_use(cfs) { continue; }
                         if cfs.tag.rank() > worst.rank() {
                             worst = cfs.tag;
                             let r = if cfs.tag == Tag::Unsafe { "calls_unsafe" } else { "calls_undecided" };
@@ -1735,6 +1757,7 @@ fn pct(n: usize, total: usize) -> f64 {
 /// is not itself a soundness hole).
 struct SeedCall {
     id: ExprId,
+    receiver_call: Option<receiver::Producer>,
     site: Span,
     name: Option<String>,
     /// `(type_name, method_name)` for the generic-static-receiver call
@@ -1844,11 +1867,14 @@ pub fn check_seed_points(
     // shapes `static_receiver_type_method` recognises — see [`SeedCall`]'s
     // doc: `[]u8.new()`'s bare name "new" collides with every OTHER type's
     // constructor in `name_index`, this index disambiguates by receiver too.
-    let mut type_method_index: HashMap<(String, String), Vec<Span>> = HashMap::new();
+    let mut type_method_index = SeedMethods {
+        by_type: HashMap::new(),
+        library: receiver::Library::new(module, &fn_index, resolved_callees),
+    };
     for (&span, fd) in &fn_index {
         name_index.entry(fd.name.clone()).or_default().push(span);
         if let Some(r) = &fd.receiver {
-            type_method_index
+            type_method_index.by_type
                 .entry((r.type_name.clone(), fd.name.clone()))
                 .or_default()
                 .push(span);
@@ -1903,7 +1929,7 @@ fn find_seeds_block(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -1921,7 +1947,7 @@ fn find_seeds_stmt(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -1967,7 +1993,7 @@ fn find_seeds_expr(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -2172,6 +2198,7 @@ fn collect_seed_calls_expr(e: &Expr, out: &mut Vec<SeedCall>, locals: &mut HashS
             };
             out.push(SeedCall {
                 id: e.id,
+                receiver_call: receiver::producer(func),
                 site: e.span,
                 name: callee_bare_name(func),
                 static_key: static_receiver_type_method(func),
@@ -2394,6 +2421,11 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
 }
 
 
+struct SeedMethods<'a> {
+    by_type: HashMap<(String, String), Vec<Span>>,
+    library: receiver::Library<'a>,
+}
+
 /// П.2 (Ф.8-НОВАЯ): for every call reached in ONE seed body, resolve its
 /// target and gate it.
 ///
@@ -2426,10 +2458,11 @@ fn check_one_seed(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     _own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
+    let proven = receiver::proven_uses(calls, rc, tags, fn_index, &type_method_index.library);
     for call in calls {
         let direct = rc.get(&call.id).copied();
         // Fallback 1 — `(type, method)` generic-static-receiver shape
@@ -2442,7 +2475,7 @@ fn check_one_seed(
         // strict since here "ambiguous" only bites when the VERDICT, not
         // merely the identity, is actually in question).
         let via_static_key = call.static_key.as_ref().and_then(|key| {
-            let candidates = type_method_index.get(key)?;
+            let candidates = type_method_index.by_type.get(key)?;
             let first = *candidates.first()?;
             let first_tag = tags.get(&first).map(|fs| fs.tag);
             if candidates.iter().all(|c| tags.get(c).map(|fs| fs.tag) == first_tag) {
@@ -2462,9 +2495,10 @@ fn check_one_seed(
             }
         });
         match resolved {
-            Some(target) => check_resolved_target(
-                boundary, call.site, target, call.local_receiver, tags, fn_index, errors,
-            ),
+            Some(target) => {
+                let local = call.local_receiver || proven.contains(&call.id);
+                check_resolved_target(boundary, call.site, target, local, tags, fn_index, errors);
+            }
             // Plan 279 П29: a target this pass cannot resolve — a builtin
             // channel/timer op, a call of another compile unit, a genuinely
             // indirect callee (D446 §4) — is not judged here. The old
@@ -2647,6 +2681,7 @@ fn chain_terminal_reason(start: Span, tags: &HashMap<Span, FnSafety>) -> &'stati
 fn terminal_reason_text(reason: &str) -> &'static str {
     match reason {
         "unguarded_mutation" => "mutates reachable state with no live lock and no `#share`-verified type",
+        receiver::VIEW_READ => "reads reachable storage without proof of immutability or a live lock",
         "unguarded_mut_param" => "mutates a `mut` PARAMETER (not `@`) with no live lock and no `#share`/`consume`-verified type — whether this specific argument is exclusively-owned isn't decidable from the signature alone",
         "no_body" => "bottoms out in an external (no-body) fn — nothing to prove from",
         "generic" => "bottoms out in a generic fn with no safety bound on its type parameter",
@@ -3145,7 +3180,9 @@ fn tag_from_facts_and_callees(
         Intra::CandidateSafe(reason) => {
             let mut worst = Tag::Safe;
             let mut worst_detail: Option<(&'static str, Span)> = None;
-            for c in &facts.local_callees {
+            for edge in &facts.local_callees {
+                let c = &edge.target;
+                if tags.get(c).is_some_and(|fs| edge.proves_use(fs)) { continue; }
                 // A callee this compile unit never tagged at all (should
                 // not normally happen for a LOCAL `fn_index` member — `run`
                 // tags every one — defensive only) is treated the same
@@ -3499,6 +3536,7 @@ pub(super) fn check_param_passing(
     let fn_index = build_fn_index(module);
     let type_decls = build_type_decls(module);
     let guarded_params = compute_guarded_params(module);
+    let library = receiver::Library::new(module, &fn_index, resolved_callees);
 
     let check_fn_body = |fd: &FnDecl, errors: &mut Vec<crate::diag::Diagnostic>| {
         let receiver_type = fd.receiver.as_ref().map(|r| r.type_name.as_str());
@@ -3506,6 +3544,8 @@ pub(super) fn check_param_passing(
         let mut closure_lets: HashMap<String, &Expr> = HashMap::new();
         collect_closure_lets(fd, &mut closure_lets);
         let ctx = PassBCtx {
+            library: &library,
+            vector_reader: receiver::vector_reader(fd, module),
             integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
@@ -3537,6 +3577,8 @@ pub(super) fn check_param_passing(
                 let mut closure_lets: HashMap<String, &Expr> = HashMap::new();
                 ccl_walk_block(&td.body, &mut closure_lets);
                 let ctx = PassBCtx {
+                    library: &library,
+                    vector_reader: false,
                     integer_receiver: false,
                     resolved_callees,
                     fn_index: &fn_index,

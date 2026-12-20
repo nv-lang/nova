@@ -7,6 +7,7 @@ type Label { n int }
 fn Label @measure(width int) -> int => @n + width
 fn make() -> gen[View] => Label { n: 1 }
 fn label() -> Label => { n: 1 }
+fn view(input []u8) -> ro []u8 => input
 
 fn main() -> () {
     // nova:expect E_NO_MATCHING_OVERLOAD -- the projection requires an integer
@@ -21,4 +22,6 @@ fn main() -> () {
     ro e = label().measure()
     // nova:expect E_NO_MATCHING_OVERLOAD -- both forms require a single argument
     ro f = label().measure(1, 2)
+    // nova:expect E_NO_MATCHING_OVERLOAD -- array syntax selects the same method as Vec[u8]
+    ro g = view([1 as u8]).get("wrong")
 }

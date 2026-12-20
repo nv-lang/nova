@@ -20567,7 +20567,13 @@ impl<'a> TypeCheckCtx<'a> {
                     .filter(|t| {
                         // D84/D515: validate a method on a call result just
                         // as on a named local, including protocol projections.
-                        let needs_check = Self::typeref_named_base(t)
+                        // D239: a free function may spell its result as
+                        // []T while the equivalent method returns Vec[T].
+                        let owner = match t.strip_modifiers() {
+                            TypeRef::Array(..) => Some("Vec"),
+                            _ => Self::typeref_named_base(t),
+                        };
+                        let needs_check = owner
                             .and_then(|n| self.method_overloads(n, method_name))
                             .is_some_and(|fs| fs.iter().any(|f| {
                                 matches!(obj.kind, ExprKind::Call { .. })
