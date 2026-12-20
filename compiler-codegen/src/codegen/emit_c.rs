@@ -51525,22 +51525,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// reconciliation (a bare `None` branch's `NovaOpt_nova_int` is the
     /// emitter's default GUESS; the other non-divergent branch's
     /// `NovaOpt_<X>` wins, symmetric) → [M-172.1-d174] empty-pick fallback.
-    /// Returns `(chosen, non_divergent_branch_tys)`; the Result-arm
+    /// Returns `(chosen, non_divergent_branches)`, each branch with its C type
+    /// and the expression that supplies it (221.1 №2600); the Result-arm
     /// combination stays with the caller (6j combines inline, emit_if_expr
     /// defers to the U.4.4 atom consume — different mechanisms by design).
-    fn if_branch_chosen_c_type(
+    fn if_branch_chosen_c_type<'e>(
         &self,
-        then: &Block,
-        else_: Option<&ElseBranch>,
+        then: &'e Block,
+        else_: Option<&'e ElseBranch>,
         then_diverges: bool,
         then_ty: &str,
         else_diverges: bool,
         else_ty: &str,
         dbg_tag: &str,
-    ) -> (String, Vec<String>) {
-        let mut caps: Vec<String> = Vec::new();
-        if !then_diverges { caps.push(then_ty.to_string()); }
-        if !else_diverges { caps.push(else_ty.to_string()); }
+    ) -> (String, Vec<(String, Option<&'e Expr>)>) {
+        let else_tail = match else_ {
+            Some(ElseBranch::Block(b)) => b.trailing.as_deref(),
+            Some(ElseBranch::If(e)) => Some(&**e),
+            None => None,
+        };
+        let mut caps: Vec<(String, Option<&'e Expr>)> = Vec::new();
+        if !then_diverges { caps.push((then_ty.to_string(), then.trailing.as_deref())); }
+        if !else_diverges { caps.push((else_ty.to_string(), else_tail)); }
         // Plan 125: divergence-aware pick.
         let mut chosen = if then_diverges { else_ty.to_string() } else { then_ty.to_string() };
         // [M-codegen-fluent-tail-if-unify] (2026-06-14): D275 unit-domination.
@@ -51621,7 +51627,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // extra `infer_expr_c_type` call (side-effect-free — re-inference perturbed
         // mono-collection order and corrupted json.nv codegen under heavy untagged
         // derive load).
-        let mut cap_branch_tys: Vec<String> = Vec::new();
+        let mut cap_branch_tys: Vec<(String, Option<&Expr>)> = Vec::new();
         let mut if_ty = if else_.is_none() {
             "nova_unit".into()
         } else {
@@ -54041,10 +54047,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // itself be degraded (mono-collection order) for these json.nv methods.
         // Only fires when BOTH concrete sides are recovered from the arms.
         let reconciled_result_ty: Option<String> = {
-            let mut arm_types: Vec<String> = Vec::new();
+            let mut arm_types: Vec<(String, Option<&Expr>)> = Vec::new();
             for arm in arms {
                 if arm_diverges(self, arm) { continue; }
-                arm_types.push(infer_arm(self, arm));
+                arm_types.push((infer_arm(self, arm), result_ctor::match_arm_tail(arm)));
             }
             self.combine_result_arm_types(&arm_types)
         };
@@ -63756,17 +63762,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// earlier re-inference variant perturbed mono-collection order and corrupted
     /// json.nv codegen under a heavy untagged-derive load). Returns `None` unless BOTH
     /// concrete sides are recovered.
-    fn combine_result_arm_types(&self, types: &[String]) -> Option<String> {
+    ///
+    /// Each arm carries its ALREADY-computed C type and, when the caller knows
+    /// it, the expression that built it. `nova_int` in the Ok slot and `nova_str`
+    /// in the Err slot are also the constructor defaults, so a slot holding one
+    /// is no evidence by itself (221.1 №2600): `if c { Ok(1) } else { Err(Fault {
+    /// code: 42 }) }` lost BOTH real sides and typed the local `Result[int,
+    /// str]`. The default is told from a real payload only by the constructor's
+    /// own form: the slot the `Ok`/`Err` call fills, with a payload of the slot's
+    /// type. The other slot of a constructor arm and every arm of unknown form
+    /// keep the type-only rule.
+    fn combine_result_arm_types(&self, arms: &[(String, Option<&Expr>)]) -> Option<String> {
         let mut ok: Option<String> = None;
         let mut err: Option<String> = None;
-        for t in types {
+        for (t, ctor) in arms {
+            let proven = ctor.and_then(|expr| self.default_result_slot(expr));
+            let ok_is_default = proven == Some("Ok");
+            let err_is_default = proven == Some("Err");
             if let Some((o, e)) = self.novares_ok_err(t) {
-                if ok.is_none() && o != "nova_int" && !o.is_empty()
+                if ok.is_none() && (o != "nova_int" || ok_is_default) && !o.is_empty()
                     && o != "void*" && !self.debt_is_generic_stub_c(&o)
                 {
                     ok = Some(o);
                 }
-                if err.is_none() && e != "nova_str" && !e.is_empty()
+                if err.is_none() && (e != "nova_str" || err_is_default) && !e.is_empty()
                     && e != "void*" && !self.debt_is_generic_stub_c(&e)
                 {
                     err = Some(e);
@@ -68035,9 +68054,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // `Ok(..)` arm) with the concrete ERR (from an `Err(..)` arm);
                     // `Ok`/`Err` alone infer a half-stub. Only fires with BOTH sides.
                     if !any_unit_arm {
-                        let arm_types: Vec<String> = arms.iter()
+                        let arm_types: Vec<(String, Option<&Expr>)> = arms.iter()
                             .filter(|arm| !arm_diverges(self, arm))
-                            .map(|arm| infer_arm(self, arm))
+                            .map(|arm| (infer_arm(self, arm), result_ctor::match_arm_tail(arm)))
                             .collect();
                         if let Some(rec) = self.combine_result_arm_types(&arm_types) {
                             return rec;

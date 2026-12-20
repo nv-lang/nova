@@ -2,28 +2,86 @@
 //! position (registry 221.1 №2590).
 
 use super::CEmitter;
-use crate::ast::{CallArg, Expr, ExprKind};
+use crate::ast::{CallArg, ElseBranch, Expr, ExprKind, MatchArm, MatchArmBody};
+
+pub(super) fn match_arm_tail(arm: &MatchArm) -> Option<&Expr> {
+    match &arm.body {
+        MatchArmBody::Expr(e) => Some(e),
+        MatchArmBody::Block(b) => b.trailing.as_deref(),
+    }
+}
 
 impl CEmitter {
-    /// Only the immediate constructor inherits the slot type. A local callable
-    /// or resolved function named Ok or Err retains its ordinary call path.
+    /// A default C type is evidence only for the slot the constructor fills.
+    /// For nested branches every exit must prove the same slot (#2600).
+    pub(super) fn default_result_slot(&self, expr: &Expr) -> Option<&'static str> {
+        match &expr.kind {
+            ExprKind::Block(b) => self.default_result_slot(b.trailing.as_deref()?),
+            ExprKind::If { then, else_: Some(other), .. } => {
+                let slot = self.default_result_slot(then.trailing.as_deref()?)?;
+                let tail = match other {
+                    ElseBranch::Block(b) => b.trailing.as_deref()?,
+                    ElseBranch::If(inner) => inner,
+                };
+                (self.default_result_slot(tail)? == slot).then_some(slot)
+            }
+            ExprKind::Match { arms, .. } => {
+                let (first, rest) = arms.split_first()?;
+                let slot = self.default_result_slot(match_arm_tail(first)?)?;
+                for arm in rest {
+                    if self.default_result_slot(match_arm_tail(arm)?)? != slot {
+                        return None;
+                    }
+                }
+                Some(slot)
+            }
+            _ => {
+                let (variant, args) = self.bare_result_ctor(expr)?;
+                let payload = args[0].expr();
+                let matches = match self.resolved_types.get(&payload.id) {
+                    Some(rt) => {
+                        let default = if variant == "Ok" { "nova_int" } else { "nova_str" };
+                        self.resolved_type_to_c(rt).ok()?.as_str() == default
+                    }
+                    None => matches!((variant, &payload.kind),
+                        ("Ok", ExprKind::IntLit(_)) | ("Err", ExprKind::StrLit(_))),
+                };
+                matches.then_some(variant)
+            }
+        }
+    }
+
+    /// An immediate builtin Result constructor call with its one argument: the
+    /// variant it fills (`Ok`/`Err`) and the payload. A local callable or
+    /// resolved function named Ok or Err is an ordinary call (221.1 №2600).
+    pub(super) fn bare_result_ctor<'e>(&self, call: &'e Expr) -> Option<(&'static str, &'e [CallArg])> {
+        let ExprKind::Call { func, args, .. } = &call.kind else {
+            return None;
+        };
+        let ExprKind::Ident(name) = &func.kind else {
+            return None;
+        };
+        if !matches!(name.as_str(), "Ok" | "Err")
+            || self.var_types.contains_key(name)
+            || self.resolved_callees.contains_key(&call.id)
+        {
+            return None;
+        }
+        let [payload] = args.as_slice() else {
+            return None;
+        };
+        Some((if name == "Ok" { "Ok" } else { "Err" }, std::slice::from_ref(payload)))
+    }
+
+    /// Only the immediate constructor inherits the slot type.
     pub(super) fn emit_targeted_result_ctor(
         &mut self,
         expr: &Expr,
         target: &str,
     ) -> Result<Option<String>, String> {
-        let ExprKind::Call { func, args, .. } = &expr.kind else {
+        let Some((name, args)) = self.bare_result_ctor(expr) else {
             return Ok(None);
         };
-        let ExprKind::Ident(name) = &func.kind else {
-            return Ok(None);
-        };
-        if !matches!(name.as_str(), "Ok" | "Err")
-            || self.var_types.contains_key(name)
-            || self.resolved_callees.contains_key(&expr.id)
-        {
-            return Ok(None);
-        }
         let Some((ok, err)) = self.novares_ok_err(target) else {
             return Ok(None);
         };
