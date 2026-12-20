@@ -684,18 +684,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     }
                 }
                 BindStmt => {
-                    // A plain binding is FOUR children -- keyword, name,
-                    // `=`, initializer -- so a declared type makes it five.
-                    // Written as `> 3` at first, the rule fired on every
-                    // ordinary binding in the language and reported a
-                    // declared type where none was written. Counting is a
-                    // measurement too, and this one went unmeasured.
-                    // A type the one door READS is compiled (typing holds the
-                    // initializer to it, `@type_bind`); the walk goes on to
-                    // the initializer alone -- the type's leaves are no
-                    // expression. Until task 5 every declared type was refused
-                    // here, and since instance bodies walk the subset (#1539)
-                    // std's `mut out []u8 = []u8.new(cap: n)` stopped there.
+                    // Keyword, name, optional type, assignment, initializer.
+                    // A typed binding skips type leaves but still visits the name.
                     // A RECORD CONSTRUCTOR under a declared type is not
                     // this form: the oracle refuses `ro p Pt = Pt { .. }` as a
                     // redundant prefix and takes `= { .. }` by the annotation
@@ -713,6 +703,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         return
                     }
                     if typed && is_ty(@declared_local_type(children)) {
+                        @walk(children[1])
                         @walk(children[children.len() - 1], init_pos: true, handler_pos: true, closure_pos: true)
                         return
                     } else if children.len() > 4 {

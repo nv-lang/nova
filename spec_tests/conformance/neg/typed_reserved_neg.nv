@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR expected identifier, got `safe`
+// A written type must not hide a recovered keyword in the name slot.
+module neg.typed_reserved_neg
+fn main() {
+    ro safe int = 1
+}
