@@ -260,7 +260,8 @@ fn Checker mut @check_safety_rows(decls []Node) -> () {
         ro shape = @ctx.fns.safety[i]
         ro calls = fl.calls[i]
         @chan.inferred.push(SafetyContract { declared: calls.fixed, invoked: calls.sources,
-            exported: false, slots: shape.slots, result: shape.result, factory_results: shape.factory_results })
+            exported: false, slots: shape.slots, result: shape.result, factory_results: shape.factory_results,
+            entry: shape.entry })
     }
     // Give D493 precedence over a temporary backend restriction.
     if @out.len() != 0 { return }

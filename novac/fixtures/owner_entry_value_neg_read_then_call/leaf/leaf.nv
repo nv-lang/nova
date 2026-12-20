@@ -1,0 +1,7 @@
+// no-marker: leaf of a scratch probe.
+module owner_entry_value_neg_read_then_call.leaf
+
+#os_thread
+export fn run(x int) -> int => x + 1
+
+export fn plain(x int) -> int => x + 2

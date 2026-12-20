@@ -1,0 +1,24 @@
+// NOVAC_PROGRAM
+// D441, positive side of neg_1..neg_5 of this family: the entry is CALLED
+// through its wrapper, directly and under a selective alias, and the ordinary
+// export declared right after it is still taken as a value -- the attribute
+// belongs to one declaration and does not reach the next one.
+module owner_entry_value_pos.pos_1
+
+import ./leaf
+import ./leaf as other
+import ./leaf.{run as go}
+import ./leaf.{plain as soft}
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            if leaf.run(41) != 42 { panic("direct entry rejected") }
+            if go(41) != 42 { panic("selected entry rejected") }
+        }
+    }
+    ro f = leaf.plain
+    ro g = other.plain
+    ro h = soft
+    println("${f(1)}${g(1)}${h(1)}")
+}

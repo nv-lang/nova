@@ -137,3 +137,10 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> b
     // SILENT-OK: the decision and the binding read are recorded above; this only answers the door.
     return true
 }
+
+/// A refused initializer still binds the name. Its local shadows functions
+/// and variants, but has no call signature to record or return type to read.
+/// The initializer already owns the diagnostic (see type_local_call).
+fn refused_local_call(scope Scope, cname str) -> bool {
+    scope.is_bound(cname) && !is_ty(scope.type_of_name(cname))
+}

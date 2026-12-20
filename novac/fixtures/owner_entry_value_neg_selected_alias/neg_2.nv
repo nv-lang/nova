@@ -1,0 +1,16 @@
+// NOVAC_PROGRAM
+// D441: a dedicated entry is callable only through its joining wrapper. Its
+// VALUE is refused wherever the name comes from. neg_1..neg_5 of this family
+// (one package directory each, as multi_module) differ in the import form
+// only; the Oracle gives the same code on the same line. Each `leaf` is a
+// module of the program, not a fixture of its own.
+// // A selective import renames the entry: `go` is the entry under another name.
+// NOVAC_EXPECT direct calls only for an #os_thread entry
+
+module owner_entry_value_neg_selected_alias.neg_2
+
+import ./leaf.{run as go}
+
+fn main() {
+    ro _v = go
+}

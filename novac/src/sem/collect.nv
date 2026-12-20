@@ -553,6 +553,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             continue
         }
         ro (target_mask, target_unknown_mask) = cfg_attr_outcomes(pending_cfg_attrs)
+        ro entry_attrs = pending_cfg_attrs
         pending_cfg_attrs = []Node.new()
         ro k = c.kind_of()
         if k == NodeKind.TypeDecl {
@@ -746,6 +747,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             }
             fns.mark_linear(generic_linear(fk))
             fns.safety[fns.rows.len() - 1] = safety_contract(fk)
+            fns.safety[fns.rows.len() - 1].entry = declared_entry(entry_attrs)
             ro frow = FnRow(fns.rows.len() - 1)
             defs.add(fname, DefTarget.DefFn(frow))
             // The DECLARATION's own row, keyed by its node. Asking `defs` by

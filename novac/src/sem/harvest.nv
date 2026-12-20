@@ -211,12 +211,18 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
                     continue
                 }
                 ro (local_mask, local_unknown) = cfg_attr_outcomes(pending_cfg_attrs)
+                ro entry_attrs = pending_cfg_attrs
                 pending_cfg_attrs = []Node.new()
                 ro (target_mask, target_unknown) = cfg_combine_outcomes(
                     inherited_mask, inherited_unknown, local_mask, local_unknown)
                 ro before = fns.rows.len()
                 harvest_in(c, handed_from, own_module, types, defs, tys, fns, coerces, tree, bodies,
                            target_mask, target_unknown, target_os, imports)
+                if declared_entry(entry_attrs) {
+                    for r in before..fns.rows.len() { fns.safety[r].entry = true }
+                } else {
+                    // An ordinary declaration keeps the default.
+                }
                 if is_attr_marked(marked, c.id_of()) && fns.rows.len() > before {
                     harvest_coerce_pair(fns, coerces, FnRow(fns.rows.len() - 1))
                 } else {

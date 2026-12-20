@@ -1,0 +1,10 @@
+// A MODULE OF THE PROGRAM whose entry is the neg_* or pos_* file one directory
+// up, not a fixture of its own (D441): one dedicated entry, then an ordinary
+// export declared right after it, so a leak of the attribute to the next
+// declaration is visible.
+module owner_entry_value_pos.leaf
+
+#os_thread
+export fn run(x int) -> int => x + 1
+
+export fn plain(x int) -> int => x + 2

@@ -50,6 +50,16 @@ export type SafetyContract {
     slots []SafetyMarks /// Outer prohibitions for each parameter.
     factory_results []SafetyMarks /// Prohibitions on callables returned by each factory parameter.
     result SafetyMarks /// Prohibitions on the function’s returned callable.
+    entry bool /// Declared `#os_thread` (D441): its value never leaves the defining module.
+}
+
+/// Whether the attributes before a declaration declare an `#os_thread` entry (D441).
+/// A declaration fact, known before any body is checked.
+fn declared_entry(attrs []Node) -> bool {
+    for a in attrs {
+        if a.kind_of() == NodeKind.AttrDecl && attr_kids_name(branch_children(a), "os_thread") { return true }
+    }
+    false
 }
 
 /// Start with neither safety marker set.
@@ -191,5 +201,5 @@ fn safety_contract(kids []Node) -> SafetyContract {
         if c.kind_of() != NodeKind.RetType { continue }
         result = slot_layer(branch_children(c), bounds, false)
     }
-    SafetyContract { declared, slots, factory_results, result, exported: false, invoked: []int.new() }
+    SafetyContract { declared, slots, factory_results, result, exported: false, invoked: []int.new(), entry: false }
 }

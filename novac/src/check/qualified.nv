@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: D29, D84 and the ordinary free-call checker.
 // Role: resolve relative module qualifiers before method dispatch.
-// Used by: methods.nv and decl_forms.nv before resolving local calls.
-// Guarded by: acceptance tests for relative imports and function values (plan 279).
+// Used by: methods.nv and decl_forms.nv before resolving local calls; the typing walk
+//   for a function value (`@function_value`, where an imported `#os_thread` entry is refused).
+// Guarded by: acceptance tests for relative imports and function values (plan 279),
+//   conformance test standalone/p279_import/osvalue.
 module novac.check
 
 import ../tree.{Node, NodeKind, raw_node}
@@ -295,6 +297,31 @@ fn Checker mut @function_value(e Node, name str, home str) -> bool {
     ro fd = @ctx.fns.rows[raw_row(winner)]
     if fd.extern_c || fd.tparam_cnt != 0 || !is_ty(fd.ret_id) ||
         @ctx.fns.is_entry_row(winner) || (!@ctx.fns.compiles_body(winner) && !@ctx.in_program(winner)) { return false }
+    // A dedicated entry (D441) is callable only through its joining wrapper:
+    // its value would run the body on the caller's fiber. The owner proof
+    // refuses the file's own entries before the walk; this door is the one
+    // that types a value of ANOTHER module's entry, whichever import form
+    // named it -- and stays silent where the proof already refused this very
+    // leaf, so one value gets one refusal. The value stays typed, so a later
+    // read of it types as before.
+    if @ctx.fns.safety[raw_row(winner)].entry {
+        ro lo = @first_leaf_offset(e)
+        mut said = false
+        for d in @out {
+            if d.code == "E_OWNER_PROOF" && d.lo == lo {
+                said = true
+                break
+            }
+        }
+        if !said {
+            @report_first_leaf_kind([]Node.of(e),
+                "direct calls only for an #os_thread entry (D441)", DiagKind.OwnerProof)
+        } else {
+            // The owner proof refused this leaf already.
+        }
+    } else {
+        // An ordinary function value: nothing to refuse.
+    }
     mut sig = []TyId.new()
     for i in 0..fd.param_cnt {
         ro p = @ctx.fns.params[fd.param_off + i]

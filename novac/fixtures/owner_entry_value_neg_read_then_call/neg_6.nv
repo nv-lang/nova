@@ -1,0 +1,18 @@
+// NOVAC_PROGRAM
+// D441: a dedicated entry is callable only through its joining wrapper. Its
+// VALUE is refused wherever the name comes from. neg_1..neg_6 of this family
+// (one package directory each, as multi_module) differ in the import form
+// only. Each `leaf` is a module of the program, not a fixture of its own.
+// // The entry is read into a local and the local is CALLED: one refusal, at
+// // the read. The call of the refused binding says nothing more and is no
+// // internal error (a call of a binding whose initializer failed).
+// NOVAC_EXPECT direct calls only for an #os_thread entry
+
+module owner_entry_value_neg_read_then_call.neg_6
+
+import ./leaf as other
+
+fn main() -> () {
+    ro f = other.run
+    ro _h = f(1)
+}
