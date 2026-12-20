@@ -534,7 +534,8 @@ test "`\"a\" + 1` is refused by the operator door, never the lattice's ice (#700
     // invariant only because this door returns first. One diagnostic, not the ice.
     ro src = "module m\n\nfn f() -> int {\n    ro s = \"a\" + 1\n    0\n}\n"
     assert(diagnose(src) == 1, diagnose_first_msg(src))
-    assert(diagnose_first_msg(src).contains("dispatches through a protocol"), diagnose_first_msg(src))
+    assert(diagnose_first_msg(src).starts_with("E_STR_CONCAT_PLUS:"), diagnose_first_msg(src))
+    assert(diagnose_first_msg(src).contains("`.concat`"), diagnose_first_msg(src))
 }
 
 test "a value `match` with no arms is E_MATCH_NON_EXHAUSTIVE by name, never the lattice's ice (#700 triage)" {
