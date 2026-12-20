@@ -75,7 +75,7 @@ type MoveFact value {
 
 /// A state without a consuming conversion.
 fn move_fact(status VarState) -> MoveFact =>
-    MoveFact { status, offset: -1, via: no_row(), target: no_row() }
+    { status, offset: -1, via: no_row(), target: no_row() }
 
 /// Keep a deterministic, reachable witness. An arm that returned or diverged
 /// never reaches this join. Its conversion cannot become the reported site.
