@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Plan 279 E5 tripwire. Retire only with compiler AND scheduler acceptance."""
+"""Detect #per_thread and #same_thread in Nova sources during the E5 rollout.
+
+Keep this check until both the compiler and scheduler have passed acceptance
+under docs/plans/279-mn-safety-via-effects.md. Walk .nv files outside .git,
+ignoring comments, quoted text and longer attribute names.
+
+Run python3 scripts/guards/check-per-thread-needs-samethread.py [root]
+or pass --self-test for a scanner check. Exit 0 means no matches, 1 reports
+the offending locations and 2 means the scan failed or found no sources.
+"""
 import argparse
 import os
 from pathlib import Path

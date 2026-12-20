@@ -797,6 +797,9 @@ guard "$ROOT/scripts/guards/check-registry-routes.sh" "$ROOT" || fail "откр�
 step loop "имя, которым гейт зовёт стража, разрешимо (проводка != находка)"
 guard "$ROOT/scripts/guards/check-gate-guard-dispatcher.py" "$ROOT" \
     || fail "шаг гейта зовёт стража именем, которого нет: отказ проводки печатается словами предмета"
+step loop "guard-wiring (шапка, подключение и самотест каждого стража)"
+guard "$ROOT/scripts/guards/check-guard-wiring.sh" "$ROOT" \
+    || fail "проверь описание, подключение и самотесты стражей"
 step loop "guard-external-caller (ГИ.8 конвенции: у стража обязан быть ВНЕШНИЙ вызывающий)"
 guard "$ROOT/scripts/guards/check-guard-external-caller.py" "$ROOT" \
     || fail "стражей без внешнего вызывающего стало больше (docs/dev/gate-guard-conventions.md, Г8)"
