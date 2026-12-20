@@ -1,0 +1,23 @@
+// D493 §4, entry (c): the handler of a `with` around a fiber boundary captures a `mut` of a type not vouched `#share`.
+// The handler runs in the fiber of the failing operation: its row carries `Exclusive`.
+
+// NOVAC_EXPECT the handler installed by `with` captures the `mut` binding
+
+module d493_capture_table.neg_1
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    mut count = 0
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => { count += 1; count }
+        } {
+            spawn {
+                println("${Counter.read()}")
+            }
+        }
+    }
+}

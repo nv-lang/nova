@@ -1,0 +1,21 @@
+// D493 §4, entry (c): a handler capturing a `ro` primitive (copied) has no marker; the boundary passes it.
+
+module d493_capture_table.pos_2
+
+type Counter effect {
+    fn read() -> int
+}
+
+// EXPECT_STDOUT 10
+fn main() Io -> () {
+    ro base = 10
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => base
+        } {
+            spawn {
+                println("${Counter.read()}")
+            }
+        }
+    }
+}

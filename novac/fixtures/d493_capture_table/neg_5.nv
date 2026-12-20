@@ -1,0 +1,19 @@
+// Plan 279 P15 (D493 §4): a returned closure that WRITES a `mut` parameter of its frame keeps the caller binding as the second holder.
+
+// NOVAC_EXPECT fiber call requires proof excluding Exclusive and SameThread
+
+module d493_capture_table.neg_5
+
+fn mk(mut b int) -> fn() -> int {
+    return || { b += 1; b }
+}
+
+fn main() {
+    mut v = 0
+    ro f = mk(v)
+    supervised {
+        spawn {
+            ro _ = f()
+        }
+    }
+}

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D493: only a shared mutable capture across a fiber boundary requires proof.
+module d493_reach.pos_handler_ro
+
+type Counter effect {
+    fn read() -> int
+}
+fn read_counter() Counter -> int => Counter.read()
+
+fn main() Io -> () {
+    ro count = 1
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => count
+        } {
+            spawn { println(read_counter()) }
+        }
+    }
+}

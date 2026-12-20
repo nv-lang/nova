@@ -50,6 +50,8 @@ export type SafetyContract {
     slots []SafetyMarks /// Outer prohibitions for each parameter.
     factory_results []SafetyMarks /// Prohibitions on callables returned by each factory parameter.
     result SafetyMarks /// Prohibitions on the function’s returned callable.
+    reached SafetyMarks /// Requirements of the operations a call reaches (D493, 0.1.19): a fiber boundary refuses them, a `forbid` slot does not.
+    reached_sources []int /// Parameter positions whose actual's requirements a call carries in turn.
     entry bool /// Declared `#os_thread` (D441): its value never leaves the defining module.
 }
 
@@ -201,5 +203,6 @@ fn safety_contract(kids []Node) -> SafetyContract {
         if c.kind_of() != NodeKind.RetType { continue }
         result = slot_layer(branch_children(c), bounds, false)
     }
-    SafetyContract { declared, slots, factory_results, result, exported: false, invoked: []int.new(), entry: false }
+    SafetyContract { declared, slots, factory_results, result, reached: no_marks(), reached_sources: []int.new(),
+        exported: false, invoked: []int.new(), entry: false }
 }

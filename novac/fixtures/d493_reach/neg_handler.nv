@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D493: only a shared mutable capture across a fiber boundary requires proof.
+module d493_reach.neg_handler
+
+type Counter effect {
+    fn read() -> int
+}
+fn read_counter() Counter -> int => Counter.read()
+
+fn main() Io -> () {
+    mut count = 0
+    supervised {
+        // NOVAC_EXPECT the handler installed by `with` captures the `mut` binding `count`
+        with Counter = effect Counter {
+            read() -> int => { count += 1; count }
+        } {
+            spawn { println(read_counter()) }
+        }
+    }
+}

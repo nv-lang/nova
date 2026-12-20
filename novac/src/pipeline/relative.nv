@@ -347,6 +347,8 @@ fn check_owner(t int, decls []Node, mut ctx Ctx, mut stack []int) -> () {
             ctx.fns.safety[i].exported = true
             ctx.fns.safety[i].declared = facts.inferred[index].declared
             ctx.fns.safety[i].invoked = facts.inferred[index].invoked
+            ctx.fns.safety[i].reached = facts.inferred[index].reached
+            ctx.fns.safety[i].reached_sources = facts.inferred[index].reached_sources
         }
     }
 }

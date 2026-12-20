@@ -1,0 +1,22 @@
+// Plan 279 P12 (D493 §4): a second closure of the creating frame holds the same `mut` -- two holders, the marker is inferred.
+// The closure leaves its frame, is bound in `main` and called inside a spawn: the boundary refuses.
+
+// NOVAC_EXPECT fiber call requires proof excluding Exclusive and SameThread
+
+module d493_capture_table.neg_3
+
+fn mk() -> fn() -> int {
+    mut c = 0
+    ro a = || { c += 1; c }
+    ro _ = || { c += 2; c }
+    return a
+}
+
+fn main() {
+    ro f = mk()
+    supervised {
+        spawn {
+            ro _ = f()
+        }
+    }
+}

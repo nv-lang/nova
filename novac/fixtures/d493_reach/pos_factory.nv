@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D493 (0.1.19), №2597: a fiber boundary refuses a call by what the CALL reaches -- an opaque
+// `Exclusive` without a trusted contract, through named functions, bindings and closures --
+// not by what the creating frame merely holds. Native Carina; pinned by check-novac-fixture-expect.sh.
+
+module d493_reach.pos_factory
+
+fn marked() Exclusive -> () {}
+fn idle() -> () {}
+fn make() -> fn() -> () { || { marked() } }
+fn outer() -> () { ro f = make() }
+fn main() Io -> () {
+    supervised {
+        spawn { outer() }
+    }
+    print("ok")
+}

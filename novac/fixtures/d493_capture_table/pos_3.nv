@@ -1,0 +1,24 @@
+// D493 §4, entry (c): a handler capturing a `mut` of a `#share` type has no marker; the boundary passes it.
+
+module d493_capture_table.pos_3
+
+import std.runtime.sync.{AtomicInt}
+
+type Counter effect {
+    fn read() -> int
+}
+
+// EXPECT_STDOUT 1 1
+fn main() Io -> () {
+    mut count = AtomicInt.new(0)
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => { count.fetch_add(1); count.load() }
+        } {
+            spawn {
+                println("${Counter.read()}")
+            }
+        }
+    }
+    println("${count.load()}")
+}

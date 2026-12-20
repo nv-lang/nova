@@ -1,0 +1,19 @@
+// D493 §4, entry (c): a handler capturing a `mut` is lawful when NO fiber boundary sits under the `with` --
+// it runs where it was installed.
+
+module d493_capture_table.pos_1
+
+type Counter effect {
+    fn read() -> int
+}
+
+// EXPECT_STDOUT 1 1
+fn main() Io -> () {
+    mut count = 0
+    with Counter = effect Counter {
+        read() -> int => { count += 1; count }
+    } {
+        println("${Counter.read()}")
+    }
+    println("${count}")
+}

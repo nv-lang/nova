@@ -59,6 +59,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
     // Bindings: name at bi, `=` at bi+1, handler expr at bi+2, optional
     // `,` at bi+3. The body is the LAST child; a missing body is an
     // error node the walk reported, and typing leaves it alone.
+    ro wmark = @out.len()
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -213,6 +214,15 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
     }
     ro body = kids[kids.len() - 1]
+    if @out.len() == wmark && body.kind_of() == NodeKind.Block {
+        // D493 §4, entry (c): the handler of a `with` around a body holding a
+        // fiber boundary runs in the fiber of the failing operation, so its
+        // captures are judged by the closure table BEFORE the body is typed
+        // -- one refusal for the handler's own row, whatever the body says.
+        @judge_with_handlers(kids, body)
+    } else {
+        // A refused piece, or no body: nothing is installed around a boundary.
+    }
     if body.kind_of() == NodeKind.Block {
         // Handler arms see the outer key. Only the body sees this binding.
         ro mark = @scope.fail_keys.len()
@@ -225,6 +235,53 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // A missing body is the parser's error node, reported by the
         // shape walk's generic Err arm, `@report_err_branch`
         // (check/rules.nv:791, called from check/check.nv:185).
+    }
+}
+
+/// Does a fiber boundary (`spawn`, `detach`, the implicit spawn of `parallel
+/// for`) stand anywhere under `n`? Lexical, the oracle's `withs_stack`.
+fn Checker @holds_fiber_boundary(n Node) -> bool {
+    if n.kind_of() == NodeKind.SpawnStmt { return true }
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    for c in branch_children(n) {
+        if @holds_fiber_boundary(c) { return true }
+    }
+    false
+}
+
+/// D493 §4, entry (c) (plan 279 P13, owner's decision 2026-12-08, item 3): the
+/// handler of a `with` around a body holding a fiber boundary is judged by
+/// the table of closure captures (`@capture_needs_exclusive(`) -- it runs in the fiber of the failing
+/// operation. LAWFUL: a capture by copy (a `ro` binding), or a `mut` of a
+/// type vouched `#share`. DANGEROUS: a `mut` binding of any other type -- the
+/// installing frame holds it too. The refusal is the boundary's one code;
+/// D441's own `E_HANDLER_MUT_CAPTURE_IN_FIBER` is dropped on the same value.
+/// A `with` without a boundary under it is not asked: its handler runs where
+/// it was installed.
+fn Checker mut @judge_with_handlers(kids []Node, body Node) -> () {
+    if !@holds_fiber_boundary(body) { return }
+    mut bi = 1
+    while bi + 2 < kids.len() {
+        if kids[bi].kind_of() != NodeKind.EffectItem { return }
+        ro hexpr = kids[bi + 2]
+        if hexpr.kind_of() == NodeKind.HandlerLit || hexpr.kind_of() == NodeKind.ClosureLit {
+            for c in @chan.captures_of(hexpr.id_of()) {
+                // A POISONED binding (no type) was refused where it was bound.
+                if !is_ty(c.type_id) { continue }
+                if c.by_ref && !@is_mut_alias_safe(c.type_id) {
+                    @report_first_leaf_kind([]Node.of(hexpr),
+                        "the handler installed by `with` captures the `mut` binding `${c.name}` of a type not vouched `#share`, and a fiber boundary sits under the `with`: the handler runs in the fiber of the failing operation, so its row carries the `Exclusive` marker (D493 §4, D441 §3)",
+                        DiagKind.UnsafeCall)
+                    return
+                }
+            }
+        }
+        bi = bi + 3
+        if bi < kids.len() && kids[bi].kind_of() == NodeKind.LeafNode {
+            bi += 1
+        } else {
+            // No trailing leaf: the binding list has ended.
+        }
     }
 }
 

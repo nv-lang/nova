@@ -1,0 +1,17 @@
+// D493, 0.1.19: one cause, one refusal. The call is refused because its
+// actual reaches the opaque operation; the actual's own body is not refused
+// again for the same cause.
+
+// Written marker, no resource contract, no accounted operation: opaque.
+// NOVAC_EXPECT fiber call requires proof excluding Exclusive and SameThread (D493)
+
+module d493_reach.neg_arg_closure
+
+fn marked() Exclusive -> () {}
+fn pass(x fn() -> ()) -> () { x() }
+fn main() Io -> () {
+    supervised {
+        spawn { pass(|| { marked() }) }
+    }
+    print("ok")
+}
