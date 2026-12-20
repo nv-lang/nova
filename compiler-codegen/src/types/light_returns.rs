@@ -48,12 +48,11 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         gs: &GenericScope,
         errors: &mut Vec<Diagnostic>,
+        first_use: bool,
     ) -> Option<ResolvedType> {
-        let has_returns = self
-            .light_returns
-            .borrow()
-            .as_ref()
-            .is_some_and(|xs| !xs.values.is_empty() && !xs.unresolved);
+        let has_returns = self.light_returns.borrow().as_ref().is_some_and(|xs| {
+            !xs.unresolved && (!xs.values.is_empty() || (first_use && b.trailing.is_some()))
+        });
         if !has_returns {
             return None;
         }

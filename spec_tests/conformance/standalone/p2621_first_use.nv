@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12 hello 15 4 second 6 inner 19
+module standalone.p2621_first_use
+
+type Packet { size int }
+
+fn main() Io -> () {
+    ro first = |x| { return x }
+    ro text = |x| { return x }
+    ro sum = |x, y| { return x + y }
+    ro choose = |x| { if x == 0 { return 1 }; return 4 }
+    ro simple = |x| x
+    ro earlier = 3
+    ro outer = |x| { ro n = x + earlier; return n }
+    ro block = |arg| { ro result = arg; result }
+    ro record = |arg| { return arg }
+    assert(block("tail") == "tail")
+    ro received = record(Packet { size: 42 })
+    assert(received.size == 42)
+    ro identity = |x| { return x }
+    ro second = identity
+    ro third = second
+    assert(third("through") == "through")
+    assert(identity("direct") == "direct")
+    ro inner_id = |x| { return x }
+    ro relay = |arg| { return inner_id(arg) }
+    assert(relay("nested") == "nested")
+    ro first_result = first(12)
+    ro word = text("hello")
+    ro total = sum(12, 3)
+    ro choice = choose(2)
+    ro s = simple("second")
+    ro n = outer(3)
+    {
+        ro first = |x| { return x }
+        ro other = first("inner")
+        print("${first_result} ${word} ${total} ${choice} ${s} ${n} ${other} ")
+    }
+    println("${first(19)}")
+}

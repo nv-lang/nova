@@ -49,6 +49,7 @@ mod const_names; // #1488: the type of a module-level `const`/`ro` read by its b
 mod variant_ctor; // #1517: a variant constructor against the sum instance it builds
 mod static_ctor; // #2055: a generic type's bracket-less static constructor with nothing to type it
 mod numeric_change; // #1611: a value does not change numeric kind implicitly (D491)
+mod light_first_use;
 mod light_returns; // #2612: return sites of the current light closure
 mod assign_value; // #1611: `target = value` judged by `assignable`, as a declaration
 pub(crate) mod loop_exit_const; // №2593: a `loop` value is its exits; a constant integer expression is its value
@@ -4794,6 +4795,9 @@ struct TypeCheckCtx<'a> {
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
+    /// D22: only unresolved immutable bindings in active lexical blocks.
+    light_bindings: std::cell::RefCell<Vec<light_first_use::LightBinding>>,
+    first_light: std::cell::Cell<Option<ExprId>>,
     /// D485: each break contributes only to the innermost lexical loop.
     f1_loop_breaks: std::cell::RefCell<Vec<LoopExits>>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
@@ -5916,6 +5920,8 @@ impl<'a> TypeCheckCtx<'a> {
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
+            light_bindings: Default::default(),
+            first_light: Default::default(),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
             // №279: empty pattern-variant resolved-sum-name channel; filled
             // during the check walk.
@@ -10692,6 +10698,7 @@ impl<'a> TypeCheckCtx<'a> {
         self.seed_channel_bare_send_hints(b, scope);
         // №2357: handler-literal bindings of this block end with it, like its names.
         let handler_bindings_mark = self.handler_lit_bindings.borrow().len();
+        let light_mark = self.light_bindings.borrow().len();
         for s in &b.stmts {
             self.f1_stmt(s, gs, scope, errors);
         }
@@ -10700,6 +10707,7 @@ impl<'a> TypeCheckCtx<'a> {
             self.f4_check_value(t, scope, errors);
         }
         self.handler_lit_bindings.borrow_mut().truncate(handler_bindings_mark);
+        self.light_bindings.borrow_mut().truncate(light_mark);
         for (n, prev) in snapshot {
             match prev {
                 Some(t) => { scope.insert(n, t); }
@@ -11345,8 +11353,13 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                         // #1657: still a local -- it shadows every outer name.
                         None => {
+                            let site = if !d.mutable && d.ty.is_none() {
+                                self.remember_light(&d.value, scope)
+                            } else {
+                                d.value.span
+                            };
                             scope.remove(&name);
-                            scope.insert(local_shadow_key(&name), TypeRef::Unit(d.value.span));
+                            scope.insert(local_shadow_key(&name), TypeRef::Unit(site));
                         }
                     }
                 } else if let Pattern::Tuple(pats, _) = &d.pattern {
@@ -13382,6 +13395,9 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_variant_ctor_payload(e, gs, scope, errors);
                 // Registry 221.1 №971: the name a constructor call builds.
                 self.check_ctor_callee_declared(e, gs, scope, errors);
+                if trailing.is_none() {
+                    self.bind_first_light_call(func, args, gs, scope, errors);
+                }
                 self.f1_check_call(
                     func, args, trailing.as_ref(), gs, scope, errors, e.id, expected,
                 );
@@ -15820,7 +15836,8 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
                 saved.extend(shadow_bound_names(&unseeded, scope, e.span));
-                let infer_result = params.is_empty() && e.id.is_set()
+                let first_use = self.first_light.get() == Some(e.id);
+                let infer_result = (params.is_empty() || first_use) && e.id.is_set()
                     && expected.is_none()
                     && !self.resolved_types_buf.borrow().contains_key(&e.id);
                 if infer_result && matches!(body, ClosureBody::Block(_)) {
@@ -15837,28 +15854,30 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
                 restore_scope_entries(scope, saved);
-                // 2026-07-02 (tally АТОМ 3b): zero-param truthful-подмножество —
-                // `|| body` без параметров: нечего гадать про params, ret = infer
-                // тела. Гейт §1: primitive non-Unit ret + не упоминает gs.
-                // Полный bidirectional-вывод сигнатур — фаза C6; param'ные
-                // замыкания НЕ аннотируются (гадание params=int — ложь).
-                if e.id.is_set() && params.is_empty() {
+                // D43: non-empty formals are known only on a seeded call.
+                if e.id.is_set() && (params.is_empty() || first_use) {
                     let result = match body {
                         ClosureBody::Expr(be) => self.infer_expr_type(be, scope)
                             .filter(|tr| !typeref_mentions_any(tr, gs))
                             .map(|tr| ResolvedType::from_type_ref(&tr))
-                            .filter(Self::primitive_gate),
-                        ClosureBody::Block(b) if infer_result =>
-                            self.finish_light_returns(b, scope, gs, errors),
+                            .filter(|ty| if first_use { Self::ctor_arg_concrete(ty) } else { Self::primitive_gate(ty) }),
+                        ClosureBody::Block(b) if infer_result => {
+                            self.finish_light_returns(b, scope, gs, errors, first_use)
+                        }
                         _ => None,
                     };
-                    if let Some(rt) = result.filter(|rt| *rt != ResolvedType::Unit) {
+                    let param_types = params.iter()
+                        .map(|p| scope.get(&p.name).map(ResolvedType::from_type_ref))
+                        .collect::<Option<Vec<_>>>();
+                    if let (Some(rt), Some(param_types)) = (
+                        result.filter(|rt| first_use || *rt != ResolvedType::Unit), param_types,
+                    ) {
                         self.resolved_types_buf.borrow_mut().insert(
                             e.id,
                             ResolvedType::Func {
                                 param_isolation: Vec::new(),
                                 return_isolated: false,
-                                params: vec![],
+                                params: param_types,
                                 ret: Box::new(rt),
                                 effects: vec![],
                                 forbid: vec![],

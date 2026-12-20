@@ -804,10 +804,10 @@ struct LocalBindings {
     promoted_records: HashSet<String>,
     promoted_scalars: HashSet<String>,
     pending_record: Option<String>,
-    params: HashMap<String, (Vec<String>, String)>,
-    arrays: HashMap<String, (Vec<String>, String)>,
-    light: HashMap<String, (Vec<String>, Expr)>,
-    returns: HashMap<String, (Vec<String>, String)>,
+    params: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
+    arrays: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
+    light: scoped_bindings::ScopedBindings<(Vec<String>, Expr)>,
+    returns: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
 }
 
 pub struct CEmitter {
@@ -1638,7 +1638,7 @@ pub struct CEmitter {
 
     /// Maps local variable name → (param_c_types, return_c_type) for function-typed parameters.
     /// Used to emit proper function pointer calls for `body(args)` where body is a fn param.
-    fn_param_sigs: HashMap<String, (Vec<String>, String)>,
+    fn_param_sigs: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
     /// [D52-амендмент, ОКНО-5 M-newtype-over-fn-type-unsupported / M-alias-of-
     /// fn-type-not-callable] call-through: name of a declared `type X fn(A) ->
     /// B` newtype OR `type X alias fn(A) -> B` (any alias chain resolving to
@@ -1658,13 +1658,13 @@ pub struct CEmitter {
     /// defaults to nova_int. Maps binding name → (param_names, body_expr). At call sites,
     /// we re-derive param/return types from the actual argument types + body inference
     /// instead of using the nova_int defaults — fixing width collapse for `|v| v`.
-    unanno_light_clos: HashMap<String, (Vec<String>, Expr)>,
+    unanno_light_clos: scoped_bindings::ScopedBindings<(Vec<String>, Expr)>,
     /// Plan 55 Ф.1: maps variable name of `[]fn(P...) -> R` type → element closure
     /// signature `(P_c_tys, R_c_ty)`. Used in `emit_for` so that `for f in fns { f() }`
     /// can register the loop binding in `fn_param_sigs` and route `f()` through
     /// `NOVA_CLOS_CALL_*` / `NovaClosBase` dispatch instead of treating `f` as a free
     /// function name (which previously emitted undefined `nova_fn_f()`).
-    array_param_fn_sigs: HashMap<String, (Vec<String>, String)>,
+    array_param_fn_sigs: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
     /// Plan 14 Ф.3: signature of every top-level user fn (`fn name(...)`).
     /// Используется для emit free-fn-as-value: при `let f = inc` или
     /// `xs.map(inc)` — нужно знать sig чтобы построить thunk и closure.
@@ -1764,7 +1764,7 @@ pub struct CEmitter {
     /// Maps function name → (param_c_tys, ret_c_ty) when the function returns a fn(...) type.
     /// Used to register let-bindings of function-call results in fn_param_sigs.
     fn_returns_fn_sig: HashMap<String, (Vec<String>, String)>,
-    local_fn_returns: HashMap<String, (Vec<String>, String)>,
+    local_fn_returns: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
     /// Registry 221.1 (plan 279 P35): the same signature by the declaration
     /// it was computed from (`FnDecl.span`). `fn_returns_fn_sig` is keyed by
     /// the bare fn name, so for a name two modules declare it keeps the last
@@ -3252,10 +3252,10 @@ impl CEmitter {
             type_set_members: HashMap::new(),
             type_def_value_record_kinds: std::collections::HashSet::new(),
 
-            fn_param_sigs: HashMap::new(),
+            fn_param_sigs: Default::default(),
             fn_newtype_sigs: HashMap::new(),
-            unanno_light_clos: HashMap::new(),
-            array_param_fn_sigs: HashMap::new(),
+            unanno_light_clos: Default::default(),
+            array_param_fn_sigs: Default::default(),
             user_fn_sigs: HashMap::new(),
             free_fn_ret_by_arity: HashMap::new(),
             callback_types: HashMap::new(),
@@ -3271,7 +3271,7 @@ impl CEmitter {
             trailing_block_counter: 0,
             lambda_counter: 0,
             fn_returns_fn_sig: HashMap::new(),
-            local_fn_returns: HashMap::new(),
+            local_fn_returns: Default::default(),
             fn_returns_fn_sig_by_decl: HashMap::new(),
             generic_fns: HashSet::new(),
             generic_types: HashSet::new(),
@@ -30844,6 +30844,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("nova_preempt_check();");
     }
 
+    /// D43: a block restores the outer function ABI along with the local C types.
+    fn enter_local_types(&mut self) -> [scoped_bindings::ScopeMark; 5] {
+        [
+            self.var_types.begin_scope(),
+            self.fn_param_sigs.begin_scope(),
+            self.array_param_fn_sigs.begin_scope(),
+            self.local_fn_returns.begin_scope(),
+            self.unanno_light_clos.begin_scope(),
+        ]
+    }
+
+    fn leave_local_types(&mut self, saved: [scoped_bindings::ScopeMark; 5]) {
+        let [vars, fns, arrays, returns, light] = saved;
+        self.var_types.restore(vars);
+        self.fn_param_sigs.restore(fns);
+        self.array_param_fn_sigs.restore(arrays);
+        self.local_fn_returns.restore(returns);
+        self.unanno_light_clos.restore(light);
+    }
+
     /// [race-198 class-closure 2026-07-13] Per-function scoping for the two
     /// shared inference-override maps (`closure_param_type_overrides`,
     /// `pattern_binding_overrides`). Both are consulted FIRST — before
@@ -33831,7 +33851,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// exactly what the per-iteration safepoint prevents).
     fn emit_loop_body_inline_ex(&mut self, body: &Block, skip_preempt: bool) -> Result<(), String> {
         // Restore the outer bindings when the loop body closes (reg 2004).
-        let saved_var_types = self.var_types.begin_scope();
+        let saved_local_types = self.enter_local_types();
         let saved_ref_params = self.ref_params.begin_scope();
         self.loop_scope_floor.push(self.defer_scopes.len());
         let block_id = self.enter_defer_scope(body, true);
@@ -33855,7 +33875,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         self.leave_defer_scope(block_id);
         self.loop_scope_floor.pop();
-        self.var_types.restore(saved_var_types);
+        self.leave_local_types(saved_local_types);
         self.ref_params.restore(saved_ref_params);
         Ok(())
     }
@@ -51652,7 +51672,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Same block-scope restore as `emit_block_expr`: a `let` whose name
         // shadows an outer binding of a DIFFERENT type must not overwrite the
         // outer binding's type once this `{ }` closes (reg 2004).
-        let saved_var_types = self.var_types.begin_scope();
+        let saved_local_types = self.enter_local_types();
         let saved_ref_params = self.ref_params.begin_scope();
         let block_id = self.enter_defer_scope(block, false);
         // Plan 125: detect divergence BEFORE emitting stmts (helper inspects
@@ -51701,7 +51721,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Cleanup AFTER assigning result (defer should not affect tmp).
         self.leave_defer_scope(block_id);
-        self.var_types.restore(saved_var_types);
+        self.leave_local_types(saved_local_types);
         self.ref_params.restore(saved_ref_params);
         Ok(())
     }
@@ -52820,7 +52840,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // 'nova_str'" (std/src/runtime/fmt_buf/core_test.nv, D102 Ф.4R §10R-Д3
         // gate). Standalone repro:
         // spec_tests/conformance/standalone/freefn_named_default_arg_shift.nv.
-        let saved_var_types = self.var_types.begin_scope();
+        let saved_local_types = self.enter_local_types();
         // [M-value-record-param-default-after-indirection] (ICE-пачка п.3):
         // `ref_params` shares the exact same block-scoped-shadow hazard as
         // `var_types` above (see the `[M-callnorm-free-fn-name-collision]`
@@ -52885,7 +52905,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if block.is_unsafe { self.unsafe_depth -= 1; }
         self.indent -= 1;
         self.line("}");
-        self.var_types.restore(saved_var_types);
+        self.leave_local_types(saved_local_types);
         self.ref_params.restore(saved_ref_params);
         Ok(tmp)
     }
@@ -54306,7 +54326,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 20 Ф.4/Ф.8: match-arm body — defer scope.
                 // Trailing value присваивается ПОСЛЕ defer cleanup.
                 // Same block-scope restore as emit_block_into (reg 2004).
-                let saved_var_types = self.var_types.begin_scope();
+                let saved_local_types = self.enter_local_types();
                 let saved_ref_params = self.ref_params.begin_scope();
                 let block_id = self.enter_defer_scope(b, false);
                 for stmt in &b.stmts {
@@ -54328,7 +54348,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 self.leave_defer_scope(block_id);
-                self.var_types.restore(saved_var_types);
+                self.leave_local_types(saved_local_types);
                 self.ref_params.restore(saved_ref_params);
             }
         }
