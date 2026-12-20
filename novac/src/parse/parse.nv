@@ -49,6 +49,7 @@ type Cursor {
     /// block, not as `x { ... }`. Set for the head expression only; block
     /// bodies parse with it clear.
     no_ctor bool
+    in_fail_arm bool /// parse nested interrupt statements inside a Fail arm
     /// How deep the expression recursion currently is (#807/#808). Without it
     /// 513 nested parens were accepted in silence and 2500 killed the process
     /// with a stack overflow -- and the header of this file promises that
@@ -246,7 +247,7 @@ fn Cursor @minus_before_literal() -> bool =>
 export fn parse(toks []Token) -> Node
     requires toks.len() > 0, "parse: the token stream is Eof-terminated by lex and can never be empty"
 {
-    mut p = Cursor { toks, i: 0, no_ctor: false, next_id: 0, depth: 0, depth_told: false }
+    mut p = Cursor { toks, i: 0, in_fail_arm: false, no_ctor: false, next_id: 0, depth: 0, depth_told: false }
     mut items = []Node.new()
     // FILE ATTRIBUTES COME BEFORE THE HEADER (D99 "Position", D371): `#prelude(
     // core, runtime)`, `#no_prelude`, `#allow(shadow)`, `#cfg(..)`, `#doc ".."`,

@@ -91,7 +91,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                      arm_pos bool = false, handler_param bool = false,
                      handler_pos bool = false, if_branch bool = false,
                      if_tail bool = false, scrut_pos bool = false, closure_pos bool = false,
-                     extern_sig bool = false) -> () {
+                     extern_sig bool = false, with_init bool = false) -> () {
     match n {
         Leaf(t) => @report_if_error_token(t)
         Branch { kind, children, .. } => {
@@ -539,14 +539,10 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     }
                 }
                 WithStmt => {
-                    // READ and TYPED (E4 wave, 274.11): the statement's own
-                    // doors -- binding resolution and the handler-value rule
-                    // -- live in `@type_stmt`; the walk's only job here is
-                    // to descend, giving the body Block its statement
-                    // position exactly like IfStmt does. A malformed binding
-                    // piece is an Err child and is reported by the generic
-                    // Err branch (check/check.nv:184), the same division
-                    // the if/while arms use.
+                    if !stmt_pos && !with_init {
+                        @report_with_gap(children, "use a value `with` in a local binding")
+                        return
+                    }
                 }
                 HandlerLit => {
                     // READ and TYPED (E4 wave, 274.11): the literal's own
@@ -567,6 +563,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // passed in silence, a legal literal died in an ICE. The
                     // gate is the RecordCtor/IfExpr shape: one flag, computed
                     // where the position is, and a named refusal elsewhere.
+                    if @reject_supervisor_exit(children) { return }
                     if !handler_pos {
                         @report_first_leaf_of(children, HANDLER_LIT_POSITION_MSG)
                         return
@@ -704,7 +701,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     }
                     if typed && is_ty(@declared_local_type(children)) {
                         @walk(children[1])
-                        @walk(children[children.len() - 1], init_pos: true, handler_pos: true, closure_pos: true)
+                        @walk(children[children.len() - 1], init_pos: true,
+                              handler_pos: true, closure_pos: true, with_init: true)
                         return
                     } else if children.len() > 4 {
                         // THE NAME IS READ AND JUDGED, not just the shape: the
@@ -730,7 +728,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     mut i = 0
                     for c in children {
                         @walk(c, init_pos: i == children.len() - 1,
-                              closure_pos: i == children.len() - 1, handler_pos: i == children.len() - 1)
+                              with_init: i == children.len() - 1, closure_pos: i == children.len() - 1,
+                              handler_pos: i == children.len() - 1)
                         i += 1
                     }
                     return
@@ -751,6 +750,10 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 ThrowStmt => {
                     // The statement parser requires one payload. Type it in
                     // the enclosing Fail context, including its lexical names.
+                    @walk(children[1], init_pos: true)
+                    return
+                }
+                InterruptStmt => {
                     @walk(children[1], init_pos: true)
                     return
                 }

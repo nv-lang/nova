@@ -129,6 +129,26 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         @type_block(branch_children(st)[1])
     } else if k == NodeKind.ConsumeReceiver {
         @record(st, @ctx.prims.unit_id)
+    } else if k == NodeKind.InterruptStmt {
+        // Resolve names before leaving the handler. Numeric literals wait
+        // for the type of the with body, which determines their width (D489).
+        ro op = branch_children(st)[1]
+        ro before = @out.len()
+        @type_expr(op)
+        if @out.len() > before { return }
+        match lit_arg_of(op) {
+            IntLitArg | FloatLitArg => {
+                // @type_with_value checks the literal against the body type.
+            }
+            NotLit => {
+                ro t = @tail_type_of(op, TypeRead.Tail)
+                if is_ty(t) {
+                    @record(op, t)
+                } else {
+                    @reject_first_leaf_of([]Node.of(op), WITH_VALUE_NO_OPERAND_MSG)
+                }
+            }
+        }
     } else if k == NodeKind.ThrowStmt {
         @type_throw(st)
     } else if k == NodeKind.RetStmt {

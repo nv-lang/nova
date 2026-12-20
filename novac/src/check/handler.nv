@@ -36,13 +36,15 @@ module novac.check
 import ../tree.{Node, NodeKind, no_node}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
-import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD}
+import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD, SUPERVISOR_EFFECT}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
-import ../sem.{param_type_at, ty_of_type_ref}
+import ../sem.{param_type_at, ty_of_type_ref, call_callee_text}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
 import ../sem.{applied_args, subst_type, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
+
+const FAIL_RETURN_MSG = "a Fail handler cannot return normally. Use `interrupt` or rethrow the error (D31, E_FAIL_HANDLER_RETURN)"
 
 /// ONE handler literal: resolve the effect name, judge every op against
 /// the effect's schema, record the literal's own type (`Effect[Fs]` -- the
@@ -106,7 +108,7 @@ fn Checker mut @type_handler_lit(e Node) -> () {
 /// resolving door so that door stays the with-arm's statement-match shape.
 fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId) -> () {
     ro schema = @ctx.effects.def_of(name) ?? ice_at(
-        "novac/src/check/handler.nv:108",
+        "novac/src/check/handler.nv:110",
         "check: an effect declaration with no op schema reached the handler-literal typist")
     ro before = @out.len()
     // THE CAPTURE MARK (E.9 step 3): every binding that exists now is
@@ -147,7 +149,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // declared `Effect[Fs]` with that malformed name in the sentence. The
     // with slot never noticed: its rule admits every application kind.
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-        "novac/src/check/handler.nv:149",
+        "novac/src/check/handler.nv:151",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
     @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)))
 }
@@ -481,7 +483,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
     ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
-        "novac/src/check/handler.nv:483",
+        "novac/src/check/handler.nv:485",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {
         @report_first_leaf_of(branch_children(lit), HANDLER_LAMBDA_MULTI_OP_MSG)
@@ -498,6 +500,10 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     // SILENT-OK: a literal with no body is the parser's recovery marker.
     if kids.len() < 2 { return }
     ro body = kids[kids.len() - 1]
+    if eff_name == FAIL_EFFECT && returns_from_handler(body) {
+        @reject_first_leaf_of(kids, FAIL_RETURN_MSG)
+        return
+    }
     ro before = @out.len()
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(lit.id_of())
@@ -549,6 +555,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         ro unitish = @returns_unit(ret) || is_never_ty(@ctx.tys, ret)
         @ret_unit = unitish
         match body.kind_of() {
+            NodeKind.InterruptStmt => @type_stmt(body)
             NodeKind.Block => {
                 if unitish {
                     @tail_value_body = no_node()
@@ -568,8 +575,8 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
                 } else if explicit_exit {
                     @judge_return(body, @tail_type_of(body, TypeRead.Tail))
                 } else if unitish {
-                    // Legacy implicit handler exits still run for effect only.
-                    // Oracle 0.1.17 rejects normal completion of Fail (#2332).
+                    // Fail's never result is checked for normal completion below.
+                    // A unit operation has no return value to compare.
                 } else {
                     @judge_return(body, @tail_type_of(body, TypeRead.Tail))
                 }
@@ -585,6 +592,10 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     if @out.len() > before { return }
+    if eff_name == FAIL_EFFECT && !bare_fail_exit(lit) && !@fail_exit(body) {
+        @reject_first_leaf_of(kids, FAIL_RETURN_MSG)
+        return
+    }
     // THE HANDLER VALUE'S TYPE: the handler-type application `Effect[E]`,
     // the same term the handler literal records (one concept, one term) --
     // with the effect's OWN term, the application on the left when written,
@@ -592,7 +603,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:594",
+                "novac/src/check/handler.nv:605",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
             @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))
@@ -613,4 +624,34 @@ fn Checker mut @handler_can_escape(lit Node) -> bool {
         }
     }
     true
+}
+
+/// D416 section 3. Leaving the supervisor drive loop early would abandon
+/// live children. Check the operation bodies during the shape walk, even in
+/// tests that do not participate in this compilation unit's type pass.
+fn Checker mut @reject_supervisor_exit(kids []Node) -> bool {
+    if kids.len() < 3 || kids[1].kind_of() != NodeKind.LeafNode ||
+            leaf_text(kids[1]) != SUPERVISOR_EFFECT { return false }
+    for child in kids {
+        if child.kind_of() == NodeKind.HandlerOp && @supervisor_exit(child) { return true }
+    }
+    false
+}
+
+/// Inside a Fail arm the parser records an interrupt statement. Elsewhere
+/// the reserved word still has the syntax of a bare name or a call.
+fn Checker mut @supervisor_exit(n Node) -> bool {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode || k == NodeKind.HandlerLit { return false }
+    ro kids = branch_children(n)
+    if k == NodeKind.InterruptStmt || (k == NodeKind.Name && leaf_text(kids[0]) == INTERRUPT_WORD) ||
+            (k == NodeKind.Call && call_callee_text(kids) == INTERRUPT_WORD) {
+        @reject_first_leaf_of(kids,
+            "an `interrupt` cannot leave a Supervisor handler with live children (D416, E_SUPERVISOR_HANDLER_INTERRUPT)")
+        return true
+    }
+    for child in kids {
+        if @supervisor_exit(child) { return true }
+    }
+    false
 }

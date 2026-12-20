@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d61_handler_record_neg
+
+type Flail { n int }
+fn main() {
+    with Flail = |e| { println("body") } { println("ok") }
+}

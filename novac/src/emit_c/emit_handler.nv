@@ -399,16 +399,15 @@ fn Emitter mut @emit_hlam_op_fn(n int, lit Node, sig EffectOpSig, has_caps bool)
     } else {
         // Any other effect's lambda takes its parameters as the slot passes them.
     }
-    // A `Fail` handler answers `nova_unit` (`@is_fail_lambda`): its body runs for
-    // its effect, an expression body included -- evaluated, the value dropped,
-    // the same as a statement expression. The schema's `never` is the operation's
-    // type, not the arm's: the arm returns, and the dispatch then unwinds (D65).
+    // A Fail handler has the slot's unit ABI. Its arm leaves through the
+    // interrupt frame with an explicit result or a unit exit.
+    // The operation itself still has the schema's never type (D65).
     ro ret = if @is_fail_lambda(lit) { @ctx.prims.unit_id } else { subst_type(@ctx, sig.ret_id, @hlam_args(lit)) }
     @lo.ir = FnBuilder.new(ret)
     @lo.seed_source_bindings(lit)
     @cur_lit = n
     if @is_fail_lambda(lit) && body.kind_of() != NodeKind.Block {
-        @lo.ir.eval(body)
+        @lo.lower_stmt(body)
     } else {
         @lower_op_body(body, ret)
     }

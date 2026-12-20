@@ -12,7 +12,7 @@ import ../types.{TyId, is_ty, no_ty}
 import ../builtins.{BuiltinType, FAIL_EFFECT, INTERRUPT_WORD, TypeKind}
 import ../sem.{decl_of_ty, raw_row, is_value_record, expr_leaf_name, slot_binding_in, ctor_field_name}
 import ../sem.{leaf_text, lit_admits, first_ident_of, branch_children, ty_of_type_ref}
-import ../sem.{is_any_ty, ty_source_name}
+import ../sem.{is_any_ty, ty_source_name, is_never_ty, arm_body_at, iflet_body_at, iflet_else_at, CalleeTarget}
 
 /// The parser preserves the three leaves of a trailing interrupt ().
 fn fail_interrupt_at(b []Node) -> int {
@@ -237,4 +237,65 @@ fn Checker mut @transfer_to_fail(kids []Node, have TyId) -> bool {
     @note_fail_key(have)
     @chan.layout_types.push(have)
     true
+}
+
+/// D31 and D61: returning from a Fail handler is different from leaving
+/// the enclosing with. A nested callable owns its own return statements.
+fn returns_from_handler(n Node) -> bool {
+    ro k = n.kind_of()
+    if k == NodeKind.RetStmt { return true }
+    if k == NodeKind.LeafNode || k == NodeKind.HandlerOp || k == NodeKind.ClosureLit ||
+            k == NodeKind.SpawnStmt { return false }
+    for child in branch_children(n) {
+        if returns_from_handler(child) { return true }
+    }
+    false
+}
+
+/// Both arms must diverge. In a block, a throw, an interrupt or a call
+/// whose result is never also ends every path reaching that statement.
+fn Checker @fail_exit(n Node) -> bool {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode { return false }
+    if k == NodeKind.InterruptStmt || k == NodeKind.ThrowStmt { return true }
+    if k == NodeKind.WhileStmt { return stmt_terminates(n) }
+    ro parts = branch_children(n)
+    if k == NodeKind.Block {
+        if fail_interrupt_at(parts) >= 0 { return true }
+        for child in parts {
+            if @fail_exit(child) { return true }
+        }
+        return false
+    }
+    if k == NodeKind.IfStmt || k == NodeKind.IfExpr {
+        return parts.len() > 4 && @fail_exit(parts[2]) && @fail_exit(parts[4])
+    }
+    if k == NodeKind.IfLet {
+        ro alt = iflet_else_at(parts)
+        return parts.len() > alt && @fail_exit(parts[iflet_body_at(parts)]) && @fail_exit(parts[alt])
+    }
+    if k == NodeKind.MatchExpr {
+        mut any_arm = false
+        for arm in parts {
+            if arm.kind_of() != NodeKind.MatchArm { continue }
+            ro a = branch_children(arm)
+            match arm_body_at(a) {
+                None => { return false }
+                Some(i) => {
+                    if !@fail_exit(a[i]) { return false }
+                    any_arm = true
+                }
+            }
+        }
+        return any_arm
+    }
+    // A statement call can record only the selected declaration. Its
+    // declared never result closes this path even without a value slot.
+    if is_never_ty(@ctx.tys, @tail_type_of(n, TypeRead.Recorded)) { return true }
+    if (k == NodeKind.Call || k == NodeKind.MethodCall) && @chan.has_callee(n.id_of()) {
+        if CalleeFn(row) = @chan.callee_of(n.id_of()).target {
+            return is_never_ty(@ctx.tys, @ctx.fns.rows[raw_row(row)].ret_id)
+        }
+    }
+    false
 }

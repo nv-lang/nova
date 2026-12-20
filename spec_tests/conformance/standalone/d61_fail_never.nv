@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+module standalone.d61_fail_never
+
+type Alarm enum Blocked
+fn never_here() -> never => panic("not reached")
+fn main() Io -> () {
+    with Fail[Alarm] = |_e| { never_here() } {
+        println(7)
+    }
+}

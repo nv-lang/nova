@@ -39,6 +39,24 @@ fn Lowerer @fail_e_of(hexpr Node) -> TyId {
 /// Block last. The checker accepted every piece before lowering is asked.
 fn Lowerer mut @lower_with(st Node) -> () {
     ro kids = branch_children(st)
+    ro swaps = @with_swaps(st)
+    ro body = kids[kids.len() - 1]
+    if body.kind_of() != NodeKind.Block {
+        ice_at(
+            "novac/src/lower/lower_with.nv:45",
+            "lower: a with statement without its body block reached the lowering")
+    }
+    ro c = @ir.begin_with(swaps)
+    @lower_block_stmts_fn(body, false)
+    @ir.end_with(c)
+}
+
+/// The bindings of a `with`, read once for both positions (the statement and
+/// the value form): the handler of each binding placed in a local of its own,
+/// in the order the source writes them. The checker accepted every piece before
+/// the lowering is asked.
+fn Lowerer mut @with_swaps(st Node) -> []HandlerSwap {
+    ro kids = branch_children(st)
     mut swaps = []HandlerSwap.new()
     mut bi = 1
     while bi + 2 < kids.len() {
@@ -49,17 +67,17 @@ fn Lowerer mut @lower_with(st Node) -> () {
         // schema's frame, not part of the effect's identity here.
         if nm.kind_of() != NodeKind.EffectItem {
             ice_at(
-                "novac/src/lower/lower_with.nv:51",
+                "novac/src/lower/lower_with.nv:69",
                 "lower: a with binding without its effect item reached the lowering")
         }
         ro hj = bi + 1
         if hj + 1 >= kids.len() {
-            ice_at("novac/src/lower/lower_with.nv:57", "lower: a with binding has no handler value")
-            return
+            ice_at("novac/src/lower/lower_with.nv:75", "lower: a with binding has no handler value")
+            return swaps
         }
         if kids[hj].kind_of() != NodeKind.LeafNode || leaf_text(kids[hj]) != "=" {
-            ice_at("novac/src/lower/lower_with.nv:61", "lower: a with binding has no assignment token")
-            return
+            ice_at("novac/src/lower/lower_with.nv:79", "lower: a with binding has no assignment token")
+            return swaps
         }
         ro hexpr = kids[hj + 1]
         // The handler, evaluated ONCE into a local of its own type -- the
@@ -91,15 +109,7 @@ fn Lowerer mut @lower_with(st Node) -> () {
             // No `,`: the next child is the body, and the loop ends on its own.
         }
     }
-    ro body = kids[kids.len() - 1]
-    if body.kind_of() != NodeKind.Block {
-        ice_at(
-            "novac/src/lower/lower_with.nv:96",
-            "lower: a with statement without its body block reached the lowering")
-    }
-    ro c = @ir.begin_with(swaps)
-    @lower_block_stmts_fn(body, false)
-    @ir.end_with(c)
+    swaps
 }
 
 /// `supervised { body }` (E.9 step 4): the scope opened, the body lowered, the
@@ -181,4 +191,41 @@ export fn Lowerer mut @lower_sup_body_eager(body Node, q int) -> () {
     ro at = @ir.push_sup_scope(q)
     @lower_block_stmts_fn(body, false)
     @ir.pop_sup_scope(at)
+}
+
+/// A `with` in VALUE position (D61 section 10): `ro x = with Fail[E] = |_e| {
+/// ...; interrupt v } { ...; tail }`. ONE temporary of the `with` expression's
+/// type: the body's tail fills it on the normal path, the interrupt landing
+/// reads the frame into it on the other (`@end_with`), and a landing through
+/// the Fail frame alone leaves it at its zero -- the checker held the handler
+/// to one final `interrupt`, so that path means the arm did not answer. The
+/// scope is the statement form's own: the body runs exactly once, under the
+/// frame's test, and the join restores the handlers and pops both frames on
+/// every exit, the fall-through and the landing alike. The temporary is handed
+/// back for the caller to copy from.
+fn Lowerer mut @lower_with_value(st Node, ty TyId) -> Local {
+    ro kids = branch_children(st)
+    ro body = kids[kids.len() - 1]
+    if body.kind_of() != NodeKind.Block {
+        ice_at(
+            "novac/src/lower/lower_with.nv:210",
+            "lower: a value with without its body block reached the lowering")
+    }
+    ro swaps = @with_swaps(st)
+    // Zeroed because one landing writes nothing into it (the reason above).
+    ro t = @ir.temp(ty)
+    @ir.declare_zeroed(t)
+    ro c = @ir.begin_with_value(swaps, t)
+    @lower_block_stmts_value(body, t)
+    @ir.end_with(c)
+    t
+}
+
+/// Lower the operand like a throw payload, including any branch or construction.
+/// Both expression arms and the last statement of a block use this path.
+fn Lowerer mut @lower_interrupt(st Node) -> () {
+    ro op = branch_children(st)[1]
+    ro value = @ir.temp(@out.type_of(op.id_of()))
+    @lower_place(op, value)
+    @ir.cur.push(Stmt.InterruptValue(value))
 }

@@ -45,6 +45,7 @@ export type WithCtx value {
     cond IfCtx /// the `setjmp` test around the body
     scope int /// the scope's depth, checked at close
     landed IfCtx /// the fail frame's own test around the interrupt one, for a `with Fail` (registry 221.1 No.2052); `cond` itself for any other `with`
+    value Local /// the VALUE form's temporary (D61 section 10): the interrupt landing reads the frame into it; `no_local()` for the statement form, whose landing reads nothing
 }
 
 /// Opens a `with` (E.9 step 2): each handler is installed into its effect's
@@ -56,6 +57,30 @@ export type WithCtx value {
 /// handler is a record installed for a dynamic extent and removed on ANY exit
 /// of it; Go's `defer` placement for the "every exit" rule.
 export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
+    @open_with(swaps, no_local())
+}
+
+/// Opens a `with` in VALUE position (D61 section 10): `@begin_with`, and the
+/// interrupt frame's test gets an ELSE -- the landing, where the frame's value
+/// is read into `value` (`@end_with`). A with that binds no `Fail` has no arm
+/// to interrupt from: the checker refused it, so reaching here is an ice.
+fn FnBuilder mut @begin_with_value(swaps []HandlerSwap, value Local) -> WithCtx {
+    for s in swaps {
+        if s.owner >= 0 {
+            return @open_with(swaps, value)
+        } else {
+            // Not a `Fail` binding: the next one may be.
+        }
+    }
+    ice_at(
+        "novac/src/lower/ir_with.nv:75",
+        "lower: a value with that binds no Fail reached the lowering")
+    @open_with(swaps, value)
+}
+
+/// `begin_with` and `begin_with_value` differ in one fact -- whether the
+/// interrupt frame's landing reads a value -- and this is the one body both run.
+fn FnBuilder mut @open_with(swaps []HandlerSwap, value Local) -> WithCtx {
     // A binding of `Fail` makes the `with` an owner (registry 221.1 No.2052): its
     // handler's dispatch ends in a longjmp, which needs a frame of its own to land
     // in -- the oracle's fail frame under the interrupt one. The frames are
@@ -75,7 +100,10 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
     } else {
         // Any other `with` has no fail frame to push.
     }
-    @cur.push(Stmt.PushFrame(f))
+    ro fail = if owns { f } else { 0 - 1 }
+    @protect_jump_locals()
+    ro scope = WithScope { swaps, frame: f, @loops, sup: 0 - 1, fail }
+    @cur.push(Stmt.PushFrame(scope))
     for s in swaps {
         @cur.push(Stmt.SetHandler(s))
     }
@@ -89,22 +117,40 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
     mut c = landed
     if owns {
         // Under the fail frame: the interrupt frame's own test, as for every `with`.
-        c = @begin_if(Cond.FrameEntered(f), ElseShape.NoElse)
+        // The VALUE form's landing is the frame's own else branch (D61 section 10).
+        mut els = ElseShape.NoElse
+        if raw_local(value) >= 0 {
+            els = ElseShape.Braced
+        } else {
+            // The statement form: the frame's test has no else branch.
+        }
+        c = @begin_if(Cond.FrameEntered(f), els)
     } else {
         // The body's test is the landed one: nothing opens under it.
     }
-    ro fail = if owns { f } else { 0 - 1 }
-    @scopes.push(WithScope { swaps, frame: f, @loops, sup: 0 - 1, fail })
-    WithCtx { cond: c, scope: @scopes.len() - 1, landed }
+    @scopes.push(scope)
+    WithCtx { cond: c, scope: @scopes.len() - 1, landed, value }
 }
 
 /// Closes a `with`: the body falls through to the join, where the handlers
 /// are restored in reverse and the frame is popped -- also the path an
 /// interrupt (a longjmp into the frame) takes.
 export fn FnBuilder mut @end_with(c WithCtx) -> () {
+    // THE INTERRUPT LANDING OF A VALUE WITH (D61 section 10): the arm's
+    // `interrupt v` longjmp'd into the interrupt frame, so the body's tail
+    // never ran -- the frame's value is the construct's value, read HERE, in
+    // the else branch of the frame's test; the fall-through keeps what the
+    // tail placed. A with that landed through its Fail frame only (the arm
+    // returned, the runtime unwound) leaves the temporary at its zero.
+    if raw_local(c.value) >= 0 {
+        @begin_else(c.cond)
+        @cur.push(Stmt.Landed(@scopes[c.scope].frame, c.value))
+    } else {
+        // The statement form: the frame's test has no else branch.
+    }
     @end_if(c.cond)
     if @scopes.len() - 1 != c.scope {
-        ice_at("novac/src/lower/ir_with.nv:107", "lower: a with scope closed out of order")
+        ice_at("novac/src/lower/ir_with.nv:153", "lower: a with scope closed out of order")
     }
     @leave_scope(c.scope)
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the
@@ -231,4 +277,42 @@ export fn FnBuilder mut @spawn_site(node NodeId) -> () {
 /// narrowed name at the head of its then-branch (D54, E.9 step 4b).
 export fn FnBuilder mut @unbox_any(dest Local, subject Node) -> () {
     @cur.push(Stmt.Assign(AssignStmt { dest, src: Rvalue.AnyData(subject) }))
+}
+
+/// The high-water mark of the builder's C-name counter -- the number the
+/// emitter folds back into `@fresh_uniq` after lowering a body of its own.
+export fn FnBuilder @frames_now() -> int => @frames
+
+/// Continue the numbering from `to`: the named scopes and frames lowered after
+/// this point cannot repeat a name a nested body already took.
+export fn FnBuilder mut @bump_frames(to int) -> () {
+    if to > @frames {
+        @frames = to
+    } else {
+        // Already at or above the mark: nothing to skip.
+    }
+}
+
+/// Keep source assignments visible on both sides of longjmp (C11 7.13.2.1).
+/// A frame can only cross locals already declared. Give each such mutable
+/// binding a stable cell once, even if several nested handlers refer to it.
+/// The pointer itself stays unchanged and address-taking keeps its usual ABI.
+fn FnBuilder mut @protect_jump_locals() -> () {
+    while @jump_locals.len() > 0 {
+        ro i = raw_local(@jump_locals[@jump_locals.len() - 1])
+        ro _ = @jump_locals.pop()
+        ro d = @locals[i]
+        @locals[i] = LocalDecl {
+            ty: d.ty, kind: d.kind, name: "(*${d.name})", cell: d.name, decl_at: d.decl_at
+        }
+    }
+}
+
+/// A later sibling block cannot mutate bindings that went out of scope.
+/// Only the still pending suffix can contain locals from this block.
+fn FnBuilder mut @forget_jump_locals(mark int) -> () {
+    while @jump_locals.len() > 0 {
+        if raw_local(@jump_locals[@jump_locals.len() - 1]) < mark { break }
+        ro _ = @jump_locals.pop()
+    }
 }

@@ -88,6 +88,7 @@ fn Lowerer mut @bind_pair_temp(init Node, pt TyId) -> Local {
 /// tail=true: the LAST expression statement of an int fn body is its return
 /// value (Nova tail-expression semantics; arithmetic.nv relies on it).
 export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
+    ro local_mark = @ir.locals.len()
     ro kids = branch_children(b)
     mut left = false
     mut cleaned = false
@@ -151,6 +152,7 @@ export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
     } else {
         // `@lower_exit_value` placed them.
     }
+    @ir.forget_jump_locals(local_mark)
 }
 
 /// A proven direct scope cannot jump out before a registration. Run
@@ -180,6 +182,7 @@ fn Lowerer mut @lower_direct_defers(b Node, kids []Node, end int) -> () {
 /// and widening its signature would need its own both-ways proof on that
 /// unrelated path -- this door touches nothing there, by construction.
 fn Lowerer mut @lower_block_stmts_value(b Node, dest Local) -> () {
+    ro local_mark = @ir.locals.len()
     ro kids = branch_children(b)
     mut last_branch = -1
     mut j = 0
@@ -214,6 +217,7 @@ fn Lowerer mut @lower_block_stmts_value(b Node, dest Local) -> () {
     }
     // The block's end is an exit of what it bound (D432): after its value is placed.
     @lower_cleanups(b.id_of(), ExitOutcome.NormalExit)
+    @ir.forget_jump_locals(local_mark)
 }
 
 /// A tail `if` laid down as a VALUE: a zero-initialised temporary, both
@@ -294,6 +298,7 @@ fn Lowerer mut @lower_if_let_value(n Node, res_t TyId) -> Local {
 /// block, and its value is whatever its last statement produces -- so the
 /// block has to be walked, and only its tail turned into an assignment.
 fn Lowerer mut @lower_block_value(b Node, t Local) -> () {
+    ro local_mark = @ir.locals.len()
     ro kids = branch_children(b)
     mut last_branch = -1
     mut j = 0
@@ -321,10 +326,11 @@ fn Lowerer mut @lower_block_value(b Node, t Local) -> () {
         }
         j += 1
     }
+    @ir.forget_jump_locals(local_mark)
 }
 
-/// Emit one statement by node kind (call/if/while/return/bind/assign/for/expr).
-fn Lowerer mut @lower_stmt(st Node) -> () {
+/// Lower one statement in a block or a single-expression Fail arm.
+export fn Lowerer mut @lower_stmt(st Node) -> () {
     ro k = st.kind_of()
     // A call holding D476 temporaries (an affine value handed to a view): its
     // arguments laid down, the call run, the temporaries cleaned (ir_cleanup.nv).
@@ -398,6 +404,8 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
     } else if k == NodeKind.ConsumeReceiver {
         // The ownership transition has no runtime operation (D432).
         return
+    } else if k == NodeKind.InterruptStmt {
+        @lower_interrupt(st)
     } else if k == NodeKind.ThrowStmt {
         ro payload = branch_children(st)[1]
         ro value = @ir.temp(@out.type_of(payload.id_of()))
@@ -499,7 +507,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:502", "emit: statement kind outside the subset")
+        ice_at("novac/src/lower/lowering.nv:510", "emit: statement kind outside the subset")
     }
 }
 
@@ -523,6 +531,11 @@ fn Lowerer mut @lower_bind(st Node) -> () {
         @ir.copy(l, previous)
     } else {
         @lower_place(init, l)
+    }
+    if leaf_kind(kids[0]) == TokenKind.KwMut {
+        @ir.jump_locals.push(l)
+    } else {
+        // Only a mutable binding can be changed between the save and the jump.
     }
     // An exit below may clean this value (D432): the statement names its local -- and,
     // cleaned on some paths only, its drop flag (s5): zero here, set by each move.
@@ -648,7 +661,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:651", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice_at("novac/src/lower/lowering.nv:664", "emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 
@@ -886,6 +899,13 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
         return Some(@lower_if_let_value(e, ty))
     }
     if k == NodeKind.Unsafe { return Some(@lower_unsafe_value(e, ty)) }
+    if k == NodeKind.WithStmt {
+        // A `with` in VALUE position (D61 section 10): the scope of the
+        // statement form, the body's tail laid into a temporary, and the
+        // interrupt landing reading the frame into that same temporary
+        // (lower_with.nv).
+        return Some(@lower_with_value(e, ty))
+    }
     None
 }
 

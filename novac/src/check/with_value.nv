@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: the Fail handler binding in check/with_typing.nv, extended to D61 section 10.
+// Role: type a binding initialized by a with-expression. The handler block
+// ends with one interrupt. The normal tail and that exit share one type.
+// Used by: check/binds.nv and check/with_typing.nv.
+// Guarded by: acceptance with spec_tests/conformance/standalone/d61_interrupt_value.nv.
+
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../builtins.{FAIL_EFFECT}
+import ../sem.{branch_children, leaf_text, first_ident_of, is_int_prim, ty_source_name}
+import ../types.{is_ty, no_ty}
+
+const WITH_VALUE_NO_TAIL_MSG = "a value `with` needs a body whose last statement is a value (D61 section 10)"
+const WITH_VALUE_NO_OPERAND_MSG = "the operand of `interrupt` has no type to compare to its `with` (D61 section 10)"
+
+/// The supported form is determined by the handler and the frame ABI.
+/// Each refusal says which part of the shape does not fit.
+fn Checker mut @report_with_gap(kids []Node, reason str) -> () {
+    @report_first_leaf_of(kids, "outside the subset: ${reason} (E5, D61 section 10)")
+}
+
+/// Does this node hold an `interrupt` statement anywhere below it?
+fn with_holds_interrupt(n Node) -> bool {
+    if n.kind_of() == NodeKind.InterruptStmt { return true }
+    if n.kind_of() == NodeKind.LeafNode || n.kind_of() == NodeKind.WithStmt { return false }
+    for c in branch_children(n) {
+        if with_holds_interrupt(c) { return true }
+    }
+    false
+}
+
+/// Type a `with` standing as a VALUE in a binding initializer (D61 section
+/// 10). The handler is typed by the statement form's own doors first, so the
+/// arm's `interrupt` operands are typed; the body is then typed as a value
+/// body and its tail's type is `W`; every operand is held to `W` exactly.
+/// The construct's recorded type is `W`.
+fn Checker mut @type_with_value(st Node) -> () {
+    ro kids = branch_children(st)
+    // `with`, the effect item, `=`, the handler, the body: five children.
+    if kids.len() != 5 || kids[1].kind_of() != NodeKind.EffectItem ||
+            kids[2].kind_of() != NodeKind.LeafNode || leaf_text(kids[2]) != "=" {
+        @report_with_gap(kids, "a value `with` needs one binding")
+        return
+    }
+    ro hmark = @out.len()
+    ro expected = @value_expect
+    @value_expect = no_ty()
+    @type_with_stmt(st, handlers_only: true)
+    @value_expect = expected
+    if @out.len() > hmark {
+        // SILENT-OK: the handler refused itself (an unknown `E`, another
+        // parameter count); asking for the arm's shape would be the second
+        // death over the same cause.
+        return
+    }
+    ro nm = kids[1]
+    ro nk = branch_children(nm)
+    ro name = first_ident_of(nm)
+    if name != FAIL_EFFECT || nk.len() < 2 {
+        @report_with_gap(nk, "a value `with` binds `Fail[E]` with its error type written out")
+        return
+    }
+    ro hexpr = kids[3]
+    if hexpr.kind_of() != NodeKind.ClosureLit {
+        @report_with_gap([]Node.of(hexpr), "a value `with` requires a handler lambda")
+        return
+    }
+    ro lk = branch_children(hexpr)
+    if lk.len() < 3 {
+        @report_with_gap(lk, "a handler lambda needs a body")
+        return
+    }
+    ro arm = lk[lk.len() - 1]
+    if arm.kind_of() != NodeKind.InterruptStmt && arm.kind_of() != NodeKind.Block {
+        @report_with_gap(lk, "a value Fail arm currently needs an explicit `interrupt`")
+        return
+    }
+    // THE ARM'S SHAPE: the block's LAST statement is its only `interrupt`,
+    // and none hides under another statement -- so every way the arm can end
+    // answers with a value of `W`, and never one of a different branch.
+    ro bkids = if arm.kind_of() == NodeKind.Block { branch_children(arm) } else { []Node.of(arm) }
+    ro last = last_branch_of(bkids)
+    mut top = []Node.new()
+    mut nested = 0
+    for c in bkids {
+        if c.kind_of() == NodeKind.InterruptStmt {
+            top.push(c)
+        } else if c.kind_of() != NodeKind.LeafNode && with_holds_interrupt(c) {
+            nested += 1
+        } else {
+            // A separator, or a statement with no interrupt below it.
+        }
+    }
+    if nested > 0 {
+        @report_with_gap(bkids, "an `interrupt` belongs at the top level, never under another statement")
+        return
+    }
+    if top.len() != 1 || last < 0 || bkids[last].kind_of() != NodeKind.InterruptStmt {
+        @report_with_gap(bkids, "a handler block ends in exactly one `interrupt` with a value")
+        return
+    }
+    ro body = kids[4]
+    if body.kind_of() != NodeKind.Block {
+        // SILENT-OK: the Err child has a parse diagnostic from `@walk`.
+        return
+    }
+    // A block value has its own tail expectation. Explicit returns still
+    // target the enclosing function. Only the body sees this Fail binding.
+    ro mark = @scope.fail_keys.len()
+    @push_throw_keys(kids)
+    ro bmark = @out.len()
+    ro w = @type_block_value(body, false)
+    while @scope.fail_keys.len() > mark {
+        ro _ = @scope.fail_keys.pop()
+    }
+    if @out.len() > bmark { return }
+    ro bk = branch_children(body)
+    if !is_ty(w) {
+        @reject_first_leaf_of(bk, WITH_VALUE_NO_TAIL_MSG)
+        return
+    }
+    if w != @ctx.prims.bool_id && !is_int_prim(@ctx.tys, w) {
+        @report_with_gap([]Node.of(bk[last_branch_of(bk)]), "a value `with` supports integer types and `bool` only")
+        return
+    }
+    // The body supplies the operand type, including the width of a literal.
+    ro op = branch_children(top[0])[1]
+    ro before = @out.len()
+    ro adapted = @literal_takes(op, w)
+    if @out.len() > before { return }
+    ro t = if adapted { w } else { @tail_type_of(op, TypeRead.Tail) }
+    if !is_ty(t) {
+        @reject_first_leaf_of([]Node.of(op), WITH_VALUE_NO_OPERAND_MSG)
+        return
+    }
+    if t != w {
+        @reject_first_leaf_of([]Node.of(op), "the operand of `interrupt` has type `${ty_source_name(@ctx, t)}`, but the `with` expression's type is `${ty_source_name(@ctx, w)}`: an `interrupt` must match the value of its `with` (D61 section 10, E_INTERRUPT_WITH_TYPE)")
+        return
+    }
+    @record(st, w)
+}

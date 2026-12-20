@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT early
+// EXPECT_STDOUT normal=7
+// EXPECT_STDOUT 42 26 221 false 44
+module standalone.d61_interrupt_value
+
+type Fault enum Broken
+fn attempt(fail_now bool) Fail[Fault] -> int {
+    if fail_now { throw Broken }
+    7
+}
+
+
+fn early(stop bool) -> str {
+    ro r int = with Fail[Fault] = |_e| { interrupt 10 } {
+        if stop { return "early" }
+        attempt(false)
+    }
+    "normal=${r}"
+}
+
+fn item(v []int) -> int => v[0]
+
+fn main() Io -> () {
+    println(early(true))
+    println(early(false))
+    ro a = with Fail[Fault] = |_e| interrupt item([42, 0]) { attempt(true) }
+    ro b = with Fail[Fault] = |_e| {
+        interrupt if true { 26 } else { 6 }
+    } { attempt(true) }
+    ro c u8 = with Fail[Fault] = |_e| { interrupt 220 + 1 } {
+        attempt(true)
+        8
+    }
+    ro d = with Fail[Fault] = |_e| { interrupt false } {
+        attempt(true)
+        true
+    }
+    ro e = with Fail[Fault] = |_e| { interrupt 0 } {
+        ro inner = with Fail[Fault] = |_e| interrupt 43 { attempt(true) }
+        inner + 1
+    }
+    println("${a} ${b} ${c} ${d} ${e}")
+}

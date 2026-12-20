@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SUPERVISOR_HANDLER_INTERRUPT
+module neg.d416_supervisor_nested_interrupt_neg
+
+test "the supervisor cannot abandon live children" {
+    ro _ = with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            if idx == 0 {
+                // nova:expect E_SUPERVISOR_HANDLER_INTERRUPT
+                interrupt 5
+            }
+            Decision.Escalate
+        }
+    } {
+        supervised { spawn { throw 1 } }
+        0
+    }
+}

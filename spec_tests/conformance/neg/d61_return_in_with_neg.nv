@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d61_return_in_with_neg
+
+type MyErr enum Boom
+fn risky(yes bool) Fail[MyErr] -> int {
+    if yes { throw Boom }
+    7
+}
+fn f(yes bool) -> str {
+    ro x int = with Fail[MyErr] = |_e| { interrupt 10 } {
+        if yes { return 2 }
+        risky(false)
+    }
+    "x=${x}"
+}
+fn main() {
+    println(f(true))
+    println(f(false))
+}

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INTERRUPT_WITH_TYPE
+module neg.d61_interrupt_type_neg
+
+type Fault enum Broken
+fn attempt(fail_now bool) Fail[Fault] -> int {
+    if fail_now { throw Broken }
+    7
+}
+
+
+fn main() Io -> () {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- the body yields an integer
+    ro hit = with Fail[Fault] = |_e| { interrupt false } { attempt(true) }
+    println(hit)
+}

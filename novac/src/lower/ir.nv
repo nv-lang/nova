@@ -122,6 +122,7 @@ export type LocalDecl value {
     ty TyId /// the local's type, as the checker's channel recorded it
     kind LocalKind /// return place, binding or temporary -- see LocalKind
     name str /// the binding's source name, or the temporary's label; "" = unnamed
+    cell str /// stable backing storage for a binding modified across setjmp, empty for an ordinary local
     decl_at DeclAt /// WHERE the declaration is printed -- see DeclAt; set by the LOWERING
 }
 
@@ -291,12 +292,15 @@ export type Stmt enum
     | OutputEnd(bool) // the end of a print statement, once: true for `println`'s newline; both flush (1703)
     | SetHandler(HandlerSwap) // `prev = slot; slot = handler` -- a `with` binding installs
     | RestoreHandler(HandlerSwap) // `slot = prev` -- on EVERY exit of the `with` (E.9 step 2)
-    | PushFrame(int) // the `with`'s interrupt frame N, declared and pushed
+    | PushFrame(WithScope) // the `with`'s interrupt frame N, declared and pushed
     | PopFrame // the innermost interrupt frame popped -- paired with a PushFrame on every exit
     // the `with Fail`'s fail frame N: pushed, taken off on every exit, and the landing in it (registry 221.1 No.2052)
     | PushFailFrame(int)
     | PopFailFrame(int)
     | Caught(int)
+    // the INTERRUPT landing of a value `with` (D61 section 10): the frame's value into the construct's temporary
+    | Landed(int, Local)
+    | InterruptValue(Local) // the value already computed in the handler arm
     | ScopeOpen(int) // `supervised` scope N opened: its fiber queue, the early deadline armed (E.9 step 4)
     | ScopeJoin(int) // scope N joined -- its children run to the end; on EVERY exit of the body
     | Spawn(SpawnSite) // one `spawn`: its context filled, its fiber handed to the scope's queue
@@ -549,6 +553,7 @@ export type FnBuilder {
     hoisted_to []Local /// the local holding the node at the same index of `hoisted_at`
     scopes []WithScope /// the open `with` scopes, innermost last (E.9 step 2)
     loops int /// the loops open at the current point -- see WithScope.loops
+    jump_locals []Local /// mutable bindings preceding the next interrupt frame
     frames int /// interrupt frames this body has opened -- the source of their names
     bound_at []int /// `consume` binding statements laid down, by node id, parallel to `bound_to` (ir_cleanup.nv)
     bound_to []Local /// the local each of `bound_at` laid down
@@ -594,7 +599,7 @@ export fn FnBuilder.new(ret_ty TyId) -> FnBuilder => FnBuilder.seeded(ret_ty, 0)
 /// `_novac_q<n>` (registry 221.1, the r2 acceptance return's name collision).
 export fn FnBuilder.seeded(ret_ty TyId, seed int) -> FnBuilder {
     mut locals = []LocalDecl.new()
-    locals.push(LocalDecl { ty: ret_ty, kind: LocalKind.Return, name: "", decl_at: DeclAt.FirstAssign })
+    locals.push(LocalDecl { ty: ret_ty, kind: LocalKind.Return, name: "", cell: "", decl_at: DeclAt.FirstAssign })
     mut source_names = []str.new()
     source_names.push("")
     mut binding_scopes = []int.new()
@@ -621,22 +626,9 @@ export fn FnBuilder.seeded(ret_ty TyId, seed int) -> FnBuilder {
                 blocks, cur, cur_id: BlockId(0), open_arms, arm_start, switches: 0,
                 hoisted_at, hoisted_to, scopes: []WithScope.new(), loops: 0, frames: seed,
                 bound_at: []int.new(), bound_to: []Local.new(),
-                bound_gone: []Local.new() }
+                bound_gone: []Local.new(), jump_locals: []Local.new() }
 }
 
-/// The high-water mark of the builder's C-name counter -- the number the
-/// emitter folds back into `@fresh_uniq` after lowering a body of its own.
-export fn FnBuilder @frames_now() -> int => @frames
-
-/// Continue the numbering from `to`: the named scopes and frames lowered after
-/// this point cannot repeat a name a nested body already took.
-export fn FnBuilder mut @bump_frames(to int) -> () {
-    if to > @frames {
-        @frames = to
-    } else {
-        // Already at or above the mark: nothing to skip.
-    }
-}
 
 /// The block the next statement lands in.
 export fn FnBuilder @current() -> BlockId => @cur_id
@@ -660,7 +652,7 @@ export fn FnBuilder mut @temp(ty TyId) -> Local {
 export fn FnBuilder mut @named(ty TyId, name str, scope int = -1) -> Local {
     if name == "" {
         ice_at(
-            "novac/src/lower/ir.nv:662",
+            "novac/src/lower/ir.nv:654",
             "lower: a named local needs a non-empty name -- temporaries go through temp()")
     }
     mut c_name = if name == "_" { "_novac_discard${@locals.len()}" } else { c_ident(name) }
@@ -688,7 +680,7 @@ export fn FnBuilder mut @named(ty TyId, name str, scope int = -1) -> Local {
 /// rustc MIR separates a local from its `StorageLive`.
 fn FnBuilder mut @local(ty TyId, kind LocalKind, name str) -> Local {
     ro id = Local(@locals.len())
-    @locals.push(LocalDecl { ty, kind, name, decl_at: DeclAt.FirstAssign })
+    @locals.push(LocalDecl { ty, kind, name, cell: "", decl_at: DeclAt.FirstAssign })
     @source_names.push("")
     @binding_scopes.push(-1)
     @local_c_names.push(@note_c_name(name))
@@ -703,10 +695,10 @@ fn FnBuilder mut @local(ty TyId, kind LocalKind, name str) -> Local {
 export fn FnBuilder mut @declare_zeroed(l Local) -> () {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir.nv:706", "lower: declaring a local the body never created")
+        ice_at("novac/src/lower/ir.nv:698", "lower: declaring a local the body never created")
     }
     ro d = @locals[i]
-    @locals[i] = LocalDecl { ty: d.ty, kind: d.kind, name: d.name, decl_at: DeclAt.Zeroed }
+    @locals[i] = LocalDecl { ty: d.ty, kind: d.kind, name: d.name, cell: d.cell, decl_at: DeclAt.Zeroed }
     @note_declared(l)
     @cur.push(Stmt.Decl(l))
 }
@@ -716,7 +708,7 @@ export fn FnBuilder mut @declare_zeroed(l Local) -> () {
 export fn FnBuilder @decl_of(l Local) -> LocalDecl {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir.nv:719", "lower: asking the declaration of a local the body never created")
+        ice_at("novac/src/lower/ir.nv:711", "lower: asking the declaration of a local the body never created")
     }
     @locals[i]
 }
@@ -761,7 +753,7 @@ export fn Fn @binding_c_name(identity int) -> str {
         if b.identity == identity {
             ro i = raw_local(b.local)
             if i < 0 || i >= @locals.len() {
-                ice_at("novac/src/lower/ir.nv:764", "lower: a source binding names a local outside the finished body")
+                ice_at("novac/src/lower/ir.nv:756", "lower: a source binding names a local outside the finished body")
             }
             return @locals[i].name
         }
@@ -769,7 +761,7 @@ export fn Fn @binding_c_name(identity int) -> str {
     for p in @source_parameters {
         if p.identity == identity { return p.place }
     }
-    ice_at("novac/src/lower/ir.nv:772", "lower: finished body has no C name for the source binding identity")
+    ice_at("novac/src/lower/ir.nv:764", "lower: finished body has no C name for the source binding identity")
 }
 
 /// The statement recorded last -- the streaming bridge of waves M1/M2a: the
@@ -777,7 +769,7 @@ export fn Fn @binding_c_name(identity int) -> str {
 /// blocks. Asking with nothing recorded is a bug.
 export fn FnBuilder @last_stmt() -> Stmt {
     if @cur.len() == 0 {
-        ice_at("novac/src/lower/ir.nv:780", "lower: last_stmt asked before any statement was recorded")
+        ice_at("novac/src/lower/ir.nv:772", "lower: last_stmt asked before any statement was recorded")
     }
     @cur[@cur.len() - 1]
 }
@@ -861,7 +853,7 @@ export fn FnBuilder mut @read(dest Local, base Local, proj Projection) -> () {
 }
 
 /// A statement expression: evaluated, its value dropped.
-export fn FnBuilder mut @eval(e Node) -> () {
+fn FnBuilder mut @eval(e Node) -> () {
     @cur.push(Stmt.Eval(Rvalue.Expr(e)))
 }
 
@@ -877,17 +869,17 @@ export fn FnBuilder mut @store(target Node, op AssignOp, src Node) -> () {
 export fn FnBuilder mut @seal(b BlockId, term Terminator) -> () {
     ro i = raw_block(b)
     if i < 0 || i >= @blocks.len() {
-        ice_at("novac/src/lower/ir.nv:880", "lower: sealing a block that was never reserved")
+        ice_at("novac/src/lower/ir.nv:872", "lower: sealing a block that was never reserved")
     }
     match @blocks[i].term {
         Unreached => { } // the only legal state to seal from
-        Raise(_) | Return => ice_at("novac/src/lower/ir.nv:884", "lower: a block sealed twice (it already returns)")
-        Goto(_) => ice_at("novac/src/lower/ir.nv:885", "lower: a block sealed twice (it already jumps)")
-        If(_) => ice_at("novac/src/lower/ir.nv:886", "lower: a block sealed twice (it already branches)")
-        Loop(_) => ice_at("novac/src/lower/ir.nv:887", "lower: a block sealed twice (it already loops)")
-        Switch(_) => ice_at("novac/src/lower/ir.nv:888", "lower: a block sealed twice (it already switches)")
-        Break => ice_at("novac/src/lower/ir.nv:889", "lower: a block sealed twice (it already breaks)")
-        Continue => ice_at("novac/src/lower/ir.nv:890", "lower: a block sealed twice (it already continues)")
+        Raise(_) | Return => ice_at("novac/src/lower/ir.nv:876", "lower: a block sealed twice (it already returns)")
+        Goto(_) => ice_at("novac/src/lower/ir.nv:877", "lower: a block sealed twice (it already jumps)")
+        If(_) => ice_at("novac/src/lower/ir.nv:878", "lower: a block sealed twice (it already branches)")
+        Loop(_) => ice_at("novac/src/lower/ir.nv:879", "lower: a block sealed twice (it already loops)")
+        Switch(_) => ice_at("novac/src/lower/ir.nv:880", "lower: a block sealed twice (it already switches)")
+        Break => ice_at("novac/src/lower/ir.nv:881", "lower: a block sealed twice (it already breaks)")
+        Continue => ice_at("novac/src/lower/ir.nv:882", "lower: a block sealed twice (it already continues)")
     }
     @blocks[i] = Block { stmts: @cur, term }
     @cur = []Stmt.new()
@@ -973,7 +965,7 @@ export fn FnBuilder mut @continue_loop() -> () {
 /// The end of the body: the current block returns. After this `finish` holds.
 export fn FnBuilder mut @end_body() -> () {
     if @scopes.len() > 0 {
-        ice_at("novac/src/lower/ir.nv:976", "lower: a function body ended inside an open with scope")
+        ice_at("novac/src/lower/ir.nv:968", "lower: a function body ended inside an open with scope")
     }
     @seal(@cur_id, Terminator.Return)
 }
@@ -982,11 +974,11 @@ export fn FnBuilder mut @end_body() -> () {
 /// was reserved and never sealed, are compiler bugs, named as such.
 export fn FnBuilder @finish() -> Fn {
     if @cur.len() > 0 {
-        ice_at("novac/src/lower/ir.nv:985", "lower: statements were placed after the last sealed block")
+        ice_at("novac/src/lower/ir.nv:977", "lower: statements were placed after the last sealed block")
     }
     for i in 0..@blocks.len() {
         match @blocks[i].term {
-            Unreached => ice_at("novac/src/lower/ir.nv:989", "lower: a reserved block was never sealed")
+            Unreached => ice_at("novac/src/lower/ir.nv:981", "lower: a reserved block was never sealed")
             Raise(_) | Return => { } // sealed
             Goto(_) => { } // sealed
             If(_) => { } // sealed

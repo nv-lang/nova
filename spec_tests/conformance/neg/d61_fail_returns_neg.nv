@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FAIL_HANDLER_RETURN
+module neg.d61_fail_returns_neg
+
+type Alarm enum Blocked
+fn shot() Fail[Alarm] -> int {
+    throw Blocked
+}
+fn main() Io -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN
+    with Fail[Alarm] = |_e| { println("normal") } {
+        println(shot())
+    }
+    println("after")
+}

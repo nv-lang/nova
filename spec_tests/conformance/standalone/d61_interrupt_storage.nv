@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 25
+// EXPECT_STDOUT 9
+// EXPECT_STDOUT 5 42 after
+module standalone.d61_interrupt_storage
+
+type Fault enum Broken
+fn attempt(fail_now bool) Fail[Fault] -> int {
+    if fail_now { throw Broken }
+    7
+}
+
+
+fn rebind(mut q []int) -> int {
+    ro r = with Fail[Fault] = |_e| { interrupt 4 } {
+        q = [21, 22]
+        attempt(true)
+    }
+    q[0] + r
+}
+
+fn bump(mut n int) -> () { n += 20 }
+fn main() Io -> () {
+    mut q = [9, 21]
+    println(rebind(q))
+    println(q[0])
+    mut n = 1
+    mut s = "before"
+    ro r = with Fail[Fault] = |_e| { interrupt 5 } {
+        n = 22
+        bump(n)
+        s = "after"
+        attempt(true)
+    }
+    println("${r} ${n} ${s}")
+}

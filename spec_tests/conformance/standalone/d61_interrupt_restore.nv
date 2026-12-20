@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 13
+// EXPECT_STDOUT 40
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 13
+// EXPECT_STDOUT 33
+// EXPECT_STDOUT caught
+// EXPECT_STDOUT 13
+module standalone.d61_interrupt_restore
+
+type MyErr enum Boom
+type Meter effect {
+    fn get() -> int
+}
+type Tick effect {
+    fn read() -> int
+}
+fn outer() -> Effect[Meter] => effect Meter {
+    get() -> int => 11
+}
+fn inner() -> Effect[Meter] => effect Meter {
+    get() -> int => 33
+}
+fn one() -> Effect[Tick] => effect Tick {
+    read() -> int => 2
+}
+fn two() -> Effect[Tick] => effect Tick {
+    read() -> int => 7
+}
+fn meter() Meter -> int => Meter.get()
+fn tick() Tick -> int => Tick.read()
+fn risky(yes bool) Fail[MyErr] -> int {
+    if yes { throw Boom }
+    7
+}
+fn main() Io -> () {
+    with Meter = outer(), Tick = one() {
+        println(meter() + tick())
+        ro hit = with Fail[MyErr] = |_e| { interrupt 42 } {
+            with Meter = inner(), Tick = two() {
+                println(meter() + tick())
+                risky(true)
+            }
+            7
+        }
+        println(hit)
+        println(meter() + tick())
+        with Fail[MyErr] = |_e| { println("caught"); interrupt () } {
+            with Meter = inner() {
+                println(meter())
+                risky(true)
+            }
+        }
+        println(meter() + tick())
+    }
+}

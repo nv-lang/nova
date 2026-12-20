@@ -96,7 +96,8 @@ fn Emitter mut @emit_decl(l Local) -> () {
     if d.decl_at != DeclAt.Zeroed {
         ice_at("novac/src/emit_c/emit_place.nv:97", "emit: a Decl statement for a local that is not zero-initialised")
     }
-    @body.append("    ${c_type(@ctx, d.ty)} ${d.name} = (${c_type(@ctx, d.ty)}){0};\n")
+    @emit_local_head(d)
+    @body.append("(${c_type(@ctx, d.ty)}){0};\n")
 }
 
 /// The tree expression behind an rvalue -- the M1 bridge; an operand rvalue
@@ -106,40 +107,40 @@ fn Emitter @expr_of(rv Rvalue) -> Node {
     match rv {
         Expr(n) => n
         Use(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:108",
+            "novac/src/emit_c/emit_place.nv:109",
             "emit_c: an operand rvalue reached the printer before M2 lowers one")
         SomePayload(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:111",
+            "novac/src/emit_c/emit_place.nv:112",
             "emit_c: a payload read reached expr_of -- only an assignment prints it")
         IndexPayload(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:114",
+            "novac/src/emit_c/emit_place.nv:115",
             "emit_c: an element read reached expr_of -- only an assignment prints it")
         IndexConst(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:117",
+            "novac/src/emit_c/emit_place.nv:118",
             "emit_c: a constant-index element read reached expr_of -- only an assignment prints it")
         IndexFromEnd(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:120",
+            "novac/src/emit_c/emit_place.nv:121",
             "emit_c: a from-the-end element read reached expr_of -- only an assignment prints it")
         CallNext(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:123",
+            "novac/src/emit_c/emit_place.nv:124",
             "emit_c: an iterator's `next` reached expr_of -- only an assignment prints it")
         VariantField(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:126",
+            "novac/src/emit_c/emit_place.nv:127",
             "emit_c: a variant field read reached expr_of -- only an assignment prints it")
         Read(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:129",
+            "novac/src/emit_c/emit_place.nv:130",
             "emit_c: a place read reached expr_of -- only an assignment prints it")
         AnyData(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:132",
+            "novac/src/emit_c/emit_place.nv:133",
             "emit_c: an unboxing reached expr_of -- only an assignment prints it")
         Bool(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:135",
+            "novac/src/emit_c/emit_place.nv:136",
             "emit_c: a flag constant reached expr_of -- only an assignment prints it")
         NoneOf => ice_at(
-            "novac/src/emit_c/emit_place.nv:138",
+            "novac/src/emit_c/emit_place.nv:139",
             "emit_c: a `None` of the destination's type reached expr_of -- only an assignment prints it")
         ErrOf(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:141",
+            "novac/src/emit_c/emit_place.nv:142",
             "emit_c: an `Err` of the destination's type reached expr_of -- only an assignment prints it")
     }
 }
@@ -314,8 +315,20 @@ fn Emitter @operand_name(op Operand) -> str {
     match op {
         Place(src) => @lo.ir.decl_of(src).name
         Tree(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:316",
+            "novac/src/emit_c/emit_place.nv:317",
             "emit_c: an operand of the tree reached emit_assign -- the bridge is Rvalue.Expr")
+    }
+}
+
+/// A binding changed across longjmp lives behind a stable pointer. Ordinary
+/// locals and compiler temporaries keep their direct declaration.
+fn Emitter mut @emit_local_head(d LocalDecl) -> () {
+    ro ty = c_type(@ctx, d.ty)
+    if d.cell != "" {
+        @body.append("    ${ty}* ${d.cell} = (${ty}*)nova_alloc(sizeof(${ty}));\n")
+        @body.append("    ${d.name} = ")
+    } else {
+        @body.append("    ${ty} ${d.name} = ")
     }
 }
 
@@ -332,7 +345,7 @@ fn Emitter mut @emit_assign_head(d LocalDecl) -> () {
         Return => @body.append("    return ")
         Binding | Temp => {
             match d.decl_at {
-                FirstAssign => @body.append("    ${c_type(@ctx, d.ty)} ${d.name} = ")
+                FirstAssign => @emit_local_head(d)
                 Zeroed => @body.append("        ${d.name} = ")
             }
         }
@@ -456,7 +469,7 @@ fn Emitter mut @emit_element_store(st StoreStmt, built Option[str], base Node) -
     ro rt = @out.type_if_known(kids[0].id_of())
     if !is_ty(rt) {
         ice_at(
-            "novac/src/emit_c/emit_place.nv:458",
+            "novac/src/emit_c/emit_place.nv:471",
             "emit: an element store whose receiver type the checker did not record")
     } else {
         // Decided: the receiver's temporary is typed from it.

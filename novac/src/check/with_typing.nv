@@ -44,8 +44,9 @@ fn Checker mut @type_contextual_handler(lit Node, nk []Node, name str,
 }
 
 /// Type a `with` statement (E4 wave, 274.11): the effect bindings resolve, the
-/// handler value is judged against the effect, and the body is a block.
-fn Checker mut @type_with_stmt(st Node) -> () {
+/// handler value is judged against the effect. For a binding initializer
+/// @type_with_value checks the body separately, using the value of its tail.
+fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
     ro kids = branch_children(st)
     // Geometry from the parser: `with`, name, `=`, handler expr, then
     // (`,`, name, `=`, handler expr)*, then the body Block. A malformed
@@ -86,6 +87,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // declaration's own term; `Fail[MyErr]` answers the application --
         // and an application novac cannot read answers no type, which the
         // handler-lambda door below names.
+        ro binding_mark = @out.len()
         mut eff_applied = no_ty()
         mut eff_tparams = 0
         match @ctx.defs.type_decl(name) {
@@ -152,6 +154,8 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // THE APPLICATION ON THE LEFT (E.13 wave, D31) sits between the
         // name and `=`: `with Fail[E] = handler`. The handler is the child
         // right AFTER the `=` leaf, wherever the application ended.
+        // An unknown name or a non-effect has no operation schema to apply.
+        if @out.len() > binding_mark { return }
         ro hj = bi + 1
         if hj >= kids.len() || hj + 1 >= kids.len() {
             // A malformed binding piece: the walk already spoke.
@@ -211,6 +215,11 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             // stops on its own -- either way `bi` already sits where
             // the next piece is read from.
         }
+    }
+    if handlers_only {
+        // SILENT-OK: the handler types are recorded above. The initializer's
+        // caller, @type_with_value, owns the tail type and both exit paths.
+        return
     }
     ro body = kids[kids.len() - 1]
     if body.kind_of() == NodeKind.Block {

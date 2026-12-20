@@ -23,7 +23,7 @@ const MAX_NESTING_DEPTH = 512
 
 import ../lex.{Token, TokenKind, brace_delta, paren_delta}
 import ../tree.{Node, NodeKind, BinOp, is_binop, bin_op_of, is_unop}
-import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD}
+import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD, WITH_WORD}
 
 
 /// Binding power of a binary operator: the DECISION decides, not the token.
@@ -548,6 +548,16 @@ fn Cursor mut @atom() -> Node {
         mut uk = []Node.of(@take()) // 'unsafe'
         uk.push(@block())
         return @node(NodeKind.Unsafe, uk)
+    }
+    if @peek_ident(WITH_WORD) && @peek(skip: 1) == TokenKind.Ident &&
+            (@peek(skip: 2) == TokenKind.Assign || @peek(skip: 2) == TokenKind.LBracket) {
+        // A WITH in VALUE POSITION (`ro timed_out = with Fail[E] = |_e| {
+        // interrupt true } { ... false }`, D61 section 10): the SAME reader as
+        // the statement door, the supervised precedent -- one node shape, the
+        // position decides value-ness. The statement door answers first in
+        // statement position, so this arm is reached only where an expression
+        // is asked for.
+        return @with_form(value_pos: true)
     }
     if @peek_ident(EFFECT_MARKER) && @peek(skip: 1) == TokenKind.Ident && @peek(skip: 2) == TokenKind.LBrace {
         // A HANDLER LITERAL (D61): `effect Fs { read(p) -> []u8 => ... }`,
