@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12 12 12 3
+module standalone.p301_nested_receiver_input
+
+type View protocol { @read() -> int }
+type Left { n int }
+type Right { n int, offset int }
+fn Left @read() -> int => @n
+fn Right @read() -> int => @n + @offset
+
+fn [][]gen[View] @hide(mut item gen[T View]) -> gen[View] => item
+fn [][][]gen[U] @take[V](mut item V) -> V => item
+
+fn main() Io -> () {
+    ro grid = [[Left { n: 1 }]]
+    ro cubes = [grid]
+    mut x = Left { n: 3 }
+    mut y = Right { n: 5, offset: 7 }
+    ro a = grid.hide[Right](y)
+    ro b = grid.hide(y)
+    ro c = cubes.take[Right](y)
+    ro d = cubes.take(x)
+    println("${a.read()} ${b.read()} ${c.read()} ${d.read()}")
+}

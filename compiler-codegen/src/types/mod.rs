@@ -31715,7 +31715,7 @@ impl<'a> TypeCheckCtx<'a> {
             // byte-compat), so a record-element literal (`[D373Score{…}]`) has NO buf entry —
             // yet the SCOPE needs the binding type (`mut scores = [Rec{…}]` → `[]Rec`), or the
             // checker cannot resolve prefix-generic methods on it (`scores.sort_of()`,
-            // `fn[T Compare] []T @sort_of`) and codegen panics [P67-LEGACY]. Infer the element
+            // `fn []gen[T Compare] @sort_of`) and codegen panics [P67-LEGACY]. Infer the element
             // from the FIRST Item when it resolves to a CONCRETE single-segment non-generic
             // Named type declared in `self.types` (record/sum/newtype — same conservatism as
             // `resolve_prefix_generic_method_return`'s receiver guard). Scope-only knowledge:
@@ -31732,6 +31732,12 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => None,
                 })?;
                 let elem_tr = self.infer_expr_type(first_item, scope)?;
+                // D514: retain the type of an inferred nested slice. Losing
+                // this layer also loses the local receiver and silently skips
+                // checking explicit method arguments against their inputs.
+                if elem_tr.slice_inner().is_some() && !matches!(elem_tr, TypeRef::FixedArray(..)) {
+                    return Some(TypeRef::Array(Box::new(elem_tr), expr.span));
+                }
                 if let TypeRef::Named { path, generics, .. } = &elem_tr {
                     if path.len() == 1
                         && generics.is_empty()
