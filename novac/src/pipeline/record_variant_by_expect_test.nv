@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc `check_expr_struct`'s expected type read before the path-less
+//   constructor is resolved; NOT taken: rustc's residual inference.
+// Role: acceptance tests of D478 rule 2 for the RECORD form of a shared bare
+//   variant name (`Collide { line: 1, col: 2 }`): the declared type of the
+//   position picks the sum, as it already did for the call form and the bare
+//   value. The two sums declare the name with DIFFERENT fields, so a check
+//   with no refusal is itself the proof that the expected sum was chosen: the
+//   other one has no field the construction writes.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: check-novac-module-tests.sh and the runtime fixture
+//   spec_tests/conformance/standalone/d478_named_payload_positions.nv.
+// novac/src/pipeline/record_variant_by_expect_test.nv -- the brace form asks
+//   the position.
+
+module novac.pipeline
+
+const SUMS_AB = "type KindA enum\n    | Collide { name str }\n    | Plain\ntype KindB enum\n    | Collide { line int, col int }\n    | Plain\n"
+
+const SUMS_BA = "type KindB enum\n    | Collide { line int, col int }\n    | Plain\ntype KindA enum\n    | Collide { name str }\n    | Plain\n"
+
+const AREA_LABEL = "fn area(k KindB) -> int => match k {\n    KindB.Collide { line, col } => line * 100 + col\n    KindB.Plain => 0\n}\nfn label(k KindA) -> str => match k {\n    KindA.Collide { name } => name\n    KindA.Plain => \"plain\"\n}\n"
+
+test "D478, the brace form: a shared bare variant name takes the sum the position declares" {
+    ro std = std_decls()
+    // The tail of a declared return and a match arm under it, each sum once.
+    ro (d0, _) = compile_to_c("${SUMS_AB}${AREA_LABEL}fn make(row int, column int) -> KindB => Collide { line: row, col: column }\nfn pick(n int) -> KindA => match n {\n    1 => Collide { name: \"one\" }\n    _ => KindA.Plain\n}\nfn main() {\n    println(area(make(3, 7)))\n    println(label(pick(1)))\n    println(label(pick(0)))\n}", std)
+    assert(d0.len() == 0, messages(d0))
+    // The same sums declared in the opposite order: a call argument and an
+    // arm -- the first sum declared is NOT the one written here.
+    ro (d1, _) = compile_to_c("${SUMS_BA}${AREA_LABEL}fn wrap(n int) -> KindB => match n {\n    2 => Collide { col: 6, line: 5 }\n    _ => Collide { line: 0, col: 0 }\n}\nfn main() {\n    println(area(Collide { line: 1, col: 2 }))\n    println(area(wrap(2)))\n    println(label(Collide { name: \"a\" }))\n}", std)
+    assert(d1.len() == 0, messages(d1))
+}
+
+test "D478, the brace form: no expected type, or one naming neither sum, is refused by name" {
+    ro std = std_decls()
+    // A binding WITHOUT a declared type (rule 3): refused, once.
+    ro (d0, _) = compile_to_c("${SUMS_AB}fn main() {\n    ro x = Collide { line: 1, col: 2 }\n    println(1)\n}", std)
+    assert(d0.len() == 1, messages(d0))
+    assert(messages(d0).contains("more than one sum"), messages(d0))
+    assert(messages(d0).contains("KindA, KindB"), messages(d0))
+    assert(messages(d0).contains("E_AMBIGUOUS_VARIANT"), messages(d0))
+    assert(messages(d0).contains("Type.Variant"), messages(d0))
+    // A declared return that is not a sum declaring the name: no fallback to
+    // the first sum.
+    ro (d1, _) = compile_to_c("${SUMS_AB}fn make(row int, column int) -> int => Collide { line: row, col: column }\nfn main() {\n    println(1)\n}", std)
+    assert(d1.len() == 1, messages(d1))
+    assert(messages(d1).contains("more than one sum"), messages(d1))
+}
+
+test "D478, the brace form: the expected sum's variant is the one judged" {
+    ro std = std_decls()
+    // The expected sum declares the name with OTHER fields: resolved to it,
+    // and judged there -- the construction's refusal, not the ambiguity's.
+    ro (d0, _) = compile_to_c("${SUMS_AB}fn make(row int, column int) -> KindA => Collide { line: row, col: column }\nfn main() {\n    println(1)\n}", std)
+    assert(d0.len() == 1, messages(d0))
+    assert(messages(d0).contains("names a field the type does not declare"), messages(d0))
+    // A field the expected variant declares, omitted: the same judge.
+    ro (d1, _) = compile_to_c("${SUMS_BA}fn make(row int) -> KindB => Collide { line: row }\nfn main() {\n    println(1)\n}", std)
+    assert(d1.len() == 1, messages(d1))
+    assert(messages(d1).contains("omits a declared field"), messages(d1))
+}
+
+test "the neighbours of the brace form: one sum, a qualified head, a record's own name" {
+    ro std = std_decls()
+    // A bare name ONE sum declares, by brace: unchanged.
+    ro (d0, _) = compile_to_c("type Shape enum\n    | Dot { x int }\nfn main() {\n    ro d = Dot { x: 4 }\n    match d {\n        Dot { x } => println(x)\n    }\n}", std)
+    assert(d0.len() == 0, messages(d0))
+    // The QUALIFIED head beside a shared bare name: legal always (D478).
+    ro (d1, _) = compile_to_c("${SUMS_AB}${AREA_LABEL}fn main() {\n    println(area(KindB.Collide { line: 3, col: 7 }))\n}", std)
+    assert(d1.len() == 0, messages(d1))
+    // A local RECORD whose name two sums also declare as a variant: the
+    // type owns its brace constructor.
+    ro (d2, _) = compile_to_c("${SUMS_AB}type Collide { x int }\nfn main() {\n    ro c = Collide { x: 4 }\n    println(c.x)\n}", std)
+    assert(d2.len() == 0, messages(d2))
+    // An ANONYMOUS constructor under a written record type beside the two
+    // sums: it has no name to ask the variant door, and the type owns it.
+    ro (d3, _) = compile_to_c("${SUMS_AB}type Collide { x int }\nfn main() {\n    ro c Collide = { x: 4 }\n    println(c.x)\n}", std)
+    assert(d3.len() == 0, messages(d3))
+}
+
+test "D478, a field and a local with a written type pass the sum into an if branch" {
+    ro std = std_decls()
+    ro init = "if flag { Collide { line: 1, col: 2 } } else { KindB.Plain }"
+    for sums in []str.of(SUMS_AB, SUMS_BA) {
+        ro (diags, _) = compile_to_c("${sums}${AREA_LABEL}type Row { k KindB }\nfn main() {\n    ro flag = true\n    ro k KindB = Collide { col: 3, line: 4 }\n    ro r = Row { k: ${init} }\n    println(area(r.k))\n    println(area(k))\n}", std)
+        assert(diags.len() == 0, messages(diags))
+    }
+}

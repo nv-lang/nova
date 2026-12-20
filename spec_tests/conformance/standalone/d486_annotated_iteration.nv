@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 10
+// EXPECT_STDOUT 6
+module standalone.d486_annotated_iteration
+
+fn main() Io {
+    mut total = 0
+    for i int in 1..=4 {
+        total += i
+    }
+    println(total)
+    mut next = 0
+    for v int in [1, 2, 3] {
+        next += v
+    }
+    println(next)
+}

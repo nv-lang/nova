@@ -33,7 +33,8 @@ import ../sem.{identity_slots}
 import ../sem.{ty_of_decl}
 import ../sem.{prim_row_of}
 import ../sem.{decl_of_ty}
-import ../sem.{ty_source_name}
+import ../sem.{ty_source_name, c_name_of_program_type}
+import ../names.{raw_decl}
 import ../types.{TyId, no_ty, is_ty}
 /// A VARIANT WITH A PAYLOAD NOVAC COULD NOT TYPE (registry 1512): collection
 /// keeps the position, so every door counts the declaration's arity, and names
@@ -217,7 +218,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
                         if is_ty(ct) {
                             @record(e, ct)
                             ro crow = @const_seen(qname) ?? ice_at(
-                                "novac/src/check/variant_rules.nv:219",
+                                "novac/src/check/variant_rules.nv:220",
                                 "check: a qualified constant lost its row")
                             @chan.record_const(e.id_of(), crow)
                             return true
@@ -296,7 +297,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
             // what came after. A check that does not measure its subject is worth
             // less than no check, because it also carries conviction.
             ro vrange = variant_range_of(td) ?? ice_at(
-                "novac/src/check/variant_rules.nv:298",
+                "novac/src/check/variant_rules.nv:299",
                 "check: a sum with no variant rows")
             ro first = raw_vrow(vrange.0)
             for j in first..first + vrange.1 {
@@ -351,7 +352,7 @@ fn Checker @variants_named_here(name str) -> (VariantRow, int) {
             // The head is the first of all; later rows only count.
         }
         n_all += 1
-        if @home_sums.find(decl_of_ty(@ctx, v.sum_id).name) >= 0 {
+        if @home_variant(v.sum_id) {
             if !is_vrow(first_home) {
                 first_home = VariantRow(r)
             } else {
@@ -370,3 +371,57 @@ fn Checker @variants_named_here(name str) -> (VariantRow, int) {
 /// Is the body being typed a HANDED one -- a std body this unit instantiates,
 /// read from another tree -- rather than the file's own?
 fn Checker @in_handed_body() -> bool => raw_row(@inst_row) >= 0 && !@ctx.fns.compiles_body(@inst_row)
+
+/// The home set has already been indexed for a handed body.
+#realtime nogc
+fn Checker @home_variant(sum TyId) -> bool => @home_sums.find(decl_of_ty(@ctx, sum).name) >= 0
+
+/// Does this sum belong to the same set as the first visible candidate?
+/// The home module wins inside an imported body. In the file itself the
+/// lookup prefers local sums, then program sums, then library sums.
+fn Checker @same_variant_scope(first TyId, other TyId) -> bool {
+    if @in_handed_body() {
+        return !@home_variant(first) || @home_variant(other)
+    }
+    ro local = raw_decl(@ctx.tys.decl_head_of(first)) >= @ctx.foreign_types_cnt
+    if local { return raw_decl(@ctx.tys.decl_head_of(other)) >= @ctx.foreign_types_cnt }
+    c_name_of_program_type(@ctx, first) == c_name_of_program_type(@ctx, other)
+}
+
+/// Name all visible sums, independently of declaration order (D478).
+/// Only a failed lookup allocates a list. A successful lookup never builds
+/// a diagnostic and never enumerates the names a second time.
+fn Checker @ambiguous_variant(name str) -> str {
+    ro (first, _) = @variants_named_here(name)
+    ro home = @ctx.variant_rows[raw_vrow(first)].sum_id
+    mut names = []str.new()
+    mut i = raw_vrow(first)
+    while i >= 0 {
+        ro v = @ctx.variant_rows[i]
+        if @same_variant_scope(home, v.sum_id) {
+            ro label = decl_of_ty(@ctx, v.sum_id).name
+            names.push(label)
+            mut j = names.len() - 1
+            while j > 0 && names[j - 1].compare(label) > 0 {
+                names[j] = names[j - 1]
+                j -= 1
+            }
+            names[j] = label
+        } else {
+            // A hidden name must not be suggested as a qualification.
+        }
+        i = raw_vrow(v.next_same)
+    }
+    consume out = StringBuilder.new()
+    out.append("E_AMBIGUOUS_VARIANT: `${name}` is declared by more than one sum in scope (")
+    for j in 0..names.len() {
+        if j > 0 {
+            out.append(", ")
+        } else {
+            // No separator before the first name.
+        }
+        out.append(names[j])
+    }
+    out.append(") -- qualify it as `Type.Variant` (D478)")
+    out.into_str()
+}

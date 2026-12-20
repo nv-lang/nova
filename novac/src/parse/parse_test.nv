@@ -6,7 +6,7 @@
 module novac.parse
 
 import ../lex.{lex, TokenKind}
-import ../tree.{Node, NodeKind, tree_reserialize}
+import ../tree.{Node, NodeKind, NodeId, tree_reserialize, raw_node}
 import ../diag.{ice_at}
 
 fn roundtrip(src str) -> bool => tree_reserialize(parse(lex(src))) == src
@@ -782,4 +782,96 @@ fn branch_children_of(n Node) -> []Node {
         Branch { children, .. } => children
         Leaf(_) => []Node.new()
     }
+}
+
+/// The first `for` statement of a tree, or the tree itself when there is
+/// none (the caller's own kind assertion then fails at ITS line).
+fn for_stmt_of(n Node) -> ro Node {
+    if n.kind_of() == NodeKind.ForStmt { return n }
+    for k in branch_children_of(n) {
+        ro found = for_stmt_of(k)
+        if found.kind_of() == NodeKind.ForStmt { return found }
+    }
+    n
+}
+
+/// The lexeme class of a leaf; Eof for a branch.
+fn leaf_kind_of(n Node) -> TokenKind {
+    match n {
+        Leaf(t) => t.kind
+        Branch { .. } => TokenKind.Eof
+    }
+}
+
+/// The own bytes of a leaf; empty for a branch.
+fn leaf_text_of(n Node) -> str {
+    match n {
+        Leaf(t) => t.text
+        Branch { .. } => ""
+    }
+}
+
+test "shape: a typed `for` binder keeps the five slots -- the type's leaves sit inside the Pattern (D486 s2, amendment 2026-09-30)" {
+    // Length, name and body: `[KwFor, Pattern[Name, int], KwIn, head, Block]`.
+    // The second attempt at this form appended the type to the statement
+    // itself: `in`, the head and the body moved one slot right, and every
+    // `for` with a typed binder was refused as "the head of a `for` is a
+    // range here".
+    ro typed_src = "fn f() {\n    for i int in 0..3 { }\n}\n"
+    assert(roundtrip(typed_src), "the tree lost bytes")
+    ro sk = branch_children_of(for_stmt_of(parse(lex(typed_src))))
+    assert(sk.len() == 5, "slots ${sk.len()}")
+    assert(leaf_kind_of(sk[0]) == TokenKind.KwFor, "slot 0")
+    assert(leaf_kind_of(sk[2]) == TokenKind.KwIn, "slot 2")
+    assert(sk[3].kind_of() == NodeKind.Bin, "slot 3")
+    assert(sk[4].kind_of() == NodeKind.Block, "slot 4 -- the body is the fifth slot")
+    assert(sk[1].kind_of() == NodeKind.Pattern, "slot 1")
+    ro pk = branch_children_of(sk[1])
+    assert(pk.len() == 2, "the binder's children ${pk.len()}")
+    assert(pk[0].kind_of() == NodeKind.Name, "the name is a Name node")
+    assert(leaf_text_of(branch_children_of(pk[0])[0]) == "i", "the name's text")
+    assert(leaf_kind_of(pk[1]) == TokenKind.Ident, "the type's leaf")
+    assert(leaf_text_of(pk[1]) == "int", "the type's text")
+    // NO EXTRA NODE, NO OTHER ID: the Pattern is minted once, right after its
+    // Name -- nothing was minted between them for the type.
+    ro expected_id = NodeId(raw_node(pk[0].id_of()) + 1)
+    assert(sk[1].id_of() == expected_id, "a second pattern node was minted for the written type")
+    // A MODE WORD before the name: the type still follows the Name.
+    ro mode_src = "fn f() {\n    for mut i int in xs { }\n}\n"
+    assert(roundtrip(mode_src), "the tree lost bytes")
+    ro msk = branch_children_of(for_stmt_of(parse(lex(mode_src))))
+    assert(msk.len() == 5, "slots ${msk.len()}")
+    assert(leaf_kind_of(msk[2]) == TokenKind.KwIn, "slot 2")
+    ro mpk = branch_children_of(msk[1])
+    assert(mpk.len() == 3, "the binder's children ${mpk.len()}")
+    assert(leaf_kind_of(mpk[0]) == TokenKind.KwMut, "the mode word")
+    assert(mpk[1].kind_of() == NodeKind.Name, "the name")
+    assert(leaf_text_of(mpk[2]) == "int", "the type's text")
+}
+
+test "shape: a `for` binder can carry a type inside a tuple" {
+    // CONTROL: no written type -- one child, the Name.
+    ro plain_src = "fn f() {\n    for i in 0..3 { }\n}\n"
+    assert(roundtrip(plain_src), "the tree lost bytes")
+    ro psk = branch_children_of(for_stmt_of(parse(lex(plain_src))))
+    assert(psk.len() == 5, "slots ${psk.len()}")
+    assert(branch_children_of(psk[1]).len() == 1, "the binder's children")
+    // The type belongs to k, never to the tuple or to a third binder.
+    ro comp_src = "fn f() {\n    for (k str, v) in pairs { }\n}\n"
+    assert(roundtrip(comp_src), "the tree lost bytes")
+    ro csk = branch_children_of(for_stmt_of(parse(lex(comp_src))))
+    assert(csk.len() == 5, "slots ${csk.len()}")
+    assert(leaf_kind_of(csk[2]) == TokenKind.KwIn, "the loop head still starts at slot 3")
+    ro tuple = branch_children_of(csk[1])
+    assert(tuple.len() == 5, "two subpatterns, two parentheses and a comma")
+    ro left = branch_children_of(tuple[1])
+    assert(left.len() == 2, "one name and its written type")
+    assert(leaf_text_of(left[1]) == "str", "the type of k")
+    assert(branch_children_of(tuple[3]).len() == 1, "v has no annotation")
+    // CONTROL: the composite header without a type.
+    ro ok_src = "fn f() {\n    for (k, v) in pairs { }\n}\n"
+    assert(roundtrip(ok_src), "the tree lost bytes")
+    ro osk = branch_children_of(for_stmt_of(parse(lex(ok_src))))
+    assert(osk.len() == 5, "slots ${osk.len()}")
+    assert(leaf_kind_of(osk[2]) == TokenKind.KwIn, "slot 2")
 }

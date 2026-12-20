@@ -484,6 +484,7 @@ fn Checker mut @bind_name_pattern(pat Node, ty TyId, ak []Node, dmode ParamMode,
         Some(k) => if k == TokenKind.KwMut { ParamMode.ModeMut } else { ParamMode.ModeConsume }
         None => dmode
     }
+    if !@binder_type_agrees(pat, ty, pos) { return false }
     @record(pattern_name_node(pat), ty)
     @bind_source(pat.id_of(), nm, ty, mode)
     true
@@ -801,7 +802,7 @@ fn Checker mut @type_arm_in_scope(arm Node, scr_t TyId) -> Option[TyId] {
     }
     @value_expect = body_expect
     ro body = ak[arm_body_at(ak) ?? ice_at(
-        "novac/src/check/match_arms.nv:803",
+        "novac/src/check/match_arms.nv:804",
         "check: a match arm with no body reached the checker")]
     // A BLOCK BODY IN VALUE POSITION (274.5 wave B9): `0 => { return 1 }` is
     // statements that leave through `return`, so the arm yields NO value to
@@ -936,13 +937,6 @@ fn Checker mut @type_arm_in_scope(arm Node, scr_t TyId) -> Option[TyId] {
     // just one level up from the file-wide `@out.len()` class it names.
     if is_ty(bt) { Some(bt) } else { None }
 }
-
-/// Two or more sums in scope declare a variant of this name, and the position
-/// names no sum (a bare value, a bare call, a binder): the checker refuses
-/// rather than pick one (274.7 B6, #964; the oracle's #962 picks the last one
-/// read). The spec names no rule for the case -- an open question to the owner
-/// with this refusal as the default -- so the text asks for the qualified form.
-const AMBIGUOUS_VARIANT_MSG = "this variant name is declared by more than one sum in scope -- qualify it as `Type.Variant` so the sum is named (D406; registry #964)"
 
 /// A match arm's head names a variant of ANOTHER sum than the one matched on:
 /// until 2026-09-05 the head was looked up by bare name and the match was then

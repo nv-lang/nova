@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 43
+module standalone.d22_grouped_callback
+
+fn apply(f fn(int) -> int, n int) -> int => f(n)
+
+fn main() Io {
+    println(apply(((|x| x + 1)), 42))
+}

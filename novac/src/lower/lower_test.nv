@@ -557,13 +557,13 @@ test "a while loop: the header is its own empty block, the body jumps back to it
 test "a range loop keeps its variable -- a binding local -- and its bounds in the header" {
     mut b = FnBuilder.new(TyId(3))
     ro i = b.named(TyId(3), "i")
-    // The upper bound is a LOCAL since wave P5: the lowering places it before
-    // the loop, and the header spells the local (evaluated once).
+    // The bounds are independent, evaluated before the loop binding.
+    ro low = b.named(TyId(3), "lo")
     ro h = b.named(TyId(3), "hi")
     // `incl: false` -- this test's head is the EXCLUSIVE range; the inclusive
     // flag arrived with task 134 (`..=` lexed and lowered, both spellings
     // united in BinOp.Range).
-    ro c = b.begin_loop(LoopHead.Range(RangeHead { var: i, lo: stand_in_expr(), hi: h, incl: false }))
+    ro c = b.begin_loop(LoopHead.Range(RangeHead { var: i, lo: low, hi: h, incl: false }))
     b.end_loop(c)
     b.end_body()
     ro f = b.finish()
@@ -572,6 +572,7 @@ test "a range loop keeps its variable -- a binding local -- and its bounds in th
             Range(r) => {
                 assert(r.var == i)
                 assert(f.locals[raw_local(r.var)].name == "i")
+                assert(r.lo == low)
                 assert(r.hi == h)
                 assert(!r.incl)
             }

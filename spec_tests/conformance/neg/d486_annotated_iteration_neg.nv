@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7340
+module neg.d486_annotated_iteration_neg
+
+fn main() Io {
+    // nova:expect E7340 -- an annotation checks the element type
+    for v str in [1, 2, 3] {
+        println(v)
+    }
+}

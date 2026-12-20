@@ -10,15 +10,18 @@
 //       position with a written type is (numeric_positions.nv), and the name is
 //       bound with the WRITTEN type.
 // Used by: binds.nv `@type_bind` -- the written type is read there by
-//          `@declared_local_type`, the one reader the shape walk asks too.
+//          `@declared_local_type`, the one reader the shape walk asks too;
+//          match_arms.nv `@binder_type_agrees`, the written
+//          type of a pattern binder.
 // Guarded by: check-novac-fixture-expect.sh (fixtures numeric_positions/),
 //             check-novac-differential.sh (pos byte for byte with the oracle).
 
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../types.{TyId, is_ty}
+import ../types.{TyId, is_ty, no_ty}
 import ../sem.{bind_mode_at, leaf_text, ty_source_name, is_expr_kind}
+import ../sem.{branch_children, raw_row, ty_of_type_ref}
 
 /// Is the initializer of `ro y T = e` a PLAIN expression -- one this door judges
 /// as a value in a position (1609)? A `match`, a constructor, an array and a
@@ -61,4 +64,48 @@ fn Checker mut @type_declared_bind(kids []Node, dt TyId) -> () {
         // The initializer's own door recorded it: one writer per node.
     }
     @bind_source(@scope.binding_site, vname, dt, bind_mode_at(kids))
+}
+
+/// A pattern binder has a mode word if written, one Name, then its
+/// optional type. Keep a generic application's argument branch together
+/// with the type's leaves. A binder without an annotation allocates nothing.
+fn Checker mut @binder_type_agrees(pat Node, ty TyId, pos PatPos) -> bool {
+    if !is_ty(ty) { return true }
+    ro pk = branch_children(pat)
+    if pk.len() < 2 { return true }
+    ro at = if pk[0].kind_of() == NodeKind.Name { 1 } else { 2 }
+    if at >= pk.len() { return true }
+    mut tl = []Node.new()
+    for i in at..pk.len() { tl.push(pk[i]) }
+    // The body's own type parameters are declared names here, exactly as in
+    // a local's written type (`@declared_local_type`).
+    mut tps = []str.new()
+    if raw_row(@inst_row) >= 0 {
+        tps.append(@row_type_params(@inst_row))
+    } else {
+        // A body of the file: no generic is typed outside an instance.
+    }
+    if @report_if_type_ref_undeclared(tl, 0, tps) { return false }
+    ro wt = ty_of_type_ref(tl, 0, no_ty(), tps, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+    if !is_ty(wt) {
+        @report_first_leaf_of(tl, TYPE_FORM_MSG)
+        return false
+    }
+    if wt != ty {
+        ro loop_binder = match pos {
+            PosFor => true
+            PosArm | PosBind | PosCond => false
+        }
+        if loop_binder {
+            @reject_first_leaf_of(
+                tl,
+                "[E7340] for-in loop variable annotated as `${ty_source_name(@ctx, wt)}`, but the iterator yields elements of type `${ty_source_name(@ctx, ty)}`")
+            return false
+        }
+        @reject_first_leaf_of(
+            tl,
+            "a pattern binder must have the matched type -- written `${ty_source_name(@ctx, wt)}`, matched `${ty_source_name(@ctx, ty)}`; the annotation checks, it does not convert (D486 s2)")
+        return false
+    }
+    true
 }

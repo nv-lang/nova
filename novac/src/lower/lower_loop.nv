@@ -12,7 +12,7 @@
 module novac.lower
 import ../tree.{Node}
 import ../lex.{TokenKind}
-import ../sem.{branch_children, for_head_elem, narrowing_of}
+import ../sem.{branch_children, for_head_elem, narrowing_of, pattern_mode_word}
 import ../sem.{whilelet_pattern_at, whilelet_init_at, whilelet_body_at}
 import ../sem.{pattern_shape, pattern_head_text, PatShape, option_payload, leaf_kind}
 
@@ -95,31 +95,37 @@ fn Lowerer mut @lower_while_let(st Node) -> () {
     @ir.end_loop(c)
 }
 
-/// One `for v in lo..hi`: the loop variable is a binding local of the body,
-/// the header carries the range form so the printer spells C's `for` and not
-/// a `while`. The UPPER BOUND IS EVALUATED ONCE (wave P5, the owner's rule --
-/// formally `lo..hi` is a `Range` value and the loop is its iteration, so a
-/// bound re-read per turn would be a second semantics): it is placed into a
-/// temporary BEFORE the loop, and the header spells the temporary. The lower
-/// bound stands in C's init clause, which is already once.
+/// Evaluate both bounds once, in source order, before introducing the loop
+/// binding. In `for n in n..upper()` the first bound reads the outer `n` even
+/// when computing the second bound changes it (D58).
+///
+/// D486 gives each iteration its own binding. A read-only binding can share
+/// the counter. A mutable binding gets a fresh copy at the top of the body:
+/// assigning it or passing it by reference cannot change the next element.
 fn Lowerer mut @lower_for_range(kids []Node) -> () {
     ro pat = kids[1]
-    ro range = branch_children(kids[3]) // Bin: [lo, .., hi]
-    @hoist_operand(range[0])
-    ro hi_l = @ir.temp(@ctx.prims.int_id)
-    @lower_place(range[2], hi_l)
-    // A plain binder keeps the author's name on the counter; a `_` header
-    // binds nothing, and the counter is a temporary nobody spells. (A
-    // structured pattern never reaches here against `int` -- the checker's
-    // own door refused it.)
-    ro lv = if pattern_shape(pat) == PatShape.Bind {
-        @named_binding(pat, @ctx.prims.int_id, pattern_head_text(pat))
+    ro range = branch_children(kids[3])
+    ro ty = @ctx.prims.int_id
+    ro lo = @ir.temp(ty)
+    @lower_place(range[0], lo)
+    ro hi = @ir.temp(ty)
+    @lower_place(range[2], hi)
+    ro bind = pattern_shape(pat) == PatShape.Bind
+    ro separate = bind && pattern_mode_word(pat).is_some()
+    ro counter = if bind && !separate {
+        @named_binding(pat, ty, pattern_head_text(pat))
     } else {
-        @ir.temp(@ctx.prims.int_id)
+        @ir.temp(ty)
     }
-    ro head = LoopHead.Range(RangeHead { var: lv, lo: range[0], hi: hi_l,
+    ro head = LoopHead.Range(RangeHead { var: counter, lo, hi,
         incl: leaf_kind(range[1]) == TokenKind.DotDotEq })
     ro c = @ir.begin_loop(head)
+    if separate {
+        ro element = @named_binding(pat, ty, pattern_head_text(pat))
+        @ir.copy(element, counter)
+    } else {
+        // A read-only binding already denotes the counter. A wildcard binds nothing.
+    }
     @lower_block_stmts_fn(kids[4], false)
     @ir.end_loop(c)
 }

@@ -634,10 +634,10 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             // A record's own name, or the anonymous form below.
         }
         if kids[0].kind_of() == NodeKind.Name {
-            // `Self { .. }`: the checker decided the type on the head (D66,
-            // registry 1557) -- `Self` is no registry name.
-            if expr_leaf_name(kids[0]) == SELF_TYPE { return chan.type_if_known(kids[0].id_of()) }
-            return ctx.ty_of_name_or_ice(expr_leaf_name(kids[0]))
+            // `Self { .. }` (D66, 1557) and a shared bare variant name (D478): the checker typed the head.
+            ro nm = expr_leaf_name(kids[0])
+            if nm == SELF_TYPE || shared_variant_head(ctx, kids[0]) { return chan.type_if_known(kids[0].id_of()) }
+            return ctx.ty_of_name_or_ice(nm)
         }
         // Anonymous `{ ... }`: settled by its POSITION's expectation and
         // RECORDED there (`@settle_anon_ctor`, binds.nv -- registry №1933,
@@ -874,6 +874,12 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // ONE lookup answers "what is this name" (the rustc Res model),
         // then the kind decides.
         ro cname = call_callee_text(branch_children(e))
+        // A rejected initializer still shadows a global of the same name.
+        // @type_local_call left no callee for this binding. Propagate its
+        // missing type as for a bare name, before asking any global table.
+        if !chan.has_callee(e.id_of()) && scope.is_bound(cname) && !is_ty(scope.type_of_name(cname)) {
+            return no_ty()
+        }
         // A selected import can rename a free function. The local spelling
         // has no declaration row and can even coincide with a variant.
         if chan.has_callee(e.id_of()) {
@@ -910,7 +916,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             return sid
         }
         ro def = ctx.defs.def_of(cname) ?? ice_at(
-            "novac/src/check/type_of.nv:912",
+            "novac/src/check/type_of.nv:918",
             "check: call target not in the registry (#652 class)")
         if DefFn(decl_row) = def.target {
             // The ROW the checker resolved, when it recorded one: `defs` is
@@ -955,13 +961,13 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 // until V2b, when the rule made the case real.
                 CalleeFn(row) => ctx.fns.rows[raw_row(row)].ret_id
                 CalleeVariant(_) => ice_at(
-                    "novac/src/check/type_of.nv:957",
+                    "novac/src/check/type_of.nv:963",
                     "check: a type in call position recorded as a variant construction")
                 CalleeSynthDisplay(_) => ice_at(
-                    "novac/src/check/type_of.nv:960",
+                    "novac/src/check/type_of.nv:966",
                     "check: a type in call position recorded as a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, never on a call")
                 CalleeEffectOp(_) => ice_at(
-                    "novac/src/check/type_of.nv:963",
+                    "novac/src/check/type_of.nv:969",
                     "check: a type in call position recorded as an effect operation -- an operation's head is an EFFECT, never a type in call position")
                 // A LOCAL fn callee (door A) whose name shadows a declared
                 // type: the early read above answers first, so this arm is
@@ -973,11 +979,11 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // Nothing recorded: the form was refused (a record's positional
         // construction, a wrong arity), and a refused node has no type.
         ice_at(
-            "novac/src/check/type_of.nv:975",
+            "novac/src/check/type_of.nv:981",
             "check: a type in call position with no construction recorded -- the refusal should have stopped this walk")
     }
     ice_at(
-        "novac/src/check/type_of.nv:979",
+        "novac/src/check/type_of.nv:985",
         "check: expression kind without a type rule — no silent int default (#652 class)")
 }
 

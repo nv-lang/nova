@@ -34,7 +34,7 @@ import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, 
 import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row, file_decls, generic_head_cnt}
 import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of}
 import ../sem.{c_instance_ctor, c_method_symbol, c_overload_symbol}
-import ../sem.{ty_source_name, variants_named, slice_shape_of, ctor_head_variant}
+import ../sem.{ty_source_name, variants_named, slice_shape_of}
 import ../types.{TyId, no_ty, is_ty}
 
 /// A binding: typed by its initializer (below), and then the one question the
@@ -477,8 +477,9 @@ fn Checker mut @type_untyped_bind(kids []Node) -> () {
 fn Checker mut @judge_record_ctor(ctor Node, vtype TyId) -> () {
     // A record-form VARIANT is judged by its own door (check/record_variant.nv:100,
     // variant's, not the sum's (record_variant.nv).
-    if Some(v) = ctor_head_variant(@ctx, branch_children(ctor)[0]) {
-        @judge_variant_ctor(ctor, v)
+    ro vrow = @ctor_variant_judged(ctor, vtype)
+    if is_vrow(vrow) {
+        @judge_variant_ctor(ctor, vrow)
         return
     } else {
         // A record's construction: the rules below.

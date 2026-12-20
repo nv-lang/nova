@@ -33,7 +33,7 @@
 
 module novac.emit_c
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, BinOp}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, vec_op_c}
 // The walk prints a unit return from the type of the return place (2026-09-09).
@@ -134,19 +134,17 @@ fn Emitter mut @print_loop_head(head LoopHead) -> () {
         }
         Range(r) => {
             ro v = @lo.ir.decl_of(r.var).name
-            ro h = @lo.ir.decl_of(r.hi).name
-            @body.append("    for (nova_int ${v} = ")
-            @emit_expr(r.lo)
-            // The bound's comparison IS the operator the source spelled: `..`
-            // excludes its upper bound, `..=` runs through it (D144; task
-            // 134, class B3). The bound itself is evaluated once either way
-            // (the local the lowering placed it into), so only the sign
-            // differs here.
+            ro lo = @lo.ir.decl_of(r.lo).name
+            ro hi = @lo.ir.decl_of(r.hi).name
             if r.incl {
-                @body.append("; ${v} <= ${h}; ${v}++) {\n")
+                // D58: `a..=b` has end `b + 1`. Use the same checked
+                // addition as an explicit end so the counter never wraps.
+                ro add = c_binary_form(BinOp.Add, @arith_row(@ctx.prims.int_id))
+                @body.append("    ${hi} = ${add}(${hi}, ((nova_int)1LL));\n")
             } else {
-                @body.append("; ${v} < ${h}; ${v}++) {\n")
+                // Already half-open.
             }
+            @body.append("    for (nova_int ${v} = ${lo}; ${v} < ${hi}; ${v}++) {\n")
         }
         Each(e) => {
             ro vd = @lo.ir.decl_of(e.vec)
@@ -235,7 +233,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
         // and its carrier share a representation, so the C would swallow an unwrapped one
         // too -- and there that stayed silent until 2026-09-05 (registry #894/#921).
         if bi < 0 || bi >= printed.len() {
-            ice_at("novac/src/emit_c/emit_flow.nv:238", "emit: the walk reached a block outside the body's table")
+            ice_at("novac/src/emit_c/emit_flow.nv:236", "emit: the walk reached a block outside the body's table")
         }
         if printed[bi] {
             // RE-ENTRY. Two cases, and both are a broken invariant rather than a shape of
@@ -243,7 +241,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
             // or the graph holds a cycle of `Goto`s. Without this check the first would
             // surface as doubled C and the second as a HANG -- a timeout, which the gate
             // cannot tell from a failed assertion.
-            ice_at("novac/src/emit_c/emit_flow.nv:246", "emit: the walk entered a block twice")
+            ice_at("novac/src/emit_c/emit_flow.nv:244", "emit: the walk entered a block twice")
         }
         printed[bi] = true
         ro b = f.blocks[bi]
@@ -370,7 +368,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @body.append("    continue;\n")
                 return
             }
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:373", "emit: an unsealed block reached the printer")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:371", "emit: an unsealed block reached the printer")
         }
     }
 }
@@ -401,10 +399,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
 fn Emitter mut @print_block_stmts(f Fn, b BlockId, mut printed []bool) -> () {
     ro bi = raw_block(b)
     if bi < 0 || bi >= printed.len() {
-        ice_at("novac/src/emit_c/emit_flow.nv:404", "emit: an arm block outside the body's table")
+        ice_at("novac/src/emit_c/emit_flow.nv:402", "emit: an arm block outside the body's table")
     }
     if printed[bi] {
-        ice_at("novac/src/emit_c/emit_flow.nv:407", "emit: the walk entered a block twice (arm statements)")
+        ice_at("novac/src/emit_c/emit_flow.nv:405", "emit: the walk entered a block twice (arm statements)")
     }
     printed[bi] = true
     for s in f.blocks[bi].stmts {
@@ -469,24 +467,24 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
                 b = gt.then
             }
             Raise(_) | Return => ice_at(
-                "novac/src/emit_c/emit_flow.nv:471",
+                "novac/src/emit_c/emit_flow.nv:469",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:474",
+                "novac/src/emit_c/emit_flow.nv:472",
                 "emit: a tested arm whose block gotos instead of branching")
             Loop(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:477",
+                "novac/src/emit_c/emit_flow.nv:475",
                 "emit: a tested arm whose block heads a loop instead of branching")
             Switch(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:480",
+                "novac/src/emit_c/emit_flow.nv:478",
                 "emit: a tested arm whose block switches instead of branching")
             Break => ice_at(
-                "novac/src/emit_c/emit_flow.nv:483",
+                "novac/src/emit_c/emit_flow.nv:481",
                 "emit: a tested arm whose block breaks instead of branching")
             Continue => ice_at(
-                "novac/src/emit_c/emit_flow.nv:486",
+                "novac/src/emit_c/emit_flow.nv:484",
                 "emit: a tested arm whose block continues instead of branching")
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:489", "emit: a tested arm whose block was never sealed")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:487", "emit: a tested arm whose block was never sealed")
         }
     }
     @print_chain(f, b, last_join, false, printed)

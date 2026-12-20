@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 307
+// EXPECT_STDOUT 102
+// EXPECT_STDOUT 809
+// EXPECT_STDOUT found
+// EXPECT_STDOUT absent
+module standalone.d478_named_payload_positions
+
+type PointEvent enum
+    | Located { x int, y int }
+    | OtherPoint
+
+type TextEvent enum
+    | Located { label str }
+    | OtherText
+
+type Report { event PointEvent }
+
+fn locate(ok bool) -> TextEvent => if ok {
+    Located { label: "found" }
+} else {
+    TextEvent.OtherText
+}
+
+fn score(e PointEvent) -> int => match e {
+    PointEvent.Located { x, y } => 100 * x + y
+    PointEvent.OtherPoint => 0
+}
+
+fn describe(e TextEvent) -> str => match e {
+    TextEvent.Located { label } => label
+    TextEvent.OtherText => "absent"
+}
+
+fn main() Io {
+    ro p PointEvent = Located { y: 7, x: 3 }
+    ro ok = true
+    ro r = Report { event: if ok { Located { x: 1, y: 2 } } else { PointEvent.OtherPoint } }
+    println(score(p))
+    println(score(r.event))
+    println(score(Located { x: 8, y: 9 }))
+    println(describe(locate(true)))
+    println(describe(locate(false)))
+}

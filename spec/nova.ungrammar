@@ -217,7 +217,7 @@ WhileLet =
   'while' Pattern '=' scrutinee:Expr (Block | Err)
 
 ForStmt =
-  'for' binder:'ident' 'in' iter:Expr (Block | Err)
+  'for' Pattern 'in' iter:Expr (Block | Err)
 
 ThrowStmt =
   'throw' Lit?
@@ -330,11 +330,13 @@ MatchArm =
   Pattern Guard? '=>' (Block | Expr) ','?
 
 Pattern =
-  ( 'int'
+  ( ('ro' | 'mut' | 'consume')? Name TypeRefLeaves?
+  | '(' Pattern (',' Pattern)* ')'
+  | 'int'
   | '[]'
   | '[' ('ident' | '..' | Err)* ']'
   | '{' (PatField | '..' | Err)* '}'
-  | 'ident' BalancedRun? ('(' 'ident' (',' 'ident')* ')')?
+  | 'ident' BalancedRun? ('(' Pattern (',' Pattern)* ')')?
       ('|' 'ident' ('(' 'ident' (',' 'ident')* ')')?)*
       ('{' (PatField | '..' | Err)* '}')?
   )

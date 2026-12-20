@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/for_binder_test.nv -- the written type of a `for` binder
+// (`for i int in 0..n`, D486 section 2) and nested binding patterns.
+
+module novac.check
+
+import ../lex.{lex}
+import ../tree.{Node}
+import ../parse.{parse}
+import ../sem.{collect, InteropTable}
+import ../source.{SourceText}
+
+/// Check a body without importing a prelude. The local sum gives the
+/// conditional pattern a known payload independently of library templates.
+fn check_pattern_body(body str) -> str {
+    ro text = "module m\n\ntype Shape enum Circle(int) | Square(int)\n\nfn f(s Shape) {\n${body}}\n"
+    ro src = SourceText { text }
+    ro tree = parse(lex(text))
+    ro (diags, _) = check(tree, src, collect(tree, []Node.new(), InteropTable.new()))
+    if diags.len() == 0 { return "0|" }
+    "${diags.len()}|${diags[0].code} ${diags[0].message}"
+}
+
+test "a `for` binder's written type must be the matched type -- one diagnostic, at the type (D486 s2)" {
+    ro bad = check_pattern_body("    for i str in 0..3 { }\n")
+    assert(bad == "1|E_NOVAC_LANG [E7340] for-in loop variable annotated as `str`, but the iterator yields elements of type `int`", bad)
+    // CONTROL: the counter's own type, and no type at all -- both clean.
+    ro good = check_pattern_body("    for i int in 0..3 { }\n")
+    assert(good == "0|", good)
+    ro plain = check_pattern_body("    for i in 0..3 { }\n")
+    assert(plain == "0|", plain)
+}
+
+test "D486, a binder inside a tuple or a variant checks its own component" {
+    for stmt in []str.of("ro pair = (1, 2)\n    ro (a", "if Circle(a") {
+        ro rest = if stmt.contains("Circle") { ") = s { }\n" } else { ", b) = pair\n" }
+        ro ok = check_pattern_body("    ${stmt} int${rest}")
+        assert(ok == "0|", ok)
+        ro bad = check_pattern_body("    ${stmt} str${rest}")
+        assert(bad == "1|E_NOVAC_LANG a pattern binder must have the matched type -- written `str`, matched `int`; the annotation checks, it does not convert (D486 s2)", bad)
+    }
+}

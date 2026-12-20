@@ -51,7 +51,7 @@ import ../diag.{Diagnostic, ice_at}
 import ../sem.{Ctx, CheckOut, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind}
 import ../sem.{expr_leaf_name, is_value_record}
 import ../sem.{file_decls, sole_expr_of_unsafe}
-import ../sem.{slice_shape_of, ctor_head_variant}
+import ../sem.{slice_shape_of}
 // Where an arm keeps its body -- the door the lowering has read for waves.
 import ../sem.{arm_body_at, array_of_lparen_at}
 import ../sem.{is_constexpr, const_init_at}
@@ -506,13 +506,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         // Initializer, argument or arm body: legal, and the
                         // children are walked below like any other node's.
                     }
-                    // Arguments and placed values share the variant maker.
-                    if !init_pos && !arg_pos && !arm_pos && ctor_head_variant(@ctx, children[0]).is_some() {
-                        @report_first_leaf_of(children, VARIANT_CTOR_POSITION_MSG)
-                        return
-                    } else {
-                        // A record, or a variant in a placed position.
-                    }
+                    // A placed named variant uses the same maker in an
+                    // if-branch as in a match arm or a binding (D478).
                 }
                 DepthErr => {
                     // NAMED, not generic (#807/#808): the form is legal Nova
@@ -685,10 +680,9 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 BindStmt => {
                     // Keyword, name, optional type, assignment, initializer.
                     // A typed binding skips type leaves but still visits the name.
-                    // A RECORD CONSTRUCTOR under a declared type is not
-                    // this form: the oracle refuses `ro p Pt = Pt { .. }` as a
-                    // redundant prefix and takes `= { .. }` by the annotation
-                    // -- only a constructor naming no type takes that expectation.
+                    // A record cannot repeat its type as a constructor prefix.
+                    // A variant names the case, not its sum: an annotation on
+                    // the binding supplies its expected sum (D478).
                     // A VIEW QUALIFIER (`ro x ro T`, `mut x ro T`) is judged by
                     // the old door below: the redundant form is a language
                     // error at its own token (registry 1458).
@@ -696,7 +690,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     ro view = children.len() > 4 && children[2].kind_of() == NodeKind.LeafNode &&
                         leaf_kind(children[2]) == TokenKind.KwRo
                     ro typed = children.len() > 4 && !view && (init_k != NodeKind.RecordCtor ||
-                        ctor_takes_written_type(children[children.len() - 1]))
+                        ctor_takes_written_type(children[children.len() - 1]) ||
+                        @ctor_head_is_variant(branch_children(children[children.len() - 1])[0]))
                     if typed && children[2].is_ident() && @hidden_type_spelling(children[2]) {
                         @reject_first_leaf_of(children, "original type name is not visible after a renamed import (D29)")
                         return
@@ -929,13 +924,13 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       arg_pos: kind == NodeKind.Call || kind == NodeKind.MethodCall ||
                                (kind == NodeKind.InterpStr && c.kind_of() == NodeKind.IfExpr) ||
                                kind == NodeKind.CtorField || kind == NodeKind.NamedArg ||
-                               (kind == NodeKind.ArrayLit &&
-                                (of_lparen_at < 0 || at > of_lparen_at)),
+                               (kind == NodeKind.ArrayLit && (of_lparen_at < 0 || at > of_lparen_at)) ||
+                               (kind == NodeKind.Paren && arg_pos),
                       index_pos: kind == NodeKind.Index && at == 2,
                       // ARM-BODY POSITION (2026-09-20): a `match` or an `if`
                       // standing as the body of an arm is a VALUE there, and
                       // the lowering has been able to place one since M2b-1d.
-                      arm_pos: at == body_at || at == tail_at,
+                      arm_pos: at == body_at || at == tail_at || (kind == NodeKind.Paren && arm_pos),
                       // A PARAMETER OF A HANDLER-LITERAL OP: bare names are
                       // the measured form there, and the fn-param rules do
                       // not apply (the flag's doc says why; the literal's
@@ -947,9 +942,9 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (`with`, `=`, `,`), the effect's `EffectItem` (E.13)
                       // or the body Block, so a literal standing directly
                       // under it IS in the slot `@type_with_stmt` types.
-                      handler_pos: kind == NodeKind.WithStmt,
+                      handler_pos: kind == NodeKind.WithStmt || (kind == NodeKind.Paren && handler_pos),
                       if_branch: value_if && c.kind_of() == NodeKind.Block,
-                      if_tail: at == if_tail_at,
+                      if_tail: at == if_tail_at || (kind == NodeKind.Paren && if_tail),
                       scrut_pos: kind == NodeKind.MatchExpr && at == 1,
                       // THE `on_timeout:` CLOSURE SLOT (supervised-value wave):
                       // the NamedArg NAMED `on_timeout` hands its value child
@@ -977,7 +972,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (Any value position of the parent, not only an
                       // initializer: the parent's own gate already admitted
                       // it -- an argument's chain was refused until sweep 6.)
-                      init_pos: (kind == NodeKind.IfExpr &&
+                      init_pos: (kind == NodeKind.Paren && init_pos) || (kind == NodeKind.IfExpr &&
                                  at == children.len() - 1 && c.kind_of() == NodeKind.IfExpr) ||
                                 (kind == NodeKind.HandlerOp && at == children.len() - 1))
                 at += 1

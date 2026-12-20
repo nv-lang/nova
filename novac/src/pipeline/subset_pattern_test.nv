@@ -767,3 +767,25 @@ fn main() {\n\
     assert(d0.len() == 0, messages(d0))
     assert(!c0.contains("== 7071LL)"), "CONTROL: `_` compares no value")
 }
+
+test "D58 and D486, a mutable range binding cannot advance the counter" {
+    ro std = std_decls()
+    for header in []str.of("mut loopItem", "mut loopItem int") {
+        ro (ds, c) = compile_to_c("fn main() Io {\n    for ${header} in 0..3 {\n        loopItem += 2\n        println(loopItem)\n    }\n}\n", std)
+        assert(ds.len() == 0, messages(ds))
+        ro start = c.find("nova_int loopItem = ") ?? -1
+        assert(start >= 0, "the loop body needs a mutable copy")
+        assert(!c.contains("for (nova_int loopItem = "), "the counter must never alias the mutable binding")
+        assert(!c.contains("loopItem++"), "advancing the iterator cannot increment the local")
+    }
+}
+
+test "D58, capture the lower endpoint before a call in the upper one changes its source" {
+    ro std = std_decls()
+    ro (ds, c) = compile_to_c("fn advance(mut n int) -> int {\n    n = 10\n    5\n}\nfn main() Io {\n    mut origin = 2\n    for n in origin..advance(origin) { println(n) }\n}\n", std)
+    assert(ds.len() == 0, messages(ds))
+    ro save = c.find(" = origin;") ?? -1
+    ro change = c.find("(&(origin))") ?? -1
+    assert(save >= 0 && change > save, "the initial value must precede the mutating call")
+    assert(!c.contains("for (nova_int n = origin;"), "the loop must use the saved lower endpoint")
+}

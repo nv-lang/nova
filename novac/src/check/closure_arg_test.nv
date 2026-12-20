@@ -232,3 +232,18 @@ test "local-call: a captured fn value is callable through the capture (reg 2013)
     ro m = cam_first_msg(src)
     assert(m == "", m)
 }
+
+test "local-call: an invalid initializer shadows a global function even at a call" {
+    for decl in []str.of("", "fn f(v int) -> bool => true\n") {
+        for init in []str.of("missing", "|x| x + 1", "(|x| x + 1)") {
+            ro src = "${decl}fn main() Io {\n    ro f = ${init}\n    println(f(1))\n}\n"
+            ro m = cam_first_msg(src)
+            assert(diagnose(src) == 1, m)
+            if init == "missing" {
+                assert(m.contains("unknown name"), m)
+            } else {
+                assert(m.contains("a closure literal"), m)
+            }
+        }
+    }
+}

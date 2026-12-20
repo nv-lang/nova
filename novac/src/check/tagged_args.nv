@@ -56,7 +56,11 @@ fn is_closure_arg_slot(kind NodeKind, c Node) -> bool =>
 /// (slot 2, `inherited`), the `with` binding's handler slot (the child after an
 /// `=` leaf, registry 1312), and the fn-typed call argument slot. Syntax only --
 /// the callee's parameter TYPE is judged by `@type_arg_expecting`, never here.
-fn closure_pos_of(kind NodeKind, c Node, at int, children []Node, inherited bool) -> bool =>
+fn closure_pos_of(kind NodeKind, c Node, at int, children []Node, inherited bool) -> bool {
+    // A parameter supplies its signature through any number of parentheses.
+    // Other positions inspect the immediate shape, e.g. a handler after `=`.
+    if kind == NodeKind.Paren { return inherited && c.kind_of() != NodeKind.LeafNode }
+    if c.kind_of() == NodeKind.Paren { return is_closure_arg_slot(kind, c) }
     (kind == NodeKind.CtorField && at == children.len() - 1) ||
     (kind == NodeKind.Block && c.kind_of() == NodeKind.ClosureLit && at == last_branch_of(children)) ||
     (kind == NodeKind.SupervisedStmt && named_arg_is(c, "on_timeout")) ||
@@ -64,3 +68,4 @@ fn closure_pos_of(kind NodeKind, c Node, at int, children []Node, inherited bool
     (kind == NodeKind.WithStmt && at > 0 && children[at - 1].kind_of() == NodeKind.LeafNode &&
         leaf_kind(children[at - 1]) == TokenKind.Assign) ||
     is_closure_arg_slot(kind, c)
+}

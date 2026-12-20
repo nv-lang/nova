@@ -30,6 +30,9 @@ import ../tree.{Node, NodeKind}
 /// sem/pattern.nv enforces). What a bare name MEANS -- binder or
 /// payload-less variant -- is the checker's question (the names table
 /// answers it), never the parser's.
+///
+/// A binder owns its optional type (D486 §2). This also holds inside a tuple
+/// or a variant payload: nesting only changes the type it must match.
 fn Cursor mut @pattern() -> Node {
     mut kids = []Node.of(@pattern_primary())
     while @peek() == TokenKind.Pipe {
@@ -66,6 +69,7 @@ fn Cursor mut @pattern_primary() -> Node {
     if t == TokenKind.KwMut || t == TokenKind.KwConsume || t == TokenKind.KwRo {
         mut mk = []Node.of(@take())
         @push_binder(mk)
+        mk.append(@type_ref(qualified: true))
         return @node(NodeKind.Pattern, mk)
     }
     // A head-less record pattern: `{ name, age }` against the scrutinee
@@ -83,7 +87,9 @@ fn Cursor mut @pattern_primary() -> Node {
             if @peek_text() == "_" {
                 return @node(NodeKind.Pattern, []Node.of(@take()))
             }
-            return @node(NodeKind.Pattern, []Node.of(@node(NodeKind.Name, []Node.of(@take()))))
+            mut bk = []Node.of(@node(NodeKind.Name, []Node.of(@take())))
+            bk.append(@type_ref(qualified: true))
+            return @node(NodeKind.Pattern, bk)
         }
         mut hk = []Node.of(@take())
         while @peek() == TokenKind.Dot && @peek(skip:1) == TokenKind.Ident {
