@@ -24,3 +24,5 @@ oracle, метка в реестре — `НАЙДЕНО ОХОТНИКОМ <д�
 СВЁРНУТО | 2026-10-19-registry-entry-shape | check_registry_entry_shape | К7 | находок 0 | —
 
 СВЁРНУТО | 2026-12-14-vela-gate-build-order | wait_discipline | К3 | находок 1 | №2241
+
+СВЁРНУТО | 2026-12-03-spec-index-visibility | check_spec_current | К7 | находок 1 | №2626

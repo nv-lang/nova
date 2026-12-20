@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -eu
+guard="${NOVA_REPO_ROOT:?set the checkout root}/scripts/guards/check-fixture-marker.sh"
+d=$(mktemp -d "${TMPDIR:-/tmp}/fixture-scan.XXXXXX")
+mkdir "$d/std"
+printf 'markerless=0\n' > "$d/base"
+printf '// EXPECT_STDOUT ok\n' > "$d/std/a.txt"
+NOVA_FIXTURE_DIR="$d/std" NOVA_FIXTURE_MARKER_BASELINE="$d/base" sh "$guard" "$d"

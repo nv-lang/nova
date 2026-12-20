@@ -63,15 +63,24 @@ case "$BASE_N" in ''|*[!0-9]*) fail "в базе $BASE ключ markerless= не
 T="${TMPDIR:-/tmp}/fixture-marker.$$"
 mkdir -p "$T"
 trap 'rm -rf "$T"' 0 2 15
-# Поля вывода: kind <TAB> путь. kind: nomarker | badperm | stale | late
+# Поля вывода: kind <TAB> путь. kind: file | nomarker | badperm | stale | late
 find "$DIR" -type f -name '*.nv' -exec awk '
+    # У пустого файла нет FNR == 1. Список текущей пачки даёт ARGV.
+    BEGIN {
+        for (i = 1; i < ARGC; i++) {
+            unseen[ARGV[i]] = 1
+            print "file" "\t" ARGV[i]
+        }
+    }
     FNR == 1 {
+        delete unseen[FILENAME]
         if (prev != "") emit()
         prev = FILENAME; marker = 0; perm = 0; reason = 0; late = 0
     }
     # Маркер где угодно в файле — кандидат «за горизонтом»; читается раннером
     # только тот, что в первых 30 строках.
     {
+        sub(/\r$/, "")
         if ($0 ~ /^[ \t]*\/\/[!\/]?[ \t]*EXPECT_[A-Z_]+/) {
             if (FNR <= 30) marker = 1; else late = 1
         }
@@ -89,10 +98,14 @@ find "$DIR" -type f -name '*.nv' -exec awk '
             if (late)           print "late"     "\t" prev
         }
     }
-    END { if (prev != "") emit() }
+    END {
+        if (prev != "") emit()
+        for (path in unseen) print "nomarker" "\t" path
+    }
 ' {} + > "$T/scan" || fail "awk не смог прочитать фикстуры в $DIR"
 
-N_ALL=$(find "$DIR" -type f -name '*.nv' | grep -c . || true)
+N_ALL=$(grep -c '^file' "$T/scan" || true)
+[ "$N_ALL" -gt 0 ] || fail "нет ни одной фикстуры *.nv в $DIR"
 grep '^nomarker' "$T/scan" | cut -f2- > "$T/nomarker"
 grep '^badperm' "$T/scan" | cut -f2- > "$T/badperm"
 grep '^stale'   "$T/scan" | cut -f2- > "$T/stale"
@@ -146,6 +159,7 @@ if git -C "$ROOT" rev-parse --git-dir > /dev/null 2>&1 && git -C "$ROOT" rev-par
         fi
     done < "$T/nomarker"
 else
+    cp "$T/nomarker" "$T/new" || fail "не удалось перечислить файлы без маркера"
     HEAD_NOTE="; потеря против HEAD НЕ СУДИЛАСЬ: нет git-истории в $ROOT"
 fi
 
