@@ -476,26 +476,9 @@ fn Cursor mut @fn_decl(lead []Node) -> Node {
         // is a position rule, and position rules belong to the checker.
         @push_if(pk, TokenKind.Ellipsis)
         // A parameter MODE stands before the name: `fn take(consume v int)`.
-        // It is not a keyword in this lexer, so it is recognised by spelling
-        // and kept as a leaf -- the tree is lossless and check judges it.
-        // The mode set is closed and measured (`sem.is_param_mode`). An
-        // arbitrary word here is not a mode -- the oracle answers
-        // "expected `,`, got identifier" -- so the parser must not treat every
-        // leading identifier as one. ONE door answers "is a mode here", for the
-        // parameter position and the receiver position alike: the four words
-        // used to be spelled out twice in this file (P5, found 2026-08-21).
-        ro mode_ahead = @at_mode_word() && @peek(skip: 1) == TokenKind.Ident
-        if mode_ahead {
-            pk.push(@take())
-        } else {
-            // No mode: the ordinary parameter, whose first leaf is its name.
-        }
-        pk.push(@take_name()) // parameter name
-        // The TYPE is a type reference, not one identifier (owner 2026-08-17).
-        // `Vec[T]`, `[]int`, `fn(int) -> str`, `ro []Vec[T]` all used to break
-        // the parameter list apart here and take the rest of the signature
-        // into the junk bucket with them.
-        pk.append(@type_ref(qualified: true))
+        // The mode keyword is kept as a leaf. The checker judges the mode
+        // after the parser has read the complete declaration.
+        @push_param_decl(pk, true)
         // A DEFAULT value: `fn bump(v int, by int = 1)`. D102 orders defaulted
         // parameters after the required ones -- again a position rule -- and
         // the value itself is an ordinary expression.

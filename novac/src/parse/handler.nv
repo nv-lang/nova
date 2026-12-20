@@ -95,14 +95,7 @@ fn Cursor mut @handler_op() -> Node {
         while @peek() == TokenKind.Ident || @at_mode_word() {
             ro before = @i
             mut pk = []Node.new()
-            ro mode_ahead = @at_mode_word() && @peek(skip: 1) == TokenKind.Ident
-            if mode_ahead {
-                pk.push(@take())
-            } else {
-                // No mode: read-only by default (D176), as every parameter.
-            }
-            pk.push(@take()) // the parameter's name
-            pk.append(@type_ref())
+            @push_param_decl(pk, false)
             @push_if(pk, TokenKind.Comma)
             kids.push(@node(NodeKind.Param, pk))
             if @i == before { break }

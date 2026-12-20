@@ -144,3 +144,22 @@ fn Cursor mut @take_name() -> Node {
     // Absent: the zero-width Err with the wanted kind, as `@push_expected` makes.
     @error_node(TokenKind.Ident)
 }
+
+/// Read a parameter after any variadic marker. A type follows a written name.
+/// A mode belongs to this parameter even if the name is missing. In
+/// particular, the type reader cannot consume a stray `consume`. Leaving it
+/// for the next iteration would rebuild the same empty parameter forever.
+/// The missing name is a zero-width error. Its closer stays with the list.
+fn Cursor mut @push_param_decl(mut pk []Node, qualified bool) -> () {
+    if @at_mode_word() {
+        pk.push(@take())
+    } else {
+        // The name comes first, after any variadic marker the caller took.
+    }
+    ro named = @peek() == TokenKind.Ident
+    pk.push(@take_name())
+    if !named { return }
+    // A type can start with `fn`. Without a name, that token may already
+    // belong to the next declaration. A handler can omit the type entirely.
+    pk.append(@type_ref(qualified: qualified))
+}

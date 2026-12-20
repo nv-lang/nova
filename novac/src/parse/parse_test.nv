@@ -11,12 +11,44 @@ import ../diag.{ice_at}
 
 fn roundtrip(src str) -> bool => tree_reserialize(parse(lex(src))) == src
 
+test "a parameter mode consumes input even without a name" {
+    for mode in []str.of("consume", "mut", "ro") {
+        for src in []str.of("fn bad(${mode}) {}",
+                           "fn bad(${mode}, y int) {}",
+                           "fn first(t int ${mode}) {}",
+                           "type E effect { fn put(${mode}) -> int }",
+                           "type P protocol { @put(${mode}) -> int }",
+                           "fn h() -> Effect[E] => effect E { put(${mode}) -> int => 11 }") {
+            ro f = parse(lex(src))
+            assert(tree_reserialize(f) == src)
+            assert(count_err(f) == 1)
+        }
+        ro ok = "fn named(${mode} t T) {}"
+        assert(count_err(parse(lex(ok))) == 0)
+    }
+}
+
+test "a missing parameter name preserves the next declaration" {
+    ro src = "fn bad(consume\nfn after() {}"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    assert(count_err(f) > 0)
+    match f {
+        Branch { children, .. } => {
+            assert(children[0].kind_of() == NodeKind.FnDecl)
+            assert(children[1].kind_of() == NodeKind.FnDecl)
+        }
+        Leaf(_) => assert(false)
+    }
+}
+
 test "handler lambda parameter recovery preserves enclosing closers and the next declaration" {
     // Read the statement directly: reserialization alone cannot detect a
     // closer moved into an Err under the lambda instead of its outer form.
     for closer in []str.of("}", ")", "]") {
         ro src = "with E = |x, ? ${closer} fn next() {}"
-        mut p = Cursor { toks: lex(src), i: 0, no_ctor: false, next_id: 0, depth: 0, depth_told: false }
+        mut p = Cursor { toks: lex(src), i: 0, in_interrupt_arm: false, no_ctor: false,
+                         next_id: 0, depth: 0, depth_told: false }
         ro stmt = p.stmt()
         assert(stmt.kind_of() == NodeKind.WithStmt)
         assert(is_terminator(p.peek()))
@@ -42,7 +74,8 @@ test "handler lambda parameter recovery preserves enclosing closers and the next
 test "handler lambda valid parameter lists remain unchanged" {
     for params in []str.of("||", "|x|", "|x, y|") {
         ro src = "with E = ${params} 0 {}"
-        mut p = Cursor { toks: lex(src), i: 0, no_ctor: false, next_id: 0, depth: 0, depth_told: false }
+        mut p = Cursor { toks: lex(src), i: 0, in_interrupt_arm: false, no_ctor: false,
+                         next_id: 0, depth: 0, depth_told: false }
         ro stmt = p.stmt()
         assert(stmt.kind_of() == NodeKind.WithStmt)
         assert(tree_reserialize(stmt) == src)
