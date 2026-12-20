@@ -382,6 +382,10 @@ static inline void nova_goready_publish_to(NovaOwnerTicket ticket, mco_coro* co,
     publish(publish_ctx);
     for (;;) {
         int32_t w = __atomic_load_n(&base->_nova_park_state, __ATOMIC_ACQUIRE);
+#ifdef NOVA_TEST_GOREADY_BEFORE_CAS
+        /* Test TU only: the word is moved between this read and the CAS. */
+        NOVA_TEST_GOREADY_BEFORE_CAS(co, base);
+#endif
         int32_t status = w & NOVA_FW_STATUS_MASK;
         if (status == NOVA_PARK_DESC) {
             int32_t cur = w;

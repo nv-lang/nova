@@ -365,12 +365,15 @@ jobs:
           submodules: recursive
           fetch-depth: 0
       - name: Install runtime guard dependencies
-        run: bash scripts/tools/ci-apt-install.sh clang libgc-dev
+        run: bash scripts/tools/ci-apt-install.sh clang libgc-dev libuv1-dev
         timeout-minutes: 15
       - name: scripts/gate.sh — tier loop
         env:
           NOVA_GATE_TIER: loop
         run: bash scripts/gate.sh
+      - name: Vela C probes (wake publication, deadline registration and join ownership)
+        run: python3 scripts/tools/vela-runtime-probes.py
+        timeout-minutes: 5
 
   # ── scripts/gate.sh, ЯРУС push — поведение ──────────────────────────────
   # The behaviour tier: mega-CU, `conformance --full`, `nova test std/src`,
