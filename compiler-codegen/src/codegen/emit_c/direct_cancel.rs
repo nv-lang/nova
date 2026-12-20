@@ -430,10 +430,14 @@ impl CEmitter {
         self.emit_expr(body)
     }
 
-    /// The body of a handler operation: a nested frame, whatever frame
-    /// emits it (its text is written inside the owning body's span).
-    pub(super) fn emit_expr_nested(&mut self, body: &Expr) -> Result<String, String> {
+    /// The value of a handler operation: a nested frame, whatever frame
+    /// emits it (its text is written inside the owning body's span). The
+    /// operation's result type is the expected type of the value (221.1 №2594).
+    pub(super) fn emit_expr_nested(&mut self, body: &Expr, ret: &str) -> Result<String, String> {
         let _n = Nested::enter();
+        if let Some(v) = self.emit_expr_in_result_slot(body, ret)? {
+            return Ok(v);
+        }
         self.emit_expr(body)
     }
 

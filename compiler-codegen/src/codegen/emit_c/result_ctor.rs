@@ -65,4 +65,29 @@ impl CEmitter {
         self.expected_option_elem_hint = saved_option;
         emitted.map(|arg| Some(format!("nova_make_NovaRes_{suffix}_{name}({arg})")))
     }
+    /// №2594: a value-form `if`/`match` in a slot of a known `Result` type.
+    /// `emit_expr` derives its type from the arms alone; the slot's declared
+    /// type is passed as that expression's expected type. Any other
+    /// expression, or a slot of another type, keeps the ordinary path.
+    pub(super) fn emit_expr_in_result_slot(
+        &mut self,
+        expr: &Expr,
+        expected: &str,
+    ) -> Result<Option<String>, String> {
+        if self.novares_ok_err(expected).is_none() {
+            return Ok(None);
+        }
+        match &expr.kind {
+            // emit_expr's entry step (auto-cleanup receiver disarm) is bypassed here.
+            ExprKind::If { cond, then, else_: Some(else_) } => {
+                self.disarm_auto_cleanup_receiver_call(expr);
+                self.emit_if_expr(cond, then, Some(else_), expr.id, Some(expected)).map(Some)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.disarm_auto_cleanup_receiver_call(expr);
+                self.emit_match(scrutinee, arms, expr.id, Some(expected)).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
 }

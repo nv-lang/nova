@@ -15139,7 +15139,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let op_scope = self.enter_capture_body(&m.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), !all_captures.is_empty(), |bd, fr| match &m.body { HandlerMethodBody::Expr(e) => crate::free_idents::collect_truly_free_idents(e, bd, fr), HandlerMethodBody::Block(b) => crate::free_idents::collect_truly_free_idents_block(b, bd, fr) }); // #1441
             match &m.body {
                 HandlerMethodBody::Expr(e) => {
-                    let v = self.emit_expr_nested(e)?;
+                    // №2594: the operation's declared result is the expected type of its body.
+                    let v = self.emit_expr_nested(e, &ret_ty)?;
                     if ret_ty == "nova_unit" {
                         self.line(&format!("(void)({}); return NOVA_UNIT;", v));
                     } else if v == "NOVA_UNIT" {
@@ -15170,7 +15171,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
                         if ret_ty != "nova_unit" { self.mark_return_branches(trailing); }
-                        let v = self.emit_expr_nested(trailing)?;
+                        let v = self.emit_expr_nested(trailing, &ret_ty)?;
                         self.disarm_returned_value(trailing, ret_ty == "nova_unit");
                         // The C expression can still read a parameter. Finish
                         // evaluating it before running that parameter's cleanup.
@@ -15487,7 +15488,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
             match &m.body {
                 HandlerMethodBody::Expr(e) => {
-                    let v = self.emit_expr_nested(e)?;
+                    // №2594: the operation's declared result is the expected type of its body.
+                    let v = self.emit_expr_nested(e, &ret_c)?;
                     if ret_c == "nova_unit" {
                         self.line(&format!("(void)({}); return NOVA_UNIT;", v));
                     } else if v == "NOVA_UNIT" {
@@ -15505,7 +15507,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .unwrap_or(false);
                     if let Some(trailing) = &b.trailing {
                         if ret_c != "nova_unit" { self.mark_return_branches(trailing); }
-                        let v = self.emit_expr_nested(trailing)?;
+                        let v = self.emit_expr_nested(trailing, &ret_c)?;
                         self.disarm_returned_value(trailing, ret_c == "nova_unit");
                         self.leave_defer_scope(pm_block_id);
                         if ret_c == "nova_unit" {
@@ -37845,6 +37847,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(ctor) = self.emit_targeted_result_ctor(expr, target_ty_c)? {
             return Ok(ctor);
         }
+        if let Some(v) = self.emit_expr_in_result_slot(expr, target_ty_c)? {
+            return Ok(v);
+        }
         if let Some(ctor) = self.value_mono_unit_ctor(expr, target_ty_c) {
             return Ok(ctor);
         }
@@ -40002,7 +40007,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::If { cond, then, else_ } => {
-                self.emit_if_expr(cond, then, else_.as_ref(), expr.id)
+                self.emit_if_expr(cond, then, else_.as_ref(), expr.id, None)
             }
 
             ExprKind::Block(block) => {
@@ -51589,6 +51594,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         then: &Block,
         else_: Option<&ElseBranch>,
         if_id: crate::ast::ExprId,
+        expected: Option<&str>,
     ) -> Result<String, String> {
         let discard = self.take_discard(if_id); // #1443
         // [INV-TODO: №523] Plan 08 Ф.4: strict `if cond: bool`. Spec D54: cond обязан быть
@@ -51690,9 +51696,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // only by combining the `Ok(..)` branch's OK with the `Err(..)` branch's
         // ERR; each alone is a half-stub. Authoritative over the (possibly
         // mono-degraded) channel. Only fires when BOTH concrete sides recover.
-        if let Some(rec) = self.combine_result_arm_types(&cap_branch_tys) {
+        // A typed Result destination supplies both payload types even
+        // when all branches construct the same variant (#2594).
+        if let Some(target) = expected {
+            if_ty = target.to_owned();
+        } else if let Some(rec) = self.combine_result_arm_types(&cap_branch_tys) {
             if_ty = rec;
         }
+
         // Plan 174.3 (D54 v1): smart-cast narrowing. `if x is T { … }` where `x`
         // is a type-erased `any` (void*) refines `x` to `T` inside the then-block
         // (Kotlin smart cast). Detected on the bare `Ident is Type` cond; the
