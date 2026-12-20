@@ -210,9 +210,10 @@ impl<'a> ConsumeCtx<'a> {
         method: &str,
     ) -> Option<(String, Vec<String>, String)> {
         let (root, path) = place_parts(obj)?;
-        // Whole locals and immediate receiver fields have their own call
-        // paths. A bare local must never create an empty field slot ("p.").
-        if path.is_empty() || (root == "@" && path.len() < 2) {
+        // [INV-PROPERTY] A leaf requires a final field. Splitting off that
+        // field excludes whole locals, and a receiver leaf also needs a parent.
+        let (_, parents) = path.split_last()?;
+        if root == "@" && parents.is_empty() {
             return None;
         }
         let ty = self.place_type(&root, &path)?;
