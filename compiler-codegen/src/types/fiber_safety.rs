@@ -5756,13 +5756,21 @@ impl<'a> Judge<'a> {
         };
         let candidates = self.cx.fn_decls.get(name)?;
         let recv = recv.as_deref();
-        candidates.iter().copied().find(|fd| {
-            let arity = |fd: &FnDecl| argc.map(|n| fd.params.len() == n).unwrap_or(true);
-            match recv {
-                Some(t) => fd.receiver.as_ref().map(|r| r.type_name == t).unwrap_or(false) && arity(fd),
-                None => fd.receiver.is_none() && arity(fd),
-            }
-        })
+        let mut matching = candidates.iter().copied().filter(|fd| match recv {
+            Some(t) => fd.receiver.as_ref().is_some_and(|r| r.type_name == t),
+            None => fd.receiver.is_none(),
+        });
+        let Some(n) = argc else { return matching.next() };
+        // Without a resolved target, preserve the exact-arity lookup. Only
+        // infer a shorter call when defaults identify a unique declaration.
+        if let Some(fd) = matching.clone().find(|fd| fd.params.len() == n) {
+            return Some(fd);
+        }
+        let mut optional = matching.filter(|fd| {
+            n < fd.params.len() && fd.params[n..].iter().all(|p| p.default.is_some())
+        });
+        let fd = optional.next()?;
+        optional.next().is_none().then_some(fd)
     }
 
     fn row_of_decl(&self, di: usize, depth: u32) -> Option<Row> {
@@ -6202,10 +6210,7 @@ fn instantiated_return(&self, fd: &'a FnDecl, args: &[crate::ast::CallArg], dept
     let mut callee = self.for_frame(ci);
     for (pos, arg) in args.iter().enumerate() {
         if arg.is_spread() { break; }
-        let index = match arg.arg_name() {
-            Some(name) => fd.params.iter().position(|p| p.name == name)?,
-            None => pos,
-        };
+        let index = Self::parameter_index(fd, pos, arg)?;
         let Some(p) = fd.params.get(index) else { continue };
         if p.is_mut || !matches!(peel_ty(&p.ty), TypeRef::Func { .. }) { continue; }
         if let Some(row) = self.row_of_expr(arg.expr(), depth + 1) {
@@ -6451,12 +6456,23 @@ fn returned_row(&self) -> RetVerdict {
         self.refuse_unfit(&Some(row), &missing, value.span, "this result", "the factory result slot", code);
     }
 
-    /// Д3 at a call: every parameter whose row is a `forbid Exclusive`
-    /// contract judges the argument written against it.
-    fn check_contract(&mut self, func: &Expr, args: &[&Expr], trailing_fn: Option<Span>) {
+    /// D102: labels select formal parameters independently of argument order.
+    /// Both return-row instantiation and the D493 contract use this mapping.
+    fn parameter_index(fd: &FnDecl, pos: usize, arg: &crate::ast::CallArg) -> Option<usize> {
+        match arg.arg_name() {
+            Some(name) => fd.params.iter().position(|p| p.name == name),
+            None => Some(pos),
+        }
+    }
+
+    /// Check each written argument against its parameter's marker contract.
+    fn check_contract(&mut self, func: &Expr, args: &[crate::ast::CallArg], trailing_fn: Option<Span>) {
         let argc = args.len() + usize::from(trailing_fn.is_some());
         let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
-        for (p, a) in fd.params.iter().zip(args.iter()) {
+        for (pos, arg) in args.iter().enumerate() {
+            let Some(index) = Self::parameter_index(fd, pos, arg) else { continue };
+            let Some(p) = fd.params.get(index) else { continue };
+            let a = arg.expr();
             self.check_factory_store(&p.ty, &fd.generics, a, "E_FIBER_UNSAFE_ARG");
             if let Some(Row::Slot { missing, .. }) =
                 fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
@@ -6624,7 +6640,7 @@ fn returned_row(&self) -> RetVerdict {
                     let target = format!("field `{field}` of `{base}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
                 }
-                Site::Call { id, withs, func, args, trailing_fn, bd, member, .. } => {
+                Site::Call { id, call, withs, func, args, trailing_fn, bd, member } => {
                     if self.cx.launches.contains(id) {
                         self.check_installed(sites, withs);
                     }
@@ -6675,7 +6691,9 @@ fn returned_row(&self) -> RetVerdict {
                             self.refuse_boundary(&row, a.span, bd, &Self::render_value(a));
                         }
                     }
-                    self.check_contract(func, args, *trailing_fn);
+                    if let ExprKind::Call { args, .. } = &call.kind {
+                        self.check_contract(func, args, *trailing_fn);
+                    }
                 }
             }
         }
