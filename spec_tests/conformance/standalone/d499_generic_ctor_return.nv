@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 43
+type Packet[T] {
+    item T
+}
+fn make(a int) -> Packet[int] {
+    return Packet { item: bump(a) }
+}
+fn bump(n int) -> int => n + 1
+fn main() Io {
+    ro p = make(42)
+    println(p.item)
+}

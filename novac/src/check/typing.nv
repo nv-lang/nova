@@ -452,13 +452,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 @type_if_value(e)
                 @value_expect = no_ty()
             } else if e.kind_of() == NodeKind.HandlerLit {
-                // Handler helpers are collected from reachable file functions only.
-                if raw_row(@inst_row) >= 0 {
-                    @report_first_leaf_of([]Node.of(e), HANDLER_LIT_POSITION_MSG)
-                    continue
-                }
-                @type_handler_lit(e)
-                if @out.len() == rmark && !@handler_can_escape(e) { continue }
+                @type_handler_result(e)
             } else if is_value_tail_kind(e.kind_of()) {
                 @type_tail_value(e)
             } else {
@@ -918,4 +912,18 @@ fn Checker @awaits_result(n Node, pending NameTable) -> bool {
         if @awaits_result(child, pending) { return true }
     }
     false
+}
+
+/// Only file functions collect the helpers for handler operations.
+fn Checker mut @type_handler_result(e Node) -> () {
+    if raw_row(@inst_row) >= 0 {
+        @report_first_leaf_of([]Node.of(e), HANDLER_LIT_POSITION_MSG)
+        return
+    }
+    ro mark = @out.len()
+    @type_handler_lit(e)
+    if @out.len() == mark && !@handler_can_escape(e) {
+        // SILENT-OK: the reference into the returning frame was diagnosed.
+        return
+    }
 }

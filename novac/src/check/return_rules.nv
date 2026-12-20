@@ -19,6 +19,7 @@ module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, no_ty, is_ty, Interner}
+import ../sem.{decl_of_ty}
 import ../sem.{FnRow, raw_row, branch_children, ty_source_name, prim_row_of, LitArg}
 import ../sem.{carrier_of, Ctx, expr_leaf_name, is_value_record, ret_is_unit, is_never_ty}
 import ../sem.{coerce_row, coerce_shell_symbol, mode_admits}
@@ -123,7 +124,7 @@ fn Checker mut @type_tail_value(e Node) -> () {
     // return (measured on novac's own sem/pattern.nv, 2026-10-02).
     ro saved_expect = @value_expect
     @value_expect = @ret_expect
-    @type_expr(e)
+    @type_expr(e, result_slot: true)
     @value_expect = saved_expect
 }
 
@@ -312,7 +313,8 @@ fn ro_param_return_msg(name str) -> str =>
 fn Checker mut @walk_ret_stmt(children []Node) -> () {
     mut i = 0
     for c in children {
-        @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1)
+        @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1,
+              handler_pos: i == children.len() - 1)
         i += 1
     }
 }
@@ -384,4 +386,16 @@ fn Checker mut @coerce_return(e Node, t TyId) -> bool {
 fn ptr_narrows(tys Interner, from TyId, to TyId) -> bool {
     if tys.kind_of(from) != TypeKind.TkPtr || tys.kind_of(to) != TypeKind.TkPtr { return false }
     tys.ptr_is_mut(from) && !tys.ptr_is_mut(to) && tys.arg(from, 0) == tys.arg(to, 0)
+}
+
+/// D499: specialize a bare named record before judging any field. A different
+/// declaration must retain its own type for the return comparison.
+fn Checker @result_ctor_type(head TyId) -> TyId {
+    ro want = @ret_expect
+    if !is_ty(head) || !is_ty(want) { return head }
+    if @ctx.tys.kind_of(head) != TypeKind.TkRecord || @ctx.tys.kind_of(want) != TypeKind.TkApp { return head }
+    ro d = decl_of_ty(@ctx, want)
+    if d.ty_id != head || d.tparam_cnt == 0 { return head }
+    if @ctx.tys.arg_count(want) != d.tparam_cnt || !@ctx.tys.is_concrete(want) { return head }
+    want
 }

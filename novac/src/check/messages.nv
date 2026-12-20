@@ -650,7 +650,7 @@ fn concurrent_mut_capture_msg(name str) -> str =>
 /// `with` body ends inside the frame that address points into, a held value does
 /// not have to (`ro h = ...` and then `h` returned); the box that keeps it alive
 /// (D474 section 0, the closure scheme) is the handler-value wave's.
-const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a non-instantiated file function's expression result, a `with` binding's handler or a local binding's initializer (`ro h = effect E { ... }`) that captures no `mut` binding -- a handler value in any other position, and a held one whose `mut` capture would be an address into its frame, is not compiled yet (E4, boundary E.5 of plan 274.11)"
+const HANDLER_LIT_POSITION_MSG = "outside the subset: a handler literal is compiled only as a non-instantiated file function's expression result or explicit return, a `with` binding's handler or a local binding's initializer (`ro h = effect E { ... }`) that captures no `mut` binding -- a handler value in any other position, and a held one whose `mut` capture would be an address into its frame, is not compiled yet (E4, boundary E.5 of plan 274.11)"
 
 /// A closure-light literal (D22) outside a context that gives it a signature
 /// (the supervised-value wave): `@type_closure_lit` types it only where the

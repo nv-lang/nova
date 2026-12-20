@@ -192,10 +192,15 @@ test "handler result: expression bodies check operations against the schema (reg
     assert(d[0].message.contains("is not an operation of effect `Fs`"), d[0].message)
 }
 
+test "handler result: explicit return checks the operation against its schema (registry 1312)" {
+    ro d = compile_with("fn mk() -> Effect[Fs] {\n return effect Fs { write(p str) -> str => p }\n}\nfn main() {\n println(1)\n}", parse_decls(handler_fx()), interop_surface())
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("is not an operation of effect `Fs`"), d[0].message)
+}
+
 test "handler literal: unsupported positions are refused by name, never silent or ICE (registry 1312)" {
-    // Five unsupported positions from the K7 hunt, family A.
+    // Four unsupported positions from the K7 hunt, family A.
     mut srcs = []str.new()
-    srcs.push("fn mk() -> Effect[Fs] {\n return effect Fs { read(p str) -> str => p }\n}\nfn main() {\n println(1)\n}")
     srcs.push("fn g(k int) -> int {\n ro h = match k {\n  0 => effect Fs { read(p str) -> str => p }\n  _ => effect Fs { read(p str) -> str => p }\n }\n 0\n}\nfn main() {\n println(g(0))\n}")
     srcs.push("fn use_h(h Effect[Fs]) -> int => 1\nfn main() {\n println(use_h(effect Fs { read(p str) -> str => p }))\n}")
     srcs.push("fn mk() -> Effect[Fs] {\n effect Fs { read(p str) -> str => p }\n}\nfn main() {\n println(1)\n}")
