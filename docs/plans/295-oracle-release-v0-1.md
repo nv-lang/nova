@@ -123,7 +123,7 @@ language surface and APIs may change, and compatibility is not guaranteed.»
   В №2594 шесть форм операции `Net.read` проверяют успешное чтение и
   `ConnectionReset` на одном потоке данных. На `ce1f454bc` та же программа
   получила C2440. На исправленной сборке прошли и 7/7 тестов nova-http
-  (`c31d1f2`, исходный lock, без подмен зависимостей).
+  (`nova-http@c31d1f2`, исходный lock, без подмен зависимостей).
 - В [lock примеров](../../examples/nova.lock.toml) на этом срезе закреплены
   compress 0.3.0, tls 0.4.0, http 0.4.0, polaris 0.3.0 и socks 0.1.3.
   Результаты прежних наборов ниже относятся к указанным там версиям.

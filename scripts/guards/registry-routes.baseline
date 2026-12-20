@@ -1,3 +1,4 @@
+# 2026-12-20: Rows 2600 and 2601 block Oracle 0.1.19 pending inferred Result and partial handler acceptance (218 -> 220).
 # 2026-12-20: Rows 2595-2598 cover record-literal ownership and three Carina safety gaps. Four additional blockers pending acceptance.
 # 2026-12-20: Row 2594 blocks the tag pending HTTP and handler acceptance (213 -> 214).
 # 2026-12-20: Row 2593 blocks 0.1.19 pending D485 contextual typing (212 -> 213).
@@ -1789,7 +1790,7 @@ no_caveat=0
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
 # 2568-2570: owner payload, constant imports and Carina indexed writes.
 # 2571: MSVC rejects a GNU expression in throw payload boxing.
-blockers=218
+blockers=220
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
