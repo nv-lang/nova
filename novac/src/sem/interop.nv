@@ -49,6 +49,8 @@ export type InteropTable {
     stubs NameTable /// functions whose shell BODY is a constant in place of a refusal (registry 1643): the erased generic layer `Nova_Vec_method_equal(..) { (void)..; return (nova_bool){0}; }` -- carried, never callable; `@has` answers no for them (NsInterop namespace)
     receiver_abi NameTable /// shell method symbol -> 1 for a pointer receiver, 0 for a copied receiver; read from the linked C prototype
     struct_bodies NameTable /// identifiers the shell defines a `struct <name> {` BODY for -- a forward typedef is NOT here (C11 allows repeating it), so the declaration judge refuses only the real one-unit redefinition (NsInterop namespace)
+    decl_paths []str /// D29: paths normalized once, indexed by handed declaration tree.
+    decl_dirs []str /// Directory of each normalized path, used to identify folder modules.
     decl_names []str /// per handed declaration tree (its index in the decls handed to `collect`): the file name it was read from -- a contract in a body instantiated from it prints that name (274.11 E.10 step 4c); empty when the decls were not described
     decl_texts []str /// per handed declaration tree: the very text it was parsed from -- a token's position is its slice's distance from THAT buffer (`SourceText.offset_of`), so a copy would not do
 }
@@ -88,7 +90,8 @@ export fn InteropTable.new() -> InteropTable =>
       type_owners: NameTable.new(NamespaceId.NsInterop),
       modules: NameTable.new(NamespaceId.NsInterop), stubs: NameTable.new(NamespaceId.NsInterop),
       receiver_abi: NameTable.new(NamespaceId.NsInterop),
-      struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new() }
+      struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new(),
+      decl_paths: []str.new(), decl_dirs: []str.new() }
 
 /// Register one identifier the shell carries. A repeat is a no-op: the shell
 /// mentions a symbol as often as it uses it, and the table records THAT it does.
@@ -142,6 +145,13 @@ export fn InteropTable mut @describe_decls(names []str, texts []str) -> ()
 {
     @decl_names = names
     @decl_texts = texts
+    @decl_paths = []str.new()
+    @decl_dirs = []str.new()
+    for name in names {
+        ro path = embed_normalize(name)
+        @decl_paths.push(path)
+        @decl_dirs.push(embed_normalize(embed_dir_of(path)))
+    }
 }
 
 /// The text handed declaration tree `tree` was parsed from, or None when the

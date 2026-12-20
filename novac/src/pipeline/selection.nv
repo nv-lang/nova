@@ -10,35 +10,51 @@ import ../sem.{InteropTable, RelativeModule, module_dotted, file_decls, branch_c
 import ../sem.{embed_inside}
 import ../sem.{embed_normalize, embed_dir_of, exported_member, const_decl_of, const_full_name, decl_name_at}
 
-/// D78 reflexive imports start at the package source root. An unprefixed
-/// local path starts beside the importer. Neither uses a module-name suffix.
+/// Rule E distinguishes a peer inside x/ from a single-file submodule
+/// x/item.nv. The latter declares x.item, optionally under its package.
+/// The same predicate applies when following a re-export through x.nv.
+fn names_module_file(src str, dir str, owner str, target str) -> bool {
+    if src == "${target}.nv" { return true }
+    if dir != target { return false }
+    ro name = path_base(src)
+    if !name.ends_with(".nv") { return true }
+    ro nested = "${path_base(dir)}.${name[..name.byte_len() - 3]}"
+    if owner == nested || owner.ends_with(".${nested}") { return false }
+    true
+}
+
+/// D29 rev-4: only an explicit ./ or ../ starts beside the importer.
+/// Both package-qualified and unqualified absolute paths start at the
+/// source root. The bare package names only that root's peers.
+fn program_target(path str, link InteropTable) -> str {
+    ro pkg = link.package_name
+    ro root = link.package_root
+    if path == pkg { return root }
+    ro rest = if path.starts_with("${pkg}.") { path[pkg.byte_len() + 1..] } else { path }
+    relative_owner_dir(if root == "" { "." } else { root }, rest)
+}
+
 /// Return the declared owner and an error for paths with no unique identity.
 fn program_owner(path str, base str, decls []Node, link InteropTable) -> (str, str) {
     ro pkg = link.package_name
     if pkg == "" { return (path, "") }
     ro root = link.package_root
-    ro qualified = path.starts_with("${pkg}.")
     ro bare = path == pkg
-    mut target = root
-    if qualified {
-        target = relative_owner_dir(if root == "" { "." } else { root }, path[pkg.byte_len() + 1..])
-    } else if !bare {
-        target = relative_owner_dir(if base == "" { "." } else { base }, path)
-    } else {
-        // Only peers of the package root may answer its bare name.
-    }
+    ro target = program_target(path, link)
     if target != root && !embed_inside(target, root) { return ("", "import outside package source root") }
     if !bare && !inside_internal_owner(target, base, root) {
         return ("", "cannot import internal module outside its owner")
     }
     mut home = ""
     mut origin = ""
+    ro single = "${target}.nv"
     for t in link.std_cnt..decls.len() {
-        ro src = embed_normalize(link.decl_name(t))
-        ro dir = embed_normalize(embed_dir_of(src))
-        ro single = !bare && src == "${target}.nv"
-        if !single && dir != target { continue }
+        if link.decl_name(t) == "" { continue }
+        ro src = link.decl_paths[t]
+        ro dir = link.decl_dirs[t]
+        if dir != target && src != single { continue }
         ro owner = module_dotted(decls[t])
+        if !names_module_file(src, dir, owner, target) { continue }
         if owner == "" || (bare && owner != pkg) { continue }
         if !bare && !declares_target(target, root, pkg, owner) {
             return ("", "module declaration does not match import path (E_D78_MODULE_PATH_MISMATCH)")
@@ -51,7 +67,7 @@ fn program_owner(path str, base str, decls []Node, link InteropTable) -> (str, s
     // A row keyed only by module cannot distinguish two physical owners.
     for t in link.std_cnt..decls.len() {
         if module_dotted(decls[t]) != home { continue }
-        if embed_normalize(embed_dir_of(link.decl_name(t))) != origin { return ("", "ambiguous import owner") }
+        if link.decl_name(t) == "" || link.decl_dirs[t] != origin { return ("", "ambiguous import owner") }
     }
     (home, "")
 }
@@ -59,13 +75,19 @@ fn program_owner(path str, base str, decls []Node, link InteropTable) -> (str, s
 /// D78 accepts the full package identity and the parent.target declaration
 /// of a single-file or folder module. Both are anchored to the same path.
 fn declares_target(target str, root str, pkg str, owner str) -> bool {
-    if target == root { return owner == pkg }
-    ro start = if root == "" { 0 } else { root.byte_len() + 1 }
-    ro suffix = target[start..].replace("/", ".")
-    if owner == "${pkg}.${suffix}" { return true }
+    if owner == expected_module(target, root, pkg) { return true }
+    if target == root { return false }
     ro parent = embed_dir_of(target)
     if parent == root { return false }
     "${path_base(parent)}.${path_base(target)}" == owner
+}
+
+/// The package-qualified spelling is always a valid D78 suggestion.
+fn expected_module(target str, root str, pkg str) -> str {
+    if target == root { return pkg }
+    ro start = if root == "" { 0 } else { root.byte_len() + 1 }
+    ro suffix = target[start..].replace("/", ".")
+    "${pkg}.${suffix}"
 }
 
 /// A relative alias and its forwarded names share the same package boundary.
@@ -103,12 +125,14 @@ fn selection_owner(imp Node, base str, decls []Node, link InteropTable) -> str {
     if full == "" || !relative_allowed(base, full, link) { return "" }
     mut home = ""
     mut origin = ""
-    for t in 0..decls.len() {
-        ro src = link.decl_name(t)
-        if src == "" { continue }
-        ro dir = embed_normalize(embed_dir_of(src))
-        if embed_normalize(src) != "${full}.nv" && dir != full { continue }
+    ro single = "${full}.nv"
+    for t in link.std_cnt..decls.len() {
+        if link.decl_name(t) == "" { continue }
+        ro src = link.decl_paths[t]
+        ro dir = link.decl_dirs[t]
+        if dir != full && src != single { continue }
         ro owner = module_dotted(decls[t])
+        if !names_module_file(src, dir, owner, full) { continue }
         if owner == "" || !link.has_module(owner) { continue }
         if home != "" && (home != owner || origin != dir) { return "" }
         home = owner

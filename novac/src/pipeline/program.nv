@@ -28,6 +28,7 @@ import ../diag.{Diagnostic, ice_at}
 import ../emit_c.{emit_unit, render_program, UnitC, Instantiation}
 import ../mono.{reachable_in_program, Reach}
 import ../sem.{branch_children, file_decls, leaf_kind, leaf_text, module_dotted, InteropTable, EmbedTable, embed_dir_of}
+import ../sem.{embed_normalize}
 import ../sem.{CNames, c_callable, FnRow, Ctx, CheckOut, note_fences}
 import ../types.{TyId}
 
@@ -82,36 +83,22 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         parsed.push(tree)
         mods.push(module_dotted(tree))
     }
+    mut g = ProgramFiles { dirs, mods, paths: []str.new(), owners: []int.new() }
     for k in 0..units.len() {
-        ro tree = parsed[k]
-        for imp in file_decls(tree) {
+        for file in units[k].files {
+            g.paths.push(embed_normalize(file.path))
+            g.owners.push(k)
+        }
+    }
+    for k in 0..units.len() {
+        for imp in file_decls(parsed[k]) {
             if imp.kind_of() != NodeKind.ImportDecl { continue }
-            // Selective imports bind names directly and need no alias row,
-            // but their exported functions still require the owner's body.
-            ro path = if import_path_text(imp).ends_with(".") {
-                module_path_of(imp)
-            } else {
-                absolute_alias(imp, interop.package_name != "")
-            }
-            if path.starts_with(".") { continue }
-            if path == "" { continue }
-            if path.starts_with("std.") { continue }
-            ro (home, issue) = program_owner(path, dirs[k], decls, interop)
-            if issue != "" { continue }
-            ro t = index_of(mods, home)
-            if t < 0 || t == k { continue }
+            ro (t, issue) = g.target(imp, dirs[k], interop)
+            // Reachable invalid paths were diagnosed on the original file.
+            // Here even an external entry can refer to an interface only.
+            if issue != "" || t < 0 || t == k { continue }
             efrom.push(k)
             eto.push(t)
-        }
-        for d in import_dirs(tree, dirs[k]) {
-            ro t = imported_unit(units, dirs, d)
-            if t >= 0 && t != k {
-                efrom.push(k)
-                eto.push(t)
-            } else {
-                // A directory that is no unit of the program: std, or an import
-                // of the module's own directory -- not an edge between units.
-            }
         }
     }
     mut state = []int.new()
@@ -242,7 +229,7 @@ fn BodyRequests mut @request_bodies(k int, ctx Ctx, reach Reach) -> () {
         if owner == k { continue }
         ro nm = c_callable(ctx, row, []TyId.new())
         if owner < 0 || @state[owner] != 2 {
-            ice_at("novac/src/pipeline/program.nv:245", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
+            ice_at("novac/src/pipeline/program.nv:232", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
         } else if @wanted.add(nm) {
             @pending[owner] = true
         } else {
@@ -313,62 +300,10 @@ fn index_of(xs []str, s str) -> int {
 /// file -- the entry -- names exactly that file).
 fn unit_src_name(u Unit) -> str => if u.files.len() > 0 { path_base(u.files[0].path) } else { "" }
 
-/// A unit's directory, `/`-separated and without empty or `.` segments: the
-/// key its imports are matched against.
+/// Use the same normalized source directory for graph and name resolution.
 fn unit_dir(u Unit) -> str {
     if u.files.len() == 0 { return "" }
-    ro p = u.files[0].path.replace("\\", "/")
-    ro cut = last_sep(p)
-    if cut < 0 { return "" }
-    norm_dir(p[..cut])
-}
-
-/// A directory with its empty and `.` segments dropped and every `..` applied
-/// to the segment before it; a leading `/` is kept.
-fn norm_dir(p str) -> str {
-    mut segs = []str.new()
-    for s in p.split("/") {
-        if s == "" || s == "." { continue }
-        if s == ".." && segs.len() > 0 && segs[segs.len() - 1] != ".." {
-            ro _ = segs.pop()
-        } else {
-            segs.push(s)
-        }
-    }
-    mut out = if p.starts_with("/") { "/" } else { "" }
-    for k in 0..segs.len() {
-        out = if k == 0 { "${out}${segs[k]}" } else { "${out}/${segs[k]}" }
-    }
-    out
-}
-
-/// The directories the unit's RELATIVE imports name (`./geo` beside it,
-/// `../source` beside its directory), joined to the unit's own directory.
-/// An import of std names no directory of the program and is skipped.
-/// `export import ./x.{..}` sits inside its wrapper, which the door `file_decls`
-/// opens -- the one place that knows the wrapper (registry 1794).
-fn import_dirs(tree Node, dir str) -> []str {
-    mut out = []str.new()
-    for c in file_decls(tree) {
-        if c.kind_of() == NodeKind.ImportDecl {
-            note_import(c, dir, out)
-        } else {
-            // A declaration: no import.
-        }
-    }
-    out
-}
-
-/// One import: its path read off the leaves up to the brace list, kept when
-/// it is relative.
-fn note_import(imp Node, dir str, mut out []str) -> () {
-    ro path = import_path_text(imp)
-    if !path.starts_with("./") && !path.starts_with("../") { return }
-    if has_alias(branch_children(imp)) {
-        out.push(norm_dir(relative_owner_dir(dir, module_path_of(imp))))
-    } else {
-        out.push(norm_dir("${dir}/${relative_head(path)}"))
-    }
+    embed_normalize(embed_dir_of(u.files[0].path))
 }
 
 /// The path of an import as written, its leaves joined up to the brace list.
@@ -392,40 +327,6 @@ fn import_path_text(imp Node) -> str {
         }
     }
     pb
-}
-
-/// The directory a relative import path names: its `./` and `../` prefix walks
-/// directories, and the module is what the rest names up to its first dot --
-/// what follows the dot names items.
-fn relative_head(path str) -> str {
-    mut rest = path
-    consume hb = StringBuilder.new()
-    while rest.starts_with("./") || rest.starts_with("../") {
-        if rest.starts_with("./") {
-            hb.append("./")
-            rest = rest[2..]
-        } else {
-            hb.append("../")
-            rest = rest[3..]
-        }
-    }
-    for part in rest.split(".") {
-        hb.append(part)
-        break
-    }
-    hb
-}
-
-/// D29 accepts a relative path to a directory or a single source module.
-fn imported_unit(units []Unit, dirs []str, d str) -> int {
-    ro dir = index_of(dirs, d)
-    if dir >= 0 { return dir }
-    for j in 0..units.len() {
-        for file in units[j].files {
-            if norm_dir(file.path) == "${d}.nv" { return j }
-        }
-    }
-    return -1
 }
 
 /// D381 counts declaring modules, including private declarations, before

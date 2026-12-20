@@ -29,7 +29,7 @@ module novac
 import ./sem.{InteropTable, module_dotted}
 import ./sem.{EmbedTable, embed_literals, embed_lit_path, embed_dir_of, embed_join, embed_normalize}
 import ./sem.{embed_inside, embed_is_absolute, EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE}
-import ./pipeline.{compile_with_embeds, compile_to_c_with_embeds, parse_decls, interop_surface, mark_program}
+import ./pipeline.{compile_with_embeds, compile_to_c_with_embeds, parse_decls, interop_surface, select_program}
 import ./pipeline.{cfg_file_active, target_peer_active, mark_standard}
 import ./pipeline.{Unit, unit_of, same_dir, path_base}
 import ./pipeline.{compile_program_to_c, named_by_file}
@@ -76,6 +76,21 @@ fn emit_one(text str, file str, decls []Node, interop InteropTable, embeds Embed
     }
     println(c_text)
     Verdict.Clean
+}
+
+/// Keep the spelling used by the root. Resolve aliases only on a miss, so
+/// the usual relative invocation does not require one syscall per source.
+fn entry_file(entry str, paths []str) Fs -> int {
+    ro key = embed_normalize(entry)
+    for i in 0..paths.len() {
+        if embed_normalize(paths[i]) == key { return i }
+    }
+    ro canon = canon_text(entry) ?? ""
+    if canon == "" { return 0 - 1 }
+    for i in 0..paths.len() {
+        if (canon_text(paths[i]) ?? "") == canon { return i }
+    }
+    0 - 1
 }
 
 /// Emit the PROGRAM whose entry is `entry` (274.11 E.10 step 2b): the files of
@@ -316,6 +331,7 @@ fn canon_text(p str) Fs -> Option[str] {
 /// an enclosing workspace when a nested manifest has no package table.
 fn describe_package(dir str, mut link InteropTable) Fs -> () {
     mut d = embed_normalize(dir)
+    mut nested = ""
     for _ in 0..64 {
         ro here = if d == "" { "." } else { d }
         match read("${here}/nova.toml".to_path()) {
@@ -329,6 +345,24 @@ fn describe_package(dir str, mut link InteropTable) Fs -> () {
                 if name == "" { return }
                 ro root = embed_join(here, source)
                 if root != d && !embed_inside(root, d) { return }
+                // D78 rev-6. A nested application gets the name of the
+                // directory owning its first src/ below the package root.
+                // A package's own [lib] src retains the manifest identity.
+                if nested != "" && nested != root && embed_inside(nested, root) {
+                    mut owner = ""
+                    for part in embed_dir_of(nested).split("/") {
+                        owner = part
+                    }
+                    if owner != "" && owner != "." {
+                        link.package_name = owner
+                        link.package_root = nested
+                        return
+                    } else {
+                        // A bare relative src/ has no enclosing name here.
+                    }
+                } else {
+                    // The declared root applies.
+                }
                 link.package_name = name
                 link.package_root = root
                 return
@@ -337,6 +371,11 @@ fn describe_package(dir str, mut link InteropTable) Fs -> () {
             Err(_) => {}
         }
         if d == "" || d == "/" { return }
+        if d.ends_with("/src") {
+            nested = d
+        } else {
+            // Only a directory named src resets the module root.
+        }
         d = embed_normalize(embed_dir_of(d))
     }
 }
@@ -732,11 +771,16 @@ fn run(a []str) -> int {
                 // bodies are the program's, so a call into one is judged by its
                 // signature and named by its owner (274.11 E.10 step 2a).
                 in_program = true
-                self_texts = read_decls(self_dir, self_paths, target_os)
-                decl_names.append(self_paths)
-                ro self_decls = parse_decls(self_texts, target_os: target_os)
-                decl_texts.append(self_texts)
-                describe_package(self_dir, interop)
+                mut paths = []str.new()
+                ro texts = read_decls(self_dir, paths, target_os)
+                ro trees = parse_decls(texts, target_os: target_os)
+                ro entry = if files.len() == 1 { entry_file(files[0], paths) } else { 0 - 1 }
+                if entry >= 0 {
+                    files[0] = paths[entry]
+                    describe_package(embed_dir_of(files[0]), interop)
+                } else {
+                    describe_package(self_dir, interop)
+                }
                 if interop.invalid_manifest != "" {
                     ro invalid = Diagnostic { code: "E_NOVAC_LANG", severity: Severity.ErrorSev, lo: 0, hi: 0,
                         message: "[lib] src must be `.` or `src` (E_MANIFEST_SRC_VALUE, D78)",
@@ -744,9 +788,26 @@ fn run(a []str) -> int {
                     println(to_json(invalid, 0, interop.invalid_manifest))
                     return Verdict.Refused.code()
                 }
-                mark_program(interop, self_decls)
-                for d in self_decls { modules.push(module_dotted(d)) }
-                decls.append(self_decls)
+                mut problems = []Diagnostic.new()
+                ro live = select_program(interop, trees, paths, texts, entry, problems)
+                if problems.len() > 0 {
+                    for i in 0..problems.len() {
+                        println(to_json(problems[i], i, problems[i].file))
+                    }
+                    return Verdict.Refused.code()
+                }
+                for i in 0..trees.len() {
+                    if !live[i] { continue }
+                    // nova:allow W_MANUAL_SLICE_COPY -- neither order nor reachability is contiguous
+                    self_paths.push(paths[i])
+                    // nova:allow W_MANUAL_SLICE_COPY -- paired with the surviving path
+                    self_texts.push(texts[i])
+                    modules.push(module_dotted(trees[i]))
+                    // nova:allow W_MANUAL_SLICE_COPY -- keep the same subset of parsed trees
+                    decls.push(trees[i])
+                }
+                decl_names.append(self_paths)
+                decl_texts.append(self_texts)
             }
             None => {}
         }

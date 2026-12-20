@@ -99,16 +99,18 @@ fn link_relative(tree Node, decls []Node, mut ctx Ctx, mut stack []int) -> () {
         mut origin = ""
         mut conflict = false
         mut owners = []int.new()
+        ro single = "${full}.nv"
         for t in 0..decls.len() {
-            ro src = ctx.interop.decl_name(t)
-            if src == "" { continue }
-            ro dir = embed_normalize(embed_dir_of(src))
-            if rel && embed_normalize(src) != "${full}.nv" && dir != full { continue }
+            if library != (t < ctx.interop.std_cnt) || ctx.interop.decl_name(t) == "" { continue }
+            ro src = ctx.interop.decl_paths[t]
+            ro dir = ctx.interop.decl_dirs[t]
+            if rel && dir != full && src != single { continue }
             ro owner = module_dotted(decls[t])
+            if rel && !names_module_file(src, dir, owner, full) { continue }
             if library {
-                if t >= ctx.interop.std_cnt || owner != standard { continue }
+                if owner != standard { continue }
             } else {
-                if t < ctx.interop.std_cnt || (!rel && owner != resolved) { continue }
+                if !rel && owner != resolved { continue }
                 if owner == "" || !ctx.interop.has_module(owner) { continue }
             }
             if home != "" && (home != owner || origin != dir) {

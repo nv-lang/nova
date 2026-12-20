@@ -79,7 +79,7 @@ export fn interop_surface() -> InteropTable => shell_surface()
 /// Marks the PROGRAM's modules on the link surface: every declaration tree
 /// handed from the program's own root (NOVAC_SELF_PATH) is a module whose
 /// bodies the program compiles (274.11 E.10 step 2a); std's trees are not.
-export fn mark_program(mut link InteropTable, program_decls []Node) -> () {
+fn mark_program(mut link InteropTable, program_decls []Node) -> () {
     mut modules = []str.new()
     for d in program_decls {
         ro home = module_dotted(d)

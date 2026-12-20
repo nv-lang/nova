@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29 relative paths, D78 source roots and D381 module identities.
+// Role: resolve import edges from syntax trees before handing over declarations.
+// Used by: the program driver and the order of compilation in program.nv.
+// Guarded by: acceptance tests for program roots and module boundaries.
+
+module novac.pipeline
+
+import ../tree.{Node, NodeKind}
+import ../source.{SourceText}
+import ../diag.{Diagnostic, Severity}
+import ../sem.{InteropTable, branch_children, file_decls, leaf_text, module_dotted, embed_normalize, embed_dir_of}
+
+/// A unit is the pair (directory, module). Every file maps back to one
+/// such pair. The entry and each import select the entire unit at once.
+type ProgramFiles {
+    dirs []str /// Source directory per module, normalized once.
+    mods []str /// Original dotted name per unit.
+    paths []str /// File paths in declaration order.
+    owners []int /// Unit index for each path.
+}
+
+/// Start with no modules or paths.
+fn ProgramFiles.new() -> ProgramFiles {
+    ProgramFiles { dirs: []str.new(), mods: []str.new(), paths: []str.new(), owners: []int.new() }
+}
+
+/// The same physical file may be named by a single-file import or by its
+/// folder. Keep the order of files, even when two units share a directory.
+fn ProgramFiles mut @note_file(path str, home str) -> () {
+    ro name = embed_normalize(path)
+    ro dir = embed_normalize(embed_dir_of(name))
+    @paths.push(name)
+    for k in 0..@dirs.len() {
+        if @dirs[k] == dir && @mods[k] == home {
+            @owners.push(k)
+            return
+        }
+    }
+    @owners.push(@dirs.len())
+    @dirs.push(dir)
+    @mods.push(home)
+}
+
+/// An unqualified module without a manifest may be handed by name. Two
+/// directories declaring that name cannot both identify one import.
+fn ProgramFiles @by_module(path str) -> (int, str) {
+    mut found = 0 - 1
+    for k in 0..@mods.len() {
+        if @mods[k] != path { continue }
+        if found >= 0 { return (0 - 1, "ambiguous import owner") }
+        found = k
+    }
+    if found < 0 { return (found, "unknown import path") }
+    (found, "")
+}
+
+/// Rule E: x.nv owns x beside a directory containing only x's submodules.
+/// Direct peers declaring x in that directory would compete for its name.
+fn ProgramFiles @by_path(full str, link InteropTable, absolute bool) -> (int, str) {
+    mut found = 0 - 1
+    mut mismatch = false
+    for i in 0..@paths.len() {
+        ro k = @owners[i]
+        ro dir = @dirs[k]
+        ro owner = @mods[k]
+        if !names_module_file(@paths[i], dir, owner, full) { continue }
+        if absolute && full == link.package_root && owner != link.package_name { continue }
+        if link.package_name != "" && !declares_target(full, link.package_root, link.package_name, owner) {
+            mismatch = true
+            continue
+        }
+        if found >= 0 && found != k { return (0 - 1, "ambiguous module") }
+        found = k
+    }
+    if found >= 0 { return (found, "") }
+    if mismatch {
+        ro wanted = expected_module(full, link.package_root, link.package_name)
+        ro why = "module declaration does not match import path (E_D78_MODULE_PATH_MISMATCH)"
+        return (found, "${why}, expected `module ${wanted}` for")
+    }
+    (found, "unknown import path")
+}
+
+/// Every lookup here uses the parser's entire path, including all segments
+/// between a relative prefix and the brace list.
+fn ProgramFiles @target(imp Node, base str, link InteropTable) -> (int, str) {
+    ro path = module_path_of(imp)
+    if path == "" || path == "std" || path.starts_with("std.") { return (0 - 1, "") }
+    if path.starts_with("./") || path.starts_with("../") {
+        ro full = relative_owner_dir(if base == "" { "." } else { base }, path)
+        if !relative_allowed(base, full, link) {
+            return (0 - 1, "import outside package or internal owner")
+        }
+        return @by_path(full, link, false)
+    }
+    if link.package_name == "" { return @by_module(path) }
+    ro full = program_target(path, link)
+    if !relative_allowed(base, full, link) {
+        return (0 - 1, "import outside package or internal owner")
+    }
+    @by_path(full, link, true)
+}
+
+/// Pin the diagnostic to the first token of the import path in this file.
+/// The source is the one the parser's token was cut from.
+fn import_diagnostic(imp Node, file str, text str, problem str) -> Diagnostic {
+    ro src = SourceText { text }
+    ro kids = branch_children(imp)
+    mut start = 0
+    mut end = 0
+    if kids.len() > 1 && kids[1].kind_of() == NodeKind.LeafNode {
+        ro tok = leaf_text(kids[1])
+        if src.holds(tok) {
+            start = src.offset_of(tok)
+            end = start + tok.byte_len()
+        } else {
+            // A synthesized token has no source span.
+        }
+    } else {
+        // An incomplete import has no path token.
+    }
+    Diagnostic { code: "E_NOVAC_LANG", severity: Severity.ErrorSev, lo: start, hi: end,
+                 message: "${problem} `${module_path_of(imp)}` (D29)", file }
+}
+
+/// Only imports of reached files may select another unit. Mark at enqueue
+/// time so a D291 cycle visits each unit once.
+fn ProgramFiles @reachable_files(trees []Node, texts []str, entry int, link InteropTable,
+                                 mut diags []Diagnostic) -> []bool {
+    mut live = []bool.new()
+    for _ in 0..@dirs.len() { live.push(entry < 0) }
+    mut queue = []int.new()
+    if entry >= 0 {
+        live[@owners[entry]] = true
+        queue.push(@owners[entry])
+    } else {
+        // An external entry or a batch retains the declared interface.
+    }
+    mut at = 0
+    while at < queue.len() {
+        ro k = queue[at]
+        at += 1
+        for i in 0..@paths.len() {
+            if @owners[i] != k { continue }
+            for imp in file_decls(trees[i]) {
+                if imp.kind_of() != NodeKind.ImportDecl { continue }
+                ro (t, problem) = @target(imp, @dirs[k], link)
+                if problem != "" {
+                    diags.push(import_diagnostic(imp, @paths[i], texts[i], problem))
+                    continue
+                }
+                if t < 0 || live[t] { continue }
+                live[t] = true
+                queue.push(t)
+            }
+        }
+    }
+    live
+}
+
+/// Keep the masks, module identities and public names in the same source
+/// order. A declaration outside the import closure must not enter overload
+/// resolution or lend an instance method to an unrelated type (D381).
+export fn select_program(mut link InteropTable, trees []Node, paths []str, texts []str, entry int,
+                         mut diags []Diagnostic) -> []bool {
+    mut g = ProgramFiles.new()
+    for i in 0..trees.len() {
+        g.note_file(paths[i], module_dotted(trees[i]))
+    }
+    ro live = g.reachable_files(trees, texts, entry, link, diags)
+    mut keep = []bool.new()
+    mut chosen = []Node.new()
+    for i in 0..trees.len() {
+        ro yes = live[g.owners[i]]
+        keep.push(yes)
+        if !yes { continue }
+        // nova:allow W_MANUAL_SLICE_COPY -- the active units need not be adjacent
+        chosen.push(trees[i])
+    }
+    mark_program(link, chosen)
+    keep
+}
