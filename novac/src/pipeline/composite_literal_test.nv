@@ -67,3 +67,64 @@ test "D216, known string operands block addition before protocol lookup" {
     ro good = compile("${head}${main_body} println(1 + 2)\n}", std_decls())
     assert(good.len() == 0, messages(good))
 }
+
+test "D55: a record head is written once across an expression body and its result" {
+    ro head = "type Cell value { n int }\n"
+    ro tail = "\nfn main() Io {\n    println(42)\n}\n"
+    ro std = std_decls()
+    for decl in []str.of("fn fresh() -> Cell", "fn Cell.fresh() -> Cell",
+                          "fn Cell @fresh() -> Cell", "fn Cell @fresh() -> Self") {
+        ro (err, rejected) = compile_to_c("${head}${decl} => Cell { n: 1 }${tail}", std)
+        assert(err.len() == 1, messages(err))
+        assert(err[0].code == "E_NOVAC_LANG", messages(err))
+        assert(err[0].message.contains("redundant type prefix"), messages(err))
+        assert(rejected == "")
+        ro (ok, _) = compile_to_c("${head}${decl} => { n: 1 }${tail}", std)
+        assert(ok.len() == 0, messages(ok))
+        ro (block, _) = compile_to_c("${head}${decl} { Cell { n: 1 } }${tail}", std)
+        assert(block.len() == 0, messages(block))
+    }
+}
+
+test "D55: a missing record result is reported at its declaration without an unknown field cascade" {
+    ro head = "type Cell value { n int }\nfn Cell @fresh() => Cell { n: 1 }\n"
+    ro entry = "fn main() Io {\n    ro c = Cell { n: 2 }\n    ro d = c.fresh()\n    println(d.n)\n}\n"
+    ro (err, c) = compile_to_c("${head}${entry}", std_decls())
+    assert(err.len() == 1, messages(err))
+    assert(err[0].code == "E_NOVAC_LANG", messages(err))
+    assert(err[0].message.contains("needs a declared return type"), messages(err))
+    assert(c == "")
+}
+
+test "D55: a local record binding names its type on either side of the assignment" {
+    ro head = "type Box { n int }\nfn main() Io {\n    ro x"
+    ro tail = " { n: 1 }\n    println(x.n)\n}\n"
+    ro std = std_decls()
+    ro (err, c) = compile_to_c("${head} Box = Box${tail}", std)
+    assert(err.len() == 1, messages(err))
+    assert(err[0].code == "E_NOVAC_LANG", messages(err))
+    assert(err[0].message.contains("redundant type prefix"), messages(err))
+    assert(c == "")
+    for middle in []str.of(" Box =", " = Box") {
+        ro (ok, emitted) = compile_to_c("${head}${middle}${tail}", std)
+        assert(ok.len() == 0, messages(ok))
+        assert(emitted != "")
+    }
+}
+
+test "D55 applies to both local modes of let and leaves a consume declaration to ownership checking" {
+    ro std = std_decls()
+    ro head = "type Cell { n int }\nfn main() Io {\n"
+    ro tail = " x Cell = Cell { n: 9 }\n    println(x.n)\n}\n"
+    for kw in []str.of("mut", "ro") {
+        ro (err, code) = compile_to_c("${head}    ${kw}${tail}", std)
+        assert(err.len() == 1, messages(err))
+        assert(err[0].message.contains("redundant type prefix"), messages(err))
+        assert(code == "")
+    }
+    ro init = "type Cell consume { n int }\nfn Cell consume @finish() -> () { consume @ }\n"
+    ro owned = "fn main() Io {\n    consume x Cell = Cell { n: 9 }\n    println(x.n)\n    x.finish()\n}\n"
+    ro (ok, emitted) = compile_to_c("${init}${owned}", std)
+    assert(ok.len() == 0, messages(ok))
+    assert(emitted != "")
+}

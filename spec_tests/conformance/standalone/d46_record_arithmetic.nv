@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT 42
 type Tally value { n int }
-fn Tally @plus(d int) -> Tally => Tally { n: @n + d }
-fn Tally @minus(d int) -> Tally => Tally { n: @n - d }
+fn Tally @plus(d int) -> Tally => { n: @n + d }
+fn Tally @minus(d int) -> Tally => { n: @n - d }
 fn main() Io {
     ro a = Tally { n: 37 }
     ro b = a + 8

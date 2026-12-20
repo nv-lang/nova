@@ -10,6 +10,24 @@ import ../tree.{Node, NodeKind}
 import ../types.{TyId, is_ty}
 import ../sem.{Ctx, branch_children, ty_source_name}
 
+/// D55 permits a record's name once. A sum case names its variant,
+/// so the written sum and that name serve different purposes (D478).
+/// A distinct record can be the source of a conversion to the result.
+fn Checker mut @check_record_prefix(e Node, written bool, same bool) -> () {
+    if e.kind_of() != NodeKind.RecordCtor || ctor_takes_written_type(e) { return }
+    ro kids = branch_children(e)
+    if kids.len() == 0 || @ctor_head_is_variant(kids[0]) { return }
+    if !written {
+        @reject_first_leaf_of(kids,
+            "a function whose `=>` body is a record literal needs a declared return type; write `-> T => { ... }` (D55)")
+    } else if same {
+        @reject_first_leaf_of(kids,
+            "redundant type prefix on record literal: this position already gives its type; write `{ ... }` (D55)")
+    } else {
+        // The literal and destination name different types.
+    }
+}
+
 /// A spread source of another type in a record construction (D60 rules 1 and 5).
 fn ctor_spread_type_msg(ctx Ctx, from TyId, to TyId) -> str {
     ro f = ty_source_name(ctx, from)

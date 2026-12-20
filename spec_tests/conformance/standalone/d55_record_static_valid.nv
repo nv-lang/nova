@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 33
+module standalone.d55_record_static_valid
+
+type Cell value { n int }
+fn Cell.fresh() -> Cell => { n: 33 }
+fn main() Io -> () {
+    ro c = Cell.fresh()
+    println(c.n)
+}

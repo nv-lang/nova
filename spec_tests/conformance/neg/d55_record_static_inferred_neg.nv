@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR a function whose `=>` body is a record literal
+module neg.d55_record_static_inferred_neg
+
+type Cell value { n int }
+fn Cell.fresh() => Cell { n: 33 }
+fn main() Io -> () {
+    ro c = Cell.fresh()
+    println(c.n)
+}

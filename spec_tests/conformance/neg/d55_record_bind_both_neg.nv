@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR redundant type prefix on record literal
+module neg.d55_record_bind_both_neg
+
+type Cell value { n int }
+fn main() Io -> () {
+    ro c Cell = Cell { n: 33 }
+    println(c.n)
+}

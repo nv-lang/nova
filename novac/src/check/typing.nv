@@ -465,13 +465,22 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
             if @out.len() == rmark && inferred_result(kids) {
                 ro result = @tail_type_of(e, TypeRead.Tail)
                 if is_ty(result) {
+                    // Even a forbidden prefix tells us the type. Retain it
+                    // locally so a field read at a caller does not cascade.
                     @ctx.fns.resolve_result(row, result)
+                    @check_record_prefix(e, false, false)
                 } else {
                     @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
                 }
             } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body ||
                        e.kind_of() == NodeKind.HandlerLit) {
-                @judge_return(e, @tail_type_of(e, TypeRead.Tail))
+                ro actual = @tail_type_of(e, TypeRead.Tail)
+                @check_record_prefix(e, true, is_ty(actual) && actual == @ret_expect)
+                if @out.len() == rmark {
+                    @judge_return(e, actual)
+                } else {
+                    // The prefix already gave this expression its diagnostic.
+                }
             } else {
                 // A refused or non-expression tail: the walk already spoke.
             }

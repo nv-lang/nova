@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR redundant type prefix on record literal
+module neg.d55_record_self_duplicate_neg
+
+type Cell value { n int }
+fn Cell @fresh() -> Self => Cell { n: 33 }
+fn main() Io -> () {
+    ro s = Cell { n: 1 }
+    ro c = s.fresh()
+    println(c.n)
+}

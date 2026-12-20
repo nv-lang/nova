@@ -42,7 +42,7 @@ module novac.pipeline
 /// refused as `no to_seconds` while the decls were body-less).
 fn sv_decls() -> []str {
     mut d = []str.new()
-    d.push("module std.time.duration\nexport type Duration value priv { nanos int }\nexport fn int @to_millis() -> Duration => Duration { nanos: @ * 1000000 }\nexport fn int @to_seconds() -> Duration => Duration { nanos: @ * 1000000000 }\nexport fn Duration @sleep() -> ()\n")
+    d.push("module std.time.duration\nexport type Duration value priv { nanos int }\nexport fn int @to_millis() -> Duration => { nanos: @ * 1000000 }\nexport fn int @to_seconds() -> Duration => { nanos: @ * 1000000000 }\nexport fn Duration @sleep() -> ()\n")
     d.push("module std.prelude\nexport type TimeoutError value priv { deadline_ns int }\n")
     // The prelude sums the coalesce-exit tests need: bare Ok/Err/Some
     // resolve by the expected type (reg 1966), so the sums are handed.

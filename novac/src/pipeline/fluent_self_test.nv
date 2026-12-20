@@ -83,7 +83,7 @@ test "a HANDED `-> @` body: the instance the unit makes returns its receiver on 
 test "a `mut` fluent chain continues on the receiver a `-> @` call hands back (D181, D409, #1540)" {
     ro std = std_decls()
     ro defs = "type Ctr { n int }\nfn Ctr mut @reset() -> @ {\n @n = 0\n}\nfn Ctr mut @set(x int) -> @ {\n @n = x\n}\n\
-fn Ctr mut @fresh() -> Ctr => Ctr { n: @n }\n"
+fn Ctr mut @fresh() -> Ctr => { @n }\n"
     // Until #1540 the second link was "parameter `@` needs a mutable place
     // (P14)": every call result was an owned temporary, the receiver too.
     ro (d0, _) = compile_to_c("${defs}fn main() {\n mut c = Ctr { n: 5 }\n println(c.reset().set(4).n)\n println(c.n)\n}", std)

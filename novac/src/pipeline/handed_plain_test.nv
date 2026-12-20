@@ -22,12 +22,12 @@ test "a STATIC method of the file handed back to it is ONE, not two (registry 13
     // Module mode hands the compiled file back as a declaration; before task 4
     // the copy of `fn Box.make()` was a second static of one name and arity --
     // 8 refusals of the 0.2 measure, "declares several static methods".
-    ro src = "module u\ntype Box { v int }\nfn Box.make() -> Box => Box { v: 1 }\nfn apply() -> int => Box.make().v\nfn main() {\n println(apply())\n}"
+    ro src = "module u\ntype Box { v int }\nfn Box.make() -> Box => { v: 1 }\nfn apply() -> int => Box.make().v\nfn main() {\n println(apply())\n}"
     ro ds = compile_with(src, parse_decls(self_decls(src)), interop_surface())
     assert(ds.len() == 0, messages(ds))
     // CONTROL: a METHOD of the same name and parameters is another owner -- it
     // does not swallow the static, and the static still resolves.
-    ro msrc = "module u\ntype Box { v int }\nfn Box.make() -> Box => Box { v: 1 }\nfn Box @make() -> Box => Box { v: 2 }\nfn apply() -> int => Box.make().v\nfn main() {\n println(apply())\n}"
+    ro msrc = "module u\ntype Box { v int }\nfn Box.make() -> Box => { v: 1 }\nfn Box @make() -> Box => { v: 2 }\nfn apply() -> int => Box.make().v\nfn main() {\n println(apply())\n}"
     ro ms = compile_with(msrc, parse_decls(self_decls(msrc)), interop_surface())
     assert(ms.len() == 0, messages(ms))
 }
