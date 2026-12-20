@@ -108,7 +108,12 @@ def self_test():
     assert violations(compare.replace("0.1.13", "0.1.14"), repo, tag)
     sample = ("Alpha.\n## Upgrading\nMigrate.\n## Changed\n- **Breaking:** New rule.\n"
               "## Added\n- Feature.\n## Artifacts\n`sha256sum -c SHA256SUMS`")
-    for current in ("carina-v0.2.4", "oracle-v0.1.19"):
+    # Pin both sides of the cutoff independently of structure_errors.
+    for product, minor, patch in (("carina", 2, 4), ("oracle", 1, 19)):
+        previous = f"{product}-v0.{minor}.{patch - 1}"
+        current = f"{product}-v0.{minor}.{patch}"
+        assert not structure_errors("Historical summary.", previous)
+        assert structure_errors("Summary only.", current)
         assert not structure_errors(sample, current)
         for bad in (sample[6:], sample.replace("## Upgrading", "Migration"),
                     sample.replace("## Changed", "## Added"),
