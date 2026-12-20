@@ -22539,6 +22539,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // pointer (NovaTuple_X*) so @field mutations через `mut` методы
                 // propagate to caller; `ro` receiver stays by-value (immutable copy).
                 let base = self.ref_type_base(other, &[]);
+                // A reference alias already denotes the heap pointer. Both
+                // read and write receivers pass that pointer unchanged (#2617).
+                if let Some(c_ty) = self.type_aliases.get(&base)
+                    .filter(|ty| ty.starts_with("Nova_") && ty.ends_with('*'))
+                {
+                    return c_ty.clone();
+                }
                 if let Some(c_ty) = self.type_aliases.get(&base).filter(|ty| Self::is_value_struct(ty)) {
                     if self.recv_by_copy(c_ty, recv_mutable || forced_ptr) {
                         return c_ty.clone();
@@ -70171,6 +70178,17 @@ mod named_tuple_mut_recv_abi_tests {
         let got_ro = e_ro.prepare_method_recv("p", "NovaValue_Cfg", /*recv_mutable=*/ false, None);
         assert_eq!(got_ro, "&(p)",
             "NovaValue_X ro receiver: still &(p) (D226 always-pointer)");
+    }
+
+    #[test]
+    fn receiver_c_type_reference_alias_keeps_one_pointer() {
+        let mut e = CEmitter::new();
+        for inner in ["Nova_Row*", "Nova_Store____nova_int*"] {
+            e.type_aliases.insert("Alias".into(), inner.into());
+            for mutable in [false, true] {
+                assert_eq!(e.receiver_c_type("Alias", mutable), inner);
+            }
+        }
     }
 
     #[test]
