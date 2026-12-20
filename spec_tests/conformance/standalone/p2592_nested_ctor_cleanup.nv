@@ -20,6 +20,73 @@ fn observe() -> Result[int, ()] {
     Ok(inspect(t))
 }
 
+fn bound() -> Result[Ticket, ()] {
+    consume t = issue(9)
+    consume r Result[Ticket, ()] = Ok(t)
+    r
+}
+
+fn branch(flag bool) -> Result[Ticket, ()] {
+    consume t = issue(10)
+    if flag { return Ok(t) }
+    Ok(t)
+}
+
+fn from_loop() -> Result[Ticket, ()] {
+    for i in 0..3 {
+        if i == 2 {
+            consume t = issue(11)
+            return Ok(t)
+        }
+    }
+    Err(())
+}
+
+fn failed() -> Result[int, Ticket] {
+    consume t = issue(12)
+    consume r Result[int, Ticket] = Err(t)
+    r
+}
+
+fn receive(v Result[Ticket, ()], tag int, exits AtomicInt, before int) -> () {
+    match v {
+        Ok(consume t) => {
+            assert(exits.load() == before)
+            assert(t.tag == tag)
+            t.close()
+        }
+        Err(_) => assert(false)
+    }
+}
+
+test "typed Result slots transfer live resources through both constructors" {
+    mut exits = AtomicInt.new(0)
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(_label) -> () { return () }
+        on_resource_exit(_label, _outcome, _duration_ms, _overrun) -> () {
+            exits.fetch_add(1)
+            return ()
+        }
+    } {
+        receive(bound(), 9, exits, 0)
+        ro first = exits.load()
+        receive(branch(true), 10, exits, first)
+        ro second = exits.load()
+        receive(branch(false), 10, exits, second)
+        ro third = exits.load()
+        receive(from_loop(), 11, exits, third)
+        ro fourth = exits.load()
+        match failed() {
+            Err(consume t) => {
+                assert(exits.load() == fourth)
+                assert(t.tag == 12)
+                t.close()
+            }
+            Ok(_) => assert(false)
+        }
+    }
+}
+
 test "ownership follows a nested constructor but stops at a borrowing call" {
     mut exits = AtomicInt.new(0)
     with ResourceTrace = effect ResourceTrace {

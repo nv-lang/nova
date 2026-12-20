@@ -27,6 +27,9 @@ impl CEmitter {
         let Some((ok, err)) = self.novares_ok_err(target) else {
             return Ok(None);
         };
+        // This path bypasses emit_expr. Transfer ownership before emitting
+        // the payload, including in typed bindings and explicit returns (#2592).
+        self.disarm_auto_cleanup_receiver_call(expr);
         self.emit_result_ctor_named(name, args, &ok, &err)
     }
 
