@@ -184,10 +184,9 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
             continue
         }
         ro before = @out.len()
-        ro saved_expect = @value_expect
-        @value_expect = elem_expect
-        @type_expr(e)
-        @value_expect = saved_expect
+        // A literal element takes its position's width and is checked
+        // before the vector type or the next element is inferred (D489).
+        @type_arg_expecting(e, elem_expect)
         if @out.len() > before { return no_ty() }
         ro et = type_of(e, @ctx, @scope, @chan)
         // THE ELEMENT'S TYPE IS RECORDED, as `??` records its left operand: the

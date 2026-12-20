@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 25
+// EXPECT_STDOUT 25
+// EXPECT_STDOUT 26
+module standalone.d52_pun_mut
+
+type Boxed { val int }
+type Wire enum
+    | Item { val int }
+    | Done
+
+fn val_of(item Wire) -> int => match item {
+    Item { val } => val
+    Done => 0
+}
+
+fn inspect(mut val int) Io -> () {
+    ro a = Boxed { val }
+    ro b = Wire.Item { val }
+    val += 1
+    println(a.val)
+    println(val_of(b))
+}
+
+fn main() Io {
+    mut x = 25
+    inspect(x)
+    println(x)
+}

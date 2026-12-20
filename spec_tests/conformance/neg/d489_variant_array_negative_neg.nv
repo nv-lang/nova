@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d489_variant_array_negative_neg
+
+type Envelope enum
+    | Data { bytes []u8 }
+    | Stop
+
+fn main() Io {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the payload of Data takes unsigned bytes
+    ro item = Data { bytes: [0, -1] }
+    match item {
+        Data { bytes } => println(bytes[0] as int)
+        Stop => println(0)
+    }
+}

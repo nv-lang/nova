@@ -88,7 +88,7 @@ fn Checker mut @type_arg_expecting(c Node, want TyId) -> () {
     ro mark = @out.len()
     ro lit = @branch_literal_tail(c)
     if !is_ty(lit) && @out.len() == mark {
-        @type_expr(c)
+        @type_expr(c, argument: true)
     } else {
         // A literal took `want`, or its fit door refused it: decided.
     }

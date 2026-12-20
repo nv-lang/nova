@@ -21,13 +21,13 @@
 module novac.check
 
 import ../lex.{Token, TokenKind}
-import ../tree.{Node, NodeKind, bin_op_of, un_op_of, raw_node}
+import ../tree.{Node, NodeKind, bin_op_of, un_op_of, raw_node, branch}
 import ../diag.{ice_at}
 import ../builtins.{TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, EMPTY_CTOR, vec_op_method, vec_op_is_overload}
 import ../names.{NameTable, NamespaceId}
 import ../sem.{CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
-import ../sem.{shape_of, ctor_field_name, ty_of_type_ref, raw_row, contains_call}
+import ../sem.{shape_of, ctor_field_name, ty_of_type_ref, raw_row, contains_call, payload_named, SlotBind}
 import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
 import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, raw_vrow, no_vrow, is_vrow, is_arg_node}
@@ -475,15 +475,79 @@ fn Checker mut @type_untyped_bind(kids []Node) -> () {
 /// know it and deriving it again would be the same mistake one level down
 /// (#812: the walk in check.nv sees the node but not the type).
 fn Checker mut @judge_record_ctor(ctor Node, vtype TyId) -> () {
-    // A record-form VARIANT is judged by its own door (check/record_variant.nv:100,
-    // variant's, not the sum's (record_variant.nv).
+    // D478, D489 and D491 apply equally to a record field and to a named
+    // payload. Resolve the shape first so an unknown field is never read
+    // through a missing payload slot.
     ro vrow = @ctor_variant_judged(ctor, vtype)
+    ro before = @out.len()
+    mut slots = []SlotBind.new()
     if is_vrow(vrow) {
-        @judge_variant_ctor(ctor, vrow)
-        return
+        @variant_ctor_slots(ctor, vrow, slots)
     } else {
-        // A record's construction: the rules below.
+        @judge_record_shape(ctor, vtype)
     }
+    if @out.len() > before { return }
+    for c in branch_children(ctor) {
+        ro ck = c.kind_of()
+        if ck == NodeKind.CtorSpread {
+            ro sk = branch_children(c)
+            if sk.len() < 2 { continue }
+            // TYPED, THEN HELD TO THE CONSTRUCTED TYPE (D60 rules 1 and 5,
+            // record_ctor.nv): the emitter copies the whole C struct from the
+            // source, so a source of another structure or another instance is
+            // refused HERE, in the one door, not by the C compiler.
+            @judge_ctor_spread(sk[1], vtype)
+        } else if ck == NodeKind.CtorField {
+            ro want = if is_vrow(vrow) {
+                ro at = payload_named(@ctx, vrow, ctor_field_name(c))
+                @ctx.payload_types[@ctx.variant_rows[raw_vrow(vrow)].payload_off + at]
+            } else {
+                @ctor_field_expect(vtype, ctor_field_name(c))
+            }
+            ro e = field_value(c)
+            ro mark = @out.len()
+            ro saved = @value_expect
+            @value_expect = want
+            @type_expr(e)
+            @value_expect = saved
+            if @out.len() > mark { continue }
+            @judge_value_in(e, want, "in this field")
+            if @out.len() > mark { continue }
+            if contains_call(e) {
+                // Ordered lowering needs the type of effectful fields (registry 1681).
+                ro ft = type_of(e, @ctx, @scope, @chan)
+                if is_ty(ft) {
+                    @record(e, ft)
+                } else {
+                    // There is no result to place.
+                }
+            } else {
+                // A plain field value requires no ordered temporary.
+            }
+        } else {
+            // The type name and the braces of the ctor are children too, and
+            // they hold no expression to type.
+        }
+    }
+    if is_vrow(vrow) && @out.len() == before {
+        @chan.record_callee(ctor.id_of(), CalleeTarget.CalleeVariant(vrow), []TyId.new(), slots)
+    } else {
+        // Only a checked variant needs a maker call.
+    }
+}
+
+/// D52 gives an implicit field read the meaning of its explicit value.
+/// A name pun has no separate expression node. Its field node owns the
+/// read identity and its single leaf supplies the identifier and span.
+fn field_value(field Node) -> Node {
+    ro fk = branch_children(field)
+    if fk.len() >= 3 { return fk[2] }
+    if fk[0].kind_of() == NodeKind.SelfField { return fk[0] }
+    branch(field.id_of(), NodeKind.Name, fk)
+}
+
+/// Validate a plain record's declaration and brace syntax before its values.
+fn Checker mut @judge_record_shape(ctor Node, vtype TyId) -> () {
     // A NAMED-TUPLE record (`type Pair(x int, y int)`) is CONSTRUCTED BY CALL,
     // not by brace: the oracle accepts `Pair { x: 1 }` at check but fails to
     // emit it (measured 2026-09-03, step 0 of plan 274.6 V2 -- `undeclared
@@ -522,48 +586,6 @@ fn Checker mut @judge_record_ctor(ctor Node, vtype TyId) -> () {
         // Plain records have declarations. Generic bodies wait for substitution.
     }
     @report_if_ctor_fields_wrong(ctor, vtype)
-    for c in branch_children(ctor) {
-        ro ck = c.kind_of()
-        if ck == NodeKind.CtorSpread {
-            ro sk = branch_children(c)
-            if sk.len() < 2 { continue }
-            // TYPED, THEN HELD TO THE CONSTRUCTED TYPE (D60 rules 1 and 5,
-            // record_ctor.nv): the emitter copies the whole C struct from the
-            // source, so a source of another structure or another instance is
-            // refused HERE, in the one door, not by the C compiler.
-            @judge_ctor_spread(sk[1], vtype)
-        } else if ck == NodeKind.CtorField {
-            ro fk = branch_children(c)
-            if fk.len() < 3 { continue }
-            // The FIELD's declared type is the value's expectation (E2-b3): a
-            // bare `None` for an `Option[T]` field takes it, as an argument
-            // takes its parameter's (#1565) -- `default_expr: None` in harvest.
-            ro fexp = @ctor_field_expect(vtype, ctor_field_name(c))
-            @value_expect = fexp
-            ro fmark = @out.len()
-            @type_expr(fk[2])
-            @value_expect = no_ty()
-            // THE VALUE IS JUDGED AGAINST THE FIELD (D491, D489): until 2026-10-02
-            // nothing compared them -- `Box { n: "s" }` and a `u8` field given 300
-            // compiled in silence. Asked only when typing refused nothing (#902).
-            if @out.len() == fmark { @judge_value_in(fk[2], fexp, "in this field") } else { }
-            // Recorded for the same reason as an array element (registry 1681):
-            // the lowering orders an effectful field value through a temporary.
-            if @out.len() == fmark && contains_call(fk[2]) {
-                ro ft = type_of(fk[2], @ctx, @scope, @chan)
-                if is_ty(ft) {
-                    @record(fk[2], ft)
-                } else {
-                    // Untypeable here: the field's own door speaks about it.
-                }
-            } else {
-                // Refused (one cause, one diagnostic), or no call: nothing to order.
-            }
-        } else {
-            // The type name and the braces of the ctor are children too, and
-            // they hold no expression to type.
-        }
-    }
 }
 
 /// Does this record construction CARRY A TYPE SOURCE of its own -- a name

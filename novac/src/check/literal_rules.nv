@@ -397,20 +397,6 @@ fn Checker mut @report_if_ctor_fields_wrong(ctor Node, t TyId) -> () {
         // The construction names a type this file knows.
     }
     ro kids = branch_children(ctor)
-    // RECEIVER PUNNING `{ @f }` (D52 rule 1, #1459) carries its VALUE as the
-    // field's only child, so the value loop of `@judge_record_ctor` -- which
-    // types `name: expr` at slot 2 and skips the one-leaf name punning --
-    // never reaches it. Typed here, first: `@f` is a field access on the
-    // receiver, and its own judge records the type and refuses an `f` the
-    // receiver lacks or a receiver that is not there.
-    // Its natural home is that value loop (check/binds.nv); the file was held
-    // by a neighbouring wave when this landed, and either home is one door.
-    for c in kids {
-        if c.kind_of() != NodeKind.CtorField { continue }
-        ro pk = branch_children(c)
-        if pk[0].kind_of() != NodeKind.SelfField { continue }
-        @type_expr(pk[0])
-    }
     mut spread = false
     mut named_cnt = 0
     for c in kids {

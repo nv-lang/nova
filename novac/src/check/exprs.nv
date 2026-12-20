@@ -190,7 +190,7 @@ fn Checker @display_row_of(key []ArgSpec) -> Option[FnRow] {
 }
 
 /// One expression: record what the emitter asks about, walk what it emits.
-fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false) -> () {
+fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false, argument bool = false) -> () {
     ro k = e.kind_of()
     if k == NodeKind.Try {
         // D85: `a?` returns, `a!!` throws. Both expose the payload.
@@ -776,7 +776,12 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
         ro kids = branch_children(e)
         assert(kids.len() >= 3, "check: a parenthesised expression without its three parts")
         ro before = @out.len()
-        @type_expr(kids[1])
+        if argument {
+            // Carry the parameter expectation through the entire group.
+            @type_arg_expecting(kids[1], @value_expect)
+        } else {
+            @type_expr(kids[1])
+        }
         // The mark, not the file's count: a refusal in an EARLIER declaration
         // used to stop this walk too, and `@type_bind` then skipped its
         // `@scope.bind` -- every later name came out "unknown" (probe

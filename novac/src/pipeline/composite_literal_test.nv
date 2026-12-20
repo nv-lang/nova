@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/pipeline/composite_literal_test.nv -- contextual elements and puns.
+// Donor: D52 field shorthands and D489 exact fit for a literal in a position.
+// Role: compile grouped arguments, arrays and named payloads through the pipeline.
+// Used by: the module test runner.
+// Guarded by: check-novac-module-tests.sh and the D489 conformance fixtures.
+
+module novac.pipeline
+
+test "D489, an array argument has its element type through groups" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro head = "fn read(xs []u8) -> int => xs[1] as int\n"
+    ro (ok, _) = compile_to_c("${head}fn main() Io {\n    println(read((([0, 255]))))\n}\n", std)
+    assert(ok.len() == 0, messages(ok))
+    ro (bad, _) = compile_to_c("${head}fn main() Io {\n    println(read(([0, 256])))\n}\n", std)
+    assert(bad.len() == 1, messages(bad))
+    assert(messages(bad).contains("E_LIT_OUT_OF_RANGE"), messages(bad))
+}
+
+test "D489, later elements respect explicit or inferred types at both boundaries" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    for expr in []str.of("[]u8.of(1, 256)", "[]u8.of(1, -1)", "[first, 256]", "[first, -1]") {
+        ro (bad, _) = compile_to_c("fn main() Io {\n    ro first = 1 as u8\n    ro xs = ${expr}\n    println(xs[1] as int)\n}\n", std)
+        assert(bad.len() == 1, messages(bad))
+        assert(messages(bad).contains("E_LIT_OUT_OF_RANGE"), messages(bad))
+        assert(messages(bad).contains("u8"), messages(bad))
+    }
+}
+
+test "D52, a shorthand field reads the local binding for a record or a named variant" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro head = "type Cell { val u8 }\ntype Wire enum Item { val u8 } | Done\n"
+    for ctor in []str.of("Cell", "Wire.Item") {
+        ro (ok, _) = compile_to_c("${head}fn main() {\n    ro val = 255 as u8\n    ro cell = ${ctor} { val }\n}\n", std)
+        assert(ok.len() == 0, messages(ok))
+        ro (bad, _) = compile_to_c("${head}fn main() {\n    ro val = 256\n    ro cell = ${ctor} { val }\n}\n", std)
+        assert(bad.len() == 1, messages(bad))
+        assert(messages(bad).contains("does not become `u8`"), messages(bad))
+        ro (missing, _) = compile_to_c("${head}fn main() {\n    ro cell = ${ctor} { val }\n}\n", std)
+        assert(missing.len() == 1, messages(missing))
+        assert(messages(missing).contains("unknown name"), messages(missing))
+    }
+}
+
+test "D489, a named payload checks its scalar and nested array fields" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro head = "type Body enum Data { id u8, xs []u8 } | Empty\n"
+    for expr in []str.of("id: 256, xs: [1, 2]", "xs: [1, 256], id: 2") {
+        ro (bad, _) = compile_to_c("${head}fn main() {\n    ro r = Data { ${expr} }\n}\n", std)
+        assert(bad.len() == 1, messages(bad))
+        assert(messages(bad).contains("E_LIT_OUT_OF_RANGE"), messages(bad))
+    }
+}

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 255
+// EXPECT_STDOUT 253
+// EXPECT_STDOUT 254
+// EXPECT_STDOUT 252
+module standalone.d489_array_positions
+
+type Bytes { body []u8 }
+type Envelope enum
+    | Data { id int, bytes []u8 }
+    | Stop
+
+fn read(xs []u8) -> int => xs[1] as int
+
+fn main() Io {
+    println(read((([1, 255]))))
+    ro record = Bytes { body: [7, 253] }
+    println(read(record.body))
+    ro wire = Data { bytes: [2, 254], id: 4 }
+    match wire {
+        Data { bytes, .. } => println(read(bytes))
+        Stop => println(0)
+    }
+    ro bytes []u8 = [3, 252]
+    println(read(bytes))
+}

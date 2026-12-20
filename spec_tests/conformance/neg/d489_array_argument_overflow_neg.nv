@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d489_array_argument_overflow_neg
+
+fn read(xs []u8) -> int => xs[1] as int
+
+fn main() Io {
+    // nova:expect E_LIT_OUT_OF_RANGE -- grouping retains the parameter element type
+    println(read(([1, 256])))
+}

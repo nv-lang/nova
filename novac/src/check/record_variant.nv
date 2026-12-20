@@ -27,7 +27,7 @@ import ../sem.{pattern_head_text, pattern_qualifier, pattern_fields, patfield_na
 import ../sem.{decl_of_ty, payload_as_seen, payload_named, variant_in_sum, ctor_head_variant}
 import ../sem.{VariantRow, raw_vrow, is_vrow, no_vrow, branch_children, leaf_text, ParamMode, ctor_field_name}
 import ../sem.{variant_named_in, variant_sum_count, Ctx}
-import ../sem.{CalleeTarget, SlotBind, no_row}
+import ../sem.{SlotBind, no_row}
 import ../types.{TyId, no_ty, is_ty}
 
 /// A pattern with a HEAD and braces: `Branch { id, .. }` names a record-form
@@ -93,12 +93,10 @@ fn Checker mut @bind_headed_record_pattern(pat Node, ty TyId, ak []Node, dmode P
     true
 }
 
-/// The CONSTRUCTION of a record-form variant, `Branch { id: i, kind: k }`: every
-/// declared field named exactly once, each value typed, and the decision recorded
-/// as a VARIANT callee whose slots say which written field fills each payload
-/// position -- the emitter builds the maker call from that, in declaration
-/// order, after evaluating the fields in written order.
-fn Checker mut @judge_variant_ctor(ctor Node, v VariantRow) -> () {
+/// Assign written fields to a named variant's payload in declaration order.
+/// The shared constructor judge types them in source order only after all
+/// field names, duplicates and omissions have been checked.
+fn Checker mut @variant_ctor_slots(ctor Node, v VariantRow, mut slots []SlotBind) -> () {
     ro kids = branch_children(ctor)
     if @refused_lost_payload(kids, v) { return }
     ro vr = @ctx.variant_rows[raw_vrow(v)]
@@ -109,7 +107,6 @@ fn Checker mut @judge_variant_ctor(ctor Node, v VariantRow) -> () {
         @report_first_leaf_of(kids, GENERIC_RECORD_VARIANT_MSG)
         return
     }
-    mut slots = []SlotBind.new()
     for i in 0..vr.payload_cnt {
         slots.push(SlotBind { arg_row: -1, via_row: no_row() })
     }
@@ -141,22 +138,6 @@ fn Checker mut @judge_variant_ctor(ctor Node, v VariantRow) -> () {
             return
         }
     }
-    ro before = @out.len()
-    for c in kids {
-        if c.kind_of() != NodeKind.CtorField { continue }
-        ro fk = branch_children(c)
-        // `name: expr` types its value; `{ id }` names a binding the scope
-        // already typed; `{ @id }` is a receiver field access.
-        if fk.len() >= 3 {
-            @type_expr(fk[2])
-        } else if fk[0].kind_of() == NodeKind.SelfField {
-            @type_expr(fk[0])
-        } else {
-            // Punning by a bare name: the name's own binding answers.
-        }
-    }
-    if @out.len() > before { return }
-    @chan.record_callee(ctor.id_of(), CalleeTarget.CalleeVariant(v), []TyId.new(), slots)
 }
 
 /// A bare brace head can require the surrounding type (D478). A declared
