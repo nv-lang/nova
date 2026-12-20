@@ -1,3 +1,4 @@
+# 2026-12-20: Row 2608 records the serial example corpus behaviour check.
 # 2026-12-20: Row 2607 covers cancellation during deferred cleanup.
 # 2026-12-20: Row 2606 records calls of function-valued results.
 # 2026-12-20: Row 2605 covers guard wiring at the earliest gate tier.
@@ -2751,8 +2752,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
 # 2568-2570: owner payload, constant imports and Carina indexed writes.
 # 2571: MSVC rejects a GNU expression in throw payload boxing.
-rows=2515
-max=2607
+rows=2516
+max=2608
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):

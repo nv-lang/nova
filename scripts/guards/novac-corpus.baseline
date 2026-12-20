@@ -396,8 +396,13 @@
 #   и базу не поднимал). Поимённо прибавки этим прогоном не названы.
 # Five Roads corpus run: 67 accepted by both plus 5 rejected by both;
 # 62 accepted examples matched at runtime. Both counters grew by one.
-contract-match 75
-behavior-match 64
+# 2026-12-20 (№2608, plan 274 §10.4). The full run on 3d525ec39
+# (CI 50583312641) and a cold four-worker rerun agree on all counts.
+# Of 119 files, both tools accept 74 and reject 5. Of the 74, 68 match
+# at runtime, 5 lack an entry point and vec_cap is the existing allowance.
+# RATCHET-UP contract-match 75 -> 79, behavior-match 64 -> 68.
+contract-match 79
+behavior-match 68
 # 58/50 -> 60/52 (2026-09-05, волна 274.7 В1б-1 — свой тип в слоте интерполяции
 # через его `display(mut f Fmt)`, D422). Два файла корпуса перешли из «отставание»
 # в «совпали-приняли», оба поведенчески байт-в-байт: `examples/basics/interp_display.nv`
