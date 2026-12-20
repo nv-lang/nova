@@ -1104,7 +1104,7 @@ fn sc_return(c int, late bool) -> Result[P2595Crate, ()] {
 fn sc_break(c int, at int) -> int {
     mut n = 0
     for i in 0..3 {
-        n = n + 1
+        n += 1
         consume x = p2595_issue(210)
         consume k = P2595Crate{
             pair: match c {
