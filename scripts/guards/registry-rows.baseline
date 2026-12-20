@@ -1,3 +1,4 @@
+# 2026-12-20: Rows 2617 and 2618 track the receiver ABI and multiline CRLF regressions.
 # 2026-12-20: Rows 2613-2616 cover trailing binding, implicit method results and sum member diagnostics.
 # 2026-12-20: Row 2612 records explicit returns in inferred closure bodies.
 # 2026-12-20: Row 2611 records the distinct C representations of Option[i64] and Option[int].
@@ -2757,8 +2758,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
 # 2568-2570: owner payload, constant imports and Carina indexed writes.
 # 2571: MSVC rejects a GNU expression in throw payload boxing.
-rows=2524
-max=2616
+rows=2526
+max=2618
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
