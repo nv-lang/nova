@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left right named 21 47 17 29
+module standalone.trailing_exit_slot
+
+type Reader fn() -> str
+type Host { n int }
+fn Host @extra(body fn() -> int) -> int => @n + body()
+fn via(body Reader) -> str => body()
+fn code() -> str => "default"
+fn tagged(mark int = 0, body fn() -> str = code) -> str => body()
+fn pick[T](body fn() -> T) -> T => body()
+
+fn test_branch(flag bool) -> str {
+    via() {
+        if flag { return "left" }
+        ro local = "right"
+        return local
+    }
+}
+
+fn main() Io -> () {
+    ro host = Host { n: 1 }
+    ro message = tagged(mark: 2) { return "named" }
+    ro increment = host.extra() { return 20 }
+    ro value = pick[int]() { return 47 }
+    ro inferred = pick() { return 17 }
+    ro tail = pick() { 29 }
+    println(test_branch(true), " ", test_branch(false), " ", message, " ", increment, " ", value, " ", inferred, " ", tail)
+}

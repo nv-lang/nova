@@ -159,6 +159,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     emitter.set_proven_index_sites_contract(&bench_env.proven_index_sites_contract);
     emitter.set_resolved_types(&bench_env.resolved_types);
     emitter.set_select_endpoints(&bench_env.select_endpoints);
+    emitter.set_trailing_results(&bench_env.trailing_results);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
     // №2593: feed the proven-constant channel the checker populated.
@@ -459,6 +460,7 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     emitter.set_proven_index_sites_contract(&bench_env.proven_index_sites_contract);
     emitter.set_resolved_types(&bench_env.resolved_types);
     emitter.set_select_endpoints(&bench_env.select_endpoints);
+    emitter.set_trailing_results(&bench_env.trailing_results);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
     // №2593: feed the proven-constant channel the checker populated.

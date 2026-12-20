@@ -551,6 +551,7 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     // Plan 172.1 U.4.1: feed per-Expr resolved-type annotations to the emitter.
     emitter.set_resolved_types(&module_env.resolved_types);
     emitter.set_select_endpoints(&module_env.select_endpoints);
+    emitter.set_trailing_results(&module_env.trailing_results);
     emitter.set_value_sum_plan(value_sum_plan);
     // №279: feed the per-pattern resolved-sum-name channel to the emitter.
     emitter.set_pattern_variant_types(&module_env.pattern_variant_types);

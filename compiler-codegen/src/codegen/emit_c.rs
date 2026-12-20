@@ -1424,6 +1424,7 @@ pub struct CEmitter {
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_types: std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
     select_endpoints: std::collections::HashMap<crate::ast::ExprId, crate::types::CheckedSelectEndpoint>,
+    trailing_results: std::collections::HashMap<crate::ast::ExprId, TypeRef>,
     pattern_variant_types: std::collections::HashMap<Span, String>, // №279: pattern span → sum name
     /// Plan 172.1 U.4.3: the resolved-callee channel (call-site `ExprId` → chosen
     /// callee `FnDecl` declaration `Span`) the checker populated in `f1_check_call`
@@ -3216,6 +3217,7 @@ impl CEmitter {
             proven_index_sites_contract: std::collections::HashSet::new(),
             resolved_types: std::collections::HashMap::new(),
             select_endpoints: std::collections::HashMap::new(),
+            trailing_results: Default::default(),
             pattern_variant_types: std::collections::HashMap::new(),
             fixed_views: Default::default(),
             resolved_callees: std::collections::HashMap::new(),
@@ -3987,6 +3989,10 @@ impl CEmitter {
         m: &std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
     ) {
         self.resolved_types = m.clone();
+    }
+
+    pub fn set_trailing_results(&mut self, results: &std::collections::HashMap<crate::ast::ExprId, TypeRef>) {
+        self.trailing_results.clone_from(results);
     }
 
     pub fn set_select_endpoints(
@@ -42492,21 +42498,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// Wrapper for emit_call that handles trailing blocks.
     /// A trailing block is emitted as a static C function and passed as an extra argument.
     fn emit_call_with_trailing(&mut self, func: &Expr, args: &[CallArg], trailing: Option<&TrailingBlock>, call_id: crate::ast::ExprId) -> Result<String, String> {
-        // D38 turbofish: для trailing-block пути нужен stripped func (Ident/Path)
-        // для infer_trailing_block_sig / infer_func_c_name. Для обычного пути —
-        // передаём оригинал в emit_call, чтобы TurboFish type_args дошли до
-        // generic-fn dispatch (строка ~9975) и resolve_mono_type_args.
-        let func_stripped = func.unwrap_turbofish();
         if let Some(tb) = trailing {
             // Generate a unique name for the trailing block function
             let id = self.trailing_block_counter;
             self.trailing_block_counter += 1;
             let fn_name = format!("nova_trailing_block_{}", id);
 
-            // Determine return type from current function's return type context
-            // (trailing block inherits return type of its enclosing call's expected type).
-            // For simplicity: look up fn-param signature for the function being called.
-            let (param_c_tys, ret_c_ty) = self.infer_trailing_block_sig(func_stripped, tb);
+            let (param_c_tys, ret_c_ty) = self.infer_trailing_block_sig(call_id, tb)?;
 
             // Plan 103.5: Closure capture for trailing blocks.
             // Collect free identifiers in the body, subtract locally-bound names and
@@ -42589,7 +42587,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let prev_spawn_caps = std::mem::replace(&mut self.current_spawn_captures, None);
             let prev_spawn_by_value = std::mem::replace(&mut self.current_spawn_capture_by_value, None);
             let block = &tb.body;
-            let _ = self.emit_block_stmts_trailing(block, &ret_c_ty);
+            let outer_ret = self.current_fn_return_ty.replace(ret_c_ty.clone());
+            let status = self.emit_block_stmts_trailing(block, &ret_c_ty);
+            self.current_fn_return_ty = outer_ret;
             self.current_spawn_captures = prev_spawn_caps;
             self.current_spawn_capture_by_value = prev_spawn_by_value;
             // Undef capture macros at end of function
@@ -42612,6 +42612,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Append to deferred_impls
             let _ = write!(self.deferred_impls, "\n{}", block_body);
             // Emit a forward declaration for the body function.
+            status?;
             // ВАЖНО: fwd-декларация должна быть **file-scope**, не внутри
             // функции — Clang/GCC корректно отвергают `static foo(void);`
             // в block scope (C99 §6.2.2¶7: block-scope decl со storage-class
@@ -42657,110 +42658,56 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("{}->{} = (void*)0;", clos_tmp, "env"));
             }
 
-            // D43/D84: a resolved free call needs the same overload dispatch
-            // as an ordinary call. Pass the built closure as the final argument
-            // and keep the original call id for the declaration-span lookup.
-            if matches!(func_stripped.kind, ExprKind::Member { .. } | ExprKind::Path(_))
-                || self.resolved_callees.contains_key(&call_id)
-            {
-                // Register the closure variable type so infer_expr_c_type returns
-                // a pointer type (which emit_call then casts to void* when needed).
-                let prev_ty = self.var_types.insert(
-                    clos_tmp.clone(),
-                    format!("{}*", clos_struct),
-                );
-                let synthetic = CallArg::Item(Expr::new(
-                    ExprKind::Ident(clos_tmp.clone()),
-                    tb.span,
-                ));
-                let mut extended: Vec<CallArg> = args.to_vec();
-                extended.push(synthetic);
-                let result = self.emit_call(func, &extended, call_id);
-                // Restore var_types so the synthetic name doesn't leak.
-                match prev_ty {
-                    Some(t) => { self.var_types.insert(clos_tmp.clone(), t); }
-                    None => { self.var_types.remove(&clos_tmp); }
-                }
-                return result;
+            // The block occupies the last slot of the same call. Keep the
+            // original callee (including explicit type arguments) so ordinary
+            // specialization, overload selection and receiver dispatch apply.
+            let prev_ty = self.var_types.insert(
+                clos_tmp.clone(),
+                format!("{}*", clos_struct),
+            );
+            let synthetic = CallArg::Item(Expr::new(
+                ExprKind::Ident(clos_tmp.clone()),
+                tb.span,
+            ));
+            let mut extended: Vec<CallArg> = args.to_vec();
+            extended.push(synthetic);
+            // The synthetic identifier is a function value. In particular,
+            // a generic function can infer its result from this slot alone.
+            let prev_sig = self.fn_param_sigs.insert(clos_tmp.clone(), (param_c_tys, ret_c_ty));
+            let result = self.emit_call(func, &extended, call_id);
+            match prev_sig {
+                Some(sig) => { self.fn_param_sigs.insert(clos_tmp.clone(), sig); }
+                None => { self.fn_param_sigs.remove(&clos_tmp); }
             }
-
-            // Free function call (Ident): emit the call with closure pointer as extra arg
-            let func_c = self.infer_func_c_name(func_stripped);
-            let mut arg_strs: Vec<String> = Vec::new();
-            for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
-            arg_strs.push(format!("(void*)({})", clos_tmp));
-            return Ok(format!("{}({})", func_c, arg_strs.join(", ")));
+            match prev_ty {
+                Some(t) => { self.var_types.insert(clos_tmp.clone(), t); }
+                None => { self.var_types.remove(&clos_tmp); }
+            }
+            return result;
         }
         self.emit_call(func, args, call_id)
     }
 
-    /// Infer the C signature (param types, return type) for a trailing block.
-    ///
-    /// Plan 196.3 (D43, one-window pass): `func` is unused now — the earlier
-    /// `fn_name` → `fn_ret_{name}` lookup here was dead code (computed a key,
-    /// never read it; the real signature isn't reachable by callee-name from a
-    /// call site, per the comment it replaced). Per D43, a param-less
-    /// `Trailing::Block` (`f(args) { block }`) is the ONLY live caller of this
-    /// function for `tb.params` — trailing-WITH-params always uses
-    /// `Trailing::Fn` (`f(args) fn(p) body`), which `emit_call`'s Call arm
-    /// (~27511) rewrites to a synthetic `ClosureFull` arg BEFORE reaching here,
-    /// so `tb.params` is only ever non-empty via the deprecated dual-mode
-    /// `Trailing::LegacyBlockWithParams` (scheduled for removal at C13) — kept
-    /// reading the AST-declared param `TypeRef`s directly (mechanical
-    /// conversion, not inference) for that path.
-    fn infer_trailing_block_sig(&self, _func: &Expr, tb: &TrailingBlock) -> (Vec<String>, String) {
+    /// The call owns the checked return type of its D43 callback. When a
+    /// generic slot takes its type from the tail, use the tail's expression ID.
+    fn infer_trailing_block_sig(
+        &self,
+        call: crate::ast::ExprId,
+        tb: &TrailingBlock,
+    ) -> Result<(Vec<String>, String), String> {
         let param_tys: Vec<String> = tb.params.iter()
             .map(|p| p.ty.as_ref()
                 .and_then(|t| self.type_ref_to_c(t).ok())
                 .unwrap_or_else(|| "nova_int".into()))
             .collect();
-        // Plan 103.5 + 196.3: return type reads the checker channel via
-        // `infer_expr_c_type` on the block's OWN trailing expression — this is
-        // the one-window read (NOT a re-derivation): for a generic callee
-        // (`Lazy[T].new { body }` / `OnceCell[T].get_or_init { body }`) T is
-        // unified FROM the block, so the block's checker-resolved type is the
-        // only correct source (reading the callee's declared-but-unresolved
-        // `fn() -> T` would be backwards). `infer_expr_c_type` never returns a
-        // bare `"void"` post-Plan-172.1 (channel-miss now panics rather than
-        // sentineling), so no fallback is needed on that branch.
-        let ret_ty = match &tb.body.trailing {
-            Some(trailing_expr) => self.infer_expr_c_type(trailing_expr),
-            // Statement-only / empty block: per the checker's own block-typing
-            // rule (`ExprKind::Block` with no trailing expr => Unit,
-            // types/mod.rs ~12807), the block's type IS unit — not a guess.
-            None => "nova_unit".to_string(),
+        let ret_ty = if let Some(ret) = self.trailing_results.get(&call) {
+            self.type_ref_to_c(ret)?
+        } else if let Some(tail) = &tb.body.trailing {
+            self.infer_expr_c_type(tail)
+        } else {
+            "nova_unit".into()
         };
-        (param_tys, ret_ty)
-    }
-
-    /// Infer the C function name for a call expression (without emitting args).
-    ///
-    /// Plan 196.3 (мелочь-пакет, one-window inventory) verdict: LEGIT-LOWERING,
-    /// не кандидат на миграцию к `resolved_callees` — это не пере-резолв
-    /// перегрузки (то, что закрывает канал `resolved_callees`, U.4.3, §0/§7.7),
-    /// а простой dispatch «sum-variant-конструктор vs свободная fn», который
-    /// делегирует фактическое mangling'ование ЕДИНОЙ канонической точке
-    /// `free_fn_c_name` (:16481 «Единая точка построения имени»). Само
-    /// mangling — по дизайну codegen-side lowering (см. коммент поля
-    /// `fn_ret_by_span` :906 «mangling/return are codegen lowering, §0/§7.7»),
-    /// НЕ входит в объём resolved_types/resolved_callees. Единственный
-    /// вызывающий (`emit_call_with_trailing`, :29762) достигает этой ветки
-    /// ТОЛЬКО когда `func_stripped` — свободный вызов по идентификатору
-    /// (Member/Path перехвачены раньше, :29739-29759, и уходят через
-    /// `emit_call`); `_ => free_fn_c_name("unknown")` — defensive fallback
-    /// для прочих `ExprKind`, структурно недостижим на этом пути.
-    fn infer_func_c_name(&self, func: &Expr) -> String {
-        match &func.kind {
-            ExprKind::Ident(name) => {
-                // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-                if let Some((type_name, _)) = self.variant_sum_by_name(name) {
-                    format!("nova_make_{}_{}", type_name, name)
-                } else {
-                    self.free_fn_c_name(name)
-                }
-            }
-            _ => self.free_fn_c_name("unknown"),
-        }
+        Ok((param_tys, ret_ty))
     }
 
     /// Emit block statements and trailing expression with explicit return type.
@@ -42801,7 +42748,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // return value of fn() -> unit closures; return a zero value.
                 self.line("(void)(NOVA_UNIT);");
                 self.leave_defer_scope(block_id);
-                self.line(&format!("return ({})0;", ret_ty));
+                self.line(&format!("return {};", Self::typed_zero_value_125(ret_ty)));
             } else {
                 let tmp = self.fresh_tmp();
                 self.line(&format!("{} {} = {};", ret_ty, tmp, v));
@@ -42816,7 +42763,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else {
                 // Plan 103.5: empty body with non-unit return type (e.g. call_once { }).
                 // The runtime discards the return value; return zero.
-                self.line(&format!("return ({})0;", ret_ty));
+                self.line(&format!("return {};", Self::typed_zero_value_125(ret_ty)));
             }
         }
         Ok(())

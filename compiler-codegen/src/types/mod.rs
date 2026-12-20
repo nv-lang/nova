@@ -1022,6 +1022,8 @@ pub struct ModuleEnv {
     /// checker annotates the rest in U.4.2+.
     pub resolved_types: HashMap<crate::ast::ExprId, ResolvedType>,
     pub select_endpoints: HashMap<crate::ast::ExprId, CheckedSelectEndpoint>,
+    /// D43 blocks have no expression ID. Keep their result by enclosing call.
+    pub trailing_results: HashMap<crate::ast::ExprId, TypeRef>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
     /// resolved-SUM-NAME channel (bare `Pattern::Variant`'s own `span` → the
     /// Nova sum type's simple name resolved structurally against the
@@ -1845,6 +1847,7 @@ fn check_module_impl(
     bound_ctx.check_module(module, &mut errors);
     let gen_method_results = bound_ctx.gen_method_results.into_inner();
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
+    let trailing_results = bound_ctx.trailing_results;
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
 
@@ -2034,6 +2037,7 @@ fn check_module_impl(
     type_check_ctx.record_expr_types = record_expr_types && lowered.is_none();
     type_check_ctx.gen_method_results = gen_method_results;
     type_check_ctx.method_arity_errors = method_arity_errors;
+    type_check_ctx.trailing_results = trailing_results;
     type_check_ctx.unknown_embeds = unknown_embeds;
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
@@ -2401,6 +2405,7 @@ fn check_module_impl(
     env.resolved_types = type_check_ctx.resolved_types_buf.take();
     env.resolved_types.extend(type_check_ctx.gen_method_results.drain());
     env.select_endpoints = type_check_ctx.select_endpoints_buf.take();
+    env.trailing_results = type_check_ctx.trailing_results.take();
     // №279: lift the pattern-variant resolved-sum-name channel (mirrors resolved_types).
     env.pattern_variant_types = type_check_ctx.pattern_variant_types_buf.take();
     // №658: lift the bare-variant-ctor channel (mirrors pattern_variant_types).
@@ -4820,6 +4825,7 @@ struct TypeCheckCtx<'a> {
     lock_slots_requiring_body: std::cell::RefCell<HashSet<Span>>,
     /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
     method_arity_errors: HashMap<crate::ast::ExprId, usize>,
+    trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     /// Heads diagnosed by protocol composition. Arguments still need checking.
     unknown_embeds: HashSet<Span>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
@@ -5993,6 +5999,7 @@ impl<'a> TypeCheckCtx<'a> {
             lock_slot_implementations: std::cell::RefCell::new(HashMap::new()),
             lock_slots_requiring_body: std::cell::RefCell::new(HashSet::new()),
             method_arity_errors: HashMap::new(),
+            trailing_results: Default::default(),
             unknown_embeds: HashSet::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
@@ -12442,6 +12449,20 @@ impl<'a> TypeCheckCtx<'a> {
         self.f1_expr_expected(e, gs, scope, errors, None);
     }
 
+    /// Nested functions, tasks and D43 callbacks own their exits. Trailing
+    /// arguments have no closure expression node to start a scope for them.
+    fn f1_nested_body(&self, walk: impl FnOnce()) {
+        let loops = self.f1_loop_breaks.take();
+        let returns = self.unit_block_returns.take();
+        let light = self.light_returns.take();
+        let exits = self.gen_exits.take();
+        walk();
+        self.f1_loop_breaks.replace(loops);
+        self.unit_block_returns.replace(returns);
+        self.light_returns.replace(light);
+        self.gen_exits.replace(exits);
+    }
+
     fn f1_expr_expected(
         &self,
         e: &Expr,
@@ -12454,19 +12475,14 @@ impl<'a> TypeCheckCtx<'a> {
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
             | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
             | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
-        let outer = boundary.then(|| (
-            self.f1_loop_breaks.take(), self.unit_block_returns.take(),
-            self.light_returns.take(), self.gen_exits.take(),
-        ));
-        self.f1_expr_inner(e, gs, scope, errors, expected);
+        let mut walk = || self.f1_expr_inner(e, gs, scope, errors, expected);
+        if boundary {
+            self.f1_nested_body(walk);
+        } else {
+            walk();
+        }
         if !self.sig.gen_declarations.is_empty() && matches!(e.kind, ExprKind::Call { .. }) {
             self.check_gen_call(e, errors);
-        }
-        if let Some((loops, returns, light, exits)) = outer {
-            self.light_returns.replace(light);
-            self.f1_loop_breaks.replace(loops);
-            self.unit_block_returns.replace(returns);
-            self.gen_exits.replace(exits);
         }
         // Plan 104.10 Ф.2 (D379): opt-in IDE per-expression type recording. ZERO overhead
         // when off (single predictable branch, no per-node inference). POST-ORDER — the inner
@@ -13520,17 +13536,11 @@ impl<'a> TypeCheckCtx<'a> {
                     self.f4_check_value(a.expr(), scope, errors);
                 }
                 if let Some(t) = trailing {
-                    let prev = self.unit_block_returns.take();
-                    match t {
-                        Trailing::Block(b) => self.f1_block(b, gs, scope, errors),
-                        Trailing::LegacyBlockWithParams(tb) => {
-                            self.f1_block(&tb.body, gs, scope, errors)
-                        }
-                        Trailing::Fn(sb) => {
-                            self.f1_fn_sig_body(sb, gs, scope, errors)
-                        }
-                    }
-                    self.unit_block_returns.replace(prev);
+                    self.f1_nested_body(|| match t {
+                        Trailing::Block(b) => self.f1_trailing_block(e.id, b, gs, scope, errors),
+                        Trailing::LegacyBlockWithParams(tb) => self.f1_block(&tb.body, gs, scope, errors),
+                        Trailing::Fn(sb) => self.f1_fn_sig_body(sb, gs, scope, errors),
+                    });
                 }
                 // #1645: its payload against the fields every instance shares -- AFTER
                 // the arguments are walked (#1692: a call's type is known only then).
@@ -22857,7 +22867,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // contract). `fp_seeded` substitutes what's ALREADY bound from the
                     // pass above so a multi-param closure whose OTHER params depend on
                     // an already-resolved generic still seeds correctly.
-                    for (p, binding) in callee.params.iter().zip(mapping.iter().flatten()) {
+                    for (i, (p, binding)) in callee.params.iter().zip(mapping.iter().flatten()).enumerate() {
                         let Some(a) = binding.supplied(args) else { continue };
                         let TypeRef::Func { params: fpp, return_type: Some(fr), .. } = &p.ty else {
                             continue;
@@ -22869,9 +22879,16 @@ impl<'a> TypeCheckCtx<'a> {
                             .iter()
                             .map(|t| crate::const_fn_trampoline::subst_type_ref_pub(t, &subst))
                             .collect();
-                        if let Some(body_ty) = self.closure_arg_return_peek(
+                        // The synthetic closure has no ExprId. Its checked
+                        // exits belong to the final parameter of this call.
+                        let checked = if normalized.is_some() && i + 1 == callee.params.len() {
+                            self.trailing_results.borrow().get(&call_id).cloned()
+                        } else {
+                            None
+                        };
+                        if let Some(body_ty) = checked.or_else(|| self.closure_arg_return_peek(
                             &fp_seeded, a.expr(), scope, &callee_gs_inner,
-                        ) {
+                        )) {
                             let _ = crate::const_fn_trampoline::unify_type(
                                 fr, &body_ty, &callee_gs_inner, &mut subst,
                             );
@@ -37678,6 +37695,7 @@ struct BoundCtx<'a, 'sig> {
     gen_blankets: HashMap<String, Vec<&'a FnDecl>>,
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
+    trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
@@ -38085,7 +38103,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -40295,6 +40313,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
 
     fn check_trailing_slot(
         &self,
+        call: &Expr,
+        callee: Option<(&FnDecl, &[crate::argbind::ArgBinding])>,
+        scope: &HashMap<String, TypeRef>,
         slot: Option<(&TypeRef, &str)>,
         trailing: &crate::ast::Trailing,
         errors: &mut Vec<Diagnostic>,
@@ -40317,13 +40338,25 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 return false;
             }
         }
-        let unit_ok = accepts_unit_ok(return_type.as_deref());
+        // A missing value is still an error for a known carrier such as
+        // Vec[T], even if the body must supply T before C can be generated.
+        let result = if matches!(trailing, Trailing::Block(_)) && call.id.is_set() {
+            let ret = return_type.as_deref().cloned().unwrap_or(TypeRef::Unit(trailing.span()));
+            self.trailing_result(call, callee, scope, ret)
+        } else {
+            None
+        };
+        let required = result.as_ref().or(return_type.as_deref());
+        let unit_ok = accepts_unit_ok(required);
         let missing = match trailing {
             crate::ast::Trailing::Block(b) => missing_block_result(b, unit_ok),
             crate::ast::Trailing::Fn(sb) => missing_fn_result(&sb.body, unit_ok),
             crate::ast::Trailing::LegacyBlockWithParams(tb) => missing_block_result(&tb.body, unit_ok),
         };
-        self.check_body_result("callback", return_type.as_deref(), missing, errors);
+        self.check_body_result("callback", required, missing, errors);
+        if let Some(ret) = result {
+            self.trailing_results.borrow_mut().insert(call.id, ret);
+        }
         true
     }
 
@@ -40362,7 +40395,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // static (`StringBuilder.new(128)` — `Path`, 2 сегмента, однозначный
         // `method_table`-lookup) резолвился и ловил D102 по факту случайной
         // разницы AST-формы, а не по спеке.
-        let (callee_params, callee_name): (&[Param], &str) = match &base.kind {
+        let (callee, callee_name): (&FnDecl, &str) = match &base.kind {
             ExprKind::Ident(name) => {
                 // Plan 153 fix (regression from vec `resize_with`/`fill_with`,
                 // 2026-06-14): a LOCAL binding named `name` — in particular a
@@ -40378,7 +40411,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     if trailing.is_some() || args.iter().any(|a| is_closure_literal_expr(a.expr())) {
                         if let Some(TypeRef::Func { params, .. }) = self.callback_signature(local) {
                             if let Some(t) = trailing {
-                                self.check_trailing_slot(params.last().map(|ty| (ty, "callback")), t, errors);
+                                self.check_trailing_slot(e, None, scope, params.last().map(|ty| (ty, "callback")), t, errors);
                             }
                             for (ty, arg) in params.iter().zip(args) {
                                 self.check_callback_argument(ty, arg.expr(), errors);
@@ -40389,7 +40422,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
                 let Some(overloads) = self.sig.fn_decls.get(name) else { return; };
                 match overloads.as_slice() {
-                    [single] => (&single.params, name.as_str()),
+                    [single] => (single, name.as_str()),
                     _ => return, // overload — пропускаем (D102: нет overload,
                                  // но bootstrap fn_decls может иметь несколько).
                 }
@@ -40399,7 +40432,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 let Some(methods) = self.sig.method_table.get(&parts[0]) else { return; };
                 let Some(overloads) = methods.get(&parts[1]) else { return; };
                 match overloads.as_slice() {
-                    [single] => (&single.params, parts[1].as_str()),
+                    [single] => (single, parts[1].as_str()),
                     _ => return,
                 }
             }
@@ -40417,7 +40450,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 if let Some(t) = trailing {
                     if let Some(target) = self.imported_trailing_target(obj, method_name, scope) {
                         if let Some(f) = target {
-                            self.check_trailing_slot(f.params.last().map(|p| (&p.ty, p.name.as_str())), t, errors);
+                            self.check_trailing_slot(e, Some((f, &[])), scope, f.params.last().map(|p| (&p.ty, p.name.as_str())), t, errors);
                         }
                         // F1 binds the parenthesised arguments against the
                         // same declaration, including defaults and duplicates.
@@ -40440,7 +40473,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     self.resolve_instance_method(obj, method_name, scope, args.len() + usize::from(trailing.is_some()))
                 };
                 match resolved {
-                    Some(f) => (&f.params, method_name.as_str()),
+                    Some(f) => (f, method_name.as_str()),
                     None => return,
                 }
             }
@@ -40450,15 +40483,18 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // функциональный параметр. Bind'аем против params без него.
         // Также: если named-arg назван как trailing-bound param — это
         // double-bind (ловится ниже отдельно).
+        let callee_params = callee.params.as_slice();
+        let trailing_present = trailing.is_some();
+        let count = callee_params.len().saturating_sub(usize::from(trailing_present));
+        let effective_params = &callee_params[..count];
+        let binding = crate::argbind::bind_call_args(effective_params, args);
         if let Some(t) = trailing {
-            if !self.check_trailing_slot(callee_params.last().map(|p| (&p.ty, p.name.as_str())), t, errors) {
+            let supplied = binding.as_deref().unwrap_or_default();
+            let slot = callee_params.last().map(|p| (&p.ty, p.name.as_str()));
+            if !self.check_trailing_slot(e, Some((callee, supplied)), scope, slot, t, errors) {
                 return;
             }
-        }
-        let trailing_present = trailing.is_some();
-        let effective_params: &[Param] = if trailing_present && !callee_params.is_empty() {
-            // Проверка: named-arg для trailing-bound параметра — error.
-            let last = &callee_params[callee_params.len() - 1];
+            let Some(last) = callee_params.last() else { return };
             for a in args.iter() {
                 if a.arg_name() == Some(last.name.as_str()) {
                     errors.push(Diagnostic::new(
@@ -40472,10 +40508,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     return;
                 }
             }
-            &callee_params[..callee_params.len() - 1]
-        } else {
-            callee_params
-        };
+        }
         // Запускаем binding. Ошибка → diagnostic.
         //
         // Precedence (Plan 50): структурные ошибки argbind — арность,
@@ -40484,7 +40517,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // keyword-only (Plan 50, D102 №1) проверяется ТОЛЬКО когда
         // структура валидна (`Ok(bindings)`) — оно последнее в порядке
         // диагностик.
-        match crate::argbind::bind_call_args(effective_params, args) {
+        match binding {
             Err(err) => {
                 if e.id.is_set()
                     && matches!(base.kind, ExprKind::Member { .. })
