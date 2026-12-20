@@ -1859,8 +1859,10 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
      * pattern) this is correct; for concurrent-mock fixtures we would need
      * a virtual-clock registry (Plan 66 scope).
      *
-     * Real-clock path runs only when handler is unbound. */
-    if (_nova_handler_Time) {
+     * A partial Time handler may override now without providing sleep.
+     * Use the real timer in that case, just as for an unbound handler. */
+    NovaVtable_Time* handler = _nova_handler_Time;
+    if (handler && handler->sleep) {
         /* Plan 175 Ф.3 (D316 typed retype): vtable's `sleep` slot wire is
          * raw int64 NANOSECONDS now (was milliseconds pre-Ф.3) — pass
          * `nanos` straight through, no lossy ms-rounding at this layer.
@@ -1873,7 +1875,7 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
          * handlers ignore the actual value (fixed_ms) or advance virtual
          * clock by it (mut_clock). */
         int64_t nanos_mock = nanos > 0 ? nanos : 1;
-        _nova_handler_Time->sleep(_nova_handler_Time->ctx, nanos_mock);
+        handler->sleep(handler->ctx, nanos_mock);
         Nova_ChannelPair pair = nova_channel_new(1);
         nova_chan_writer_close(pair.tx);
         return pair.rx;
