@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT bc
+// EXPECT_STDOUT change
+// EXPECT_STDOUT 0
+module standalone.d470_bound_name
+
+fn cut(mut word str) -> int {
+    word = "change"
+    1
+}
+
+fn main() Io -> () {
+    mut count = 0
+    mut word = "abc"
+    ro out = word[cut(word)..]
+    println(out)
+    println(word)
+    println(count)
+}

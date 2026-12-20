@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT cd
+// EXPECT_STDOUT 1
+module standalone.d470_vec
+
+fn strings(mut count int) -> []str {
+    count += 1
+    []str.of("ab", "cd", "ef")
+}
+
+fn main() Io -> () {
+    mut count = 0
+    ro a = strings(count)[1..]
+    println(a.len())
+    println(a[0])
+    println(count)
+}

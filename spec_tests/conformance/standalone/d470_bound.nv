@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cdef
+// EXPECT_STDOUT 12
+module standalone.d470_bound
+
+fn source(mut count int) -> str {
+    count = count * 10 + 1
+    "abcdef"
+}
+
+fn lower(mut count int) -> int {
+    count = count * 10 + 2
+    2
+}
+
+fn main() Io -> () {
+    mut count = 0
+    println(source(count)[lower(count)..])
+    println(count)
+}

@@ -27,7 +27,7 @@ module novac.lower
 import ../tree.{Node, NodeKind, bin_op_of}
 import ../types.{is_ty}
 import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind}
-import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref}
+import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref, slice_shape_of}
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
 /// printed inline from the tree.
@@ -57,6 +57,17 @@ fn is_short_circuit(e Node) -> bool {
 fn conditional_slot(parent NodeKind, child Node) -> bool =>
     parent == NodeKind.InterpStr && child.kind_of() == NodeKind.IfExpr
 
+/// D470 uses the same receiver for `index` and `end_index`. Even a
+/// name needs a snapshot if evaluating the lower bound could rebind it.
+/// Closed slices read their receiver only once.
+fn slice_snapshot(kind NodeKind, kids []Node) -> bool {
+    if kind != NodeKind.Index || kids.len() < 3 { return false }
+    match slice_shape_of(kids[2]) {
+        None => false
+        Some(sh) => sh.hi_open && (kids[0].kind_of() != NodeKind.Name || contains_call(kids[2]))
+    }
+}
+
 /// Does this expression hold a block form that `@hoist_block_forms` must lay down?
 /// The forms that lower their own insides -- an `if` value, a `match`, `unsafe`, a
 /// handler literal, a closure, a supervised value -- stop the search: their branches
@@ -66,7 +77,7 @@ fn contains_block_form(e Node) -> bool {
     match e {
         Leaf(_) => false
         Branch { kind, children, .. } => {
-            if is_block_form(kind) { return true }
+            if is_block_form(kind) || slice_snapshot(kind, children) { return true }
             if kind == NodeKind.IfExpr || kind == NodeKind.MatchExpr || kind == NodeKind.Unsafe ||
                kind == NodeKind.HandlerLit || kind == NodeKind.Block ||
                kind == NodeKind.ClosureLit || kind == NodeKind.SupervisedStmt {
@@ -149,6 +160,11 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
         return
     }
     ro kids = branch_children(e)
+    if slice_snapshot(e.kind_of(), kids) {
+        @hoist_earlier(kids[0], true)
+    } else {
+        // Other expressions need only the recursive walk below.
+    }
     mut next = 0
     for i in 0..kids.len() {
         ro c = carried_expr(kids[i])
@@ -214,9 +230,10 @@ fn Lowerer mut @hoist_operand(e Node) -> () {
 fn contains_block_form_inside(e Node) -> bool {
     match e {
         Leaf(_) => false
-        Branch { children, .. } => {
+        Branch { kind, children, .. } => {
+            if slice_snapshot(kind, children) { return true }
             for c in children {
-                if conditional_slot(e.kind_of(), c) || contains_block_form(c) { return true }
+                if conditional_slot(kind, c) || contains_block_form(c) { return true }
             }
             false
         }

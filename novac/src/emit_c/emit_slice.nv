@@ -53,8 +53,8 @@ fn Emitter mut @emit_slice(kids []Node) -> () {
     }
     @body.append(", ")
     if sh.hi_open {
-        // The receiver a second time: the checker admitted an open end over a
-        // NAME only, so the second read is of the same binding.
+        // The same local as above, including the snapshot lowering
+        // made when the receiver was computed or the bound can call.
         @body.append("${c_method_symbol(@ctx, st, END_INDEX_METHOD)}(")
         @emit_expr(kids[0])
         @body.append(")")
