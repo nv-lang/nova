@@ -13,7 +13,7 @@ fn add(x int) -> fn(int) -> int => |y| x + y
 fn seven() -> fn() -> int => || 7
 fn noisy(mut runs []int) -> fn() -> int {
     runs[0] = runs[0] + 1
-    || 7
+    return || 7
 }
 fn outer() -> fn() -> fn() -> int => || { || 7 }
 fn pair(a int) -> fn(int, int) -> int => |x, y| x * a + y

@@ -8,7 +8,7 @@ type Session consume {
     mut outbound []u8
 }
 
-fn Session consume @close() -> int {
+fn Session consume @into_close() -> int {
     if @phase == 1 {
         @phase = 2
     }
@@ -27,13 +27,13 @@ fn buf(s str) -> Buffer {
     Buffer { data: b }
 }
 
-fn Buffer consume @take() -> str {
+fn Buffer consume @into_take() -> str {
     ro s = @data.into_str()
     consume @
     s
 }
 
-fn Holder consume @replace(flag bool) -> str {
+fn Holder consume @into_replace(flag bool) -> str {
     ro first = @inner.data.into_str()
     if flag {
         @inner = buf("left")
@@ -49,7 +49,7 @@ fn rebound() -> str {
     consume b = buf("first")
     ro first = b.data.into_str()
     consume b = buf("second")
-    ro second = b.take()
+    ro second = b.into_take()
     "${first}:${second}"
 }
 
@@ -57,5 +57,5 @@ fn main() Io -> () {
     consume s = Session { phase: 1, outbound: []u8.new() }
     consume a = Holder { inner: buf("old") }
     consume b = Holder { inner: buf("old") }
-    print("${s.close()} ${a.replace(true)} ${b.replace(false)} ${rebound()}")
+    print("${s.into_close()} ${a.into_replace(true)} ${b.into_replace(false)} ${rebound()}")
 }

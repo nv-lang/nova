@@ -25,7 +25,7 @@ type Pad consume {
     consume body StringBuilder
 }
 
-fn Pad consume @finish() -> str {
+fn Pad consume @into_finish() -> str {
     ro s = @body.into_str()
     consume @
     s
@@ -37,7 +37,7 @@ type Pair consume {
     consume b StringBuilder
 }
 
-fn Pair consume @finish() -> str {
+fn Pair consume @into_finish() -> str {
     ro x = @a.into_str()
     ro y = @b.into_str()
     consume @
@@ -49,8 +49,8 @@ type Deep consume {
     consume tag StringBuilder
 }
 
-fn Deep consume @finish() -> str {
-    ro x = @inner.finish()
+fn Deep consume @into_finish() -> str {
+    ro x = @inner.into_finish()
     ro y = @tag.into_str()
     consume @
     "${x}/${y}"
@@ -69,11 +69,11 @@ fn mk_deep() -> Deep {
 }
 
 fn whole_or_leaf(consume p Pad, flag bool) -> str {
-    if flag { p.finish() } else { p.body.into_str() }
+    if flag { p.into_finish() } else { p.body.into_str() }
 }
 
 fn whole_or_leaves(consume p Pair, flag bool) -> str {
-    if flag { p.finish() } else {
+    if flag { p.into_finish() } else {
         ro first = p.a.into_str()
         ro second = p.b.into_str()
         "${first}${second}"
@@ -81,7 +81,7 @@ fn whole_or_leaves(consume p Pair, flag bool) -> str {
 }
 
 fn nested(consume p Deep, flag bool) -> str {
-    if flag { p.finish() } else {
+    if flag { p.into_finish() } else {
         ro first = p.inner.body.into_str()
         ro second = p.tag.into_str()
         "${first}/${second}"
@@ -103,20 +103,20 @@ fn plain_after_leaf(consume p Pad, flag bool) -> int {
 
 fn local(flag bool) -> str {
     consume p = mk_pad("x")
-    if flag { p.finish() } else { p.body.into_str() }
+    if flag { p.into_finish() } else { p.body.into_str() }
     "local"
 }
 
-fn Deep consume @mixed(flag bool) -> str {
-    ro s = if flag { @inner.finish() } else { @inner.body.into_str() }
+fn Deep consume @into_mixed(flag bool) -> str {
+    ro s = if flag { @inner.into_finish() } else { @inner.body.into_str() }
     ro t = @tag.into_str()
     consume @
     "${s}/${t}"
 }
 
 fn main() {
-    println("receiver whole: ${mk_deep().mixed(true)}")
-    println("receiver leaves: ${mk_deep().mixed(false)}")
+    println("receiver whole: ${mk_deep().into_mixed(true)}")
+    println("receiver leaves: ${mk_deep().into_mixed(false)}")
     println("whole arm: ${whole_or_leaf(mk_pad("whole"), true)}")
     println("leaf arm: ${whole_or_leaf(mk_pad("leaf"), false)}")
     consume a = StringBuilder.new(cap: 4)

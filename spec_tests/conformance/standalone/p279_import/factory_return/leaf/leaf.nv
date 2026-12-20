@@ -9,7 +9,7 @@ export fn add(x int) -> fn(int) -> int => |y| x + y
 export fn seven() -> fn() -> int => || 7
 export fn bump(mut runs []int) -> fn() -> int {
     runs[0] = runs[0] + 1
-    || 7
+    return || 7
 }
 export fn outer() -> fn() -> fn() -> int => || { || 7 }
 export fn pair(a int) -> fn(int, int) -> int => |x, y| x * a + y

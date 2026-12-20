@@ -13,7 +13,7 @@ fn buf(text str) -> Buffer {
     Buffer { data: b }
 }
 
-fn Holder consume @turns(total int) -> str {
+fn Holder consume @into_turns(total int) -> str {
     mut n = total
     ro old = @inner.data.into_str()
     mut done = 0
@@ -38,7 +38,7 @@ fn Holder mut @reset() -> () {
     @inner = buf("new")
 }
 
-fn Envelope consume @replace(flag bool) -> str {
+fn Envelope consume @into_replace(flag bool) -> str {
     ro first = @box.inner.data.into_str()
     if flag {
         @box.inner = buf("new")
@@ -50,7 +50,7 @@ fn Envelope consume @replace(flag bool) -> str {
     "${first}:${last}"
 }
 
-fn Holder consume @finish() -> str {
+fn Holder consume @into_finish() -> str {
     ro text = @inner.data.into_str()
     consume @
     text
@@ -64,5 +64,5 @@ fn main() Io -> () {
     consume e = Envelope { box: Holder { inner: buf("old") } }
     consume f = Holder { inner: buf("old") }
     f.reset()
-    print("${a.turns(0)} ${b.turns(2)} ${c.turns(1)} ${d.replace(true)} ${e.replace(false)} ${f.finish()}")
+    print("${a.into_turns(0)} ${b.into_turns(2)} ${c.into_turns(1)} ${d.into_replace(true)} ${e.into_replace(false)} ${f.into_finish()}")
 }
