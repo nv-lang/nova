@@ -1,0 +1,10 @@
+// EXPECT_STDOUT true
+// A representation slot belongs to the newtype, never to its static method.
+module standalone.d214_static_newtype
+
+type Ticket int
+fn Ticket.of_value(n int) -> Ticket => Ticket(n)
+fn main() {
+    ro t = Ticket.of_value(42)
+    println(t == Ticket(42))
+}

@@ -424,7 +424,8 @@ export fn Interner @names_a_decl(t TyId) -> bool
     }
 }
 
-/// How many arguments an application carries (0 for every other kind).
+/// Number of child terms in the shared argument pool. A newtype has its
+/// representation here. Only TkApp carries a declaration's type arguments.
 #realtime nogc
 export fn Interner @arg_count(t TyId) -> int
     requires is_ty(t) && raw_ty(t) < @rows.len(), "types: arg_count asked for a type id outside the interner"
@@ -527,7 +528,7 @@ export fn Interner mut @subst(t TyId, args []TyId) -> TyId {
         TkParam => {
             if row.head_id < 0 || row.head_id >= args.len() {
                 ice_at(
-                    "novac/src/types/types.nv:529",
+                    "novac/src/types/types.nv:530",
                     "types: subst with a partial argument vector — a Param has no argument")
             }
             return args[row.head_id]
@@ -572,7 +573,7 @@ export fn Interner @subst_known(t TyId, args []TyId) -> TyId {
     if row.kind == TypeKind.TkParam {
         if row.head_id < 0 || row.head_id >= args.len() {
             ice_at(
-                "novac/src/types/types.nv:574",
+                "novac/src/types/types.nv:575",
                 "types: subst with a partial argument vector -- a Param has no argument")
         }
         return args[row.head_id]

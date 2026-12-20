@@ -422,7 +422,9 @@ fn static_scheme(ctx Ctx, row FnRow, args []TyId) -> str {
     if is_prelude_cancel_token(ctx, fd.owner) && fd.name == EMPTY_CTOR && fd.param_cnt == 0 {
         return "nova_fn_11shell_probe16cancel_token_new"
     }
-    ro owner_n = ctx.tys.arg_count(fd.owner)
+    // Only an application carries type arguments of the owner. A newtype's
+    // representation occupies a slot too, but is no argument of a static method.
+    ro owner_n = if ctx.tys.kind_of(fd.owner) == TypeKind.TkApp { ctx.tys.arg_count(fd.owner) } else { 0 }
     consume s = StringBuilder.new(cap: 64)
     s.append("Nova_")
     if owner_n > 0 && decl_of_ty(ctx, fd.owner).kind == TypeKind.TkSum {
