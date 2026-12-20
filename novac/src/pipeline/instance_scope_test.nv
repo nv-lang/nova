@@ -52,7 +52,14 @@ fn geo_texts(geo str) -> []str {
 fn compile_beside(prog str, geo str) -> ([]Diagnostic, str) {
     ro texts = geo_texts(geo)
     mut link = described_surface(texts)
-    mark_program(link, parse_decls([]str.of(geo)))
+    // Resolve the actual import written in the program. Listing the
+    // declaration alone supplies no D287 edge to the extension module.
+    ro paths = []str.of("p/main.nv", "p/geo.nv")
+    ro modules = []str.of(prog, geo)
+    mut ds = []Diagnostic.new()
+    ro live = select_program(link, parse_decls(modules), paths, modules, 0, ds)
+    assert(ds.len() == 0, messages(ds))
+    assert(live[0] && live[1])
     compile_to_c_with(prog, parse_decls(texts), link)
 }
 
