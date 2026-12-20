@@ -769,6 +769,9 @@ step loop "слэш-команда несёт правила, а не сегод
 guard "$ROOT/scripts/guards/check-commands-no-state.py" "$ROOT" \
     || fail "в команде записано состояние: оно протухнет, и команда станет вторым домом статуса"
 
+step loop "Карина — полнота матрицы и правила приёмки волны"
+guard "$ROOT/scripts/guards/check-carina-wave.py" "$ROOT" || fail "нарушены правила волны Карины"
+
 step loop "команда Карины несёт правило «ожидание не есть работа»"
 guard "$ROOT/scripts/guards/check-carina-no-idle-wait.py" "$ROOT" \
     || fail "окно Карины осталось без правила про паузу: память сессии его не переживёт"
