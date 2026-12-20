@@ -451,6 +451,14 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 @value_expect = @ret_expect
                 @type_if_value(e)
                 @value_expect = no_ty()
+            } else if e.kind_of() == NodeKind.HandlerLit {
+                // Handler helpers are collected from reachable file functions only.
+                if raw_row(@inst_row) >= 0 {
+                    @report_first_leaf_of([]Node.of(e), HANDLER_LIT_POSITION_MSG)
+                    continue
+                }
+                @type_handler_lit(e)
+                if @out.len() == rmark && !@handler_can_escape(e) { continue }
             } else if is_value_tail_kind(e.kind_of()) {
                 @type_tail_value(e)
             } else {
@@ -466,7 +474,8 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 } else {
                     @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
                 }
-            } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
+            } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body ||
+                       e.kind_of() == NodeKind.HandlerLit) {
                 @judge_return(e, @tail_type_of(e, TypeRead.Tail))
             } else {
                 // A refused or non-expression tail: the walk already spoke.

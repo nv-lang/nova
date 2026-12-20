@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+type Meter effect {
+    fn sample() -> int
+}
+fn make_meter(value int) -> Effect[Meter] => effect Meter {
+    sample() -> int => value
+}
+fn main() Io {
+    with Meter = make_meter(42) {
+        println(Meter.sample())
+    }
+}

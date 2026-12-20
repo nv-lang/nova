@@ -72,12 +72,9 @@ import ../resolve.{FnIndex, FieldIndex}
 /// form and the fn-parameter rules — a declared type, no variadic — do
 /// not apply. The literal's own typist binds these positionally against
 /// the effect's schema, the same division WithStmt keeps for its pieces.
-/// handler_pos: a handler literal standing here is JUDGED -- the `with`
-/// binding's handler slot and a local binding's initializer, the only two
-/// doors that call `@type_handler_lit` (registry 1312). Not init_pos: that
-/// flag is also open in a `=>` body and an op body, where no door types the
-/// literal, and a position flag that says "judged" where nothing judges is
-/// the class this flag closes.
+/// handler_pos: a with binding, local initializer or function expression
+/// body checks this handler against its schema. Operation bodies also have
+/// init_pos, but cannot return a handler literal through that route.
 /// if_branch / if_tail: a Block that is a branch of an `if` VALUE, and the
 /// value-placing tail of such a Block (registry 221.1 #1457). Read by the
 /// array literal's gate ONLY: `@lower_if_value` places each branch's tail
@@ -737,8 +734,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     }
                     // The initializer is also a JUDGED handler position:
                     // `@type_bind` routes a HandlerLit to its typist
-                    // (check/binds.nv), which is why only this loop -- not
-                    // LetDecl's or FnExprBody's -- opens handler_pos.
+                    // (check/binds.nv). Expression bodies share this rule,
+                    // while module initializers remain unsupported.
                     mut i = 0
                     for c in children {
                         @walk(c, init_pos: i == children.len() - 1,
@@ -753,7 +750,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // `init_pos` carries.
                     mut i = 0
                     for c in children {
-                        @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1)
+                        ro last = i == children.len() - 1
+                        @walk(c, closure_pos: last, init_pos: last, handler_pos: last)
                         i += 1
                     }
                     return

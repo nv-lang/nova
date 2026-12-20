@@ -545,3 +545,15 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         }
     }
 }
+
+/// The handler context outlives the creating frame. A mutable capture is
+/// an address into that frame until handler values support boxing (D61).
+fn Checker mut @handler_can_escape(lit Node) -> bool {
+    for c in @chan.captures_of(lit.id_of()) {
+        if c.by_ref {
+            @report_first_leaf_of([]Node.of(lit), HANDLER_LIT_POSITION_MSG)
+            return false
+        }
+    }
+    true
+}
