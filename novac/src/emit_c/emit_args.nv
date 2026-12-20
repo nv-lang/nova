@@ -15,8 +15,8 @@ module novac.emit_c
 
 import ../tree.{Node, NodeId}
 import ../diag.{ice_at}
-import ../sem.{coerce_shell_symbol, inout_param, subst_type, ParamMode, c_type}
-import ../sem.{call_arg_at, raw_row, slot_default_of, no_row, c_callable, row_recv_by_pointer}
+import ../sem.{inout_param, subst_type, ParamMode, c_type}
+import ../sem.{call_arg_at, raw_row, slot_default_of, no_row, row_recv_by_pointer}
 import ../lower.{no_local}
 
 /// A D32 argument passes the address of the caller's place. Receivers
@@ -55,18 +55,8 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
         // never a conversion of our own invention. `#coerce fn str consume
         // @to_bytes() -> Bytes` becomes exactly that method's C name around the
         // argument.
-        ro wrap = raw_row(slots[s].via_row) >= 0
-        if wrap {
-            ro via = slots[s].via_row
-            ro sym = if @ctx.in_program(via) {
-                c_callable(@ctx, via, no_subst())
-            } else {
-                coerce_shell_symbol(@ctx, via)
-            }
-            @body.append("${sym}(")
-        } else {
-            // The type matches as written: nothing stands around the value.
-        }
+        ro via = slots[s].via_row
+        @open_conversion(via)
         if at < 0 {
             if @indirect_arg(row, id, s) {
                 // A default has no caller binding. Give it its own place for this call.
@@ -110,11 +100,7 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
                 @emit_expr(anode)
             }
         }
-        if wrap {
-            @body.append(")")
-        } else {
-            // Nothing was opened.
-        }
+        @close_conversion(via)
     }
 }
 
@@ -126,7 +112,7 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
 /// anything at all would invent a value. So it ices.
 fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     if raw_row(row) < 0 {
-        ice_at("novac/src/emit_c/emit_args.nv:129", "emit_c: a call with no callable row left a slot to a default")
+        ice_at("novac/src/emit_c/emit_args.nv:115", "emit_c: a call with no callable row left a slot to a default")
     } else {
         // A callable row: its declaration is what says the value.
     }
@@ -134,7 +120,7 @@ fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     match slot_default_of(@ctx.fns.params, fd.param_off, s) {
         Some(d) => @emit_expr(d)
         None => ice_at(
-            "novac/src/emit_c/emit_args.nv:136",
+            "novac/src/emit_c/emit_args.nv:122",
             "emit_c: a call left a slot to a default its declaration does not write")
     }
 }

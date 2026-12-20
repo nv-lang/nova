@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 23 26 29 32
+// EXPECT_STDOUT 7 2
+// D429 R2 and D488. The layouts deliberately differ in width and field names.
+type Feet { n int }
+type Meters value { v int, extra int }
+
+#coerce
+fn Meters consume @feet() -> Feet => { n: @v * 3 + @extra }
+fn create(n int) -> Feet => Meters { v: n, extra: 2 }
+fn early(n int) -> Feet {
+    return Meters { v: n, extra: 2 }
+}
+fn tail(n int) -> Feet {
+    Meters { v: n, extra: 2 }
+}
+fn make(n int) -> Meters => { v: n, extra: 2 }
+fn total(x Feet, y int) -> int => x.n + y
+fn tap(mut counter int) -> int {
+    counter = counter + 1
+    counter
+}
+
+fn main() Io -> () {
+    ro a = create(7)
+    ro b = early(8)
+    ro c = tail(9)
+    ro d = total(Meters { v: 7, extra: 2 }, 9)
+    println("${a.n} ${b.n} ${c.n} ${d}")
+    mut calls = 0
+    ro k = total(make(tap(calls)), tap(calls))
+    println("${k} ${calls}")
+}

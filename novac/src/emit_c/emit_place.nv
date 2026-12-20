@@ -158,30 +158,23 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             // The value this line DEFINES is printed from the tree even when its
             // node is the hoisted one (registry 1619); its children read theirs.
             @hoist_root = e.id_of()
-            // Built FIRST: a construction lays its statements down before the
-            // line that reads the temporary.
-            ro built = @build_value(e, d.ty)
-            @emit_assign_head(d)
-            // THE RETURN DOOR'S DECLARED CONVERSION (D429 R7): the method the
-            // program NAMED, around the value -- the checker recorded it, and
-            // only for a symbol that exists (`@coerce_return`).
+            // D429: build a compound input in the receiver's representation.
+            // Only the result of the conversion has the destination type.
             ro via = @out.coercion_at(e.id_of())
-            ro wrap = raw_row(via) >= 0
-            if wrap {
-                @body.append(@coercion_callee(via))
-                @body.append("(")
-            } else {
-                // No conversion: the value as written.
-            }
+            ro source_ty = if raw_row(via) >= 0 { @conversion_source(via) } else { d.ty }
+            ro built = @build_value(e, source_ty)
+            @emit_assign_head(d)
+            @open_conversion(via)
             match built {
                 Some(t) => @body.append(t)
                 // A DIVERGING value (registry 1792) -- an arm, a binding, a `??`
                 // fallback, a tail -- through the one door: the call runs, the
                 // local gets its own type's zero, never the call's `nova_int`.
-                None => @emit_value_at(e, d.ty)
+                None => @emit_value_at(e, source_ty)
             }
             @hoist_root = no_node()
-            @body.append(if wrap { ");\n" } else { ";\n" })
+            @close_conversion(via)
+            @body.append(";\n")
         }
         SomePayload(opt) => {
             @emit_assign_head(d)
@@ -315,7 +308,7 @@ fn Emitter @operand_name(op Operand) -> str {
     match op {
         Place(src) => @lo.ir.decl_of(src).name
         Tree(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:317",
+            "novac/src/emit_c/emit_place.nv:310",
             "emit_c: an operand of the tree reached emit_assign -- the bridge is Rvalue.Expr")
     }
 }
@@ -469,7 +462,7 @@ fn Emitter mut @emit_element_store(st StoreStmt, built Option[str], base Node) -
     ro rt = @out.type_if_known(kids[0].id_of())
     if !is_ty(rt) {
         ice_at(
-            "novac/src/emit_c/emit_place.nv:471",
+            "novac/src/emit_c/emit_place.nv:464",
             "emit: an element store whose receiver type the checker did not record")
     } else {
         // Decided: the receiver's temporary is typed from it.
@@ -650,14 +643,37 @@ fn Emitter mut @emit_variant_ctor(e Node, v VariantRow, ty TyId) -> str {
     out
 }
 
-/// The C name of a recorded `#coerce` method: ours when this unit emits its
-/// body, else the shell's (`coerce_shell_symbol`) -- the same split an
-/// explicit method call takes (emit_expr.nv).
-fn Emitter @coercion_callee(via FnRow) -> str {
-    if @ctx.fns.compiles_body(via) { return c_callable(@ctx, via, no_subst()) }
-    coerce_shell_symbol(@ctx, via)
+/// D429 R1: the source of a conversion is its sole receiver parameter.
+fn Emitter @conversion_source(via FnRow) -> TyId {
+    @ctx.fns.params[@ctx.fns.rows[raw_row(via)].param_off].type_id
 }
 
+/// A declared conversion in either a result or an argument slot uses
+/// the explicit method ABI. D488 can require an address even when the
+/// receiver is a value expression. A one-element compound literal gives
+/// the moved value a place for this call and evaluates it exactly once.
+fn Emitter mut @open_conversion(via FnRow) -> () {
+    if raw_row(via) < 0 { return }
+    ro sym = if @ctx.in_program(via) {
+        c_callable(@ctx, via, no_subst())
+    } else {
+        coerce_shell_symbol(@ctx, via)
+    }
+    @body.append(sym)
+    @body.append("(")
+    if row_recv_by_pointer(@ctx, via) {
+        ro ct = c_type(@ctx, @conversion_source(via))
+        @body.append("(${ct}[]){ ")
+    } else {
+        // The method takes the expression directly.
+    }
+}
+
+/// Close the receiver's place together with the call that owns it.
+fn Emitter mut @close_conversion(via FnRow) -> () {
+    if raw_row(via) < 0 { return }
+    @body.append(if row_recv_by_pointer(@ctx, via) { " })" } else { ")" })
+}
 
 /// Project a checked value-only path from the temporary holding the element.
 fn Emitter @value_field_path(target Node, base Node) -> str {
