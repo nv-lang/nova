@@ -132,10 +132,10 @@ fn died_of_kill(st ExitStatus) -> bool => st.signal() == Some(9) && st.code() ==
 
 // Windows has no gentler signal than the kill itself, so no grace is ever spent there.
 #cfg(os.windows)
-fn grace_was_spent(_elapsed int, _min int) -> bool => true
+fn grace_was_spent(_elapsed i64, _min i64) -> bool => true
 
 #cfg(!os.windows)
-fn grace_was_spent(elapsed int, min int) -> bool => elapsed >= min
+fn grace_was_spent(elapsed i64, min i64) -> bool => elapsed >= min
 
 #cfg(os.windows)
 fn left_by_terminate(st ExitStatus) -> bool => st.code() != 0
