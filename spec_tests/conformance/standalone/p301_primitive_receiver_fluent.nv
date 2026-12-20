@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 18 18 11 11 23 done 42
+module standalone.p301_primitive_receiver_fluent
+
+type Cell { mut n int }
+fn gen[T] mut @assign(mut value T) -> @ { @ = value }
+
+fn change[T](mut n T, mut a T, mut b T) -> T {
+    n.assign(a).assign(b)
+    n
+}
+
+fn Cell mut @advance() -> () {
+    @n.assign(12).assign(@n + 11)
+}
+
+fn main() Io -> () {
+    mut n = 1
+    ro result = n.assign(12).assign(n + 6)
+    mut cell = Cell { n: 1 }
+    ro field = cell.n.assign(8).assign(cell.n + 3)
+    ro before = cell.n
+    cell.advance()
+    mut text = "start"
+    text.assign("middle").assign("done")
+    ro generic = change(1, 21, 42)
+    println("${n} ${result} ${before} ${field} ${cell.n} ${text} ${generic}")
+}
