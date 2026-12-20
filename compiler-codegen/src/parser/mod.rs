@@ -9039,7 +9039,9 @@ impl Parser {
             let b = bytes[i];
             // §7 п.4: `\r\n` в теле нормализуется в `\n` — значение константы
             // не должно зависеть от того, как файл выкачали.
-            if block && b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            // A multiline literal may also start with text on the opening
+            // line. Only indentation depends on the block form (#2618).
+            if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
                 i += 1;
                 continue;
             }
@@ -9062,8 +9064,7 @@ impl Parser {
             // lone \n survived and the indent was stripped, with LF nothing
             // survived and it was not -- measured 13 against 10 on byte-identical
             // text. Consume the backslash alone and let the loop continue.
-            if block && b == b'\\'
-                && matches!(bytes.get(i + 1), Some(&b'\n') | Some(&b'\r'))
+            if b == b'\\' && matches!(bytes.get(i + 1), Some(&b'\n') | Some(&b'\r'))
             {
                 parts.last_mut().expect("parts non-empty").push('\\');
                 i += 1;
@@ -14601,6 +14602,21 @@ mod tests {
         // DIFFERENT string -- importing that number without recomputing it for
         // this one is what the first run of this test caught.
         assert_eq!(body(&lf), "abcde\\\nfghij\n");
+    }
+
+    #[test]
+    fn backtick_multiline_inline_head_normalizes_crlf_only() {
+        for (literal, expected) in [
+            ("a\r\n    b", "a\n    b"),
+            ("a\\\r\n  b", "a\\\n  b"),
+            ("a\rb", "a\rb"),
+        ] {
+            let m = parse_or_panic(&format!("module t\nfn f() -> str => `{literal}`\n"));
+            let Item::Fn(f) = &m.items[0] else { panic!("expected a function") };
+            let FnBody::Expr(e) = &f.body else { panic!("expected an expression") };
+            let ExprKind::StrLit(value) = &e.kind else { panic!("expected text") };
+            assert_eq!(value, expected);
+        }
     }
 
     #[test]
