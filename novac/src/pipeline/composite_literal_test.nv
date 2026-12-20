@@ -55,3 +55,15 @@ test "D489, a named payload checks its scalar and nested array fields" {
         assert(messages(bad).contains("E_LIT_OUT_OF_RANGE"), messages(bad))
     }
 }
+
+test "D216, known string operands block addition before protocol lookup" {
+    ro head = "type Tile { n int }\nfn Tile @plus(other str) -> Tile => { @n }\n"
+    ro main_body = "fn main() {\n ro t = Tile { n: 9 }\n ro s = \"x\"\n"
+    for expr in []str.of("t + s", "1 + s", "s + 1", "s + s", "(s) + s") {
+        ro bad = compile("${head}${main_body} ro n = ${expr}\n}", std_decls())
+        assert(bad.len() == 1, messages(bad))
+        assert(messages(bad).contains("E_STR_CONCAT_PLUS"), messages(bad))
+    }
+    ro good = compile("${head}${main_body} println(1 + 2)\n}", std_decls())
+    assert(good.len() == 0, messages(good))
+}

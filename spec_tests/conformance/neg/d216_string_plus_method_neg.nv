@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STR_CONCAT_PLUS
+module neg.d216_string_plus_method_neg
+
+type Tile { n int }
+fn Tile @plus(other str) -> Tile => { @n }
+
+fn main() Io {
+    ro t = Tile { n: 9 }
+    // nova:expect E_STR_CONCAT_PLUS -- a string operand takes precedence over a user-defined method
+    ro u = t + "text"
+    println(u.n)
+}

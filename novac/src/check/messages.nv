@@ -768,3 +768,6 @@ const HANDLER_LAMBDA_ARGS_MSG = "a handler-lambda on a generic effect names the 
 /// 2026-11-20 (door A: calls.nv stood at the 1000-line cap).
 fn unknown_callee_msg(cname str) -> str =>
     "outside the subset: `${cname}` is not a callable novac knows in an expression -- either it does not exist, or (like `println`) it is a statement-only form novac does not read as a value (E2-b3)"
+
+/// A source error even when the other operand would allow user arithmetic.
+const STR_PLUS_MSG = "E_STR_CONCAT_PLUS: string `+` is not part of the language. Use interpolation, explicit `.concat` or a `StringBuilder` with `.append` in a loop"

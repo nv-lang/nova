@@ -228,6 +228,15 @@ fn Checker mut @report_if_operator_needs_protocol(e Node, kids []Node) -> bool {
     // of another module, refused) drew it in every function of check/. The
     // operator counts as refused, so nothing downstream records it.
     if !is_ty(lt0) || !is_ty(rt0) { return true }
+    // D216 section 1 and D46: a known string on either side of + is
+    // diagnosed before method lookup, even when the left side has @plus.
+    if leaf_kind(kids[1]) == TokenKind.Plus && (lt0 == @ctx.prims.str_id || rt0 == @ctx.prims.str_id) {
+        match kids[1] {
+            Leaf(t) => @reject(t, STR_PLUS_MSG)
+            Branch { .. } => {}
+        }
+        return true
+    }
     if @try_record_arithmetic(e, kids, lt0, rt0) { return true }
     // D227/D405: a bare numeric literal takes the OTHER operand's type. The
     // lattice's door decides (adapt_operand, one door for both readers); the
