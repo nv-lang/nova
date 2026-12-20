@@ -16,7 +16,7 @@ module novac.pipeline
 
 import ../tree.{Node, NodeKind, raw_node}
 import ../parse.{parse}
-import ../sem.{branch_children, leaf_text, is_value_record, shape_of, InteropTable, decl_fn_row}
+import ../sem.{branch_children, leaf_text, is_value_record, shape_of, InteropTable, decl_fn_row, raw_row}
 import ../source.{SourceText}
 import ../diag.{ice_at}
 import ../check.{check_instance}
@@ -333,7 +333,7 @@ fn main() { println(1) }"
     ro ctx = context(tree, parse_decls(std_decls()), InteropTable.new())
     match ctx.defs.fn_row("pick") {
         None => assert(false)
-        Some(row) => assert(ctx.fns.rows[row].tparam_cnt == 1)
+        Some(row) => assert(ctx.fns.rows[raw_row(row)].tparam_cnt == 1)
     }
 }
 
