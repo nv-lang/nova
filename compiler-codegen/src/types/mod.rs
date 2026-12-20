@@ -6282,6 +6282,24 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
+            // The declared module is authoritative for a named import. A
+            // package can place its sources under src/: std.io is declared
+            // by std/src/io/error.nv, whose path cannot end in std/io.
+            // The item table contains all unaliased imports, including types.
+            if let Some(items) = self.file_fn_imports.get(&use_file_id) {
+                let modules = self.file_modules.borrow();
+                let mut named = self.file_local_types.iter().filter_map(|(id, types)| {
+                    let td = *types.get(name)?;
+                    let module = modules.get(id)?;
+                    items.iter().any(|(path, item)| item == name && module == path)
+                        .then_some(td)
+                });
+                if let Some(td) = named.next() {
+                    if named.next().is_none() {
+                        return Some(td);
+                    }
+                }
+            }
             if let Some(imports) = self.file_imports.get(&use_file_id) {
                 for imp_path in imports {
                     for (fid, per_file) in &self.file_local_types {

@@ -566,16 +566,20 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<Compat> {
-        for frame in frames {
-            // Every field of the nested constructor: its door 4 is silent for
-            // a name no single owner has, as the outer one's was.
-            match self.payload_against_instance(
-                frame.td, &frame.variant, frame.args, &frame.targs, expr_gs, exp_gs, scope, true) {
-                // A wrong type, a literal out of range, a narrowing: this chain's answer.
-                Some(verdict) if Self::chain_refused(&verdict) => return Some(verdict),
-                // The count of payload values is door 2's.
-                Some(_) => continue,
-                None => {}
+        for (index, frame) in frames.iter().enumerate() {
+            // The root's generic slots were checked by variant_ctor_compat.
+            // Its fixed slots are checked there too for an ambiguous owner,
+            // or by check_variant_ctor_payload at the argument otherwise.
+            // Rechecking them at the call would emit a second diagnostic.
+            if index != 0 {
+                match self.payload_against_instance(
+                    frame.td, &frame.variant, frame.args, &frame.targs,
+                    expr_gs, exp_gs, scope, true,
+                ) {
+                    Some(verdict) if Self::chain_refused(&verdict) => return Some(verdict),
+                    Some(_) => continue,
+                    None => {}
+                }
             }
             // A payload slot that is no sum (`Ok(Err(Fault { .. }))` where the
             // user sum's `Ok` carries a record) was judged by nobody: the builtin
