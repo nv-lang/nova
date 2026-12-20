@@ -1,0 +1,13 @@
+// №2599, the left owner: `P2599Box.Fault` carries `P2599Absent`.
+module p2599_user_sum_two_modules.sum_left
+
+export type P2599Absent value { why str }
+
+export type P2599Box[T] enum Ok(T) | Fault(P2599Absent)
+
+export fn p2599_left_why(b P2599Box[int]) -> str {
+    match b {
+        Fault(a) => a.why
+        Ok(_) => "ok"
+    }
+}

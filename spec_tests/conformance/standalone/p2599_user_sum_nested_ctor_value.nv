@@ -1,0 +1,145 @@
+// EXPECT_STDOUT pair=3 tail=absent okarm=boom binding=absent arg=zero arm=zero g1=7 g2=seven deep=5 twofields=2:second deep10=deep user=inner
+//
+// Registry 221.1 №2599: a constructor of a GENERIC user sum nested over
+// another constructor (`Fault(Ok(x))` against `Pick[Res, Result[Absent,
+// Fault]]`). The checker wrote no type for the call (the №658 channel serves
+// non-generic sums only), so codegen took the sum from the NAME and its type
+// arguments from each payload's own C type: the `Ok(x)` read as `x`'s type
+// and the builtin fallback built it as `Result[int, str]`, with pointer
+// records a block of another instance. Now the payload is judged against the
+// field's instantiated type and the nested constructor is built as that
+// instance (D478 rule 2). Plain value types. The variant `Fault` shares its
+// name with a record type, so no single-owner door names the constructor.
+module standalone.p2599_user_sum_nested_ctor_value
+
+type P2599Absent value { why str }
+type P2599Fault value { message str }
+type P2599Res value { h int }
+type P2599Pick[T, E] enum Ok(T) | Fault(E)
+// A second sum declaring `Fault`: the expected instance names the owner.
+type P2599Other[T, E] enum Yep(T) | Fault(E)
+// A user sum in the payload of a user sum.
+type P2599Wrap[T] enum W(T) | Z(int)
+
+fn p2599_tail() -> P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] {
+    Fault(Ok(P2599Absent { why: "absent" }))
+}
+
+// The USER sum's `Ok` arm, a nested `Err` in it.
+fn p2599_ok_arm() -> P2599Pick[Result[P2599Res, P2599Fault], int] {
+    Ok(Err(P2599Fault { message: "boom" }))
+}
+
+// Two sums share the variant name; the annotation picks the second one.
+fn p2599_binding() Io -> () {
+    ro v P2599Other[int, Result[P2599Fault, P2599Absent]] = Fault(Ok(P2599Fault { message: "absent" }))
+    match v {
+        Fault(Ok(e)) => print("binding=${e.message} ")
+        _ => print("binding=other ")
+    }
+}
+
+fn p2599_take(p P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]]) Io -> () {
+    match p {
+        Fault(Ok(a)) => print("arg=${a.why} ")
+        _ => print("arg=other ")
+    }
+}
+
+// A `match` arm is a value position: the arm's expected type names the instance.
+fn p2599_arm(n int) -> P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] {
+    match n {
+        0 => Fault(Ok(P2599Absent { why: "zero" }))
+        _ => Ok(P2599Res { h: 1 })
+    }
+}
+
+// A generic fn: the verdict keeps its type parameter until the specialization.
+fn p2599_g[T](x T) -> P2599Pick[T, Result[T, P2599Fault]] {
+    Fault(Ok(x))
+}
+
+// A third level: a builtin sum under the builtin one.
+fn p2599_deep() -> P2599Pick[P2599Res, Result[P2599Absent, P2599Pick[int, int]]] {
+    Fault(Err(Ok(5)))
+}
+
+fn p2599_user_in_user() -> P2599Pick[P2599Res, P2599Wrap[P2599Absent]] {
+    Fault(W(P2599Absent { why: "inner" }))
+}
+
+// Two payload values: the second is itself a nested constructor.
+type P2599Both[T, E] enum Both(T, E) | Neither
+
+fn p2599_two_fields() -> P2599Both[P2599Res, Result[P2599Absent, P2599Fault]] {
+    Both(P2599Res { h: 2 }, Ok(P2599Absent { why: "second" }))
+}
+
+// Ten constructor levels: deeper than the eight the chain walk used to stop at.
+fn p2599_deep10() -> P2599Pick[P2599Res, Result[Result[Result[Result[Result[Result[Result[Result[Result[P2599Absent, P2599Fault], P2599Fault], P2599Fault], P2599Fault], P2599Fault], P2599Fault], P2599Fault], P2599Fault], P2599Fault]] {
+    Fault(Ok(Ok(Ok(Ok(Ok(Ok(Ok(Ok(Ok(P2599Absent { why: "deep" }))))))))))
+}
+
+// An `any` slot takes a constructor value; the slot after it is judged as any other.
+type P2599Pair[T] enum Pair(any, T) | Single(T)
+
+fn p2599_any_then_record() -> P2599Pair[P2599Res] {
+    Pair(Ok(1), P2599Res { h: 3 })
+}
+
+fn main() Io -> () {
+    ro p = p2599_any_then_record()
+    match p {
+        Pair(_, r) => print("pair=${r.h} ")
+        Single(_) => print("pair=other ")
+    }
+    ro a = p2599_tail()
+    match a {
+        Fault(Ok(x)) => print("tail=${x.why} ")
+        _ => print("tail=other ")
+    }
+    ro b = p2599_ok_arm()
+    match b {
+        Ok(Err(e)) => print("okarm=${e.message} ")
+        _ => print("okarm=other ")
+    }
+    p2599_binding()
+    p2599_take(Fault(Ok(P2599Absent { why: "zero" })))
+    ro c = p2599_arm(0)
+    match c {
+        Fault(Ok(x)) => print("arm=${x.why} ")
+        _ => print("arm=other ")
+    }
+    // Two specializations of one generic fn.
+    ro g1 = p2599_g(7)
+    match g1 {
+        Fault(Ok(n)) => print("g1=${n} ")
+        _ => print("g1=other ")
+    }
+    ro g2 = p2599_g("seven")
+    match g2 {
+        Fault(Ok(s)) => print("g2=${s} ")
+        _ => print("g2=other ")
+    }
+    ro d = p2599_deep()
+    match d {
+        Fault(Err(Ok(n))) => print("deep=${n} ")
+        _ => print("deep=other ")
+    }
+    ro f = p2599_two_fields()
+    match f {
+        Both(r, Ok(x)) => print("twofields=${r.h}:${x.why} ")
+        _ => print("twofields=other ")
+    }
+    ro k = p2599_deep10()
+    match k {
+        Fault(Ok(Ok(Ok(Ok(Ok(Ok(Ok(Ok(Ok(n)))))))))) => print("deep10=${n.why} ")
+        _ => print("deep10=other ")
+    }
+    ro u = p2599_user_in_user()
+    match u {
+        Fault(W(w)) => print("user=${w.why} ")
+        _ => print("user=other ")
+    }
+    println("")
+}

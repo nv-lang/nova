@@ -46,6 +46,7 @@ mod eval_order; mod type_identity; mod spread_source; // No.1030: the identity k
 mod fn_value; // #1640: the result type of a function VALUE passed to a generic method, see its doc
 mod atomic_ordering;
 mod result_ctor; // 221.1 №2590: a bare `Ok`/`Err` built as the payload slot's own Result instance, see its doc
+mod variant_ctor_expected; // 221.1 №2599: a generic user sum's constructor as the instance the checker read, see its doc
 mod slice_recv_dispatch; // No.2165: a slice receiver re-routes to its own slice registration; the guard's rendered location, see its doc
 
 /// Plan 11 Ф.1: одна signature метода в multi-overload registry (`method_overloads`).
@@ -9829,7 +9830,7 @@ impl CEmitter {
                     // Plan 62.A: Option/Result handled via NovaOpt_<T> /
                     // Nova_Result* runtime infrastructure — не регистрируем
                     // как generic. Иначе variant ctor (`Err("...")`) пойдёт
-                    // через `is_generic_call` void* boxing path (line
+                    // через `erased_variant_payload` void* boxing path (line
                     // 13549-13554), который не совпадает с runtime helper
                     // signature `nova_make_Result_Err(nova_str)`. См. также
                     // skip в 1a (line 1207-1213).
@@ -20357,6 +20358,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             TypeDeclKind::Alias(inner) => {
                 let inner_c = self.type_ref_to_c(inner)?;
+                // The alias may precede the mono pass in the shared header.
+                // Use the registered instance symbol, including its module.
+                let tag = inner_c.trim_end_matches('*');
+                if self.generic_type_instance_info.borrow().contains_key(tag) {
+                    let fwd = format!("typedef struct {0} {0};\n", tag);
+                    if !self.user_type_fwd_decls.contains(&fwd) {
+                        self.user_type_fwd_decls.push_str(&fwd);
+                    }
+                }
                 self.line(&format!("typedef {} Nova_{};", inner_c, t.name));
                 // Register alias so type_ref_to_c returns inner type directly (no extra *)
                 self.type_aliases.insert(t.name.clone(), inner_c);
@@ -25868,6 +25878,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let arg_c = self.infer_expr_c_type(arg.expr());
             self.infer_type_param_binding(field_ty, &arg_c, &mut subst);
         }
+        self.checker_mono_subst(parent_type, variant_name, args.len(), call_id, &mut subst); // №2599
         // 4b. Item 8 (crew-harness `enum_str_payload`): a MIXED generic sum
         // (`type Output[I] enum | Send(I) | Log(str)`) has variants whose
         // payload mentions NO generic param — `Log(str)` reveals nothing
@@ -43459,7 +43470,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // the ctor for a DIRECTLY nested `Ok`/`Err` from the payload
                 // slot's own instance, so it never reaches this fn-return
                 // fallback with the OUTER Result's type.
-                if (name == "Ok" || name == "Err") && Self::is_result_like(&rt) {
+                if (name == "Ok" || name == "Err") && !self.checker_names_another_sum(call_id) && Self::is_result_like(&rt) {
                     if let Some((ok_c, err_c)) = self.novares_ok_err(&rt) {
                         if let Some(ctor) = self.emit_result_ctor_named(name, args, &ok_c, &err_c)? {
                             return Ok(ctor);
@@ -44112,6 +44123,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
 
         let mut value_sum_fields = Vec::new();
+        let mut mono_payload_targets: Vec<Option<String>> = Vec::new();
+        // The constructor and its payload share one owner lookup. A second
+        // lookup by variant name can choose a different module (#2599).
+        let mut erased_variant_payload = false;
         let func_c = match &func.kind {
             ExprKind::Ident(name) => {
                 // Plan 62.A.bis Ф.2.2: variant construction via registry.
@@ -44149,7 +44164,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let checker_resolved_a_callee =
                     !variant_shadow_fix_disabled() && self.resolved_callees.contains_key(&call_id);
                 if let Some((type_name, fields)) = self
-                    .channel_variant_ctx(call_id, name, args.len())
+                    .checker_sum_for_ctor(call_id, name, args.len(), checker_resolved_a_callee) // №2599
+                    .or_else(|| self.channel_variant_ctx(call_id, name, args.len()))
                     .or_else(|| {
                         if checker_resolved_a_callee {
                             None
@@ -44204,14 +44220,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         };
                         let res_c = self.result_repr_c_type(&ok_c, &err_c);
                         self.result_ctor_name(&res_c, name)
-                    } else if let Some((_, mangled, _)) =
+                    } else if let Some((_, mangled, type_args_c)) =
                         // Plan 48 Ф.7.4 (partial): generic parent sum-type
                         // с выводимыми type-args (`Ok2(42)` → Result2[int])
                         // → mono-pipeline (concrete C struct receiver).
                         self.try_infer_variant_mono_args(&type_name, name, args, Some(call_id))
                     {
+                        mono_payload_targets = self.variant_mono_payload_targets(&type_name, name, &type_args_c);
                         format!("nova_make_{}_{}", mangled, name)
                     } else {
+                        erased_variant_payload = self.is_generic(&type_name);
                         if self.value_sum_names.contains(&type_name) {
                             value_sum_fields = fields;
                         }
@@ -50917,17 +50935,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
 
         // Non-generic (or generic method — still erased in V1) call path.
-        // is_generic_call is true for variant constructors on generic sum types
-        // whose params are erased to `void*`. Plan 48 Ф.7.4 (partial): when
-        // try_infer_variant_mono_args succeeds, the constructor is routed to
-        // the monomorphized instance which expects concrete types — skip the
-        // void* boxing so the arg type matches the mono signature.
-        let is_generic_call = if let ExprKind::Ident(name) = &func.kind {
-            self.channel_variant_ctx(call_id, name, args.len())
-                .or_else(|| self.debt_find_variant_ctx(name, Some(args.len())))
-                .is_some_and(|(type_name, _)| self.is_generic(&type_name)
-                    && self.try_infer_variant_mono_args(&type_name, name, args, Some(call_id)).is_none())
-        } else { false };
         // Bidirectional inference: extract callee name for HOF context lookup.
         let callee_name_for_hof: Option<String> = match &func.kind {
             ExprKind::Ident(n) => Some(n.clone()),
@@ -51005,7 +51012,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
             }
-            let arg_ty = if is_option_or_result_ok_ctor || is_generic_call {
+            let arg_ty = if is_option_or_result_ok_ctor || erased_variant_payload {
                 self.infer_expr_c_type(a.expr())
             } else { String::new() };
             // Registry 221.1 #1850: a bare `str` LITERAL passed for a `[]u8`
@@ -51026,13 +51033,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let v = if lit_to_bytes {
                 let lit = self.emit_expr(a.expr())?;
                 format!("Nova_str_method_bytes({})", lit)
+            } else if let Some(Some(target)) = mono_payload_targets.get(arg_idx) {
+                self.emit_ctor_payload(a.expr(), target)?
             } else {
                 self.emit_sum_payload_argument(a.expr(), value_sum_fields.get(arg_idx).map(String::as_str))?
             };
             // Plan 72 P3-B: protocol-typed-parameter argument boxing is now
             // handled by the unified pre-pass at emit_call's start (covers free
             // fns + static/instance methods) — no per-arg hook needed here.
-            if is_generic_call {
+            if erased_variant_payload {
                 // For generic (void*-erased) functions: nova_str must be boxed as pointer
                 if arg_ty == "nova_str" {
                     let heap_tmp = self.fresh_tmp();
@@ -57780,13 +57789,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // inline Option or nested Result type of the payload.
                                 let is_option = matches!(p, Pattern::Variant { path, .. }
                                     if matches!(path.last().map(String::as_str), Some("Some" | "None")));
+                                let user_instance = self.user_sum_pattern_field(&scr_ty, &variant_name, i); // №2599
                                 let payload = self.novares_ok_err(&scr_ty)
                                     .map(|(ok, err)| if variant_name == "Ok" { ok } else { err })
-                                    .or_else(|| self.value_sum_pattern_field(&type_name, &variant_name, i));
-                                if let Some(inner) = payload.filter(|ty| {
-                                    (is_option && ty.starts_with("NovaOpt_"))
-                                        || (matches!(p, Pattern::Variant { .. }) && self.novares_ok_err(ty).is_some())
-                                }) {
+                                    .or_else(|| self.value_sum_pattern_field(&type_name, &variant_name, i))
+                                    .or_else(|| user_instance.clone());
+                                if let Some(inner) = payload.filter(|ty| self.nested_pattern_payload(p, is_option, ty)) {
                                     self.var_types.insert(raw.clone(), inner);
                                     tmp_registrations.push(raw.clone());
                                     raw
@@ -58228,8 +58236,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     .and_then(|v| v.get(&variant_name))
                                     .cloned()
                                     .unwrap_or_default();
-                                let ft = field_types.get(i)
-                                    .cloned()
+                                let ft = self.user_sum_pattern_field(&scr_ty, &variant_name, i) // №2599: the instance's own field
+                                    .or_else(|| field_types.get(i).cloned())
                                     .unwrap_or_else(|| "nova_int".into());
                                 let raw = self.sum_match_payload_field(&scr, &scr_ty, &type_name, &variant_name, &format!("_{i}"));
                                 // Plan 59 Ф.7.5 D3: mono'd `NovaRes_<n>`
@@ -58277,8 +58285,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     // #2590: recursive Ok/Err bindings need the same
                                     // concrete payload type as the variant test.
                                     if inner_c.starts_with("NovaOpt_")
-                                        || (matches!(p, Pattern::Variant { .. })
-                                            && self.novares_ok_err(&inner_c).is_some())
+                                        || (matches!(p, Pattern::Variant { .. }) && self.nested_pattern_payload(p, false, &inner_c)) // №2599
                                     {
                                         self.var_types.insert(
                                             raw.clone(), inner_c.clone());
@@ -58323,6 +58330,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     }
                                     self.var_types.insert(tup_tmp.clone(), deref_ty.clone());
                                     (tup_tmp, deref_ty, false)
+                                } else if let Some(inst) = self.user_sum_pattern_field(&scr_ty, &variant_name, i).filter(|_| matches!(p, Pattern::Variant { .. })) { // №2599
+                                    self.var_types.insert(raw.clone(), inst.clone());
+                                    tmp_registrations.push(raw.clone());
+                                    (raw, inst, false)
                                 } else if sub_is_opt_variant && self.value_sum_names.contains(&type_name) && ft.starts_with("NovaOpt_") {
                                     self.var_types.insert(raw.clone(), ft.clone());
                                     tmp_registrations.push(raw.clone());

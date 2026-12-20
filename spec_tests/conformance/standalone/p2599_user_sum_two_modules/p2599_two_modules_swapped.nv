@@ -1,0 +1,33 @@
+// EXPECT_STDOUT left=left right=right alias=left
+//
+// Registry 221.1 №2599: two modules declare a same-named GENERIC sum with a
+// same-named variant whose payload types differ. The importer reaches each
+// through its own alias; a constructor is read by the declaration its
+// position NAMES (the written path, an import's alias), never by the short
+// name -- the file's view of which may reach the other module's sum. A type
+// alias of one instance qualifies too. Both import orders (`p2599_two_modules.nv`).
+module p2599_user_sum_two_modules.p2599_two_modules_swapped
+
+import sum_left.{P2599Box as P2599LeftBox, P2599Absent, p2599_left_why}
+import sum_right.{P2599Box as P2599RightBox, P2599Fault, p2599_right_why}
+
+type P2599LeftAlias alias P2599LeftBox[int]
+
+fn p2599_make_left() -> P2599LeftBox[int] {
+    Fault(P2599Absent { why: "left" })
+}
+
+fn p2599_make_right() -> P2599RightBox[int] {
+    Fault(P2599Fault { message: "right" })
+}
+
+fn p2599_make_via_alias() -> P2599LeftAlias {
+    Fault(P2599Absent { why: "left" })
+}
+
+fn main() Io -> () {
+    ro l = p2599_make_left()
+    ro r = p2599_make_right()
+    ro a = p2599_make_via_alias()
+    print("left=${p2599_left_why(l)} right=${p2599_right_why(r)} alias=${p2599_left_why(a)}")
+}

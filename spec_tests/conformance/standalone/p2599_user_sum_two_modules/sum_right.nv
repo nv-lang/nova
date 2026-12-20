@@ -1,0 +1,13 @@
+// №2599, the right owner: `P2599Box.Fault` carries `P2599Fault`.
+module p2599_user_sum_two_modules.sum_right
+
+export type P2599Fault value { message str }
+
+export type P2599Box[T] enum Ok(T) | Fault(P2599Fault)
+
+export fn p2599_right_why(b P2599Box[int]) -> str {
+    match b {
+        Fault(e) => e.message
+        Ok(_) => "ok"
+    }
+}
