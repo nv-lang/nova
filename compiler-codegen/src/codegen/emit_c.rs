@@ -30,6 +30,7 @@ mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
 mod self_value; // #1395: `Self` by position, see its doc
 mod opt_eq_split; // #1405: `nova_opt_eq` body late, see its doc
 mod protocol_callback;
+mod callable_result;
 mod decl_module_symbol; // #1097: free-fn symbol by declaring module (D134), see its doc
 mod generic_overload_mono; // #1343: generic free-fn monomorph by declaration, see its doc
 mod method_key; mod default_dispatch; mod consume_disarm_resolved; // #1413 method key; #1414 value default method; #1100 disarm by resolved callee
@@ -43930,52 +43931,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
-        // [fix M-fn-newtype-return-position-broken, №53, форма (а)/(в)]:
-        // `f(...)(...)` — calling the RESULT of a call whose callee names a
-        // top-level fn carrying a REGISTERED HOF-return signature
-        // (`fn_returns_fn_sig`, pre-scanned in `emit_fn_forward_decl` via
-        // `resolve_fn_typeref` — covers both a literal `-> fn(...)->...`
-        // return AND a `-> Handler`-shaped fn-newtype/alias return). Anything
-        // else (`fn_returns_fn_sig` miss) falls through unchanged to the
-        // pre-existing dispatch below (byte-identical elsewhere).
-        if let ExprKind::Call { func: inner_func, .. } = &func.kind {
-            let inner_func_uw = inner_func.unwrap_turbofish();
-            let inner_name: Option<String> = match &inner_func_uw.kind {
-                ExprKind::Ident(n) => Some(n.clone()),
-                ExprKind::Path(parts) if parts.len() == 1 => parts.first().cloned(),
-                // [fix M-nested-fn-newtype-bind-then-call-broken, реестр 221.1
-                // №90, форма (д)] inline chain, no intermediate let: `mw.apply
-                // (h)(3)` — the INNER call's callee is a METHOD (`Member{obj,
-                // name}`), not a free-fn `Ident`/`Path`. `fn_returns_fn_sig` is
-                // keyed by bare method name (see the let-binding arm's doc,
-                // ~L30722 above) — same lookup, just reached without a `ro`
-                // in between.
-                ExprKind::Member { name, .. } if !name.starts_with('@') => Some(name.clone()),
-                _ => None,
-            };
-            // Registry 221.1 (plan 279 P35): the declaration the checker
-            // resolved the inner call to comes first -- two modules may declare
-            // a same-named fn with different returned shapes; the bare name
-            // keeps only the last one's.
-            let by_decl = inner_func.id.is_set()
-                .then(|| self.resolved_callees.get(&inner_func.id))
-                .flatten()
-                .and_then(|sp| self.fn_returns_fn_sig_by_decl.get(sp))
-                .cloned();
-            if let Some((param_tys, ret_ty)) = by_decl.or_else(|| {
-                inner_name.as_deref().and_then(|n| self.callable_return_sig(n)).cloned()
-            }) {
-                // Hoist to a temp — `emit_clos_call_dispatch`'s expansion reads
-                // the callee text TWICE (once for `->fn`, once for `->env`);
-                // for a plain Ident that is harmless (re-reading a variable),
-                // but `func` here is itself a CALL expression — inlining it
-                // verbatim would invoke the inner call (`make()`/`mw(h)`)
-                // twice per outer call.
-                let callee_val = self.emit_expr(func)?;
-                let tmp = self.fresh_tmp();
-                self.line(&format!("void* {} = (void*)({});", tmp, callee_val));
-                return self.emit_clos_call_dispatch(&tmp, Some(func), &param_tys, &ret_ty, args);
-            }
+        // Resolve the call result once, then evaluate the factory exactly once.
+        if let Some((param_tys, ret_ty)) = self.returned_callback_sig(func) {
+            let value = self.emit_expr(func)?;
+            let tmp = self.fresh_tmp();
+            self.line(&format!("void* {} = (void*)({});", tmp, value));
+            return self.emit_clos_call_dispatch(&tmp, Some(func), &param_tys, &ret_ty, args);
         }
 
         // Mangle user-defined function calls: `foo(...)` → `nova_fn_foo(...)`
@@ -64289,33 +64250,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// (2485 строк × 2) в channel-6q и в финальном legacy-match Call-арме;
     /// оба сайта теперь зовут этот хелпер.
     fn infer_call_ret_c(&self, expr: &Expr, func: &Expr, args: &[CallArg]) -> String {
-                    // [fix M-fn-newtype-return-position-broken, №53, форма (а)/(в)]:
-                    // `f(...)(...)` — THIS call's callee is itself a call to a
-                    // named top-level fn whose return type resolves (possibly
-                    // through a fn-newtype/alias — `fn_returns_fn_sig`, pre-scanned
-                    // in `emit_fn_forward_decl` via `resolve_fn_typeref`) to a
-                    // fn-type. Structural guard first — `func.kind` is `Call`
-                    // here, which none of the Member/Path arms below ever match,
-                    // so this cannot mask any existing branch (byte-identical
-                    // when `func` isn't itself a call, or the inner callee isn't
-                    // a registered HOF-returning fn).
-                    if let ExprKind::Call { func: inner_func, .. } = &func.kind {
-                        let inner_func = inner_func.unwrap_turbofish();
-                        let inner_name: Option<&String> = match &inner_func.kind {
-                            ExprKind::Ident(n) => Some(n),
-                            ExprKind::Path(parts) if parts.len() == 1 => parts.first(),
-                            // [fix M-nested-fn-newtype-bind-then-call-broken,
-                            // реестр 221.1 №90, форма (д)]: inline method-call
-                            // chain `mw.apply(h)(3)` — mirrors the `emit_call`
-                            // dispatch-side sibling arm (~L37364-37373) so the
-                            // INFERENCE side agrees with what actually gets
-                            // emitted there.
-                            ExprKind::Member { name, .. } if !name.starts_with('@') => Some(name),
-                            _ => None,
-                        };
-                        if let Some((_, ret_c)) = inner_name.and_then(|n| self.callable_return_sig(n)) {
-                            return ret_c.clone();
-                        }
+                    if let Some((_, ret_ty)) = self.returned_callback_sig(func) {
+                        return ret_ty;
                     }
                     // [fix M-fn-newtype-return-position-broken, №53, форма (г)]:
                     // `@(v)` — the callee is the receiver ITSELF, inside a method

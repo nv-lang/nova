@@ -1,0 +1,24 @@
+// no-marker: Imported by the parent fixture, which asserts the output.
+//
+// The factories of `factory_return`: each returns a fn. `bump` counts its own
+// runs into `runs[0]`, so the caller can prove the factory ran once.
+
+module factory_return.leaf
+
+export fn add(x int) -> fn(int) -> int => |y| x + y
+export fn seven() -> fn() -> int => || 7
+export fn bump(mut runs []int) -> fn() -> int {
+    runs[0] = runs[0] + 1
+    || 7
+}
+export fn outer() -> fn() -> fn() -> int => || { || 7 }
+export fn pair(a int) -> fn(int, int) -> int => |x, y| x * a + y
+export fn tag(s str) -> fn(int) -> str => |n| "${s}${n}"
+export fn unit() -> fn() -> int => || 0
+// A factory whose parameter carries a default: the call site names the argument
+// or omits it, then calls the returned fn at once.
+export fn zero() -> int => 0
+export fn make(task fn() -> int = zero) -> fn() -> int => || { task() }
+export fn noop() -> () {}
+export fn once(task fn() -> () = noop) -> fn() -> () => || { task() }
+export fn named(task fn() -> ()) -> fn() -> () => || { task() }

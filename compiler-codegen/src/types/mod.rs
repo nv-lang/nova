@@ -21392,16 +21392,19 @@ impl<'a> TypeCheckCtx<'a> {
             _ => func,
         };
         // Резолвим callee только однозначно (ровно один overload).
-        // A factory result used immediately as a higher-order function
-        // has the same argument contract as a named local holding it.
+        // A returned function obeys the same argument contract as a local
+        // holding it, even for nullary and first-order calls (#2606).
         if matches!(base.kind, ExprKind::Call { .. }) {
-            if let Some(ty) = self.infer_expr_type(base, scope) {
-                if let Some(TypeRef::Func { params, .. }) = self.peel_func_shape_depth(&ty, 0) {
-                    if params.iter().any(|t| self.peel_func_shape_depth(t, 0).is_some()) {
-                        self.check_fn_value_call(
-                            "returned function", Some(&ty), args, base.span, gs, scope, call_id, errors,
-                        );
-                    }
+            if let Some(ty) = self.fn_slot_value_type(base, scope) {
+                if self.typeref_is_func_compatible(&ty) {
+                    self.check_fn_value_call(
+                        "returned function", Some(&ty), args, base.span, gs, scope, call_id, errors,
+                    );
+                } else if let Some(found) = self.non_callable_type(&ty) {
+                    errors.push(Diagnostic::new(
+                        format!("[E_CALL_NOT_CALLABLE] cannot call a result of type `{}`", found),
+                        base.span,
+                    ));
                 }
             }
             return;
@@ -27068,10 +27071,14 @@ impl<'a> TypeCheckCtx<'a> {
             return Some(l.to_string());
         }
         let found = self.fn_slot_value_type(expr, scope)?;
-        if matches!(found, TypeRef::Func { .. }) || self.typeref_is_func_compatible(&found) {
+        self.non_callable_type(&found)
+    }
+
+    fn non_callable_type(&self, found: &TypeRef) -> Option<String> {
+        if self.typeref_is_func_compatible(found) {
             return None;
         }
-        let certain = match ResolvedType::from_type_ref(&found).peel_view() {
+        let certain = match ResolvedType::from_type_ref(found).peel_view() {
             ResolvedType::Scalar { .. } | ResolvedType::Float { .. } | ResolvedType::Str
             | ResolvedType::Bool | ResolvedType::Unit | ResolvedType::Array(_)
             | ResolvedType::FixedArray(..) | ResolvedType::Tuple(_) => true,
@@ -27083,7 +27090,7 @@ impl<'a> TypeCheckCtx<'a> {
             }),
             _ => false,
         };
-        certain.then(|| typeref_display(&found))
+        certain.then(|| typeref_display(found))
     }
 
     /// #2604: retain a factory's resolved signature at function-typed
