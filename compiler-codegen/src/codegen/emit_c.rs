@@ -62491,6 +62491,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .map(|e| Self::is_lvalue_receiver(e))
             .unwrap_or_else(|| Self::looks_like_ident_str(obj_c));
 
+        // A resolved fluent call can already carry its pointer ABI in
+        // obj_ty. A following by-copy method still takes the value.
+        if Self::is_value_struct_ptr(trimmed_recv_ty)
+            && self.recv_by_copy(trimmed_recv_ty, recv_mutable || forced_ptr)
+            && obj_ast.is_some_and(|e| self.is_fluent_value_ptr_for_target(
+                e, trimmed_recv_ty.trim_end_matches('*')))
+        {
+            return format!("(*({}))", obj_c.trim());
+        }
         if Self::is_value_struct_val(obj_ty) {
             // #1598 (D488 rule 2): the callee takes a small `ro @` receiver by copy --
             // the value itself; a fluent `-> @` pointer result is dereferenced.

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.p301_method_on_result_neg
+
+type View protocol { @measure(width int) -> int }
+type Label { n int }
+fn Label @measure(width int) -> int => @n + width
+fn make() -> gen[View] => Label { n: 1 }
+fn label() -> Label => { n: 1 }
+
+fn main() -> () {
+    // nova:expect E_NO_MATCHING_OVERLOAD -- the projection requires an integer
+    ro a = make().measure("wrong")
+    // nova:expect E_NO_MATCHING_OVERLOAD -- a required argument is missing
+    ro b = make().measure()
+    // nova:expect E_NO_MATCHING_OVERLOAD -- a temporary also has an arity
+    ro c = make().measure(1, 2)
+    // nova:expect E_NO_MATCHING_OVERLOAD -- the concrete method checks its argument
+    ro d = label().measure("wrong")
+    // nova:expect E_NO_MATCHING_OVERLOAD -- a regular call cannot omit its argument
+    ro e = label().measure()
+    // nova:expect E_NO_MATCHING_OVERLOAD -- both forms require a single argument
+    ro f = label().measure(1, 2)
+}

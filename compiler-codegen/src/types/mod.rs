@@ -20547,67 +20547,29 @@ impl<'a> TypeCheckCtx<'a> {
         if self.check_tuple_static_call(obj, method_name, args, explicit, gs, scope, span, call_id, errors) {
             return;
         }
-        // [M-samename-extension-method-recv-type-collision] (№92, channel-first
-        // fix per Plan 196 doctrine — owner/integrator correction 2026-07-25):
-        // `BoundCtx::infer_arg_ty` is a deliberately LIGHTWEIGHT, free-standing
-        // (no `&self`) receiver-type probe — its own doc calls it "best-effort"
-        // and it has NO arm for `ExprKind::Member` (field access), so a receiver
-        // written `holder.buf.method()` returned `None` here and this whole
-        // function (and the `resolved_callees` write below it feeds) never ran
-        // for that call site. `emit_c.rs`'s Plan 196.7 checker-span dispatch
-        // (`resolved_callees` → `fn_ret_by_span`) then had nothing to read and
-        // fell through to the codegen-side single-key `method_receivers`
-        // registry — LAST-WINS when ≥2 concrete receiver types register the
-        // same method name (`[]u8 consume @into_body()` + `BodyReader consume
-        // @into_body()`; confirmed live repro, not hypothetical — see the
-        // window brief / `docs/plans/wip/196.5-facet-c-map.md`). Fall back to
-        // the FULL `self.infer_expr_type` (this `TypeCheckCtx`'s own general
-        // expression-type inference, `&self` — it already resolves `Member`
-        // through the record-field schema, `self.types_get_for_file`/
-        // `subst_receiver_generics`, exactly what a field-access receiver
-        // needs) ONLY when the lightweight probe misses AND `obj` is
-        // SPECIFICALLY a field access (`ExprKind::Member`) — the narrow gap
-        // this fix targets. Deliberately NOT a blanket fallback for every
-        // shape `infer_arg_ty` returns `None` for: a first attempt (any-shape
-        // `.or_else`) additionally started resolving `ExprKind::Call`
-        // receivers (a chained mutable-`-> @`-return call,
-        // `inc(inc(&p,10),20)`-shape) — `self.infer_expr_type`'s `Call` arm
-        // and codegen's OWN (frozen, Plan 196.7-adjacent) chain-return
-        // inference for that exact shape disagree on value-vs-pointer for a
-        // `value` record's `Self`-return chain, producing a live regression
-        // (`d326_value_record_fluent.nv`'s fluent-mut chain: codegen emitted
-        // `(p2).x` — `.` on a `NovaValue_P1724Point*` POINTER local — CC-FAIL
-        // "did you mean to use '->'"). `ExprKind::Member` has no such frozen
-        // competing inference path (record-field access is a pure declared-
-        // type lookup, not a call-return channel), so this narrower gate
-        // fixes #92 with zero observed blast radius (mega-CU gate: 565→566
-        // PASS, 0 FAIL — see fix report) instead of the wider `.or_else` (1
-        // FAIL). Every call site `infer_arg_ty` already resolves — including
-        // EVERY other shape it returns `None` for that ISN'T `Member` — stays
-        // byte-identical (this fn `return`s early, same as before).
+        // A field needs its declared type to disambiguate same-name
+        // extensions (#92). A method on a call result also needs overload
+        // checks (D84), even when the result only promises a protocol
+        // (D515). The emitter accounts for a fluent value record's pointer
+        // ABI when the checker has selected the next method (D326).
         let Some(recv_ty) = BoundCtx::infer_arg_ty(obj, scope).or_else(|| {
             if matches!(obj.kind, ExprKind::Member { .. }) {
                 self.infer_expr_type(obj, scope)
             } else {
-                // Registry 221.1 #1334: a receiver-mode pair (`fn T @m()` /
-                // `fn T consume @m()`) is resolved by the RECEIVER's shape (rule 3:
-                // a temporary takes the consuming form), and the commonest
-                // temporary -- a call result (`mk().take()`, `x.id().take()`) --
-                // is exactly what the lightweight probe misses. Without a verdict
-                // here codegen fell back to the first (copying) declaration.
-                // Gated to a type whose method HAS such a pair, a shape refused as
-                // a duplicate before #1334, so every other call site stays
-                // byte-identical (see the `Member`-only rationale above).
+                // #1334: resolve receiver-mode pairs on temporaries,
+                // including a consuming overload chosen for a call result.
                 self.infer_expr_type(obj, scope)
                     .or_else(|| self.generic_sum_ctor_owner(obj, scope))
                     .or_else(|| explicit.and_then(|_| self.infer_method_call_channel_type(obj, scope, gs)))
                     .filter(|t| {
-                        // A chained instance call also needs the D119 checks.
-                        // Preserve the existing dispatch for unrelated methods.
+                        // D84/D515: validate a method on a call result just
+                        // as on a named local, including protocol projections.
                         let needs_check = Self::typeref_named_base(t)
                             .and_then(|n| self.method_overloads(n, method_name))
                             .is_some_and(|fs| fs.iter().any(|f| {
-                                !f.generics.is_empty() || !self.sig.method_visible_from(f, span.file_id)
+                                matches!(obj.kind, ExprKind::Call { .. })
+                                    || !f.generics.is_empty()
+                                    || !self.sig.method_visible_from(f, span.file_id)
                             }));
                         // #2479: call results must reach the fixed-array method gate.
                         // D514 and #2610 also dispatch on tuple and pointer results.
