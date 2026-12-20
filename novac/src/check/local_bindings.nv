@@ -20,8 +20,8 @@ fn binding_scope_of(n Node) -> NodeId {
 }
 
 /// Bind a source name and export its scope row with its declaration site.
-fn Checker mut @bind_source(site NodeId, name str, ty TyId, mode ParamMode) -> () {
+fn Checker mut @bind_source(site NodeId, name str, ty TyId, mode ParamMode, indirect bool = false) -> () {
     ro row = @scope.row_count()
     @scope.bind(name, ty, mode)
-    ro _ = @chan.record_binding(@scope.owner, site, @scope.lexical, row, name)
+    ro _ = @chan.record_binding(@scope.owner, site, @scope.lexical, row, name, indirect: indirect)
 }

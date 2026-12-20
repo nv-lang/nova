@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/sem/interp_spec.nv -- the Debug format spec of one interpolation
+// slot, read by its leaves: the ONE door for the checker and the emitter.
+//
+// Donor: none -- the leaf sequence is the parser's own (`parse/expr.nv`,
+//        `@interp_str`): after a slot's expression, an exact `:` `?` pair,
+//        then the close.
+// Role: sem (layer 8) -- answers which slot carries `:?`; judges nothing.
+// Used by: check/interp_debug.nv (the judge), emit_c/emit_interp.nv (the route).
+// Guarded by: parse/interp_spec_test.nv (the leaf sequence, and the forms
+//             that are NOT the spec), check/interp_debug_test.nv.
+//
+// The parser reads only the exact pair. Any other spec (`${x:5}`, `${x:}`,
+// `${x:x}`) is not taken by it and stays the parser's own refusal ("did not
+// parse"), so neither reader ever sees a colon without the question mark.
+// The close is asked for all the same: the Debug slot is the one whose spec
+// is CLOSED, and a leaf layout that is not this exact sequence (a later
+// parser that reads more of the mini-language) must not read as Debug.
+
+module novac.sem
+
+import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
+
+/// Does the slot expression `kids[i]` of an InterpStr carry the Debug spec
+/// `:?` (D229)? The leaves right after the expression, in order: `:` `?`
+/// and then the slot's close.
+export fn debug_spec_at(kids []Node, i int) -> bool {
+    if i + 3 >= kids.len() { return false }
+    spec_leaf(kids[i + 1], TokenKind.Colon) &&
+        spec_leaf(kids[i + 2], TokenKind.Question) &&
+        spec_leaf(kids[i + 3], TokenKind.InterpClose)
+}
+
+/// Match one punctuation leaf of a format suffix.
+fn spec_leaf(n Node, k TokenKind) -> bool {
+    n.kind_of() == NodeKind.LeafNode && leaf_kind(n) == k
+}

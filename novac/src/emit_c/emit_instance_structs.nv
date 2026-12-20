@@ -22,15 +22,15 @@ import ../sem.{c_ident}
 import ../types.{TyId, is_ty}
 import ../builtins.{TypeKind}
 
-/// The struct of every generic RECORD instance an instance this unit makes
-/// takes or returns, when the shell does not define it -- once each.
+/// Emit only requested concrete layouts and function signatures, never all
+/// types seen by the checker. A borrowed handle alone does not instantiate
+/// its fields. A constructor, a throw or a handler can be the sole use that
+/// needs the complete representation in the current unit.
 fn Emitter mut @emit_instance_structs(insts []Instantiation) -> () {
     mut done = []TyId.new()
-    for t in @out.record_types { @emit_nested_layout(t, done) }
-    for err in @out.error_types { @emit_nested_layout(err, done) }
+    for t in @out.layout_types { @emit_nested_layout(t, done) }
     for inst in insts {
-        for t in inst.chan.record_types { @emit_nested_layout(t, done) }
-        for err in inst.chan.error_types { @emit_nested_layout(err, done) }
+        for t in inst.chan.layout_types { @emit_nested_layout(t, done) }
         for p in inst.ptypes {
             @emit_instance_struct_of(p.type_id, done)
         }

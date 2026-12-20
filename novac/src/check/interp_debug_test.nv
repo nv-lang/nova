@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/interp_debug_test.nv -- the Debug slot's own tests.
+//
+// Donor: none -- the tests pin the subset's own rule for `${expr:?}`
+//        (`check/interp_debug.nv`); the admitted set is the spec's (D229),
+//        no oracle behaviour is copied.
+// Role: check (layer 7) -- module tests for the Debug slot at the checker:
+//       the leaf sequence the parser reads, the admitted types, the
+//       refusals on both sides. The emitted route is held by the i116
+//       probes, by stdout.
+// Used by: scripts/guards/check-novac-module-tests.sh (one batched run).
+// Guarded by: check-novac-module-tests, check-novac-file-size.
+//
+// The helpers (diagnose / diagnose_first_msg) live in check_test.nv, the
+// same module's peer -- module tests compile the folder as one unit.
+
+module novac.check
+
+/// A file whose one function returns the literal `body`.
+fn slot_src(body str) -> str {
+    "module m\n\ntype Rec value {\n    x int\n}\n\nfn f(s str, n int, r Rec) -> str {\n    \"${body}\"\n}\n"
+}
+
+test "Debug slot `:?`: every primitive family is clean, in order, beside plain slots (D229)" {
+    // One literal, slots left to right: str, int, bool, char, f64 under
+    // Debug, then the same str plain and under Debug again. A refusal
+    // anywhere names itself in the message the assertion prints.
+    ro src = slot_src("a\${s:?}|\${n:?}|\${true:?}|\${'x':?}|\${1.5:?}|\${s}|\${s:?}|end")
+    assert(diagnose(src) == 0, "a Debug slot on a primitive is compiled -- got: ${diagnose_first_msg(src)}")
+    // A Debug slot is the same route when the expression is not a name.
+    ro call = "module m\n\nfn g(n int) -> int {\n    n + 1\n}\n\nfn f(n int) -> str {\n    \\"\${g(n):?}\\"\n}\n"
+    assert(diagnose(call) == 0, "a Debug slot on a call is compiled -- got: ${diagnose_first_msg(call)}")
+}
+
+test "Debug slot `:?`: the exact pair, spaces are trivia as everywhere else" {
+    // The parser reads `:` `?` as two leaves; whitespace between tokens is
+    // leading trivia of the next one (lex.nv), so these spell ONE spec.
+    for spec in []str.of(":?", ":? ", " :?", " : ? ", "\t:?") {
+        ro src = slot_src("a\${s${spec}}b")
+        assert(diagnose(src) == 0, "the spec `${spec}` is the Debug slot -- got: ${diagnose_first_msg(src)}")
+    }
+}
+
+test "Debug slot `:?`: a type without a Debug route is refused by name, never printed as Display" {
+    // A declared type: its written `@debug` and its `#impl(Debug)` synthesis
+    // are not compiled, and the slot does NOT fall back on the plain route
+    // (which would compile clean and print a non-debug form).
+    ro rec = slot_src("\${r:?}")
+    ro msg = diagnose_first_msg(rec)
+    assert(msg.contains("Debug slot"), "the refusal names the Debug slot -- got: ${msg}")
+    assert(msg.contains("D229"), "the refusal names the decision -- got: ${msg}")
+    assert(diagnose(rec) == 1, "one cause, one diagnostic -- got: ${diagnose(rec)}")
+    // Neighbours: the same type with NO spec keeps its own, older refusal
+    // (INTERP_TYPE_MSG) -- the Debug door did not take the Display one's.
+    ro plain = slot_src("\${r}")
+    ro pmsg = diagnose_first_msg(plain)
+    assert(pmsg.contains("@display"), "a plain slot of a record is the Display refusal -- got: ${pmsg}")
+    // A Debug slot after a plain one is still judged, and judged by itself.
+    ro mixed = slot_src("\${n}\${r:?}")
+    ro mmsg = diagnose_first_msg(mixed)
+    assert(mmsg.contains("Debug slot"), "the Debug slot after a plain one is refused by its own name")
+}
+
+test "format spec: everything but the exact `:?` pair stays a refusal" {
+    // The parser reads only `:` `?`; a broken or unknown spec keeps the
+    // parse refusal it always had and is never printed plain or debug.
+    for spec in []str.of(":x", ":", ":?x", ":??", ":08", ":>10", "::?") {
+        ro src = slot_src("a\${s${spec}}b")
+        assert(diagnose(src) >= 1, "the spec `${spec}` is refused -- got a clean check")
+    }
+}

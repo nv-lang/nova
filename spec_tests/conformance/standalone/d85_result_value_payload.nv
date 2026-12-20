@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+
+module standalone.d85_result_value_payload
+
+type Issue { code int }
+type Count value { n int }
+type Holder { item Result[Count, Issue] }
+fn get(n int) -> Result[int, Issue] {
+    if n < 0 { return Err(Issue { code: 7 }) }
+    Ok(n)
+}
+fn bumped(n int) -> Result[Count, Issue] {
+    ro x = get(n)?
+    Ok(Count { n: x + 1 })
+}
+fn inspect(h Holder) -> int => match h.item {
+    Ok(c) => c.n
+    Err(e) => e.code
+}
+fn main() Io {
+    println(inspect(Holder { item: bumped(41) }))
+    println(inspect(Holder { item: bumped(-1) }))
+}

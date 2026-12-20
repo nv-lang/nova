@@ -129,6 +129,13 @@ const INTERP_TYPE_MSG = "outside the subset: an interpolation slot of a non-prim
 /// the one shape the fallback calls: a `ro @` receiver, no parameter, `-> str`.
 /// A refusal and not a cast: the oracle's emitter takes the first instance row
 /// of the name without reading its result type.
+/// `${expr:?}` (D229) on a type the Debug route does not cover. One message
+/// for both halves on purpose: a declared type that WRITES `@debug(mut f
+/// Fmt)` and one that has no Debug at all are refused alike here, and the
+/// reader needs the door, not the distinction. The slot never falls back on
+/// Display -- that would print a quoted string bare and compile clean.
+const INTERP_DEBUG_TYPE_MSG = "outside the subset: a Debug slot `\${expr:?}` (D229) is compiled for the primitive families and `Option[primitive]` only -- a declared type's own `@debug(mut f Fmt)`, its `#impl(Debug)` synthesis, a pointer and a nested container are not compiled yet (274.7 B1b, the Debug family)"
+
 const INTERP_TO_STR_MSG = "an interpolation slot falls back on `@to_str()` (D410) only when it is `@to_str() -> str` -- a `ro @` receiver, no parameter, a `str` result"
 
 /// The constant-initializer boundary of I1: substitution happens at the use
@@ -439,14 +446,6 @@ const TEST_MSG = "outside the subset: a `test` block arrives with the test runne
 
 /// A method whose `value` record receiver crosses by POINTER (D488 R3/R5) needs a
 /// PLACE to take the address of; a temporary receiver (`mk().m()`) has none yet.
-
-/// A `mut` PARAMETER of a value record (the receiver's rule is D488, compiled
-/// since 2026-10-01): the fixed point lowers a `mut x V` parameter to `V*` (plan 184,
-/// P10 ABI), and novac passes a value record BY VALUE -- the callee writes to a
-/// copy the caller never sees. Measured by the hunt (emit_c x K1, H4): the
-/// oracle prints 2, novac printed 1 in silence. `ro` reads the copy legally and
-/// `consume` owns what it got (a write is unobservable), so only `mut` refuses.
-const VALUE_MUT_PARAM_MSG = "outside the subset: a `mut` parameter of a `value` record needs the V* lowering (the fixed point writes `NovaValue_X*`), and novac passes a value record by value -- the callee would write to a copy"
 
 /// A VARIADIC parameter, `fn total(...args []int)`. The parser reads it (S9.4:
 /// the grammar is the language's), and D69 -- it must be last -- is a position

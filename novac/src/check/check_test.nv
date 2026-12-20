@@ -446,17 +446,14 @@ test "if-let: a QUALIFIED head and a bare one of a declared sum are read alike (
     assert(diagnose_first_msg(not_sum).contains("must be a sum"), "an `int` initializer is refused by name")
 }
 
-test "interpolation format spec `:?`: named refusal, not the anonymous parser fallback (registry #1231)" {
-    // `${expr:?}` (D229 V1) is legal Nova -- until this fix the parser's
-    // slot loop had no branch for the `:` after the expression at all, so
-    // the form fell into the unnamed "did not parse this" fallback. Now the
-    // `:` `?` pair reads as two extra leaves of the slot and the checker
-    // refuses the slot BY NAME before the ordinary Display route below would
-    // otherwise silently ignore the spec and print the value plain.
+test "interpolation format spec `:?`: the Debug slot, clean where it is compiled (registry #1231)" {
+    // `${expr:?}` (D229) is legal Nova. It was the parser's unnamed "did not
+    // parse" fallback, then a named subset refusal; it is now the Debug slot
+    // (`check/interp_debug.nv`). EXACT positive: zero diagnostics on a str.
+    // The refusals around it (a declared type, every other spec) are
+    // interp_debug_test.nv's.
     ro src = "module m\n\nfn f(s str) -> str {\n    \"\${s:?}\"\n}\n"
-    ro msg = diagnose_first_msg(src)
-    assert(!msg.contains("did not parse"), "a legal form (D229 V1) must not read as a syntax error")
-    assert(msg.contains("format specifier"), "the refusal must name the format specifier, not stay anonymous")
+    assert(diagnose(src) == 0, "a Debug slot on a str is compiled -- got: ${diagnose_first_msg(src)}")
 
     // Control: plain interpolation (no spec) is the already-working form and
     // must not regress -- zero diagnostics, same as before this fix.

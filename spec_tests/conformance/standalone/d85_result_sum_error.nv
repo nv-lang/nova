@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT -7
+
+module standalone.d85_result_sum_error
+
+type Failure enum Broken(int) | Empty
+
+fn load(flag bool) -> Result[int, Failure] {
+    if flag { return Err(Broken(7)) }
+    Ok(42)
+}
+
+fn forward(flag bool) -> Result[int, Failure] {
+    ro n = load(flag)?
+    Ok(n)
+}
+
+fn answer(flag bool) -> int => match forward(flag) {
+    Ok(value_n) => value_n
+    Err(e) => match e {
+        Broken(n) => -n
+        Empty => 0
+    }
+}
+
+fn main() Io {
+    println(answer(false))
+    println(answer(true))
+}

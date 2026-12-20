@@ -202,7 +202,7 @@ export fn vec_op_method(op str) -> str => if vec_op_is_overload(op) { VEC_INDEX_
 /// The raw-pointer READ of D216 (the "all through methods" amendment):
 /// `p.read_at(i) -> T`, legal only inside `unsafe { }` -- std's `Vec[T]` body
 /// reads its elements so (`unsafe { @data.read_at(i) }`, 274.11 E.10 step 3c).
-export const PTR_READ_AT = "read_at"
+const PTR_READ_AT = "read_at"
 
 /// `p.read_consume_at(i) -> T` (D216, the amendment of 2026-09-25): the read
 /// that TAKES the element out -- for an ordinary `T` it is the copy `read_at`
@@ -216,20 +216,26 @@ export const PTR_OFFSET = "offset"
 /// `p.dist(q) -> int` (D216, the methods amendment): the SIGNED element count
 /// from `q` to `p`, replacing the retracted `p - q` -- source/source.nv measures
 /// a slice's offset in its text with it.
-export const PTR_DIST = "dist"
+const PTR_DIST = "dist"
 
 /// `p.offset_from(q) -> int` (D216, the amendment of Oracle 0.1.12): the same
 /// signed element count under the name the oracle renamed `dist` to (retraction
 /// E_POINTER_DIST_RENAMED). Additive here: Carina keeps `dist` until its own
 /// retraction cycle (owner, 2026-12-06), and the bootstrap source already
 /// speaks the new name.
-export const PTR_OFFSET_FROM = "offset_from"
+const PTR_OFFSET_FROM = "offset_from"
 
 /// `p.write_at(i, v)` on a `*mut T` (D216): store the element at index `i`; unsafe context only.
-export const PTR_WRITE_AT = "write_at"
+const PTR_WRITE_AT = "write_at"
 
 /// `p.write_consume_at(i, v)`: `write_at` that MOVES `v` in -- the consuming store (D216, D156); the same bits in C.
-export const PTR_WRITE_CONSUME_AT = "write_consume_at"
+const PTR_WRITE_CONSUME_AT = "write_consume_at"
+
+/// The two indexed stores have identical pointer and argument requirements (D216).
+export fn is_ptr_write(name str) -> bool => name == PTR_WRITE_AT || name == PTR_WRITE_CONSUME_AT
+
+/// Both spellings measure a signed distance in elements (D216).
+export fn is_ptr_distance(name str) -> bool => name == PTR_DIST || name == PTR_OFFSET_FROM
 
 /// Is `name` one of the raw-pointer methods of D216 -- `read_at`,
 /// `read_consume_at`, `write_at`, `write_consume_at`, `offset`, `dist`, and
@@ -240,8 +246,8 @@ export const PTR_WRITE_CONSUME_AT = "write_consume_at"
 /// coincidence (std has `File @read_at`, `ZonedDateTime @offset`) while
 /// refusing `write_at` -- unseen while an instance skipped that walk.
 export fn is_ptr_method(name str) -> bool =>
-    name == PTR_READ_AT || name == PTR_READ_CONSUME_AT || name == PTR_WRITE_AT || name == PTR_WRITE_CONSUME_AT ||
-        name == PTR_OFFSET || name == PTR_DIST || name == PTR_OFFSET_FROM || is_bulk_ptr_method(name)
+    name == PTR_READ_AT || name == PTR_READ_CONSUME_AT || is_ptr_write(name) ||
+        name == PTR_OFFSET || is_ptr_distance(name) || is_bulk_ptr_method(name)
 
 /// The bulk memory operations of a raw pointer (D216, the amendment of Oracle
 /// 0.1.12, plan 174.5): `dst.copy_from(src, n)` copies `n` elements into the

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT a
+// EXPECT_STDOUT b
+// EXPECT_STDOUT c
+// EXPECT_STDOUT 42
+
+module standalone.d90_defer_direct_return
+
+fn f() Io -> int {
+    defer { println("c") }
+    defer { println("b") }
+    println("a")
+    return 42
+}
+fn main() Io { println(f()) }

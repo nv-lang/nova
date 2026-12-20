@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/interp_debug.nv -- the Debug slot of an interpolation
+// (`${expr:?}`): which types it admits.
+//
+// Donor: the SPEC (02-types.md, D229 "Protocol declaration" and its Plan 208
+//        amend: `${expr:?}` routes to `Debug.@debug(mut f Fmt)`; primitives
+//        carry explicit bodies, `Option[T Debug]` writes `Some(v)`/`None`),
+//        read next to the real bodies in std/prelude/protocols.nv.
+// Role: check (layer 7) -- judges the Debug slot's type; decides nothing
+//       about any other slot.
+// Used by: check/exprs.nv (the InterpStr arm, after the slot is typed; the
+//          slot's spec is read by sem/interp_spec.nv).
+// Guarded by: check/interp_debug_test.nv, check-novac-ice-messages.
+//
+// THE CLASS this door closes: a written `:?` used to be ONE blanket refusal
+// (`INTERP_SPEC_MSG`, "a format specifier ... is not compiled yet"), made
+// before the slot was typed. Now the slot is judged by its TYPE, through
+// the Debug route and never through Display (a str under Debug is quoted
+// and escaped; Display would print it bare and compile clean).
+
+module novac.check
+
+import ../sem.{is_scalar_prim, option_payload}
+import ../types.{TyId, is_ty}
+
+/// The Debug slot's judge: admitted by type and recorded for the emitter,
+/// or refused by name. Answers whether the slot is settled.
+fn Checker mut @judge_debug_slot(kids []Node, c Node, t TyId) -> bool {
+    if @debug_slot_ok(t) {
+        @record(c, t)
+        true
+    } else {
+        @report_first_leaf_of(kids, INTERP_DEBUG_TYPE_MSG)
+        false
+    }
+}
+
+/// May a `${expr:?}` slot take this type -- the set the emitter can route
+/// through Debug today, and no other (274.7 B1b, the Debug family):
+///
+///  * a PRIMITIVE FAMILY the shell carries a Debug route for: str, every
+///    integer width, both floats, bool, char;
+///  * `Option[primitive]` -- the std body's own shape, `Some(` payload `)`
+///    or `None`, spelled by the emitter around the payload's Debug route.
+///
+/// Refused, by name: a declared type with a written `@debug(mut f Fmt)` or
+/// an `#impl(Debug)` synthesis (the named form, a field walk), a pointer
+/// (the spec's hex address), a nested container (`Option[Option[int]]`,
+/// `Result`), and any type without Debug at all -- the oracle's
+/// E_DEBUG_PRINTABLE_NOT_IMPLEMENTED.
+fn Checker @debug_slot_ok(t TyId) -> bool {
+    if !is_ty(t) { return false }
+    is_scalar_prim(@ctx.tys, t) || is_scalar_prim(@ctx.tys, option_payload(@ctx, t))
+}

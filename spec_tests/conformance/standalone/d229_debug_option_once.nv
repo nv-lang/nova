@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT a=Some("v1:\"q\"\n") b=Some("v2:\"q\"\n")
+// EXPECT_STDOUT calls=2
+// EXPECT_STDOUT some=Some(7) none=None
+// EXPECT_STDOUT str=Some("q\"uote\"") none_s=None
+// EXPECT_STDOUT tail
+
+module standalone.d229_debug_option_once
+
+// A Debug Option slot reads its value ONCE: the function bumps its in-out
+// argument (D32 revised), and the counter tells how many times it ran.
+
+fn next(mut n int) -> Option[str] {
+    n += 1
+    Some("v${n}:\"q\"\n")
+}
+
+fn main() Io {
+    mut count = 0
+    println("a=${next(count):?} b=${next(count):?}")
+    println("calls=${count}")
+    ro none = None as Option[int]
+    println("some=${Some(7):?} none=${none:?}")
+    println("str=${Some("q\"uote\""):?} none_s=${None as Option[str]:?}")
+    println("tail")
+}

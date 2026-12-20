@@ -493,16 +493,6 @@ const CHAR_UNICODE_MSG = "a Unicode char escape requires hex digits in braces na
 /// while its check says ok), which is why the reference for this form is the spec.
 const COALESCE_NONOPT_MSG = "`??` unwraps an `Option` or a `Result`, and this left side is neither"
 
-/// A debug format specifier in an interpolation slot (`${expr:?}`, D229 V1;
-/// registry #1231): legal Nova, and the parser now reads the `: ?` pair as
-/// two leaves of the slot instead of falling into the unnamed fallback --
-/// but nothing downstream of the parser DISPATCHES `Debug.@debug` yet.
-/// Refusing by name here, before the ordinary `Display` resolution below
-/// runs, keeps a written `:?` from being silently ignored and printed
-/// through the plain (non-debug) route, which would compile clean and be
-/// wrong.
-const INTERP_SPEC_MSG = "outside the subset: a format specifier in string interpolation (`\${expr:?}`, D229) is not compiled yet (274.7 B1b, the Display family) -- write the value plain and format it by hand"
-
 /// The brace form of a parenthesised record. Not "outside the subset": the
 /// ORACLE fails to emit it too (`Pair { x: 1 }` on `type Pair(x int, y int)`
 /// passes its check and dies in C with `undeclared identifier 'Nova_Pair'`,

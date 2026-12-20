@@ -23,7 +23,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, no_ty, is_ty}
 import ../sem.{branch_children, coalesce_payload, option_payload, is_coalesce_return, raw_row}
-import ../sem.{result_error, is_any_ty, ty_source_name, c_struct, Ctx}
+import ../sem.{result_error, is_any_ty, ty_source_name, c_struct, Ctx, program_result}
 import ../sem.{decl_of_ty, variant_range_of, raw_vrow, no_vrow, subst_type}
 import ../builtins.{RESULT_SUM, TypeKind}
 
@@ -121,10 +121,8 @@ fn Checker mut @type_try(e Node) -> () {
 /// variant over it) is the "sum extension" -- legal, refused as the SUBSET's
 /// (`@sum_wraps_error`). Anything else is the language's error, refused here although
 /// the oracle accepts it (registry 221.1 #1746). An admitted pair still BUILDS an `Err`
-/// of the body's own instance, and a `Result` instance is the SHELL's struct -- one the
-/// shell does not carry is refused by the same name a written `Err(..)` meets
-/// (option_rules.nv), never printed as a type nothing declares. Answers whether the pair
-/// was admitted.
+/// of the body's own instance. A generated Err requires the same layout as
+/// a written constructor, including when its success type differs from the operand's.
 fn Checker mut @try_result_pair_ok(tk []Node, ot TyId, rt TyId) -> bool {
     ro have = @concrete(result_error(@ctx, ot))
     ro want = @concrete(result_error(@ctx, rt))
@@ -138,8 +136,9 @@ fn Checker mut @try_result_pair_ok(tk []Node, ot TyId, rt TyId) -> bool {
     } else {
         // The pair is the language's; the body's instance is asked below.
     }
-    ro inst_c = c_struct(@ctx, @concrete(rt))
-    if !@ctx.c_name_body_defined(inst_c) {
+    ro inst = @concrete(rt)
+    ro inst_c = c_struct(@ctx, inst)
+    if !program_result(@ctx, inst) && !@ctx.c_name_body_defined(inst_c) {
         @report_first_leaf_of(tk, no_shell_instance_msg(RESULT_SUM, "`${inst_c}`", RESULT_ARRIVES))
         return false
     }

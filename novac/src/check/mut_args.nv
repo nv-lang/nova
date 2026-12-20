@@ -16,36 +16,11 @@
 
 module novac.check
 
-import ../builtins.{TypeKind}
-import ../sem.{ArgSpec, ArgClass, CallForm, decl_of_ty, RecordShape}
+import ../sem.{ArgSpec, ArgClass, CallForm, is_heap_type}
 import ../resolve.{FnLookup}
-import ../types.{TyId, is_ty}
-
-/// Is `t` a HEAP type -- a record that is not `value` (a plain record, `Vec`,
-/// `HashMap`), whose `mut` parameter receives the object itself (R6)? A sum's
-/// application (`Option[T]`) names a sum, not a record, and is no heap type.
-fn Checker @is_heap_type(t TyId) -> bool {
-    if !is_ty(t) { return false }
-    ro k = @ctx.tys.kind_of(t)
-    if k != TypeKind.TkRecord && k != TypeKind.TkApp { return false }
-    ro d = decl_of_ty(@ctx, t)
-    d.kind == TypeKind.TkRecord && d.shape == RecordShape.Record
-}
-
-/// Is `t` a VALUE type -- a primitive, a sum, a newtype, a `value` record or
-/// a structural pair -- whose `mut` parameter is the caller's own storage (R3)?
-/// A type parameter, a pointer, an effect, a function type (task 134: its
-/// values are not compiled while closures are refused) or an untyped slot is
-/// neither: no verdict here, the subset's own refusal stands.
-fn Checker @is_value_type(t TyId) -> bool {
-    if !is_ty(t) { return false }
-    ro k = @ctx.tys.kind_of(t)
-    if k == TypeKind.TkParam || k == TypeKind.TkInfer || k == TypeKind.TkEffect || k == TypeKind.TkPtr ||
-        k == TypeKind.TkFn {
-        return false
-    }
-    !@is_heap_type(t)
-}
+import ../tree.{Node, NodeKind}
+import ../types.{is_ty}
+import ../sem.{FnRow, raw_row, no_row, branch_children, inout_param, call_arg_at, subst_type, ParamMode}
 
 /// Does any argument of this key stand as an owned temporary of a heap type?
 fn Checker @has_heap_temp(key []ArgSpec) -> bool {
@@ -57,7 +32,7 @@ fn Checker @has_heap_temp(key []ArgSpec) -> bool {
 
 /// Is this argument an owned temporary of a heap type?
 fn Checker @is_heap_temp(a ArgSpec) -> bool => match a.cls {
-    ArgOwnedTemp => @is_heap_type(a.type_id)
+    ArgOwnedTemp => is_heap_type(@ctx, a.type_id)
     ArgRo | ArgMut | ArgConsume => false
     // A temporary RECEIVER is already a place for its own call (`mode_admits`
     // admits it into `mut @`, registry 1630); the second, heap-only pass is
@@ -93,4 +68,65 @@ fn Checker @lookup_call(name str, key []ArgSpec, form CallForm) -> FnLookup {
     }
     if !@has_heap_temp(key) { return strict }
     @res.lookup(@ctx.fns, @ctx.tys, name, @heap_temps_as_places(key), form)
+}
+
+/// Free-call diagnostics must count visible free candidates. A method
+/// sharing the name does not make an otherwise unique signature ambiguous.
+fn Checker @only_free_row(name str) -> Option[FnRow] {
+    mut at = @res.first_row_of(name)
+    mut answer = no_row()
+    while raw_row(at) >= 0 {
+        ro row = at
+        at = @res.next_row_of(row)
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        if fd.has_recv || is_ty(fd.owner) || !@res.free_candidate(@ctx.fns, row) { continue }
+        if raw_row(answer) >= 0 { return None }
+        answer = row
+    }
+    if raw_row(answer) < 0 { return None }
+    Some(answer)
+}
+
+/// D326 R9/R12: a mutable value parameter must not alias another
+/// value argument at this call. Compare source paths, including through
+/// parentheses. A heap handle lends its object, not the caller's slot.
+/// The checker admits no indexed in-out place (an index is a temporary).
+fn Checker mut @judge_inout_args(e Node) -> () {
+    ro id = e.id_of()
+    if !@chan.has_callee(id) { return }
+    ro row = match @chan.callee_of(id).target {
+        CalleeFn(r) => r
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => no_row()
+    }
+    if raw_row(row) < 0 || @ctx.fns.extern_c(row) { return }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro first = if fd.has_recv { 1 } else { 0 }
+    ro slots = @chan.callee_slots_of(id)
+    ro from = if e.kind_of() == NodeKind.MethodCall { 3 } else { 1 }
+    for i in first..slots.len() {
+        if i >= fd.param_cnt { break }
+        ro p = @ctx.fns.params[fd.param_off + i]
+        if p.mode != ParamMode.ModeMut { continue }
+        ro ids = @chan.callee_subst_of(id)
+        if !inout_param(@ctx, subst_type(@ctx, p.type_id, ids), p.mode) { continue }
+        ro kids = branch_children(e)
+        if slots[i].arg_row < 0 { continue }
+        ro a = call_arg_at(kids, from, slots[i].arg_row - first)
+        ro place = field_path_of(a, locals: true)
+        if place == "" {
+            @reject_first_leaf_of(kids, "a mutable value argument needs a writable place (E_MUT_ARG_NOT_MUTABLE, D326)")
+            return
+        }
+        for j in first..slots.len() {
+            if j >= fd.param_cnt { break }
+            if i == j || slots[j].arg_row < 0 { continue }
+            ro q = @ctx.fns.params[fd.param_off + j]
+            if !inout_param(@ctx, subst_type(@ctx, q.type_id, ids), ParamMode.ModeMut) { continue }
+            ro b = call_arg_at(kids, from, slots[j].arg_row - first)
+            ro other = field_path_of(b, locals: true)
+            if other == "" || (!path_within(place, other) && !path_within(other, place)) { continue }
+            @reject_first_leaf_of(kids, "mutable argument `${p.name}` overlaps `${q.name}` in this call (E_REF_ALIAS_OVERLAP, D326)")
+            return
+        }
+    }
 }

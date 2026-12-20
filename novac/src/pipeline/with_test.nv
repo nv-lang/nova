@@ -544,3 +544,60 @@ test "D441: a local effect reached through relay registers one TLS slot for both
     assert(c.contains("return h->fallback(h->ctx);"))
     assert(c.contains("nova_os_thread_call("))
 }
+
+test "D61: a local effect transfers str, int and bool arguments by value through its table (L080 class)" {
+    // The literal's parameter NAMES differ from the declaration's: the wire
+    // is positional, and the body reads its own spelling. int only (D405):
+    // no width is mixed in one signature.
+    ro src = "type Emit effect {\n fn note(id str, idx int, ok bool) -> int\n}\nfn job() Emit -> int => Emit.note(\"lane-7\", 7, true)\nfn main() -> () {\n ro base = 1\n with Emit = effect Emit {\n  note(who str, count int, seen bool) -> int => base + count\n } {\n  ro _result = job()\n }\n}\n"
+    ro (d, c) = compile_to_c(src, []str.new())
+    assert(d.len() == 0, messages(d))
+    ro vt = effect_vtable_c("Emit")
+    ro disp = effect_op_dispatcher_c("Emit", "note")
+    ro slot = effect_slot_c("Emit")
+    assert(c.contains("    nova_int (*note)(void *, nova_str, nova_int, nova_bool);"), c)
+    assert(c.contains("} ${vt};"), c)
+    assert(c.contains("static inline nova_int ${disp}(nova_str arg0, nova_int arg1, nova_bool arg2) {"), c)
+    assert(c.contains("    return h->note(h->ctx, arg0, arg1, arg2);"), c)
+    assert(c.contains("NOVA_SLOT_BARRIER(); return &${slot}_tls;"), c)
+    // The body reads the parameters under ITS OWN names.
+    assert(c.contains("nova_str who, nova_int count, nova_bool seen) {"), c)
+}
+
+test "D61: a local effect operation call is judged by arity and by each argument's type against the declaration" {
+    ro lit = " with Emit = effect Emit {\n  note(id str, idx int) -> int => idx\n } {\n"
+    ro (d1, _) = compile_to_c("type Emit effect {\n fn note(id str, idx int) -> int\n}\nfn main() -> () {\n${lit}  ro _a = Emit.note(\"x\", 1, 2)\n }\n}\n", []str.new())
+    assert(d1.len() == 1, messages(d1))
+    assert(messages(d1).contains("effect operation `Emit.note` takes 2 parameter(s), but this call passes 3"), messages(d1))
+    ro (d2, _) = compile_to_c("type Emit effect {\n fn note(id str, idx int) -> int\n}\nfn main() -> () {\n${lit}  ro _a = Emit.note(1, \"x\")\n }\n}\n", []str.new())
+    assert(d2.len() == 2, messages(d2))
+    assert(messages(d2).contains("effect operation `Emit.note` argument 1 is `int`, but the operation declares `str`"), messages(d2))
+    assert(messages(d2).contains("effect operation `Emit.note` argument 2 is `str`, but the operation declares `int`"), messages(d2))
+}
+
+test "D61: a local handler literal's written parameter annotation, return type and parameter mode are judged against the schema" {
+    // (1) The ANNOTATION of the literal -- a separate question from the CALL's
+    // argument type (the test above): this call is well-typed, the literal lies.
+    ro (d1, _) = compile_to_c("type Emit effect {\n fn note(id str, idx int) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(id int, idx int) -> int => idx\n } {\n  ro _a = Emit.note(\"x\", 1)\n }\n}\n", []str.new())
+    assert(d1.len() == 1, messages(d1))
+    assert(messages(d1).contains("handler-literal op `Emit.note` declares parameter `id` as `int`, but the effect's own operation declares `str`"), messages(d1))
+    // A bare name still takes the schema's type.
+    ro (d0, _) = compile_to_c("type Emit effect {\n fn note(id str, idx int) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(_id, idx int) -> int => idx\n } {\n  ro _a = Emit.note(\"x\", 1)\n }\n}\n", []str.new())
+    assert(d0.len() == 0, messages(d0))
+    // (2) The RETURN.
+    ro (d2, _) = compile_to_c("type Emit effect {\n fn note(id str) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(id str) -> str => id\n } {\n  ro _a = Emit.note(\"x\")\n }\n}\n", []str.new())
+    assert(d2.len() == 1, messages(d2))
+    assert(messages(d2).contains("handler-literal op `Emit.note` declares return type `str`, but the effect's own declaration says `int`"), messages(d2))
+    // (3) The MODE, literal side and declaration side -- a local effect only;
+    // both keep the stage's one subset refusal (E5).
+    ro (d3, _) = compile_to_c("type Emit effect {\n fn note(id str) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(mut id str) -> int => 1\n } {\n  ro _a = Emit.note(\"x\")\n }\n}\n", []str.new())
+    assert(d3.len() == 1, messages(d3))
+    assert(messages(d3).contains("effect `Emit` has no runtime pieces"), messages(d3))
+    ro (d4, _) = compile_to_c("type Emit effect {\n fn note(mut id str) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(id str) -> int => 1\n } {\n  ro _a = Emit.note(\"x\")\n }\n}\n", []str.new())
+    assert(d4.len() >= 1, messages(d4))
+    assert(messages(d4).contains("effect `Emit` has no runtime pieces"), messages(d4))
+    // (4) An aggregate parameter is outside the class: the refusal names the effect.
+    ro (d5, _) = compile_to_c("type Emit effect {\n fn note(id []u8) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(id []u8) -> int => 1\n } {\n  ro _a = Emit.note([]u8.new())\n }\n}\n", []str.new())
+    assert(d5.len() >= 1, messages(d5))
+    assert(messages(d5).contains("effect `Emit` has no runtime pieces"), messages(d5))
+}

@@ -25,6 +25,7 @@
 
 module novac.check
 
+import ../sem.{inout_param}
 import ../sem.{is_arg_node, arg_expr_of}
 import ../sem.{c_free_symbol}
 // Which arguments have an observable order (F65) -- the same door the rule and
@@ -71,7 +72,7 @@ fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
     // `bump(5)` writes fewer and is legal. The binding names which rule it is,
     // and it may only do so when the name carries ONE declaration: with two, a
     // message about `by` would be a statement about a candidate nobody chose.
-    if Some(row) = @res.only_row_of(cname) {
+    if Some(row) = @only_free_row(cname) {
         if Some(why) = @binding_refusal(row, key) {
             @report_first_leaf_of(kids, why)
             return
@@ -132,7 +133,7 @@ fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
 fn mode_refusal_msg(p ParamDef, got ArgClass) -> str {
     match p.mode {
         ModeRo => ice_at(
-            "novac/src/check/calls.nv:134",
+            "novac/src/check/calls.nv:135",
             "check: a `ro` parameter's mode never refuses an argument's class (P14)")
         // The RECEIVER of a `mut` method says what the receiver door says
         // (`@refuse_method_call`, methods.nv): one fact, one sentence.
@@ -189,7 +190,7 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
                 }
                 @judge_fresh_in_view(arg, key[at].type_id)
                 return
-            } else if want.mode == ParamMode.ModeMut && @is_value_type(want.type_id) && want.name != RECV_BINDING {
+            } else if inout_param(@ctx, want.type_id, want.mode) && want.name != RECV_BINDING {
                 // A LANGUAGE error, not a subset limit: a `mut` parameter of a
                 // VALUE type is the caller's own storage (D326 revision R3),
                 // and this argument has none to write back into. NOT the
@@ -246,7 +247,7 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
     }
     // Every slot matched, so `fits` refused for a reason the slots cannot
     // explain -- and it judges only the form, the binding and the slots.
-    ice_at("novac/src/check/calls.nv:249", "check: a candidate of the right arity refused with every position matching")
+    ice_at("novac/src/check/calls.nv:250", "check: a candidate of the right arity refused with every position matching")
 }
 
 /// WHY this call does not bind to this declaration -- or `None` when it binds
@@ -854,7 +855,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:856",
+        "novac/src/check/calls.nv:857",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

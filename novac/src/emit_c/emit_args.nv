@@ -15,9 +15,21 @@ module novac.emit_c
 
 import ../tree.{Node, NodeId}
 import ../diag.{ice_at}
-import ../sem.{coerce_shell_symbol}
+import ../sem.{coerce_shell_symbol, inout_param, subst_type, ParamMode, c_type}
 import ../sem.{call_arg_at, raw_row, slot_default_of, no_row, c_callable, row_recv_by_pointer}
 import ../lower.{no_local}
+
+/// A D32 argument passes the address of the caller's place. Receivers
+/// follow D488, and foreign symbols retain their declared ABI.
+fn Emitter @indirect_arg(row FnRow, id NodeId, slot int) -> bool {
+    if raw_row(row) < 0 || @ctx.fns.extern_c(row) { return false }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if slot >= fd.param_cnt || (slot == 0 && fd.has_recv) { return false }
+    ro p = @ctx.fns.params[fd.param_off + slot]
+    if p.mode != ParamMode.ModeMut { return false }
+    ro args = @out.callee_subst_of(id)
+    @ctx.body_ours(row, args) && inout_param(@ctx, subst_type(@ctx, p.type_id, args), p.mode)
+}
 
 /// A call's arguments, in SLOT order, with omitted slots filled from the
 /// declaration.
@@ -56,7 +68,16 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
             // The type matches as written: nothing stands around the value.
         }
         if at < 0 {
-            @emit_slot_default(row, s)
+            if @indirect_arg(row, id, s) {
+                // A default has no caller binding. Give it its own place for this call.
+                ro p = @ctx.fns.params[@ctx.fns.rows[raw_row(row)].param_off + s]
+                ro ct = c_type(@ctx, subst_type(@ctx, p.type_id, @out.callee_subst_of(id)))
+                @body.append("(${ct}[]){ ")
+                @emit_slot_default(row, s)
+                @body.append(" }")
+            } else {
+                @emit_slot_default(row, s)
+            }
         } else if recv_slot && at == 0 {
             ro by_ptr = raw_row(row) >= 0 && row_recv_by_pointer(@ctx, row) // D488: program and shell alike (1654)
             @body.append(if by_ptr { "(&" } else { "" })
@@ -79,6 +100,10 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
                 // the `nova_int` of `never` -- laid down in a local or not, the
                 // door prints the read the same way `@emit_expr` does.
                 @emit_value_at(anode, @arg_slot_ty(id, s))
+            } else if @indirect_arg(row, id, s) {
+                @body.append("(&(")
+                @emit_expr(anode)
+                @body.append("))")
             } else if hl != no_local() {
                 @body.append(@lo.ir.decl_of(hl).name)
             } else {
@@ -101,7 +126,7 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
 /// anything at all would invent a value. So it ices.
 fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     if raw_row(row) < 0 {
-        ice_at("novac/src/emit_c/emit_args.nv:104", "emit_c: a call with no callable row left a slot to a default")
+        ice_at("novac/src/emit_c/emit_args.nv:129", "emit_c: a call with no callable row left a slot to a default")
     } else {
         // A callable row: its declaration is what says the value.
     }
@@ -109,7 +134,7 @@ fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     match slot_default_of(@ctx.fns.params, fd.param_off, s) {
         Some(d) => @emit_expr(d)
         None => ice_at(
-            "novac/src/emit_c/emit_args.nv:111",
+            "novac/src/emit_c/emit_args.nv:136",
             "emit_c: a call left a slot to a default its declaration does not write")
     }
 }

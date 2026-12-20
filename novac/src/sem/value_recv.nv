@@ -29,10 +29,37 @@ import ../builtins.{TypeKind, prim_row, SHARE_ATTR, NO_COPY_ATTR, ZERO_ON_MOVE_A
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 
+/// Is `t` a HEAP type -- a record that is not `value` (a plain record, `Vec`,
+/// `HashMap`), whose `mut` parameter receives the object itself (R6)? A sum's
+/// application (`Option[T]`) names a sum, not a record, and is no heap type.
+export fn is_heap_type(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) { return false }
+    ro k = ctx.tys.kind_of(t)
+    if k != TypeKind.TkRecord && k != TypeKind.TkApp { return false }
+    ro d = decl_of_ty(ctx, t)
+    d.kind == TypeKind.TkRecord && d.shape == RecordShape.Record
+}
+
+/// D32: is this a mutable parameter of VALUE type -- a primitive, a sum, a newtype, a `value` record or
+/// a structural pair -- whose `mut` parameter is the caller's own storage (R3)?
+/// A type parameter, a pointer, an effect, a function type (task 134: its
+/// values are not compiled while closures are refused) or an untyped slot is
+/// neither: no verdict here, the subset's own refusal stands.
+export fn inout_param(ctx Ctx, t TyId, mode ParamMode) -> bool {
+    if mode != ParamMode.ModeMut || t == ctx.prims.unit_id { return false }
+    if !is_ty(t) { return false }
+    ro k = ctx.tys.kind_of(t)
+    if k == TypeKind.TkParam || k == TypeKind.TkInfer || k == TypeKind.TkEffect || k == TypeKind.TkPtr ||
+        k == TypeKind.TkFn {
+        return false
+    }
+    !is_heap_type(ctx, t)
+}
+
 /// D488 R5: the largest `ro @` receiver of a `value` record passed by COPY,
 /// in bytes -- three words. One constant, the oracle's too (it moves to the
 /// same number; until it does it cuts at 16, so 17..24 bytes are not compared).
-export const RECV_COPY_MAX_BYTES = 24
+const RECV_COPY_MAX_BYTES = 24
 
 /// Does a method's receiver of type `t` in mode `m` cross the call by POINTER?
 /// Only a `value` record is asked: a plain record is a GC pointer already.

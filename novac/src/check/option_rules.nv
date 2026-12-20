@@ -35,6 +35,7 @@ import ../names.{DeclId}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{TypeKind, OPTION_SUM, RESULT_SUM}
 import ../sem.{CalleeTarget, VariantRow, raw_vrow, decl_of_ty, decl_index_of_ty, identity_slots, ArgSpec}
+import ../sem.{program_result}
 import ../sem.{FnRow, raw_row, bind_slots, call_arg_at, expr_leaf_name, is_arg_node, c_struct}
 import ../sem.{variant_sum_count, branch_children, call_callee_text, arg_expr_of}
 
@@ -63,7 +64,7 @@ fn Checker @payload_arg_expect(pt TyId, saved TyId, sum_id TyId) -> TyId {
 }
 
 /// When a `Result` instance the shell lacks arrives (`no_shell_instance_msg`).
-const RESULT_ARRIVES = "novac emits no `Result` instance of its own yet (E2-b3)"
+const RESULT_ARRIVES = "a `Result` layout outside the shell needs a concrete program payload (E2-b3)"
 
 /// A variant called with the wrong number of payload values.
 const VARIANT_ARITY_MSG = "this variant takes a different number of payload values than the call gives"
@@ -237,18 +238,15 @@ fn Checker mut @type_generic_variant_call(e Node, kids []Node, v VariantRow, arg
         }
     }
     ro inst = @ctx.tys.app(DeclId(decl_index_of_ty(@ctx, vd.sum_id)), subst)
-    // A `Result` instance is the SHELL's struct (`NovaRes_<T>_<E>`, interop --
-    // emit_applied_sum.nv): novac emits none of its own, so an instance the
-    // shell does not carry is refused by its name here, never printed as a
-    // type nothing declares (`Ok("x")` for a `Result[str, int]`).
-    // A static owner proof consumes the typed variant without generating C.
-    // The emit path never sets owner_proven and still requires the shell ABI.
-    if td.name == RESULT_SUM && !@owner_proven && !@ctx.c_name_body_defined(c_struct(@ctx, inst)) {
+    // The shell cannot have met the program's payload declarations.
+    // Check layout availability before promising a constructor in C.
+    if td.name == RESULT_SUM && !@owner_proven && !program_result(@ctx, inst) &&
+       !@ctx.c_name_body_defined(c_struct(@ctx, inst)) {
         ro inst_c = c_struct(@ctx, inst)
         @report_first_leaf_of(kids, no_shell_instance_msg(RESULT_SUM, "`${inst_c}`", RESULT_ARRIVES))
         return
     } else {
-        // Option (novac spells its instances) or a Result the shell carries.
+        // The instance has a definition, or the owner proof needs no C.
     }
     @record(e, inst)
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeVariant(v), subst, identity_slots(args.len()))

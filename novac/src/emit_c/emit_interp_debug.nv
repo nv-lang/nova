@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/emit_c/emit_interp_debug.nv -- a `${expr:?}` slot through Debug.
+//
+// Donor: the runtime entries and their default arguments are the oracle's
+//        own bare-interpolation calls (emit_c.rs, Plan 208, step 4R: a str
+//        and a char go to the `*_debug_display_spec` siblings, int/f64/f32/
+//        bool to the same entries as Display), read for the BYTES of the
+//        behaviour; the `Option` shape is the std body's (protocols.nv:
+//        `Some(` v `)` / `None`), spelled inline because the shell carries
+//        no instance of it.
+// Role: backend A (layer 11) -- renders the checker's decision
+//       (`check/interp_debug.nv`); decides nothing.
+// Used by: emit_c/emit_interp.nv (one slot of the builder chain).
+// Guarded by: check/interp_debug_test.nv (the admitted set, at the checker),
+//             the i116 probes (stdout), check-novac-ice-messages.
+//
+// INTEROP, named as such: `nova_fn_7runtime14string_builder22str_debug_
+// display_spec` and `...23char_debug_display_spec`, spelled as the shell
+// carries them (c_shell_display), gone when novac emits the prelude itself.
+
+module novac.emit_c
+
+import ../sem.{Ctx, prim_row_of, quoted_fragment_c_text, escaped_byte_len}
+import ../sem.{c_shell_display, option_payload, c_type}
+import ../builtins.{BuiltinType}
+import ../types.{TyId}
+import ../tree.{Node}
+import ../diag.{ice_at}
+
+/// One Debug slot, appended to `sb`: a primitive through its Debug route,
+/// `Option[primitive]` through the std body's shape.
+fn Emitter mut @emit_debug_slot(c Node, t TyId, sb str) -> () {
+    match prim_row_of(@ctx.tys, t) {
+        Some(row) => {
+            ro call = debug_call_of(@ctx, row)
+            @body.append("    ${call.head}(${sb}, ${call.cast}(")
+            @emit_expr(c)
+            @body.append(")${call_suffix(call)});\n")
+        }
+        None => {
+            match prim_row_of(@ctx.tys, option_payload(@ctx, t)) {
+                Some(prow) => @emit_debug_option(c, t, prow, sb)
+                None => ice_at(
+                    "novac/src/emit_c/emit_interp_debug.nv:43",
+                    "emit_c: a Debug slot of a type the checker's debug judge did not admit reached the emitter")
+            }
+        }
+    }
+}
+
+/// `Option[primitive]` under Debug: the value is read ONCE into a temporary
+/// (the slot's expression may be a call), then `Some(` payload `)` when the
+/// tag is Some, `None` otherwise -- the std body (`protocols.nv`), spelled
+/// here because the oracle emits it as a monomorphic instance it registers
+/// itself (`Nova_Option_method_debug_<T>`), a symbol the shell does not
+/// carry. The payload goes through ITS Debug route, a primitive's.
+fn Emitter mut @emit_debug_option(c Node, t TyId, prow BuiltinType, sb str) -> () {
+    ro tmp = "_novac_idb_t${@fresh_uniq()}"
+    @body.append("    ${c_type(@ctx, t)} ${tmp} = ")
+    @emit_expr(c)
+    @body.append(";\n")
+    @print_if_head(false)
+    @body.append("${@option_some_test(t, tmp)}) {\n")
+    @append_debug_lit(sb, "Some(")
+    ro call = debug_call_of(@ctx, prow)
+    @body.append("        ${call.head}(${sb}, ${call.cast}(${tmp}.value)${call_suffix(call)});\n")
+    @append_debug_lit(sb, ")")
+    @body.append("    } else {\n")
+    @append_debug_lit(sb, "None")
+    @body.append("    }\n")
+}
+
+/// A literal piece of the Debug shape, appended the way a fragment is.
+fn Emitter mut @append_debug_lit(sb str, text str) -> () {
+    @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
+    @body.append(quoted_fragment_c_text(text))
+    @body.append("\", .len=${escaped_byte_len(text)}});\n")
+}
+
+/// WHICH runtime entry a primitive takes under Debug, and with which default
+/// arguments -- the oracle's bare-interpolation call for each family:
+///  * str and char DIFFER from Display (quoted, escaped): the
+///    `*_debug_display_spec` siblings;
+///  * int, both floats and bool ARE their Display (D229 section 5): the
+///    same call `display_call_of` spells, asked through that door.
+fn debug_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
+    match row.family {
+        PfStr => DisplayCall { head: c_shell_display(ctx, "22str_debug_display_spec"), cast: "",
+                               tail: "((nova_int)0LL), false, ((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U)" }
+        PfChar => DisplayCall { head: c_shell_display(ctx, "23char_debug_display_spec"), cast: "",
+                                tail: "((nova_int)0LL), nova_make_Align_Left(), (nova_char)(32U)" }
+        PfInt => display_call_of(ctx, row)
+        PfFloat => display_call_of(ctx, row)
+        PfBool => display_call_of(ctx, row)
+        PfUnit => ice_at(
+            "novac/src/emit_c/emit_interp_debug.nv:95",
+            "emit_c: a unit Debug slot passed the checker")
+        PfAny => ice_at(
+            "novac/src/emit_c/emit_interp_debug.nv:98",
+            "emit_c: an any Debug slot passed the checker")
+        PfNever => ice_at(
+            "novac/src/emit_c/emit_interp_debug.nv:101",
+            "emit_c: a never Debug slot passed the checker")
+    }
+}

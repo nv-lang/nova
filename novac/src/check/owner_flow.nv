@@ -281,12 +281,19 @@ fn direct_output_exit(body Node) -> bool {
     true
 }
 
-/// Mark a direct cleanup only when no program binding can shadow the printer.
+/// Register only after checking both the exits and the binding of each printer.
 fn Checker mut @note_direct_defers(d Node, decls []Node) -> () {
     for c in branch_children(d) {
-        if c.kind_of() != NodeKind.Block || !direct_output_exit(c) { continue }
-        // This straight-line proof admits no local bindings, receivers,
-        // parameter shadowing or program replacements of either printer.
+        if c.kind_of() != NodeKind.Block { continue }
+        mut scopes = []Node.new()
+        if direct_output_exit(c) {
+            scopes.push(c)
+        } else if !closed_output_scopes(c, scopes) || scopes.len() == 0 {
+            continue
+        } else {
+            // Every registered deferred block has a single fallthrough exit.
+        }
+        // No local bindings, receivers, parameter shadowing or program replacements.
         if Some(row) = decl_fn_row(d, @ctx) {
             ro fd = @ctx.fns.rows[raw_row(row)]
             if fd.param_cnt != 0 || fd.has_recv || fd.tparam_cnt != 0 { return }
@@ -301,13 +308,44 @@ fn Checker mut @note_direct_defers(d Node, decls []Node) -> () {
                 // No callable row for this declaration.
             }
         }
-        @chan.direct_cleanup_blocks.push(c.id_of())
-        for st in branch_children(c) {
-            if st.kind_of() != NodeKind.DeferStmt { continue }
-            @entry_defers.push(st.id_of())
+        for scope in scopes {
+            @chan.direct_cleanup_blocks.push(scope.id_of())
+            for st in branch_children(scope) {
+                if st.kind_of() != NodeKind.DeferStmt { continue }
+                @entry_defers.push(st.id_of())
+            }
         }
-        return
     }
+}
+
+/// Prove D90 fallthrough for nested lexical scopes. Every action must be a
+/// literal print or a block of the same kind. A failing proof discards the
+/// whole list before the checker can accept even the first registration.
+fn closed_output_scopes(block Node, mut scopes []Node) -> bool {
+    ro b = branch_children(block)
+    mut has_defer = false
+    for i in 1..b.len() - 1 {
+        ro st = b[i]
+        if st.kind_of() == NodeKind.Block {
+            if !closed_output_scopes(st, scopes) { return false }
+            continue
+        }
+        if st.kind_of() == NodeKind.Call && cleanup_output_call(branch_children(st)) { continue }
+        if st.kind_of() != NodeKind.DeferStmt { return false }
+        ro d = branch_children(st)
+        if d.len() != 2 || d[1].kind_of() != NodeKind.Block { return false }
+        ro actions = branch_children(d[1])
+        if actions.len() < 3 { return false }
+        for j in 1..actions.len() - 1 {
+            if actions[j].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(actions[j])) {
+                return false
+            }
+        }
+        has_defer = true
+    }
+    if !has_defer { return true }
+    scopes.push(block)
+    true
 }
 
 /// Record the contiguous cleanup prefix of an entry block.

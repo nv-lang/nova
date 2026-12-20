@@ -264,8 +264,7 @@ export type CheckOut {
     local_effects []str /// D441 local schemas whose native dispatchers this unit owns
     pool_rows []FnRow /// Checked scalar calls dispatched to the runtime pool.
     direct_cleanup_blocks []NodeId /// D90 leading outputs before a single literal return
-    record_types []TyId /// Concrete record layouts required by constructors in this body.
-    error_types []TyId /// Concrete error layouts required by throw sites and handlers.
+    layout_types []TyId /// Concrete layouts required by constructors, throws and handlers.
     dedicated_rows []FnRow /// D441 direct entries with an isolated invocation frame
     selected_fns []FnRow /// callable rows admitted by the checker's one target-filtered FnIndex
     types []TyId /// resolved_types: NodeId -> interned type id; `no_ty()` = not recorded.
@@ -350,8 +349,8 @@ export fn CheckOut.new(node_count int) -> CheckOut {
         embed_at.push(0 - 1)
     }
     CheckOut { entry: no_row(), local_effects: []str.new(), pool_rows: []FnRow.new(),
-               direct_cleanup_blocks: []NodeId.new(), dedicated_rows: []FnRow.new(), error_types: []TyId.new(),
-               record_types: []TyId.new(), selected_fns: []FnRow.new(), types, res, implicit, subst_args: []TyId.new(),
+               direct_cleanup_blocks: []NodeId.new(), dedicated_rows: []FnRow.new(), layout_types: []TyId.new(),
+               selected_fns: []FnRow.new(), types, res, implicit, subst_args: []TyId.new(),
                arg_slots: []SlotBind.new(), contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
@@ -486,7 +485,7 @@ export fn CheckOut @capture_binding(c CaptureRow) -> int {
     for i in 0..@captures.len() {
         if @captures[i].lit == c.lit && @captures[i].bind_row == c.bind_row { return @capture_binding_ids[i] }
     }
-    ice_at("novac/src/sem/channel.nv:489", "sem: a capture is absent from its binding snapshot")
+    ice_at("novac/src/sem/channel.nv:488", "sem: a capture is absent from its binding snapshot")
 }
 
 /// The capture a Name read is, or None when it reads an ordinary binding.
@@ -634,12 +633,12 @@ export fn CheckOut mut @record_callee(id NodeId, target CalleeTarget, subst []Ty
         Callee(prev) => assert(same_target(prev.target, target),
             "sem: a call was resolved twice to different targets")
         Subst(_) => ice_at(
-            "novac/src/sem/channel.nv:636",
+            "novac/src/sem/channel.nv:635",
             "sem: record_callee on a node already recorded as an instantiation")
         Const(_) => ice_at(
-            "novac/src/sem/channel.nv:639",
+            "novac/src/sem/channel.nv:638",
             "sem: record_callee on a node already recorded as a constant")
-        Contract(_) => ice_at("novac/src/sem/channel.nv:642", "sem: record_callee on a node carrying a contract note")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:641", "sem: record_callee on a node carrying a contract note")
     }
     // The call's decision is the WHOLE answer: which row, and with which type
     // arguments. rustc keeps the same two facts about one node (type_dependent
@@ -660,12 +659,12 @@ export fn CheckOut mut @record_contract(id NodeId, display str, src_line int) ->
 {
     match @res[raw_node(id)] {
         Unresolved => {}
-        Contract(_) => ice_at("novac/src/sem/channel.nv:663", "sem: record_contract on a node already carrying a note")
-        Callee(_) => ice_at("novac/src/sem/channel.nv:664", "sem: record_contract on a node recorded as a call")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:662", "sem: record_contract on a node already carrying a note")
+        Callee(_) => ice_at("novac/src/sem/channel.nv:663", "sem: record_contract on a node recorded as a call")
         Subst(_) => ice_at(
-            "novac/src/sem/channel.nv:665",
+            "novac/src/sem/channel.nv:664",
             "sem: record_contract on a node recorded as an instantiation")
-        Const(_) => ice_at("novac/src/sem/channel.nv:668", "sem: record_contract on a node recorded as a constant")
+        Const(_) => ice_at("novac/src/sem/channel.nv:667", "sem: record_contract on a node recorded as a constant")
     }
     ro idx = @contract_notes.len()
     @contract_notes.push(ContractNote { display, src_line })
@@ -695,10 +694,10 @@ export fn CheckOut mut @record_subst(id NodeId, args []TyId) -> ()
     // instantiation at once" is not a state to forbid -- it does not exist.
     match @res[raw_node(id)] {
         Unresolved => {}
-        Callee(_) => ice_at("novac/src/sem/channel.nv:698", "sem: record_subst on a node already recorded as a call")
-        Subst(_) => ice_at("novac/src/sem/channel.nv:699", "sem: record_subst twice on one node")
-        Const(_) => ice_at("novac/src/sem/channel.nv:700", "sem: record_subst on a node already recorded as a constant")
-        Contract(_) => ice_at("novac/src/sem/channel.nv:701", "sem: record_subst on a node carrying a contract note")
+        Callee(_) => ice_at("novac/src/sem/channel.nv:697", "sem: record_subst on a node already recorded as a call")
+        Subst(_) => ice_at("novac/src/sem/channel.nv:698", "sem: record_subst twice on one node")
+        Const(_) => ice_at("novac/src/sem/channel.nv:699", "sem: record_subst on a node already recorded as a constant")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:700", "sem: record_subst on a node carrying a contract note")
     }
     ro arg_off = @subst_args.len()
     @subst_args.append(args)
@@ -744,11 +743,11 @@ export fn CheckOut @callee_of(id NodeId) -> CalleeRef
     match @res[raw_node(id)] {
         Callee(c) => c
         Unresolved => ice_at(
-            "novac/src/sem/channel.nv:746",
+            "novac/src/sem/channel.nv:745",
             "sem: callee_of on a node with nothing recorded — a hole in the channel")
-        Subst(_) => ice_at("novac/src/sem/channel.nv:749", "sem: callee_of on a node recorded as an instantiation")
-        Const(_) => ice_at("novac/src/sem/channel.nv:750", "sem: callee_of on a node recorded as a constant")
-        Contract(_) => ice_at("novac/src/sem/channel.nv:751", "sem: callee_of on a node carrying a contract note")
+        Subst(_) => ice_at("novac/src/sem/channel.nv:748", "sem: callee_of on a node recorded as an instantiation")
+        Const(_) => ice_at("novac/src/sem/channel.nv:749", "sem: callee_of on a node recorded as a constant")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:750", "sem: callee_of on a node carrying a contract note")
     }
 }
 
@@ -783,7 +782,7 @@ export fn CheckOut mut @record_implicit(id NodeId, target CalleeTarget, subst []
         Callee(prev) => assert(same_target(prev.target, target),
             "sem: an implicit call was resolved twice to different targets")
         Subst(_) | Const(_) | Contract(_) => ice_at(
-            "novac/src/sem/channel.nv:785",
+            "novac/src/sem/channel.nv:784",
             "sem: the implicit table holds calls only -- a non-call arm was written into it")
     }
     ro subst_off = @subst_args.len()
@@ -803,10 +802,10 @@ export fn CheckOut @implicit_of(id NodeId) -> CalleeRef
     match @implicit[raw_node(id)] {
         Callee(c) => c
         Unresolved => ice_at(
-            "novac/src/sem/channel.nv:805",
+            "novac/src/sem/channel.nv:804",
             "sem: implicit_of on a node with nothing recorded -- a hole in the channel")
         Subst(_) | Const(_) | Contract(_) => ice_at(
-            "novac/src/sem/channel.nv:808",
+            "novac/src/sem/channel.nv:807",
             "sem: the implicit table holds calls only -- a non-call arm was read from it")
     }
 }
@@ -864,19 +863,19 @@ export fn CalleeRef @callable_row() -> FnRow {
     match @target {
         CalleeFn(r) => r
         CalleeVariant(_) => ice_at(
-            "novac/src/sem/channel.nv:866",
+            "novac/src/sem/channel.nv:865",
             "sem: the callable row of a variant reference — a variant row is not a callable row")
         CalleeCtor(_) => ice_at(
-            "novac/src/sem/channel.nv:869",
+            "novac/src/sem/channel.nv:868",
             "sem: the callable row of a construction — a type id is not a callable row")
         CalleeSynthDisplay(_) => ice_at(
-            "novac/src/sem/channel.nv:872",
+            "novac/src/sem/channel.nv:871",
             "sem: the callable row of a SYNTHESIZED display — the program wrote no function, so no row exists; ask `synth_display_type` instead")
         CalleeEffectOp(_) => ice_at(
-            "novac/src/sem/channel.nv:875",
+            "novac/src/sem/channel.nv:874",
             "sem: the callable row of an effect operation -- the shell's dispatcher serves it; ask `effect_op_of` instead")
         CalleeLocal(_) => ice_at(
-            "novac/src/sem/channel.nv:878",
+            "novac/src/sem/channel.nv:877",
             "sem: the callable row of a local fn callee -- a local has no declaration row; ask `local_fn_type` instead (door A)")
     }
 }
@@ -934,12 +933,12 @@ export fn CheckOut @callee_slots_of(id NodeId) -> ro []SlotBind
 {
     ro cr = match @res[raw_node(id)] {
         Callee(c) => c
-        Unresolved => ice_at("novac/src/sem/channel.nv:937", "sem: callee_slots_of on a node with nothing recorded")
+        Unresolved => ice_at("novac/src/sem/channel.nv:936", "sem: callee_slots_of on a node with nothing recorded")
         Subst(_) => ice_at(
-            "novac/src/sem/channel.nv:938",
+            "novac/src/sem/channel.nv:937",
             "sem: callee_slots_of on a node recorded as an instantiation")
-        Const(_) => ice_at("novac/src/sem/channel.nv:941", "sem: callee_slots_of on a node recorded as a constant")
-        Contract(_) => ice_at("novac/src/sem/channel.nv:942", "sem: callee_slots_of on a node carrying a contract note")
+        Const(_) => ice_at("novac/src/sem/channel.nv:940", "sem: callee_slots_of on a node recorded as a constant")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:941", "sem: callee_slots_of on a node carrying a contract note")
     }
     @slots_of_ref(cr)
 }
@@ -956,12 +955,12 @@ export fn CheckOut @callee_subst_of(id NodeId) -> ro []TyId
 {
     ro cr = match @res[raw_node(id)] {
         Callee(c) => c
-        Unresolved => ice_at("novac/src/sem/channel.nv:959", "sem: callee_subst_of on a node with nothing recorded")
+        Unresolved => ice_at("novac/src/sem/channel.nv:958", "sem: callee_subst_of on a node with nothing recorded")
         Subst(_) => ice_at(
-            "novac/src/sem/channel.nv:960",
+            "novac/src/sem/channel.nv:959",
             "sem: callee_subst_of on a node recorded as an instantiation")
-        Const(_) => ice_at("novac/src/sem/channel.nv:963", "sem: callee_subst_of on a node recorded as a constant")
-        Contract(_) => ice_at("novac/src/sem/channel.nv:964", "sem: callee_subst_of on a node carrying a contract note")
+        Const(_) => ice_at("novac/src/sem/channel.nv:962", "sem: callee_subst_of on a node recorded as a constant")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:963", "sem: callee_subst_of on a node carrying a contract note")
     }
     @subst_of_ref(cr)
 }
@@ -974,11 +973,11 @@ export fn CheckOut @subst_of(id NodeId) -> ro []TyId
     ro sr = match @res[raw_node(id)] {
         Subst(s) => s
         Unresolved => ice_at(
-            "novac/src/sem/channel.nv:976",
+            "novac/src/sem/channel.nv:975",
             "sem: subst_of on a node with nothing recorded — a hole in the channel")
-        Callee(_) => ice_at("novac/src/sem/channel.nv:979", "sem: subst_of on a node recorded as a call")
-        Const(_) => ice_at("novac/src/sem/channel.nv:980", "sem: subst_of on a node recorded as a constant")
-        Contract(_) => ice_at("novac/src/sem/channel.nv:981", "sem: subst_of on a node carrying a contract note")
+        Callee(_) => ice_at("novac/src/sem/channel.nv:978", "sem: subst_of on a node recorded as a call")
+        Const(_) => ice_at("novac/src/sem/channel.nv:979", "sem: subst_of on a node recorded as a constant")
+        Contract(_) => ice_at("novac/src/sem/channel.nv:980", "sem: subst_of on a node carrying a contract note")
     }
     // A VIEW into the pool, not a copy: the arguments live once (nv-coding-style
     // section 18a; a counted push loop here would allocate per question).

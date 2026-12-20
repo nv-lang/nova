@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT v=2 v=2
+// EXPECT_STDOUT c=13 v=3
+
+module standalone.d326_inout_methods
+
+type Box {
+    width int
+}
+
+fn Box.grow(mut v int) -> int {
+    v += 1
+    v
+}
+
+type Counter {
+    value int
+}
+
+fn Counter mut @add_to(mut v int) -> () {
+    v += 1
+    @value += v
+}
+
+fn main() Io {
+    mut v = 1
+    println("v=${Box.grow(v)} v=${v}")
+    mut c = Counter { value: 10 }
+    c.add_to(v)
+    println("c=${c.value} v=${v}")
+}

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: emit concrete program Result instances with the shell's ABI.
+// Donor: the Result union and typed error metadata in shell.tpl.c.
+// Used by: emit_decls.nv before signatures and instance bodies.
+// Guarded by: the D85 Result propagation fixtures.
+
+module novac.emit_c
+
+import ../types.{TyId}
+import ../names.{NameTable}
+import ../sem.{VariantRow, raw_vrow, coalesce_ok_variant, result_err_variant}
+import ../sem.{c_type, c_struct, c_instance_maker, c_shell_tag}
+
+/// Result names are shared across units. Deduplicate within each unit too.
+fn Emitter @note_result_layout(t TyId, mut by_name NameTable, mut results []TyId) -> () {
+    ro name = c_struct(@ctx, t)
+    if @ctx.c_name_body_defined(name) { return }
+    if by_name.find(name) >= 0 { return }
+    by_name.put(name, results.len())
+    results.push(t)
+}
+
+/// A field may hold the pointer before its payload declaration.
+fn Emitter mut @emit_result_forward(t TyId) -> () {
+    ro name = c_struct(@ctx, t)
+    @body.append("typedef struct ${name} ${name};\n")
+}
+
+/// Both variants carry one payload. The error metadata starts empty even
+/// when the active variant is Err: there is no boxed payload in this layout.
+fn Emitter mut @emit_result_layout(t TyId) -> () {
+    ro name = c_struct(@ctx, t)
+    ro ok = coalesce_ok_variant(@ctx, t)
+    ro err = result_err_variant(@ctx, t)
+    ro a = c_type(@ctx, @ctx.tys.arg(t, 0))
+    ro b = c_type(@ctx, @ctx.tys.arg(t, 1))
+    @open_once(name)
+    @body.append("struct ${name} { int tag; union { ")
+    @body.append("struct { ${a} _0; } ${@ctx.variant_rows[raw_vrow(ok)].name}; ")
+    @body.append("struct { ${b} _0; } ${@ctx.variant_rows[raw_vrow(err)].name}; ")
+    @body.append("} payload; void* err_typed_payload; NovaTypeId err_typed_type_id; };\n")
+    @emit_result_maker(t, name, ok, a)
+    @emit_result_maker(t, name, err, b)
+    @close_once()
+}
+
+/// The written constructor and the propagated error share this maker.
+fn Emitter mut @emit_result_maker(t TyId, name str, v VariantRow, payload str) -> () {
+    ro maker = c_instance_maker(@ctx, t, v)
+    ro variant = @ctx.variant_rows[raw_vrow(v)].name
+    @body.append("static inline ${name}* ${maker}(${payload} x) {\n")
+    @body.append("    ${name}* r = (${name}*)nova_alloc(sizeof(${name}));\n")
+    @body.append("    r->tag = ${c_shell_tag(@ctx, v)};\n")
+    @body.append("    r->payload.${variant}._0 = x;\n")
+    @body.append("    r->err_typed_payload = NULL; r->err_typed_type_id = NOVA_TID_NONE;\n")
+    @body.append("    return r;\n}\n")
+}

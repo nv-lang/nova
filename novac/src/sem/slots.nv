@@ -312,7 +312,7 @@ const QUOTE_BYTE u8 = 0x22 // "
 /// calls by the declaration's LITERAL name (D282 rule 3)? Asked of a row's
 /// registration (collect, harvest) so every later reader -- the call site's
 /// spelling, the prototype walk -- holds ONE fact, not three readings.
-export fn is_extern_c(kids []Node) -> bool {
+fn is_extern_c(kids []Node) -> bool {
     match extern_abi_at(kids) {
         Some(a) => a == "C"
         None => false
@@ -440,7 +440,7 @@ export fn bind_mode_at(kids []Node) -> ParamMode {
 /// the qualifier between the type reference and the `@`. A declaration with no
 /// receiver has no receiver mode, and `ModeRo` is the honest answer -- the
 /// caller only asks when `has_recv`.
-export fn recv_mode_at(kids []Node) -> ParamMode {
+fn recv_mode_at(kids []Node) -> ParamMode {
     for c in kids {
         if c.kind_of() != NodeKind.Recv { continue }
         return mode_after_first_ident(branch_children(c))

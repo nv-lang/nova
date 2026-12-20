@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT a
+// EXPECT_STDOUT b
+// EXPECT_STDOUT c
+// EXPECT_STDOUT nested
+// EXPECT_STDOUT x
+// EXPECT_STDOUT y1
+// EXPECT_STDOUT y2
+// EXPECT_STDOUT d
+// EXPECT_STDOUT last
+
+module standalone.d90_defer_nested_order
+
+fn main() Io {
+    defer { println( "last" ) }
+    println("a")
+    {
+        defer { println("y1") println("y2") }
+        println("b")
+        defer { println("x") }
+        { defer { println("nested") } println("c") }
+    }
+    println("d")
+}

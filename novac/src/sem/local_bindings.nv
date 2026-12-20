@@ -13,6 +13,7 @@ export type BindingDef value {
     site NodeId /// the source declaration or pattern site
     scope NodeId /// the lexical source scope containing the binding
     name str /// the source spelling before C sanitization
+    indirect bool /// D32 value parameter backed by the caller's storage
     source_name_id int /// canonical source spelling identity in CheckOut.binding_names (NsLocals)
 }
 
@@ -29,7 +30,8 @@ export type BindingAlias value {
 }
 
 /// Record a scope-row alias, reusing the identity of identical source binding metadata.
-export fn CheckOut mut @record_binding(owner NodeId, site NodeId, scope NodeId, row int, name str) -> int
+export fn CheckOut mut @record_binding(owner NodeId, site NodeId, scope NodeId, row int, name str,
+                                    indirect bool = false) -> int
     requires is_node(owner) && raw_node(owner) < @types.len(), "sem: channel binding owner outside this file's id space"
     requires is_node(site) && raw_node(site) < @types.len(), "sem: channel binding site outside this file's id space"
     requires is_node(scope) && raw_node(scope) < @types.len(), "sem: channel binding scope outside this file's id space"
@@ -39,7 +41,8 @@ export fn CheckOut mut @record_binding(owner NodeId, site NodeId, scope NodeId, 
     ro at = @binding_of(owner, row)
     if at >= 0 {
         ro prev = @binding_defs[at]
-        assert(prev.site == site && prev.scope == scope && prev.source_name_id == source_name_id,
+        assert(prev.site == site && prev.scope == scope && prev.source_name_id == source_name_id &&
+               prev.indirect == indirect,
             "sem: a binding was recorded twice with different metadata")
         return at
     }
@@ -53,7 +56,7 @@ export fn CheckOut mut @record_binding(owner NodeId, site NodeId, scope NodeId, 
     }
     if identity < 0 {
         identity = @binding_defs.len()
-        @binding_defs.push(BindingDef { owner, site, scope, name, source_name_id })
+        @binding_defs.push(BindingDef { owner, site, scope, name, source_name_id, indirect })
         @binding_next.push(first)
         mut binding_site = @binding_sites[bucket]
         binding_site.by_name.put(name, identity)

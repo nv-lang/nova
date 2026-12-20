@@ -4,7 +4,8 @@
 // simply follows the children; nothing here needed a pattern beyond the walk.
 // Role: the hoist's InterpStr arm builds here; the expression site prints
 // the temporary this door answers.
-// Used by: emit_c.nv's hoist walker, and nothing else.
+// Used by: emit_c.nv's hoist walker, and nothing else. A slot written `:?`
+// goes through the sibling door, emit_interp_debug.nv.
 // Guarded by: check-novac-differential.sh (corpus carriers interp_name and
 // the I2 ones), the subset_test.nv holder (asserts the chain's C shapes),
 // and check-novac-emitted-names.py holds the name spaces.
@@ -20,7 +21,7 @@
 module novac.emit_c
 
 import ../sem.{Ctx, CheckOut, branch_children, leaf_text, leaf_kind, escaped_byte_len}
-import ../sem.{quoted_fragment_c_text, is_expr_kind, prim_row_of}
+import ../sem.{quoted_fragment_c_text, is_expr_kind, prim_row_of, debug_spec_at}
 import ../builtins.{BuiltinType, FMT_BARE_C}
 import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, is_value_record}
 import ../sem.{c_method_symbol}
@@ -82,13 +83,19 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
             } else {
                 // A value: displayed by its carrier below.
             }
+            ro slot_t = @out.type_of(c.id_of())
+            // THE DEBUG SLOT (`${expr:?}`, D229): its own route
+            // (`emit_interp_debug.nv`), never the Display ones below.
+            if debug_spec_at(kids, fi) {
+                @emit_debug_slot(c, slot_t, sb)
+                continue
+            }
             // ONE DOOR PER SLOT, keyed by the universe row of the slot's carrier
             // (wave B1a, 274.7): the runtime's `*_display_spec` family has an
             // entry per primitive family, and the checker admitted only what
             // that family covers. Until 2026-09-05 everything that was not `str`
             // was cast to `nova_int` and sent to the int entry -- `${1.5}` came
             // out as `1`.
-            ro slot_t = @out.type_of(c.id_of())
             match prim_row_of(@ctx.tys, slot_t) {
                 Some(row) => {
                     ro call = display_call_of(@ctx, row)
@@ -258,7 +265,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
     @body.append("(\", .len=${escaped_byte_len(td.name) + 1}});\n")
     match field_range_of(td) {
         None => ice_at(
-            "novac/src/emit_c/emit_interp.nv:260",
+            "novac/src/emit_c/emit_interp.nv:267",
             "emit: a synthesized display for a type with no field rows -- the judge admits a record with at least one field")
         Some((first, cnt)) => {
             for i in 0..cnt {
@@ -270,7 +277,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
                 ro fd = @ctx.fields.rows[raw_frow(first) + i]
                 match prim_row_of(@ctx.tys, fd.type_id) {
                     None => ice_at(
-                        "novac/src/emit_c/emit_interp.nv:272",
+                        "novac/src/emit_c/emit_interp.nv:279",
                         "emit: a synthesized display over a non-primitive field -- the judge admits primitives only")
                     Some(row) => {
                         ro call = display_call_of(@ctx, row)
@@ -330,10 +337,10 @@ fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
             DisplayCall { head: c_shell_display(ctx, "16int_display_spec"), cast: "(nova_int)",
                           tail: "((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
-        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:333", "emit_c: a unit interpolation slot passed the checker")
-        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:334", "emit_c: an any interpolation slot passed the checker")
+        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:340", "emit_c: a unit interpolation slot passed the checker")
+        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:341", "emit_c: an any interpolation slot passed the checker")
         PfNever => ice_at(
-            "novac/src/emit_c/emit_interp.nv:335",
+            "novac/src/emit_c/emit_interp.nv:342",
             "emit_c: a never interpolation slot reached the display door -- the slot door prints it as a statement")
     }
 }

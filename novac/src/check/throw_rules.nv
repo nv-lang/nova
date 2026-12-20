@@ -77,7 +77,7 @@ fn Checker mut @push_throw_keys(kids []Node) -> () {
         }
         ro err = @ctx.tys.arg(applied, 0)
         @scope.fail_keys.push(err)
-        if @throw_payload(err) { @chan.error_types.push(err) } else { continue }
+        if @throw_payload(err) { @chan.layout_types.push(err) } else { continue }
     }
 }
 
@@ -203,7 +203,7 @@ fn Checker mut @type_throw(st Node) -> () {
         @reject_first_leaf_of(kids, "throw would copy a pinned value into the failure frame (D488)")
         return
     }
-    @chan.error_types.push(have)
+    @chan.layout_types.push(have)
     mut accepted = broad
     for key_at in @scope.fail_base..@scope.fail_keys.len() {
         ro key = @scope.fail_keys[key_at]

@@ -509,7 +509,7 @@ fn Checker mut @judge_record_ctor(ctor Node, vtype TyId) -> () {
         // A plain or value record: the brace form is its construction.
     }
     if is_ty(vtype) && @ctx.tys.kind_of(vtype) == TypeKind.TkApp && @ctx.tys.is_concrete(vtype) {
-        @chan.record_types.push(vtype)
+        @chan.layout_types.push(vtype)
     } else {
         // Plain records have declarations. Generic bodies wait for substitution.
     }

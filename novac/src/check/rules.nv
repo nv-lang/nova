@@ -28,7 +28,8 @@ import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics
 import ../sem.{contains_call}
 import ../sem.{decl_of_ty, decl_name_at, DeclShape, RecordShape, shape_of_decl, shape_of_record_decl}
 import ../sem.{branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind, expr_leaf_name}
-import ../sem.{generic_bounds, effect_marker_of, is_int_prim, c_ident, effect_op_dispatcher_c}
+import ../sem.{generic_bounds, effect_marker_of, is_int_prim, is_scalar_prim, c_ident, effect_op_dispatcher_c}
+import ../sem.{param_mode_at, ParamMode}
 import ../sem.{effect_slot_c, effect_vtable_c}
 import ../sem.{is_arg_node, is_collection_head}
 import ../sem.{ret_is_unit, param_default_slot, interp_slices}
@@ -582,8 +583,12 @@ fn Checker mut @report_if_misplaced_generics(kids []Node) -> () {
     }
 }
 
-/// The owner walk resolves installed operations without arguments. Keep
-/// their ABI scalar until it can also prove argument and aggregate transfer.
+/// The owner walk follows an operation's actuals into the installed body by
+/// position, so an ARGUMENT is proven when it is a scalar the C wire carries
+/// by value: `is_scalar_prim` reads the family off the one universe table
+/// (int of any width, f32/f64, bool, char, str). An aggregate, a slice or a
+/// pointer still has no transfer proof -- its refusal stays where it was.
+/// The RETURN stays `int`/`bool`/`()`: no heap value leaves a handler here.
 fn Checker @native_effect(name str) -> bool {
     if !@owner_native && @chan.dedicated_rows.len() != 0 { return false }
     ro schema = match @ctx.effects.def_of(name) {
@@ -602,7 +607,7 @@ fn Checker @native_effect(name str) -> bool {
         if !is_ty(op.ret_id) { return false }
         for j in 0..op.param_cnt {
             ro ty = @ctx.effects.op_params[op.param_off + j]
-            if !is_ty(ty) || !is_int_prim(@ctx.tys, ty) { return false }
+            if !is_ty(ty) || !is_scalar_prim(@ctx.tys, ty) { return false }
         }
         if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
             !is_int_prim(@ctx.tys, op.ret_id) { return false }
@@ -615,6 +620,22 @@ fn Checker @native_effect(name str) -> bool {
     true
 }
 
+/// Does an operation of this declaration give a PARAMETER a mode other than
+/// `ro`? The schema keeps a parameter's TYPE, never its mode: a `mut` (or
+/// `consume`) word on an operation parameter promises the caller a write-back
+/// (or a move) the by-value wire of a LOCAL effect does not perform, so the
+/// effect stays outside the subset, under the stage's one refusal (E5).
+fn effect_decl_has_mode(decl Node) -> bool {
+    for m in branch_children(decl) {
+        if m.kind_of() != NodeKind.EffectOp { continue }
+        for pm in branch_children(m) {
+            if pm.kind_of() != NodeKind.Param { continue }
+            if param_mode_at(branch_children(pm)) != ParamMode.ModeRo { return true }
+        }
+    }
+    false
+}
+
 /// Require an available dispatcher for each local effect operation.
 fn Checker mut @report_if_effect_type(decl Node) -> () {
     match effect_marker_of(decl) {
@@ -624,7 +645,10 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
                 Some(i) => leaf_text(dk[i])
                 None => "?"
             }
-            if @native_effect(nm) {
+            // A MODE on an operation parameter is refused by the same sentence
+            // as a missing runtime piece: one refusal for the stage (E5), so
+            // the subset debt this door reports does not grow by a wording.
+            if @native_effect(nm) && !effect_decl_has_mode(decl) {
                 @chan.local_effects.push(nm)
             } else {
                 @report_first_leaf_of([]Node.of(marker), effect_without_runtime_msg(nm))

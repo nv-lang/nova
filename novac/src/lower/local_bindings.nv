@@ -188,7 +188,7 @@ type InheritedBinding value {
 export fn FnBuilder mut @inherit_source_bindings(from FnBuilder) -> () {
     @inherit_drop_flags(from)
     for p in from.source_parameters {
-        @inherit_source_binding(p.identity, p.c_name)
+        @inherit_source_binding(p.identity, p.place)
     }
     for b in from.source_bindings {
         @inherit_source_binding(b.identity, from.decl_of(b.local).name)
@@ -213,7 +213,7 @@ export fn FnBuilder @binding_c_name(identity int) -> str {
         if b.identity == identity { return @decl_of(b.local).name }
     }
     for p in @source_parameters {
-        if p.identity == identity { return p.c_name }
+        if p.identity == identity { return p.place }
     }
     ro h = @inherited_rows.find(identity)
     if h >= 0 { return @inherited_bindings[h].name }
@@ -332,7 +332,7 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
         }
         if parameter {
             ro name = if b.name == RECV_BINDING { RECV_C_NAME } else { c_ident(b.name) }
-            @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name)
+            @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name, indirect: b.indirect)
         } else {
             // A body binding gets its local when lowered, not a reserved formal name.
         }

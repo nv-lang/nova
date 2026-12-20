@@ -268,6 +268,28 @@ fn row_is_float(r BuiltinType) -> bool {
     }
 }
 
+/// Is this term a SCALAR primitive -- a value one machine word wide, or a
+/// `str` handle, that crosses a handler boundary BY VALUE (D61 effect
+/// operations; D441 local effects): every integer width, `f32`/`f64`,
+/// `bool`, `char` and `str`. Asked of an operation's PARAMETER by the
+/// local-effect door, which reads the same table every family question
+/// reads. Not `()`, `any`, `never`: no value, a boxed value, no value at
+/// all -- and not any record, slice or pointer, however small.
+export fn is_scalar_prim(tys Interner, t TyId) -> bool {
+    match prim_row_of(tys, t) {
+        Some(r) => row_is_scalar(r)
+        None => false
+    }
+}
+
+/// Is this row a family the wire carries by value? The kin of `row_is_int`.
+fn row_is_scalar(r BuiltinType) -> bool {
+    match r.family {
+        PfInt | PfFloat | PfStr | PfBool | PfChar => true
+        PfUnit | PfAny | PfNever => false
+    }
+}
+
 /// Is this term a NUMERIC primitive -- what arithmetic and ordering accept
 /// (D363: primitives dispatch built in, no protocol call)?
 export fn is_numeric_prim(tys Interner, t TyId) -> bool =>
@@ -313,4 +335,25 @@ export fn is_never_ty(tys Interner, t TyId) -> bool {
         PfNever => true
         PfInt | PfFloat | PfStr | PfBool | PfChar | PfUnit | PfAny => false
     }
+}
+
+/// D85. A Result over a program declaration needs a struct and both
+/// constructors in the unit. Its payloads can be primitives or named
+/// records and sums. A boxed error or an open term still needs another ABI.
+export fn program_result(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp { return false }
+    if !is_ty(result_error(ctx, t)) || !ctx.tys.is_concrete(t) { return false }
+    mut local = false
+    for i in 0..2 {
+        ro part = ctx.tys.arg(t, i)
+        ro kind = ctx.tys.kind_of(part)
+        if kind == TypeKind.TkPrim {
+            if is_any_ty(ctx.tys, part) || is_never_ty(ctx.tys, part) { return false }
+            continue
+        }
+        if kind != TypeKind.TkRecord && kind != TypeKind.TkSum { return false }
+        if decl_of_ty(ctx, part).tparam_cnt != 0 { return false }
+        local = local || c_name_of_program_type(ctx, part)
+    }
+    local
 }

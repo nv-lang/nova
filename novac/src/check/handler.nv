@@ -39,6 +39,7 @@ import ../diag.{ice_at}
 import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
+import ../sem.{param_type_at, ty_of_type_ref}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
 import ../sem.{applied_args, subst_type, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
@@ -105,7 +106,7 @@ fn Checker mut @type_handler_lit(e Node) -> () {
 /// resolving door so that door stays the with-arm's statement-match shape.
 fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId) -> () {
     ro schema = @ctx.effects.def_of(name) ?? ice_at(
-        "novac/src/check/handler.nv:107",
+        "novac/src/check/handler.nv:108",
         "check: an effect declaration with no op schema reached the handler-literal typist")
     ro before = @out.len()
     // THE CAPTURE MARK (E.9 step 3): every binding that exists now is
@@ -146,9 +147,19 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // declared `Effect[Fs]` with that malformed name in the sentence. The
     // with slot never noticed: its rule admits every application kind.
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-        "novac/src/check/handler.nv:148",
+        "novac/src/check/handler.nv:149",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
     @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)))
+}
+
+/// Is the effect declared by THIS file (a local effect whose table, slot
+/// and dispatchers novac emits)? A handed declaration -- std's -- is the
+/// shell's: `raw_decl` below `foreign_types_cnt` is a harvested one.
+fn Checker @effect_is_local(name str) -> bool {
+    match @ctx.defs.type_decl(name) {
+        None => false
+        Some(d) => raw_decl(d) >= @ctx.foreign_types_cnt
+    }
 }
 
 /// Name the first undeclared type name in a handler op's `-> T`, through the door
@@ -295,6 +306,52 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
             }
             return
         }
+        // (d') THE MODE IS READ-ONLY, for a LOCAL effect. Its parameter is
+        // filled from the caller's argument by value (the wire is a C call
+        // through the table novac emits): a `mut` or `consume` word promises
+        // a write-back or a move nobody performs, and a writable binding
+        // over the copy would accept the body silently. A handed effect's
+        // dispatch is the shell's business and is not judged here.
+        if param_mode_at(pk) != ParamMode.ModeRo && @effect_is_local(eff_name) {
+            @scope.release(pmark)
+            match onm {
+                Leaf(t) => @refuse(t, effect_without_runtime_msg(eff_name))
+                Branch { .. } => {}
+            }
+            return
+        }
+        // (d'') A WRITTEN ANNOTATION of a LOCAL effect's operation is judged
+        // against the schema through the reference door the schema itself was
+        // read with. A bare name declares nothing and takes the schema's type,
+        // as before (`fail(_msg)`). Until here a written type was parsed and
+        // ignored: the body took the schema's type whatever it said.
+        if @effect_is_local(eff_name) {
+            match param_type_at(pk) {
+                None => {}
+                Some(tat) => {
+                    ro lit_ty = ty_of_type_ref(pk, tat, no_ty(), []str.new(), []TyId.new(),
+                                              @ctx.types, @ctx.defs, @ctx.tys)
+                    ro want = @ctx.effects.op_params[sig.param_off + pcnt]
+                    if is_ty(lit_ty) && is_ty(want) && lit_ty != want {
+                        @scope.release(pmark)
+                        match onm {
+                            Leaf(t) => @reject(t, "handler-literal op `${eff_name}.${opname}` declares parameter `${pname}` as `${ty_source_name(@ctx, lit_ty)}`, but the effect's own operation declares `${ty_source_name(@ctx, want)}` -- handler-op signatures must match the effect schema exactly.")
+                            Branch { .. } => {}
+                        }
+                        return
+                    }
+                    if !is_ty(lit_ty) {
+                        // A written type novac could not read is not skipped:
+                        // the type-reference door names an undeclared name
+                        // itself, and a form it does not name was already
+                        // refused by the walk.
+                        @scope.release(pmark)
+                        ro _ = @report_if_type_ref_undeclared(pk, tat, []str.new())
+                        return
+                    }
+                }
+            }
+        }
         @bind_source(c.id_of(), pname, @ctx.effects.op_params[sig.param_off + pcnt], param_mode_at(pk))
         pcnt += 1
     }
@@ -424,7 +481,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
     ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
-        "novac/src/check/handler.nv:426",
+        "novac/src/check/handler.nv:483",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {
         @report_first_leaf_of(branch_children(lit), HANDLER_LAMBDA_MULTI_OP_MSG)
@@ -535,7 +592,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:537",
+                "novac/src/check/handler.nv:594",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
             @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))
