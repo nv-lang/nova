@@ -1,3 +1,4 @@
+// no-marker: support module imported by pos_ptr_private
 module p2586_ptr_private.lib
 export type Ticket { token int }
 // A method of the declaring module that is not exported.

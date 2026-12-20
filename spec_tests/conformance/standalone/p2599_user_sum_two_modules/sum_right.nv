@@ -1,3 +1,4 @@
+// no-marker: support module imported by p2599_two_modules and p2599_two_modules_swapped
 // №2599, the right owner: `P2599Box.Fault` carries `P2599Fault`.
 module p2599_user_sum_two_modules.sum_right
 
