@@ -1,3 +1,4 @@
+# 2026-12-20: Row 2612 records explicit returns in inferred closure bodies.
 # 2026-12-20: Row 2611 records the distinct C representations of Option[i64] and Option[int].
 # 2026-12-20: Row 2610 records cross-module pointer method resolution during C emission.
 # 2026-12-20: Row 2609 records a missed consume obligation on an early return.
@@ -2755,8 +2756,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
 # 2568-2570: owner payload, constant imports and Carina indexed writes.
 # 2571: MSVC rejects a GNU expression in throw payload boxing.
-rows=2519
-max=2611
+rows=2520
+max=2612
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):

@@ -48154,78 +48154,94 @@ fn handler_body_diverges(body: &HandlerMethodBody) -> bool {
     }
 }
 
-fn expr_diverges(e: &Expr) -> bool {
+fn expr_diverges(e: &Expr) -> bool { expr_exits(e, ExitProof::Any) }
+
+fn stmt_diverges(s: &Stmt) -> bool { stmt_exits(s, ExitProof::Any) }
+
+fn block_diverges(b: &Block) -> bool { block_exits(b, ExitProof::Any) }
+
+/// A divergent branch has no successor. Only explicit returns already
+/// checked every outer D133 obligation at its actual point of transfer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExitProof { Any, Return }
+
+fn remaining_block_exit(b: &Block) -> Option<Span> {
+    (!block_exits(b, ExitProof::Return)).then_some(b.span)
+}
+
+fn expr_exits(e: &Expr, exits: ExitProof) -> bool {
     match &e.kind {
         // Direct exit-control.
-        ExprKind::Interrupt(_) | ExprKind::Throw(_) => true,
+        ExprKind::Interrupt(_) | ExprKind::Throw(_) => exits == ExitProof::Any,
         // panic(...) / exit(...) — never-returning builtins (D13).
         ExprKind::Call { func, .. } => {
             if let ExprKind::Ident(name) = &func.kind {
-                matches!(name.as_str(), "panic" | "exit")
+                exits == ExitProof::Any && matches!(name.as_str(), "panic" | "exit")
             } else {
                 false
             }
         }
         // Conditional: все ветки должны diverge.
         ExprKind::If { then, else_, .. } => {
-            block_diverges(then)
+            block_exits(then, exits)
                 && match else_ {
-                    Some(ElseBranch::Block(b)) => block_diverges(b),
-                    Some(ElseBranch::If(e2)) => expr_diverges(e2),
+                    Some(ElseBranch::Block(b)) => block_exits(b, exits),
+                    Some(ElseBranch::If(e2)) => expr_exits(e2, exits),
                     None => false, // нет else — fall-through possible
                 }
         }
         ExprKind::IfLet { then, else_, .. } => {
-            block_diverges(then)
+            block_exits(then, exits)
                 && match else_ {
-                    Some(ElseBranch::Block(b)) => block_diverges(b),
-                    Some(ElseBranch::If(e2)) => expr_diverges(e2),
+                    Some(ElseBranch::Block(b)) => block_exits(b, exits),
+                    Some(ElseBranch::If(e2)) => expr_exits(e2, exits),
                     None => false,
                 }
         }
         ExprKind::Match { arms, .. } => {
             !arms.is_empty()
                 && arms.iter().all(|a| match &a.body {
-                    MatchArmBody::Expr(ex) => expr_diverges(ex),
-                    MatchArmBody::Block(b) => block_diverges(b),
+                    MatchArmBody::Expr(ex) => expr_exits(ex, exits),
+                    MatchArmBody::Block(b) => block_exits(b, exits),
                 })
         }
         // Block-as-expr.
-        ExprKind::Block(b) => block_diverges(b),
+        ExprKind::Block(b) => block_exits(b, exits),
         // Loop без condition — diverges (если нет break).
-        ExprKind::Loop { body, .. } => !body.has_loop_break(),
+        ExprKind::Loop { body, .. } => exits == ExitProof::Any && !body.has_loop_break(),
         _ => false,
     }
 }
 
-fn block_diverges(b: &Block) -> bool {
+fn block_exits(b: &Block, exits: ExitProof) -> bool {
     // Сначала проверим: есть ли в block.stmts unconditional throw/return/etc
     // на верхнем уровне? Это early-diverge.
     for s in &b.stmts {
-        if stmt_diverges(s) {
-            return true;
+        if stmt_exits(s, ExitProof::Any) {
+            return exits == ExitProof::Any || stmt_exits(s, exits);
         }
     }
     // Рначе — проверка trailing expression.
     if let Some(t) = &b.trailing {
-        return expr_diverges(t);
+        return expr_exits(t, exits);
     }
     false
 }
 
-fn stmt_diverges(s: &Stmt) -> bool {
+fn stmt_exits(s: &Stmt, exits: ExitProof) -> bool {
     match s {
-        Stmt::Return { .. } | Stmt::Throw { .. } => true,
-        Stmt::Expr(e) => expr_diverges(e),
+        Stmt::Return { .. } => true,
+        Stmt::Throw { .. } => exits == ExitProof::Any,
+        Stmt::Expr(e) => expr_exits(e, exits),
         // №714: `return X` / `throw X` ВНУТРИ consume-блока возвращает из
         // ОБЪЕМЛЮЩЕЙ функции — разворачивание D188 оставляет тело обычным
         // блоком. Значит блок с безусловно расходящимся телом расходится сам,
         // и управление сквозь него не проваливается. Без этой ветки проверка
         // E_MISSING_RETURN ниже ложно срабатывает на живых фикстурах, где
         // значение законно уходит через `return` изнутри блока.
-        Stmt::ConsumeScope { body, .. } => block_diverges(body),
+        Stmt::ConsumeScope { body, .. } => block_exits(body, exits),
         // D25: neither edge reaches the block's value position.
-        Stmt::Break { .. } | Stmt::Continue(_) => true,
+        Stmt::Break { .. } | Stmt::Continue(_) => exits == ExitProof::Any,
         _ => false,
     }
 }
@@ -50604,6 +50620,8 @@ struct ConsumeCtx<'a> {
     /// Plan 100.1 (D133 / D9): локальные переменные объявленные с
     /// `consume tx = ...` — обязаны быть Consumed до scope-exit.
     consume_obligations: HashSet<String>,
+    /// Obligations of the enclosing body, outside a closure's return boundary.
+    outer_obligations: HashSet<String>,
     /// Registry 221.1 #1332: names whose CURRENT binding is spelled `consume`
     /// -- a `consume x = ...` let with a plain identifier pattern, or a
     /// `consume` parameter. Mirror of `TypeCheckCtx.consume_binding_names`
@@ -50778,6 +50796,7 @@ impl<'a> ConsumeCtx<'a> {
             var_unwrapped_err_tuple_types: HashMap::new(),
             aliases: HashMap::new(),
             consume_obligations: HashSet::new(),
+            outer_obligations: HashSet::new(),
             all_declared_consume: HashSet::new(),
             binding_origin: HashMap::new(),
             consume_bound_names: HashSet::new(),
@@ -51682,9 +51701,19 @@ impl<'a> ConsumeCtx<'a> {
     fn check_obligations_at_exit(&self,
                                   exit_span: Span,
                                   errors: &mut Vec<Diagnostic>) {
+        self.check_exit_bindings(exit_span, false, errors);
+    }
+
+    fn check_exit_bindings(&self, exit_span: Span, returning: bool, errors: &mut Vec<Diagnostic>) {
         use crate::diag::{Applicability, Suggestion};
         for name in &self.consume_obligations {
             let canon = self.canonical(name);
+            // D188 guards run on early return. A return from a nested body
+            // leaves the caller's obligations in the enclosing scope.
+            if returning && (self.outer_obligations.contains(name)
+                || self.block_guards.contains(&canon)) {
+                continue;
+            }
             let state = self.states.get(&canon)
                 .or_else(|| self.states.get(name));
             let ty = self.var_types.get(name)
@@ -53587,8 +53616,9 @@ fn check_consume(
                             }
                         }
                         // Plan 100.1 (D133): exit-point checks.
-                        let exit_span = b.span;
-                        ctx.check_obligations_at_exit(exit_span, errors);
+                        if let Some(exit) = remaining_block_exit(b) {
+                            ctx.check_obligations_at_exit(exit, errors);
+                        }
                         if !block_diverges(b) {
                             if !matches!(f.return_type, None | Some(TypeRef::Unit(_))) {
                                 if let Some(t) = &b.trailing { ctx.transfer_place(t, errors); }
@@ -53630,7 +53660,7 @@ fn check_consume(
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
                 // Plan 100.1 (D133): exit-point checks for test scope.
-                ctx.check_obligations_at_exit(t.body.span, errors);
+                if let Some(exit) = remaining_block_exit(&t.body) { ctx.check_obligations_at_exit(exit, errors); }
             }
             _ => {}
         }
@@ -54252,7 +54282,9 @@ fn consume_walk_block_inner(
         let full_obligations = std::mem::replace(
             &mut ctx.consume_obligations,
             new_obligations.iter().cloned().collect());
-        ctx.check_obligations_at_exit(b.span, errors);
+        if let Some(exit) = remaining_block_exit(b) {
+            ctx.check_obligations_at_exit(exit, errors);
+        }
         ctx.consume_obligations = full_obligations;
         // Убрать проверённые обязательства (они выполнились или ошибка эмитирована).
         for n in &new_obligations {
@@ -54559,7 +54591,7 @@ fn collect_variant_ctor_names(module: &Module) -> HashSet<String> {
 fn check_and_clear_arm_pattern_obligations(
     ctx: &mut ConsumeCtx,
     obligations_before: &std::collections::HashSet<String>,
-    exit_span: Span,
+    exit_span: Option<Span>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let new_obligations: Vec<String> = ctx.consume_obligations.iter()
@@ -54575,7 +54607,7 @@ fn check_and_clear_arm_pattern_obligations(
     // (`BindingOrigin::Pattern`), а не из транзиентного флага вокруг этого
     // единственного вызова — флаг и был тем, что оставило четыре
     // другие формы биндинга молчать.
-    ctx.check_obligations_at_exit(exit_span, errors);
+    if let Some(exit) = exit_span { ctx.check_obligations_at_exit(exit, errors); }
     ctx.consume_obligations = full_obligations;
     for n in &new_obligations {
         ctx.consume_obligations.remove(n);
@@ -55206,6 +55238,8 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
             }
             if matches!(s, Stmt::Return { .. }) {
                 if let Some(v) = value { ctx.transfer_place(v, errors); }
+                // #2609: joining the surviving branch loses the return path.
+                ctx.check_exit_bindings(*span, true, errors);
                 ctx.receiver_exit(*span, errors);
             } else {
                 ctx.record_loop_edge(true);
@@ -55557,9 +55591,14 @@ fn consume_walk_isolated_block(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo]
     // D432 rev-2: this body is a block -- its entries get a scope.
     let saved_block_body = std::mem::replace(&mut ctx.fn_body_is_block, true);
     let obligations_before = ctx.consume_obligations.clone();
-    for p in params { declare_closure_param(ctx, p); }
+    let outer = std::mem::replace(&mut ctx.outer_obligations, obligations_before.clone());
+    for p in params {
+        ctx.outer_obligations.remove(&p.name);
+        declare_closure_param(ctx, p);
+    }
     consume_walk_block(ctx, b, errors);
-    check_and_clear_closure_param_obligations(ctx, &obligations_before, b.span, errors);
+    check_and_clear_closure_param_obligations(ctx, &obligations_before, remaining_block_exit(b), errors);
+    ctx.outer_obligations = outer;
     ctx.fn_body_is_block = saved_block_body;
     ctx.states = saved;
     ctx.owner = owner;
@@ -55572,9 +55611,14 @@ fn consume_walk_isolated_expr(ctx: &mut ConsumeCtx, params: &[ClosureParamInfo],
     // D432 rev-2: an arrow body -- no scope for an entry, stay strictly linear.
     let saved_block_body = std::mem::replace(&mut ctx.fn_body_is_block, false);
     let obligations_before = ctx.consume_obligations.clone();
-    for p in params { declare_closure_param(ctx, p); }
+    let outer = std::mem::replace(&mut ctx.outer_obligations, obligations_before.clone());
+    for p in params {
+        ctx.outer_obligations.remove(&p.name);
+        declare_closure_param(ctx, p);
+    }
     consume_walk_expr(ctx, e, errors);
-    check_and_clear_closure_param_obligations(ctx, &obligations_before, e.span, errors);
+    check_and_clear_closure_param_obligations(ctx, &obligations_before, Some(e.span), errors);
+    ctx.outer_obligations = outer;
     ctx.fn_body_is_block = saved_block_body;
     ctx.states = saved;
     ctx.owner = owner;
@@ -55611,7 +55655,7 @@ fn declare_closure_param(ctx: &mut ConsumeCtx, p: &ClosureParamInfo) {
 fn check_and_clear_closure_param_obligations(
     ctx: &mut ConsumeCtx,
     obligations_before: &std::collections::HashSet<String>,
-    exit_span: Span,
+    exit_span: Option<Span>,
     errors: &mut Vec<Diagnostic>,
 ) {
     check_and_clear_arm_pattern_obligations(ctx, obligations_before, exit_span, errors);
@@ -57750,7 +57794,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             // (unconditional — same panic-path rationale as the `Match` arm
             // sibling above).
             check_and_clear_arm_pattern_obligations(
-                ctx, &obligations_before_pattern, then.span, errors);
+                ctx, &obligations_before_pattern, remaining_block_exit(then), errors);
             let then_states = ctx.states.clone();
             ctx.states = saved.clone();
             consume_walk_else(ctx, else_, errors);
@@ -57861,7 +57905,10 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 // consumed too, same as any other `consume` binding's
                 // panic-path (see `consume_err_panic_path.nv`).
                 check_and_clear_arm_pattern_obligations(
-                    ctx, &obligations_before_pattern, arm.span, errors);
+                    ctx, &obligations_before_pattern, match &arm.body {
+                        MatchArmBody::Block(b) if remaining_block_exit(b).is_none() => None,
+                        _ => Some(arm.span),
+                    }, errors);
                 if arm_diverges { continue; }
                 let arm_states = ctx.states.clone();
                 joined = Some(match joined {
@@ -57987,7 +58034,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 ctx.states.extend(head);
                 ctx.walk_iteration(body, errors);
                 check_and_clear_arm_pattern_obligations(
-                    ctx, &obligations_before_pattern, body.span, errors);
+                    ctx, &obligations_before_pattern, remaining_block_exit(body), errors);
                 // Post-loop: цикл мог не выполниться ни разу.
                 ctx.states = exit;
             }
