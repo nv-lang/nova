@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 11 11
+// Both kinds of non-local exit must restore the caller's cancellation mask.
+module standalone.p2607_cleanup_unwind
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+type Stop effect {
+    fn stop(v int) -> int
+}
+
+fn cut(count AtomicIntCell) Stop -> int {
+    defer {
+        ro _ = count.fetch_add(1)
+        ro _ = Stop.stop(7)
+    }
+    if count.load() == 0 {
+        return 1
+    }
+    0
+}
+
+fn fail_cleanup(count AtomicIntCell) Fail[str] -> int {
+    defer {
+        ro _ = count.fetch_add(1)
+        throw "cleanup"
+    }
+    if count.load() == 0 {
+        return 1
+    }
+    0
+}
+
+fn probe(failed bool) Time -> int {
+    ro count = AtomicIntCell.new(0)
+    ro tok = CancelToken.new()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                if failed {
+                    ro answer = with Fail[str] = |_e| { interrupt 7 } {
+                        fail_cleanup(count)
+                    }
+                    assert(answer == 7)
+                } else {
+                    ro h = effect Stop { stop(v) -> int => interrupt v }
+                    ro answer = with Stop = h { cut(count) }
+                    assert(answer == 7)
+                }
+                ro _ = count.fetch_add(10)
+                tok.cancel("verify mask")
+                1.to_millis().sleep()
+                ro _ = count.fetch_add(100)
+            }
+        }
+    }
+    count.load()
+}
+
+fn main() Io Time -> () {
+    print("${probe(false)} ${probe(true)}")
+}

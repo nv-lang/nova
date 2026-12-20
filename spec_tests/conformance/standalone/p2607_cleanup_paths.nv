@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 11 11 11 11
+module standalone.p2607_cleanup_paths
+
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+fn finish(tok CancelToken, count AtomicIntCell) Time -> () {
+    tok.cancel("during cleanup")
+    1.to_millis().sleep()
+    ro _ = count.fetch_add(1)
+}
+
+fn leave_normal(tok CancelToken, count AtomicIntCell) Time -> () {
+    defer { finish(tok, count) }
+}
+
+fn leave_return(tok CancelToken, count AtomicIntCell) Time -> int {
+    defer { finish(tok, count) }
+    if count.load() == 0 {
+        return 42
+    }
+    0
+}
+
+fn leave_break(tok CancelToken, count AtomicIntCell) Time -> () {
+    loop {
+        defer { finish(tok, count) }
+        break
+    }
+}
+
+fn leave_interrupt(tok CancelToken, count AtomicIntCell) Time -> () {
+    with Fail[str] = |_err| { interrupt () } {
+        defer { finish(tok, count) }
+        throw "exit"
+    }
+}
+
+fn probe(which int) Time -> int {
+    ro count = AtomicIntCell.new(0)
+    ro tok = CancelToken.new()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                defer { ro _ = count.fetch_add(10) }
+                if which == 0 {
+                    leave_normal(tok, count)
+                } else if which == 1 {
+                    assert(leave_return(tok, count) == 42)
+                } else if which == 2 {
+                    leave_break(tok, count)
+                } else {
+                    leave_interrupt(tok, count)
+                }
+                // Reaching a suspension after the cleanup must observe cancellation.
+                1.to_millis().sleep()
+                ro _ = count.fetch_add(100)
+            }
+        }
+    }
+    count.load()
+}
+
+fn main() Io Time -> () {
+    print("${probe(0)} ${probe(1)} ${probe(2)} ${probe(3)}")
+}

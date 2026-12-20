@@ -31,6 +31,7 @@ mod self_value; // #1395: `Self` by position, see its doc
 mod opt_eq_split; // #1405: `nova_opt_eq` body late, see its doc
 mod protocol_callback;
 mod callable_result;
+mod defer_shield;
 mod decl_module_symbol; // #1097: free-fn symbol by declaring module (D134), see its doc
 mod generic_overload_mono; // #1343: generic free-fn monomorph by declaration, see its doc
 mod method_key; mod default_dispatch; mod consume_disarm_resolved; // #1413 method key; #1414 value default method; #1100 disarm by resolved callee
@@ -33582,22 +33583,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if ({}) {{", entry.active_var));
             self.indent += 1;
             self.line(&format!("{} = 0;", entry.active_var));
-            self.line(&format!("NovaFailFrame {};", df));
-            self.line(&format!("nova_fail_push(&{});", df));
-            // Plan 173 Ф.4 #6 (model B): unwind-path cleanup — a failing body
-            // must land HERE (compose), не в scope-handler (dispatch bypass).
-            self.line(&format!("{}.is_cleanup = 1;", df));
-            self.line(&format!("{}.error_suppressed = NULL;", df));
-            self.line(&format!("if (setjmp({}.jmp) == 0) {{", df));
-            self.indent += 1;
-            // Plan 173 Ф.2.B2: throw/panic/cancel-path — outcome из scope fail-frame.
-            self.emit_defer_body_or_record_error(&[], &entries, i, DeferOutcome::FromFrame(&failframe_var));
-            self.line("nova_fail_pop();");
-            self.indent -= 1;
-            self.line("} else {");
-            self.indent += 1;
-            self.line("nova_fail_pop();");
-            self.emit_landing_refresh();
+            self.emit_defer_attempt(&df, &[], &entries, i, DeferOutcome::FromFrame(&failframe_var), None);
             // Plan 173 Ф.2.B3-merge (D314 §4a): panic-dominance compose.
             self.emit_fail_cleanup_compose(&df, &failframe_var, &comp_chain_t);
             self.indent -= 1;
@@ -33668,25 +33654,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // firing cleanup PREPENDS rather than clobbering the chain.
             self.line(&format!(
                 "NovaErrorChain* {} = _nova_last_error.frame.error_suppressed;", saved));
-            self.line(&format!("NovaFailFrame {};", idf));
-            self.line(&format!("nova_fail_push(&{});", idf));
-            // Plan 173 Ф.4 #6 (model B): unwind-path cleanup — dispatch bypass
-            // (см. FAIL-path `_tdf` mark; иначе scope-handler misfires/hijacks).
-            self.line(&format!("{}.is_cleanup = 1;", idf));
-            self.line(&format!("{}.error_suppressed = NULL;", idf));
-            self.line(&format!("if (setjmp({}.jmp) == 0) {{", idf));
-            self.indent += 1;
-            // Plan 173 Ф.2.B2: interrupt-path → Failure (core.nv:130).
-            self.emit_defer_body_or_record_error(&[], &entries, i, DeferOutcome::Interrupt);
-            self.line("nova_fail_pop();");
-            // Clean cleanup: restore the pocket (an inner throw+catch inside the
-            // body may have reset it) — the accumulated chain must survive.
-            self.line(&format!("_nova_last_error.frame.error_suppressed = {};", saved));
-            self.indent -= 1;
-            self.line("} else {");
-            self.indent += 1;
-            self.line("nova_fail_pop();");
-            self.emit_landing_refresh();
+            self.line(&format!("{} = 0;", entry.active_var));
+            self.emit_defer_attempt(&idf, &[], &entries, i, DeferOutcome::Interrupt, Some(&saved));
             // Cleanup failed while unwinding an interrupt-recovered error.
             self.line(&format!("if ({}.error_kind == NOVA_THROW_PANIC) {{", idf));
             self.indent += 1;
@@ -33817,19 +33786,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line(&format!("if ({}) {{", entry.active_var));
             self.indent += 1;
             self.line(&format!("{} = 0;", entry.active_var));
-            self.line(&format!("NovaFailFrame {};", df));
-            self.line(&format!("nova_fail_push(&{});", df));
-            self.line(&format!("{}.error_suppressed = NULL;", df));
-            self.line(&format!("if (setjmp({}.jmp) == 0) {{", df));
-            self.indent += 1;
-            // Plan 173 Ф.2.B2: normal-exit path → Success.
-            self.emit_defer_body_or_record_error(&[], &scope.entries, i, DeferOutcome::Success);
-            self.line("nova_fail_pop();");
-            self.indent -= 1;
-            self.line("} else {");
-            self.indent += 1;
-            self.line("nova_fail_pop();");
-            self.emit_landing_refresh();
+            self.emit_defer_attempt(&df, &[], &scope.entries, i, DeferOutcome::Success, None);
             // Plan 173 Ф.2.B3-merge (D314 §4a): panic-dominance. A cleanup that
             // PANICs dominates any prior cleanup-throw-primary (D13: panic =
             // abort-class bug > recoverable throw) — override the compose slot to
@@ -33954,8 +33911,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("if ({}) {{", entry.active_var));
                 self.indent += 1;
                 // Plan 173 Ф.2.B2: early-exit (return/break/continue) → Success.
-                self.emit_defer_body_or_record_error(&scopes[..depth], &scope.entries, i, DeferOutcome::Success);
+                // Disarm before invoking. A failure on return/break must not
+                // rerun this entry while unwinding the enclosing scope.
                 self.line(&format!("{} = 0;", entry.active_var));
+                let df = format!("_defer_{}_{}_edf", scope.block_id, i);
+                self.emit_defer_attempt(&df, &scopes[..depth], &scope.entries, i, DeferOutcome::Success, None);
+                self.line(&format!("nova_scope_exit(&{}, NOVA_SCOPE_EXIT_TRANSPARENT);", df));
+                self.indent -= 1;
+                self.line("}");
                 self.indent -= 1;
                 self.line("}");
             }
