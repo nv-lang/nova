@@ -295,6 +295,7 @@ fn Checker mut @report_if_operator_needs_protocol(e Node, kids []Node) -> bool {
     // moves it to the heap but leaves its value its tag (the emitter reads it by
     // placement, `.` or `->`).
     ro tag_eq = one_sum && is_payload_free_sum(@ctx, lt)
+    ro ptr_eq = lt == rt && @ctx.tys.kind_of(lt) == TypeKind.TkPtr
     // Two vectors of ONE type compare through `equal` (registry 1573): the
     // callee is recorded by `@record_operator_callee`, which refuses by name
     // when the shell carries no instance of it.
@@ -305,7 +306,7 @@ fn Checker mut @report_if_operator_needs_protocol(e Node, kids []Node) -> bool {
     match op {
         Add | Sub | Mul | Div | Modulo => { if numeric || same_nt { return false } }
         Less | LessEq | Greater | GreaterEq => { if numeric || same_nt || @is_str_pair(kids) { return false } }
-        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq { return false } }
+        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq || ptr_eq { return false } }
         AndAlso | OrElse => { if bools { return false } }
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => { if ints { return false } }
         Range => { if numeric { return false } }

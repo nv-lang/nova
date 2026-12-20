@@ -42,7 +42,7 @@ import ../types.{TyId, no_ty, is_ty}
 /// A declaration slot that names no type: the parameter or field is refused
 /// with the caller's wording, and the type FORMS the subset cannot read yet
 /// are told apart from a missing type entirely.
-fn Checker mut @report_if_missing_type(kids []Node, msg str, in_extern bool = false) -> () {
+fn Checker mut @report_if_missing_type(kids []Node, msg str, allow_pointer bool = false) -> () {
     // The TYPE is located by the shared door, not by index: a parameter may
     // carry a leading MODE leaf (`fn take(consume v int)`), and `kids[1]`
     // then reads the NAME as the type. Same class as the method-declaration
@@ -52,7 +52,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str, in_extern bool = fa
     // BRANCH here -- `if Some(...)` says that, where a two-armed match had to
     // spell an arm that does nothing (owner 2026-08-22).
     if Some(at) = param_type_at(kids) {
-        if in_extern && kids[at].kind_of() == NodeKind.LeafNode && leaf_kind(kids[at]) == TokenKind.Star { return }
+        if allow_pointer && kids[at].kind_of() == NodeKind.LeafNode && leaf_kind(kids[at]) == TokenKind.Star { return }
         // A slot at 0 or 1 means no MODE leaf stands before the type, and
         // then the ordinary path below answers as well.
         if at > 1 {
@@ -144,7 +144,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str, in_extern bool = fa
                 // `EmptyBrackets` left with step B2 -- `[]T` is the D239
                 // sugar over `Vec[T]`, and the resolver reads it.
                 ro is_form = t.kind == TokenKind.LBracket ||
-                t.kind == TokenKind.Star ||
+                    t.kind == TokenKind.Star ||
                     t.kind == TokenKind.KwRo ||
                     t.kind == TokenKind.KwMut ||
                     t.kind == TokenKind.LParen

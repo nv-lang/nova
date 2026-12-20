@@ -289,7 +289,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 Field => {
                     ro fk = past_field_ro(past_field_visibility(children))
                     @report_if_missing_type(fk,
-                        "outside the E1 subset: field must declare a type")
+                        "outside the E1 subset: field must declare a type", allow_pointer: true)
                     // Function fields have the same NovaClosBase layout as
                     // parameters. Check writes and projections after typing.
                 }
@@ -454,7 +454,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     }
                     @report_if_qualifier_misplaced(children, "parameter")
                     @report_if_missing_type(children, "outside the E1 subset: parameter must declare a type",
-                                            in_extern: extern_sig)
+                                            allow_pointer: extern_sig)
                     }
                 }
                 RecordCtor => {

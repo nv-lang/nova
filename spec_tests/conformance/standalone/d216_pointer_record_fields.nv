@@ -1,0 +1,6 @@
+// EXPECT_STDOUT 42
+type Handle { ro raw *(), ro bytes *u8, ro writable *mut int }
+fn main() Io {
+    ro h = Handle { raw: 40 as *(), bytes: 2 as *u8, writable: 0 as *mut int }
+    println((h.raw as int) + (h.bytes as int) + (h.writable as int))
+}

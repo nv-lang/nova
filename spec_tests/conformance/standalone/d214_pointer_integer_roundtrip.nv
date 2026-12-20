@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 42
+type Token { ro address *() }
+fn main() Io {
+    ro t = Token { address: 42 as *() }
+    ro u = t.address as u64
+    ro p = u as *()
+    ro s = p as i64
+    ro q = s as *()
+    if p == t.address && q != (0 as *()) { println(q as int) }
+}

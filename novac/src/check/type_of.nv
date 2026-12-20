@@ -672,14 +672,14 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         return ctx.prims.bool_id
     }
     if k == NodeKind.Cast {
-        // The value of a cast is the TARGET type -- resolved by name, because a
-        // cast writes the type it wants. Legality is the WALK's business
-        // (`type_cast`), so by the time the lattice is asked the pair has been
-        // judged and this is the answer it established.
-        // A POINTER target was typed through the reference door and RECORDED
-        // (`@type_ptr_cast`); the name door below cannot read `*mut T`.
+        // A pointer cast records its full target, including mutability.
+        // If typing failed, propagate the missing type through poisoned bindings.
+        // Falling back to a name would mistake *u8 for u8 and crash on *().
+        // Named casts may still be read from the registry before recording.
+        // Legality is checked by type_cast.
         ro recorded = chan.type_if_known(e.id_of())
         if is_ty(recorded) { return recorded }
+        if is_ptr_ref(branch_children(e)) { return no_ty() }
         return cast_target_of(e, ctx)
     }
     if k == NodeKind.Paren || k == NodeKind.Unary || k == NodeKind.Bin {

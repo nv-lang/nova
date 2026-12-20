@@ -79,6 +79,14 @@ fn Checker mut @type_cast(e Node) -> () {
     } else {
         // A target the registry holds: the pair decides.
     }
+    // D214 permits an explicit address round trip, never an implicit conversion.
+    if @ctx.tys.kind_of(from) == TypeKind.TkPtr && @address_integer(target) {
+        @record(e, target)
+        // SILENT-OK: the integer target was recorded above.
+        return
+    } else {
+        // Other targets still need a numeric conversion or a newtype unwrap.
+    }
     // TWO PRIMITIVES: the numeric family and its neighbours (D54's table),
     // judged pair by pair in cast_pairs.nv. A newtype on either end is not a
     // primitive and goes on to the unwrap rule below.
@@ -121,7 +129,7 @@ fn Checker @representation_of_or_self(t TyId) -> TyId {
 /// Is the cast's target written as a pointer type (`*T`, `*mut T`)?
 fn is_ptr_ref(kids []Node) -> bool => kids.len() > 2 && leaf_kind(kids[2]) == TokenKind.Star
 
-/// `x as *T` / `x as *mut T` (D214, D216): from an `int` -- a handle or the
+/// `x as *T` / `x as *mut T` (D214, D216): from a D214 integer -- a handle or the
 /// null pointer `0` -- or from another pointer, which may change the pointee
 /// but never GAIN the right to write (`*T as *mut T` is retracted, D216). The
 /// target reads the instance's type parameters as their substitution, so
@@ -142,7 +150,7 @@ fn Checker mut @type_ptr_cast(e Node, kids []Node, from TyId) -> () {
         // A pointer type: the source decides.
     }
     ro from_ptr = is_ty(from) && @ctx.tys.kind_of(from) == TypeKind.TkPtr
-    ro legal = from == @ctx.prims.int_id ||
+    ro legal = @address_integer(from) ||
         (from_ptr && (!@ctx.tys.ptr_is_mut(target) || @ctx.tys.ptr_is_mut(from)))
     if !legal {
         @report_first_leaf_of(kids, CAST_MSG)
@@ -157,4 +165,13 @@ fn Checker mut @type_ptr_cast(e Node, kids []Node, from TyId) -> () {
 /// the pointer target.
 fn Checker mut @report_cast_target_unknown(kids []Node) -> () {
     @report_first_leaf_of(kids, CAST_UNKNOWN_TYPE_MSG)
+}
+
+/// D214 integer representations of an address. Narrowing requires a separate cast.
+fn Checker @address_integer(t TyId) -> bool {
+    if Some(row) = prim_row_of(@ctx.tys, t) {
+        return t == @ctx.prims.int_id || row.name == "i64" || row.name == "u64"
+    } else {
+        return false
+    }
 }
