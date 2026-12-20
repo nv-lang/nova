@@ -1,3 +1,4 @@
+# 2026-12-20: Row 2601 tracks a crash inside a nested partial effect handler.
 # 2026-12-20: Row 2600 tracks inferred Result payloads across branches.
 # 2026-12-20: Row 2599 tracks nested user-defined sum type propagation.
 # 2026-12-20: Rows 2595-2598 cover record-literal ownership and three Carina safety gaps. Four additional blockers pending acceptance.
@@ -2745,8 +2746,8 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
 # 2568-2570: owner payload, constant imports and Carina indexed writes.
 # 2571: MSVC rejects a GNU expression in throw payload boxing.
-rows=2508
-max=2600
+rows=2509
+max=2601
 
 # 2026-11-26, row 2035 filed by the integrator (local GC rebuild lacks LARGE_CONFIG,
 #   diverges from the release artifact; found by the release window answering Canopus):
