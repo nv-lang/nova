@@ -250,19 +250,12 @@ test "aggregate: Emit lane outcomes tally exactly like the settled Report" {
     }
 }
 
-// ── POS: swarm_done fires exactly once, with the same tallies as the
-//    returned Report. `swarm_done` fires from `aggregate`'s own top-level
-//    code on the calling fiber (not from inside `spawn`) — a direct
-//    `mut`-capture is race-free here. ─────────────────────────────────────
+// The handler is shared with the lanes. Send the six fields in argument
+// order through a bounded channel. A duplicate event must fail even if
+// its values happen to match the first one.
 
 test "aggregate: Emit swarm_done matches the returned Report, fires once" {
-    mut fired = 0
-    mut fanout = 0
-    mut done = 0
-    mut failed = 0
-    mut cancelled = 0
-    mut wall_ms = 0
-    mut sequential_ms = 0
+    ro { tx, rx } = Channel[int].new(6)
     with Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () {}
@@ -270,23 +263,24 @@ test "aggregate: Emit swarm_done matches the returned Report, fires once" {
             lane_failed(_id str, _err str, _elapsed_ms int) -> () {}
             lane_cancelled(_id str, _elapsed_ms int) -> () {}
             swarm_done(f int, d int, fl int, c int, w int, s int) -> () {
-                fired += 1
-                fanout = f
-                done = d
-                failed = fl
-                cancelled = c
-                wall_ms = w
-                sequential_ms = s
+                assert(tx.try_send(f))
+                assert(tx.try_send(d))
+                assert(tx.try_send(fl))
+                assert(tx.try_send(c))
+                assert(tx.try_send(w))
+                assert(tx.try_send(s))
             }
         } {
             ro report = aggregate(tiny_sources(), 120.to_millis())
-            assert(fired == 1)
-            assert(fanout == report.results.len())
-            assert(done == report.done)
-            assert(failed == report.failed)
-            assert(cancelled == report.cancelled)
-            assert(wall_ms == report.wall_ms)
-            assert(sequential_ms == report.sequential_ms)
+            tx.close()
+            for expected in [report.results.len(), report.done, report.failed,
+                             report.cancelled, report.wall_ms, report.sequential_ms] {
+                match rx.try_recv() {
+                    Some(value) => assert(value == expected)
+                    None        => assert(false)
+                }
+            }
+            assert(rx.try_recv().is_none())
         }
     }
 }
