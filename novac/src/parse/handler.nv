@@ -30,6 +30,7 @@
 module novac.parse
 
 import ../lex.{TokenKind}
+import ../builtins.{INTERRUPT_WORD}
 import ../tree.{Node, NodeKind}
 
 /// A HANDLER LITERAL, one node keeping every token (the reserialize
@@ -119,12 +120,17 @@ fn Cursor mut @handler_op() -> Node {
         // The required return type is MISSING: the absence is the fact the
         // checker names (E_INCOMPLETE_HANDLER_OP_DECL), not a gap to heal.
     }
+    ro arm = @in_interrupt_arm
+    @in_interrupt_arm = true
     if @peek() == TokenKind.FatArrow {
         kids.push(@take())
         ro saved = @no_ctor
         @no_ctor = false
         if @peek() == TokenKind.LBrace {
             kids.push(@block())
+        } else if @peek_ident(INTERRUPT_WORD) {
+            ro word = @take()
+            kids.push(@node(NodeKind.InterruptStmt, []Node.of(word, @expr())))
         } else {
             kids.push(@expr())
         }
@@ -137,5 +143,6 @@ fn Cursor mut @handler_op() -> Node {
         // the checker bodyless and unrefused.
         kids.push(@error_node(TokenKind.ErrorTok))
     }
+    @in_interrupt_arm = arm
     @node(NodeKind.HandlerOp, kids)
 }

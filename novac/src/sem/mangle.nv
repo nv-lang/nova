@@ -482,11 +482,12 @@ fn struct_scheme(ctx Ctx, t TyId) -> str {
 /// of guessing a name a linker would then find. No program reaches it today: an
 /// instance of a handed-over sum cannot be constructed (its variants are not
 /// harvested), so nothing carrying one is ever emitted.
-/// The EFFECT a handler type `Effect[E]` handles, or "" for any other type.
+/// The effect handled by `Effect[E]` or `Effect[E, IRT]`. Both share the operation ABI.
 export fn handled_effect_name(ctx Ctx, t TyId) -> str {
     if ctx.tys.kind_of(t) != TypeKind.TkApp { return "" }
     if decl_of_ty(ctx, t).name != HANDLER_CTOR { return "" }
-    if ctx.tys.arg_count(t) != 1 { return "" }
+    ro n = ctx.tys.arg_count(t)
+    if n < 1 || n > 2 { return "" }
     decl_of_ty(ctx, ctx.tys.arg(t, 0)).name
 }
 
@@ -502,7 +503,10 @@ export fn effect_vtable_c(eff str) -> str => "NovaVtable_${eff}"
 export fn effect_slot_c(eff str) -> str => "_nova_handler_${eff}"
 
 /// The shell's dispatcher of operation `op` of `eff` -- see `effect_vtable_c`.
-export fn effect_op_dispatcher_c(eff str, op str) -> str => "Nova_${eff}_${op}"
+export fn effect_op_dispatcher_c(eff str, op str, direct bool = false) -> str {
+    if direct { return "_novac_direct_${eff}_${op}" }
+    "Nova_${eff}_${op}"
+}
 
 /// A FREE function of a handed module as the SHELL spells it (wave W6): the
 /// oracle's `nova_fn_` + each module segment length-prefixed + the name
@@ -536,7 +540,7 @@ export fn vec_op_c(ctx Ctx, vec_t TyId, name str, row FnRow) -> str {
     if ctx.interop.has(shell) { return shell }
     if raw_row(row) < 0 {
         ice_at(
-            "novac/src/sem/mangle.nv:538",
+            "novac/src/sem/mangle.nv:542",
             "mangle: an implicit vector operation the shell lacks reached emission with no row recorded")
     } else {
         // The row the checker recorded for this operation.
@@ -841,7 +845,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
             ro r = ctx.tys.subst_known(t, subst)
             if !is_ty(r) {
                 ice_at(
-                    "novac/src/sem/mangle.nv:843",
+                    "novac/src/sem/mangle.nv:847",
                     "mangle: a substituted type the checker never interned -- the instance was not typed through it")
             } else {
                 // Interned: the one id this term has.

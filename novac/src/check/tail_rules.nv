@@ -44,7 +44,8 @@ fn stmt_terminates(st Node) -> bool {
     ro k = st.kind_of()
     // `break`/`continue` leave the block too (274.7 B10): control never reaches the
     // next statement -- where it goes is the LOOP's question, asked below.
-    if k == NodeKind.ThrowStmt || k == NodeKind.RetStmt || k == NodeKind.LoopCtl { return true }
+    if k == NodeKind.ThrowStmt || k == NodeKind.RetStmt || k == NodeKind.LoopCtl ||
+            k == NodeKind.InterruptStmt { return true }
     // AN INFINITE `while true { ... }` NEVER FALLS THROUGH (hunt novac/
     // check x K6, registry #1253): the terminator was enumerated by FORM
     // (`RetStmt`/`IfLet`/`IfStmt`) rather than by the PROPERTY "control
@@ -565,6 +566,18 @@ fn Checker mut @report_if_block_tail_has_no_value(c Node, msg str) -> () {
     // `is_value_tail_kind` (sem) is `is_expr_kind` plus the one positional
     // record literal the tail chain returns since step 4b -- ONE door for
     // this rule, the `=>` body's typing and the emitter's body arm (#974).
+    // D61: an ordinary exit from a tail `with` has the value of its body.
+    // Check fallthrough here too. A body ending in a printer still has no
+    // value, even if the operations of the installed effect return one.
+    if k == NodeKind.WithStmt {
+        ro wk = branch_children(tail_node)
+        if wk.len() > 0 && wk[wk.len() - 1].kind_of() == NodeKind.Block {
+            @report_if_block_tail_has_no_value(wk[wk.len() - 1], msg)
+        } else {
+            // An incomplete body has a parse diagnostic.
+        }
+        return
+    }
     if k == NodeKind.RetStmt || k == NodeKind.LoopCtl || is_value_tail_kind(k) || k == NodeKind.IfStmt {
         return
     }

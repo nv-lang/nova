@@ -41,7 +41,7 @@ import ../types.{TyId, is_ty, Interner}
 import ../sem.{FnTable, FnDef, FnRow, raw_row, no_row, Ctx, ProtoSig, ArgSpec, CallForm, bind_fault, ParamMode}
 import ../sem.{SafetyMarks, no_marks, FieldTable, FieldRow, raw_frow, is_frow, no_frow}
 import ../sem.{bind_slot_of, mode_admits, type_admits, lit_admits, slot_binding_in}
-import ../sem.{form_reaches_owner}
+import ../sem.{form_reaches_owner, is_scalar_prim}
 import ../sem.{ty_source_name, decl_of_ty, gate_names}
 
 /// How a callable lookup turned out. A sum, not an int code: "not found"
@@ -807,6 +807,8 @@ export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec
 /// protocol's own unreadable declaration.
 export fn missing_sig_of(ctx Ctx, index FnIndex, t TyId, proto str) -> Option[str] {
     ro pd = ctx.protos.def_of(proto)?
+    if is_derived_proto(proto, auto_hash: true) &&
+            (is_scalar_prim(ctx.tys, t) || t == ctx.prims.never_id) { return None }
     // D341 "Bound satisfaction": the author's `#impl(P)` of a BUILT-IN derivable
     // protocol meets `[T P]` before the method is materialized -- and novac
     // materializes `@display` at the slot, never as a row. Since std's protocols

@@ -923,7 +923,7 @@ fn Lowerer @tail_places_value(c Node) -> bool {
     // the third member: the statement form (no recorded type) stays a
     // statement, the value form places its body's tail.
     is_value_tail_kind(k) || k == NodeKind.IfStmt ||
-        ((k == NodeKind.MatchExpr || k == NodeKind.IfLet || k == NodeKind.SupervisedStmt) &&
+        ((k == NodeKind.MatchExpr || k == NodeKind.IfLet || k == NodeKind.SupervisedStmt || k == NodeKind.WithStmt) &&
             is_ty(@out.type_if_known(c.id_of())))
 }
 

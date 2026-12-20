@@ -43,7 +43,7 @@ import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block,
 import ../lower.{HandlerSwap, CleanupCall, Local, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
-import ../sem.{c_type, effect_slot_c, is_any_ty}
+import ../sem.{c_type, effect_slot_c, effect_vtable_c, is_any_ty}
 import ../sem.{c_ident, c_name_of_program_type}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, TypeKind}
@@ -296,6 +296,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                     // method; part 10 returned a copy, which R6/R8 do not allow inside
                     // one expression (`c.set(5).set(6)` must write `c` twice).
                     @body.append("    return ${RECV_C_NAME};\n")
+                } else if @cur_lit >= 0 && b.stmts.len() > 0 && b.stmts[b.stmts.len() - 1] is InterruptValue {
+                    // If the runtime queues a cross-fiber interrupt, the
+                    // operation still returns through its declared C ABI.
+                    @body.append("    return 0;\n")
                 } else {
                     // The assignment to the return place already printed the return.
                 }
@@ -366,7 +370,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @body.append("    continue;\n")
                 return
             }
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:369", "emit: an unsealed block reached the printer")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:373", "emit: an unsealed block reached the printer")
         }
     }
 }
@@ -397,10 +401,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
 fn Emitter mut @print_block_stmts(f Fn, b BlockId, mut printed []bool) -> () {
     ro bi = raw_block(b)
     if bi < 0 || bi >= printed.len() {
-        ice_at("novac/src/emit_c/emit_flow.nv:400", "emit: an arm block outside the body's table")
+        ice_at("novac/src/emit_c/emit_flow.nv:404", "emit: an arm block outside the body's table")
     }
     if printed[bi] {
-        ice_at("novac/src/emit_c/emit_flow.nv:403", "emit: the walk entered a block twice (arm statements)")
+        ice_at("novac/src/emit_c/emit_flow.nv:407", "emit: the walk entered a block twice (arm statements)")
     }
     printed[bi] = true
     for s in f.blocks[bi].stmts {
@@ -465,24 +469,24 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
                 b = gt.then
             }
             Raise(_) | Return => ice_at(
-                "novac/src/emit_c/emit_flow.nv:467",
+                "novac/src/emit_c/emit_flow.nv:471",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:470",
+                "novac/src/emit_c/emit_flow.nv:474",
                 "emit: a tested arm whose block gotos instead of branching")
             Loop(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:473",
+                "novac/src/emit_c/emit_flow.nv:477",
                 "emit: a tested arm whose block heads a loop instead of branching")
             Switch(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:476",
+                "novac/src/emit_c/emit_flow.nv:480",
                 "emit: a tested arm whose block switches instead of branching")
             Break => ice_at(
-                "novac/src/emit_c/emit_flow.nv:479",
+                "novac/src/emit_c/emit_flow.nv:483",
                 "emit: a tested arm whose block breaks instead of branching")
             Continue => ice_at(
-                "novac/src/emit_c/emit_flow.nv:482",
+                "novac/src/emit_c/emit_flow.nv:486",
                 "emit: a tested arm whose block continues instead of branching")
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:485", "emit: a tested arm whose block was never sealed")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:489", "emit: a tested arm whose block was never sealed")
         }
     }
     @print_chain(f, b, last_join, false, printed)
@@ -527,7 +531,14 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         Landed(f, dest) => @emit_landed(f, dest)
         InterruptValue(v) => {
             ro value = @lo.ir.decl_of(v)
-            @body.append("    nova_interrupt((nova_int)(${value.name}));\n")
+            if value.ty == @ctx.prims.str_id {
+                // A pointer into the interrupted handler frame would dangle.
+                @body.append("    nova_str *_novac_box${value.name} = (nova_str*)nova_alloc(sizeof(nova_str));\n")
+                @body.append("    *_novac_box${value.name} = ${value.name};\n")
+                @body.append("    nova_interrupt_ptr(_novac_box${value.name});\n")
+            } else {
+                @body.append("    nova_interrupt((nova_int)(${value.name}));\n")
+            }
         }
         ScopeOpen(q) => @emit_scope_open(q)
         ScopeJoin(q) => @emit_scope_join(q)
@@ -624,6 +635,16 @@ fn Emitter mut @emit_set_handler(s HandlerSwap) -> () {
     ro h = @lo.ir.decl_of(s.handler)
     ro slot = effect_slot_c(s.eff)
     @body.append("    ${c_type(@ctx, p.ty)} ${p.name} = ${slot};\n")
+    for name in @out.local_effects {
+        if name != s.eff { continue }
+        // The same handler may be installed more than once. Give the
+        // installation its own owner without mutating the shared table.
+        ro tmp = "_novac_install_${p.name}"
+        @body.append("    ${effect_vtable_c(name)} ${tmp} = *${h.name};\n")
+        @body.append("    ${tmp}._novac_owner = _nova_interrupt_top;\n")
+        @body.append("    ${slot} = &${tmp};\n")
+        return
+    }
     @body.append("    ${slot} = ${h.name};\n")
     @emit_handler_owner(s)
 }
@@ -723,6 +744,10 @@ fn Emitter mut @emit_caught(f int) -> () {
 /// branch of the frame's test, so the normal path never runs it.
 fn Emitter mut @emit_landed(frame int, dest Local) -> () {
     ro d = @lo.ir.decl_of(dest)
+    if d.ty == @ctx.prims.str_id {
+        @body.append("    ${d.name} = *(nova_str*)_novac_f${frame}.value_ptr;\n")
+        return
+    }
     @body.append("    ${d.name} = (${c_type(@ctx, d.ty)})_novac_f${frame}.value;\n")
 }
 

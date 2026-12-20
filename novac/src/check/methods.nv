@@ -35,7 +35,7 @@ import ../sem.{LitArg, branch_children, ArgSpec, ArgClass, CallForm, FnRow, Call
 import ../sem.{is_arg_value_kind, leaf_text}
 import ../sem.{c_method_symbol, c_overload_symbol, impl_of_proto, ty_source_name, decl_of_ty}
 import ../sem.{option_payload, c_struct, program_result}
-import ../sem.{expr_leaf_name, type_admits}
+import ../sem.{expr_leaf_name, type_admits, handled_effect_name}
 import ../sem.{EffectOpRef, identity_slots, effect_op_dispatcher_c}
 
 /// The lookup key of a method call: the receiver's type in position ZERO, then
@@ -616,8 +616,8 @@ fn Checker mut @type_method_call(e Node) -> () {
     // receiver is typed, so each argument meets its PARAMETER's type as its
     // expectation (part 7 of p274-carina-k1, arg_expect.nv); parameter zero is
     // the receiver, so the k-th written argument stands at parameter k + 1.
-    if @out.len() == rmark && @callable_field(e, kids, call) {
-        // SILENT-OK: callable_field recorded a local call or reported its argument error.
+    if @out.len() == rmark && @callable_member(e, kids, call) {
+        // SILENT-OK: the typed member recorded or refused a local or handler call.
         @value_expect = saved_expect
         return
     }
@@ -755,17 +755,16 @@ fn Checker @effect_op_head(kids []Node) -> bool {
 ///
 /// Returns true when THIS node was decided (recorded with the operation's
 /// return type, or refused by name); false when the head is no effect and
-/// the caller's ordinary paths apply. HOW THE CALL LOWERS (handler
-/// dispatch) is not this wave: like the with statement, the call is typed
-/// but not emitted, and an emit-side ice there is the same standing debt.
-fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
+/// the caller's ordinary paths apply. Direct calls supply the effect of
+/// their recorded receiver. Both forms share the same operation schema.
+fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bool {
     // SILENT-OK: a head that is no effect is not this door's subject --
     // the caller's variant and ordinary-method paths decide that node, and
     // returning false only hands the shape on, it decides nothing here.
-    if !@effect_op_head(kids) { return false }
-    ro head_name = expr_leaf_name(kids[0])
+    if handler == "" && !@effect_op_head(kids) { return false }
+    ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:767",
+        "novac/src/check/methods.nv:766",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -773,7 +772,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:775",
+        "novac/src/check/methods.nv:774",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
@@ -794,13 +793,23 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
         return true
     }
     ro sig = @ctx.effects.ops[sig_at]
+    if handler != "" {
+        ro irt = @handler_irt(@tail_type_of(kids[0], TypeRead.Recorded))
+        if is_ty(irt) && irt != @ctx.prims.never_id && irt != sig.ret_id {
+            @reject(onm, "a direct handler call must receive its interrupt as an operation result (D61 section 9, E_INTERRUPT_WITH_TYPE)")
+            return true
+        } else {
+            // The direct dispatcher's result can also carry its interrupt.
+        }
+    } else {
+        // An installed operation lands at its with expression, not at this call.
+    }
     // ARGUMENTS FIRST, the free-call order of 2026-08-21: each argument is
     // typed through the ordinary expression walk, so every refusal
     // machinery that already exists for arguments answers here without a
     // copy. The mark is this call's, not the file's (#902's rule). Named
-    // arguments are not the measured grammar of an operation call and are
-    // not counted -- a file that writes one meets the arity refusal below,
-    // which names the counts and so is not silent about the shape.
+    // arguments need a default slot. The operation schema here only
+    // describes positional parameters, so never discard a named argument.
     ro before = @out.len()
     mut args = []Node.new()
     // The tail's expectation stays outside the call (the method call's rule).
@@ -808,7 +817,9 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     @value_expect = no_ty()
     mut i = 0
     for c in kids {
-        if i > 2 && is_arg_value_kind(c.kind_of()) {
+        if i > 2 && c.kind_of() == NodeKind.NamedArg {
+            @reject_first_leaf_of([]Node.of(c), "effect operation parameters without defaults take positional arguments (D102)")
+        } else if i > 2 && is_arg_value_kind(c.kind_of()) {
             @type_expr(c)
             args.push(c)
         } else {
@@ -828,7 +839,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     // (b) ARITY, named with both counts -- a body judged against the wrong
     // arity would answer questions the operation never asked.
     if args.len() != sig.param_cnt {
-        @refuse(onm, "effect operation `${head_name}.${opname}` takes ${sig.param_cnt} parameter(s), but this call passes ${args.len()} -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
+        @reject(onm, "effect operation `${head_name}.${opname}` takes ${sig.param_cnt} parameter(s), but this call passes ${args.len()} -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
         return true
     }
     // (c) EACH ARGUMENT against the schema's parameter type, through the
@@ -850,9 +861,16 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
         }
         ro want = @ctx.effects.op_params[sig.param_off + a]
         if is_ty(want) && !type_admits(@ctx.tys, want, got) {
-            @refuse(onm, "effect operation `${head_name}.${opname}` argument ${a + 1} is `${ty_source_name(@ctx, got)}`, but the operation declares `${ty_source_name(@ctx, want)}` -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
-            return true
+            @reject_first_leaf_of([]Node.of(args[a]), "effect operation `${head_name}.${opname}` argument ${a + 1} is `${ty_source_name(@ctx, got)}`, but the operation declares `${ty_source_name(@ctx, want)}` -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
+        } else {
+            // A matching position has no diagnostic.
         }
+    }
+    // Each mismatch belongs to its own argument. Judge all of them before
+    // stopping, without installing a dispatch target on the failed call.
+    if @out.len() > before {
+        // SILENT-OK: the argument diagnostics above already reject this call.
+        return true
     }
     // Only the owning unit supplies a local dispatcher. A harvested
     // declaration still requires the shell symbol.
@@ -916,9 +934,14 @@ fn args_read_poisoned(kids []Node, from int, scope Scope) -> bool {
 
 
 /// Receiver methods take precedence over a record field of the same name.
-fn Checker mut @callable_field(e Node, kids []Node, call []Node) -> bool {
+fn Checker mut @callable_member(e Node, kids []Node, call []Node) -> bool {
     ro owner = @tail_type_of(kids[0], TypeRead.Expression)
     if !is_ty(owner) { return false }
+    ro eff = handled_effect_name(@ctx, owner)
+    if eff != "" && @effect_is_local(eff) {
+        @record(kids[0], owner)
+        return @type_effect_op_call(e, kids, handler: eff)
+    }
     ro name = leaf_text(kids[2])
     ro base = @field_owner(owner)
     if !@fres.has_field(@ctx.fields, base, name) || !@field_visible(owner, name) { return false }

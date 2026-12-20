@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT report: s ☀
+// EXPECT_STDOUT report: s ☀
+// EXPECT_STDOUT last
+module standalone.d87_str_exit
+
+type Meter effect {
+    fn get() -> int
+}
+
+fn stop(msg str) -> Effect[Meter, str] => effect Meter {
+    get() -> int {
+        interrupt "report: ${msg}"
+    }
+}
+fn main() Io -> () {
+    ro h = stop("s ☀")
+    ro a = h
+    ro msg = with Meter = a {
+        ro _ = Meter.get()
+        "failed"
+    }
+    println(msg)
+    ro b = with Meter = effect Meter {
+        get() -> int => interrupt "last"
+    } {
+        ro _ = Meter.get()
+        "failed"
+    }
+    println(msg)
+    println(b)
+}

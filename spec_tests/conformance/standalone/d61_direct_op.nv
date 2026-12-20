@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 10
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT true
+// EXPECT_STDOUT false
+// EXPECT_STDOUT 25
+// EXPECT_STDOUT 21
+module standalone.d61_direct_op
+
+type Knob effect {
+    fn adjust(step int) -> int
+    fn ask() -> bool
+}
+fn dial(base int) -> Effect[Knob] => effect Knob {
+    adjust(step) -> int => base + step
+    ask() -> bool => base > 0
+}
+
+fn make(mut n int) -> Effect[Knob] {
+    n += 1
+    dial(n)
+}
+
+fn main() Io -> () {
+    ro a = dial(3)
+    ro b = dial(0)
+    println(a.adjust(4))
+    with Knob = b {
+        println(a.adjust(7))
+        println(Knob.adjust(7))
+        println(a.ask())
+        println(Knob.ask())
+    }
+    mut counter = 20
+    println(make(counter).adjust(4))
+    println(counter)
+}

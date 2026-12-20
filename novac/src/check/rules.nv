@@ -844,6 +844,14 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
             // green, handler or no handler (a missing handler is the
             // runtime's panic, not a check error).
             if @effect_op_head(kids) { return false }
+            // D61 section 9. A direct call on a handler value has no
+            // effect-name head. Its receiver is known only at typing.
+            for ef in @ctx.effects.rows {
+                if !@effect_is_local(ef.name) { continue }
+                for at in ef.op_off..ef.op_off + ef.op_cnt {
+                    if @ctx.effects.ops[at].name == t.text { return false }
+                }
+            }
             // A RAW POINTER's method (D216) is the language's, not a
             // declaration's: the typing walk judges it on the receiver's type
             // (check/unsafe.nv), which this walk does not know (#1539).

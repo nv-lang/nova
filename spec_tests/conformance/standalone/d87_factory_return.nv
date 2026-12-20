@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 44
+// EXPECT_STDOUT limit
+module standalone.d87_factory_return
+
+type Meter effect {
+    fn get() -> int
+}
+
+fn ordinary() -> Effect[Meter, never] => effect Meter { get() -> int => 44 }
+fn warn() -> Effect[Meter, str] => effect Meter { get() -> int => interrupt "limit" }
+fn read(h Effect[Meter, str]) -> str {
+    with Meter = h { "value=${Meter.get()}" }
+}
+fn main() Io -> () {
+    ro m Effect[Meter] = ordinary()
+    println(m.get())
+    println(read(warn()))
+}

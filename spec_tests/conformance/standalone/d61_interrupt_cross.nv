@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 33
+// EXPECT_STDOUT 999
+// EXPECT_STDOUT 77
+module standalone.d61_interrupt_cross
+
+type Meter effect {
+    fn get() -> int
+}
+type Switch effect {
+    fn flip() -> bool
+}
+
+fn main() Io -> () {
+    ro b = effect Meter { get() -> int => 77 }
+    with Meter = b {
+        ro result = with Switch = effect Switch {
+            flip() -> bool { interrupt 999 }
+        } {
+            with Meter = effect Meter { get() -> int => 33 } {
+                println(Meter.get())
+                ro _ = Switch.flip()
+                println(666)
+            }
+            7
+        }
+        println(result)
+        println(Meter.get())
+    }
+}

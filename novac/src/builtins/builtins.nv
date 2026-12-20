@@ -579,13 +579,18 @@ export fn serde_scalar_widen(prim str) -> str {
 export fn is_serde_nested_scalar(prim str) -> bool =>
     prim == "int" || prim == "u64" || prim == "f64" || prim == "bool" || prim == "str"
 
+/// Scalar primitives meet this protocol without an explicit method.
+const HASH_PROTO = "Hash"
+
 /// Is `proto` one of the BUILT-IN auto-derivable protocols (D341: the six of
 /// D186 plus `Serialize`/`Deserialize`)? Their `#impl(P)` satisfies a bound
 /// `[T P]` even before the method is materialized (D341 "Bound satisfaction").
+/// For a scalar primitive, only the automatic Hash obligation is
+/// discharged here. No method is selected on the primitive for that case.
 #realtime nogc
-export fn is_derived_proto(proto str) -> bool =>
-    proto == EQUAL_PROTO || proto == "Hash" || proto == "Clone" || proto == "Compare" ||
-    proto == DISPLAY_PROTO || proto == "Debug" || proto == SERIALIZE_PROTO || proto == "Deserialize"
+export fn is_derived_proto(proto str, auto_hash bool = false) -> bool =>
+    proto == HASH_PROTO || (!auto_hash && (proto == EQUAL_PROTO || proto == "Clone" || proto == "Compare" ||
+    proto == DISPLAY_PROTO || proto == "Debug" || proto == SERIALIZE_PROTO || proto == "Deserialize"))
 
 /// The `#impl(P1 + P2 + ...)` attribute (D186): the type author's explicit
 /// opt-in that the type implements those protocols. Structural conformance is

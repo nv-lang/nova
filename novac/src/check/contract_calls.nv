@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: Nova verify/pipeline.rs infer_pure_fns_scc, reachability of effects;
+// query only calls from contracts and use resolved rows, not their names.
+// Role: reject a requires condition that reaches an effect (D24, D256).
+// Used by: run.nv after the unit has resolved its own calls.
+// Guarded by: acceptance with m_smtmc_effectful_method_neg.nv and recursive predicates.
+
+module novac.check
+
+import ../tree.{Node, NodeKind, is_node}
+import ../sem.{FnRow, raw_row, branch_children, decl_fn_row, CalleeTarget}
+
+/// Only this unit's channel can be used to read its call targets. Map rows
+/// once and keep the declaration index separate from a call's node identity.
+fn Checker mut @check_contract_calls(decls []Node) -> () {
+    if @chan.contract_notes.len() == 0 { return }
+    mut where_fn = []int.new()
+    for _ in @ctx.fns.rows { where_fn.push(-1) }
+    mut conditions = []Node.new()
+    for i in 0..decls.len() {
+        ro d = decls[i]
+        if d.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if !@has_selected_fn(row) { continue }
+            where_fn[raw_row(row)] = i
+            for c in branch_children(d) {
+                if c.kind_of() != NodeKind.Requires { continue }
+                ro rk = branch_children(c)
+                if rk.len() <= 1 { continue }
+                conditions.push(rk[1])
+            }
+        } else {
+            // Unregistered declarations have no checked call graph.
+        }
+    }
+    for expr in conditions { @require_pure(expr, decls, where_fn) }
+}
+
+/// Report the call in the condition, including calls under a negation or
+/// a comparison. A chain through a helper has the same obligation.
+fn Checker mut @require_pure(n Node, decls []Node, where_fn []int) -> () {
+    if n.kind_of() == NodeKind.LeafNode { return }
+    ro r = @safety_target(n)
+    if r >= 0 && @reaches_effect(r, decls, where_fn) {
+        ro callee = @ctx.fns.rows[r].name
+        @reject_first_leaf_of([]Node.of(n), "calling `${callee}` in a contract requires it to be pure (D24)")
+        return
+    }
+    if @contract_effect(n) {
+        @reject_first_leaf_of([]Node.of(n), "a contract requires a pure condition without effect operations (D24)")
+        return
+    }
+    for c in branch_children(n) { @require_pure(c, decls, where_fn) }
+}
+
+/// A direct operation can carry no ordinary function row. Handling an
+/// effect locally also makes a predicate impure, even if none leaks out.
+fn Checker @contract_effect(n Node) -> bool {
+    ro k = n.kind_of()
+    // The builtin printers perform Io without a callee row.
+    if tail_is_stmt_only(n) { return true }
+    if k == NodeKind.EffectItem || k == NodeKind.WithStmt || k == NodeKind.ThrowStmt ||
+            k == NodeKind.SpawnStmt || k == NodeKind.InterruptStmt { return true }
+    if !is_node(n.id_of()) || !@chan.has_callee(n.id_of()) { return false }
+    if CalleeEffectOp(_) = @chan.callee_of(n.id_of()).target { return true }
+    false
+}
+
+/// Visit a recursive group at most once per contract call. A back edge is
+/// no evidence of purity. Every other exit of the group is still examined.
+fn Checker @reaches_effect(root int, decls []Node, where_fn []int) -> bool {
+    mut seen = []bool.new()
+    for _ in where_fn { seen.push(false) }
+    mut pending = []int.of(root)
+    mut next = 0
+    while next < pending.len() {
+        ro r = pending[next]
+        next += 1
+        if seen[r] { continue }
+        seen[r] = true
+        ro i = where_fn[r]
+        if i < 0 {
+            // A foreign body has separate node ids. Its written effects
+            // are visible without asking this unit's channel about them.
+            if Some(foreign) = @ctx.handed.decl_of(FnRow(r)) {
+                if effect_names_of(foreign).len() > 0 { return true }
+            } else {
+                // A synthetic row has no declaration to inspect.
+            }
+            continue
+        }
+        if @collect_effect_calls(decls[i], pending) { return true }
+    }
+    false
+}
+
+/// Queue callees without recursing down the call graph.
+fn Checker @collect_effect_calls(n Node, mut pending []int) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    if @contract_effect(n) { return true }
+    ro r = @safety_target(n)
+    if r >= 0 {
+        pending.push(r)
+    } else {
+        // No named callee. The operands may still contain calls.
+    }
+    for c in branch_children(n) {
+        if @collect_effect_calls(c, pending) { return true }
+    }
+    false
+}

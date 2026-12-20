@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d87_typed_never_neg
+
+type Meter effect {
+    fn get() -> int
+}
+
+fn main() Io -> () {
+    // nova:expect E_EFFECT_NEVER_INTERRUPTS
+    ro h Effect[Meter, never] = effect Meter { get() -> int { interrupt 13 } }
+    println(h.get())
+}

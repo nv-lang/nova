@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 0
+module standalone.d72_instance_satisfied
+
+type UserId { v u64 }
+fn UserId @hash() -> u64 => @v
+
+// Checking the body instantiates HashMap's method. This isolates the
+// owner bound from allocation and bucket construction.
+fn count(m HashMap[UserId, int]) -> int => m.len()
+
+fn main() Io -> () { println(0) }

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR requires it to be pure
+module neg.d24_recursive_neg
+
+type Watch effect {
+    fn seen() -> int
+}
+
+fn read_watch() -> bool {
+    with Watch = effect Watch { seen() -> int => 1 } {
+        Watch.seen() > 0
+    }
+}
+
+fn odd(n int) -> bool {
+    if n == 0 { return false }
+    even(n - 1)
+}
+
+fn even(n int) -> bool {
+    if n > 0 { return odd(n - 1) }
+    read_watch()
+}
+
+fn positive(n int) -> int
+    requires even(n)
+{
+    n
+}
+
+fn main() Io -> () { println(positive(4)) }

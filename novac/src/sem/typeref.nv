@@ -24,7 +24,7 @@ module novac.sem
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID}
+import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID, HANDLER_CTOR}
 import ../names.{DeclId, raw_decl}
 import ../types.{TyId, no_ty, is_ty, Interner}
 
@@ -395,6 +395,13 @@ fn app_term_of(head_name str, args []TyId, types []TypeDef, defs DefTable,
                mut tys Interner) -> TyId {
     if Some(d) = defs.type_decl(head_name) {
         if raw_decl(d) >= types.len() { return no_ty() }
+        // D87/D88: the second argument of Effect defaults to never.
+        // Store the default in the same one-argument form throughout.
+        if head_name == HANDLER_CTOR && args.len() == 2 {
+            if !is_ty(args[0]) || !is_ty(args[1]) { return no_ty() }
+            if is_never_ty(tys, args[1]) { return tys.app(d, []TyId.of(args[0])) }
+            return tys.app(d, args)
+        }
         if types[raw_decl(d)].tparam_cnt != args.len() { return no_ty() }
         if types[raw_decl(d)].tparam_cnt == 0 { return no_ty() }
         for a in args {

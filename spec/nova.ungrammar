@@ -443,7 +443,7 @@ HandlerLit =
 // этой волной не читается. Отсутствующий RetType — ВИДИМО: чекер называет
 // его сам (E_INCOMPLETE_HANDLER_OP_DECL), а не угадывает тип.
 HandlerOp =
-  'ident' '(' Param* ')' RetType? ('=>' (Expr | Block) | Block)
+  'ident' '(' Param* ')' RetType? ('=>' (Expr | InterruptStmt | Block) | Block)
 
 //==========================================================================
 // Узлы ошибок -- часть формы, а не её отсутствие

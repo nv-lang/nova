@@ -24,7 +24,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
-import ../sem.{ty_source_name}
+import ../sem.{ty_source_name, handled_effect_name, EffectOpRef, no_row}
 import ../sem.{effect_vtable_c, effect_slot_c, effect_op_dispatcher_c, CaptureRow, EffectDef, EffectOpSig}
 import ../sem.{applied_args, subst_type, is_never_ty, is_any_ty}
 import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT}
@@ -39,7 +39,7 @@ fn Emitter mut @emit_local_effect(name str) -> () {
         "novac/src/emit_c/emit_handler.nv:38", "emit: missing local effect schema")
     ro vt = effect_vtable_c(name)
     ro slot = effect_slot_c(name)
-    @body.append("typedef struct {\n    void *ctx;\n")
+    @body.append("typedef struct {\n    void *ctx;\n    NovaInterruptFrame *_novac_owner;\n")
     for i in schema.op_off..schema.op_off + schema.op_cnt {
         ro op = @ctx.effects.ops[i]
         @body.append("    ${c_type(@ctx, op.ret_id)} (*${op.name})(void *")
@@ -69,9 +69,11 @@ fn Emitter mut @emit_local_effect(name str) -> () {
         @print_if_head(false)
         @body.append("!h || !h->${op.name}) { ${RT_DEATH_C}(")
         @body.append("nova_str_from_cstr(\"unhandled effect ${name}.${op.name}\")); return (${ret}){0}; }\n")
-        @body.append("    return h->${op.name}(h->ctx")
-        for j in 0..op.param_cnt { @body.append(", arg${j}") }
-        @body.append(");\n}\n")
+        @body.append("    NovaInterruptFrame *saved = _nova_current_handler_iframe;\n")
+        @body.append("    _nova_current_handler_iframe = h->_novac_owner;\n")
+        @emit_operation_body(op, ret)
+        @body.append("    _nova_current_handler_iframe = saved;\n    return result;\n}\n")
+        @emit_direct_operation(name, vt, op, ret)
     }
 }
 
@@ -139,7 +141,7 @@ fn Emitter @lit_number(lit Node) -> int {
         if @hlits[i].id_of() == lit.id_of() { return i }
     }
     ice_at(
-        "novac/src/emit_c/emit_handler.nv:141",
+        "novac/src/emit_c/emit_handler.nv:143",
         "emit: a handler literal outside the reached functions reached the emitter")
 }
 
@@ -194,7 +196,7 @@ fn Emitter @op_sig_at(schema EffectDef, op Node) -> int {
 /// The schema of the effect a literal handles.
 fn Emitter @lit_schema(lit Node) -> EffectDef =>
     @ctx.effects.def_of(@lit_effect(lit)) ?? ice_at(
-        "novac/src/emit_c/emit_handler.nv:196",
+        "novac/src/emit_c/emit_handler.nv:198",
         "emit: a handler literal of an effect with no schema")
 
 /// The C signature of one operation function, without the trailing `;`/`{`.
@@ -223,7 +225,7 @@ fn op_param_names(op Node) -> []str {
         if p.kind_of() != NodeKind.Param { continue }
         ro pk = branch_children(p)
         out.push(leaf_text(pk[param_name_at(pk) ?? ice_at(
-            "novac/src/emit_c/emit_handler.nv:225",
+            "novac/src/emit_c/emit_handler.nv:227",
             "emit: a handler op parameter without a name")]))
     }
     out
@@ -302,6 +304,10 @@ fn Emitter mut @emit_op_fn(n int, op Node, sig_at int, has_caps bool) -> () {
 /// expression landing in the return place. The two shapes are a statement
 /// sequence, the checker's `@type_handler_op` precedent (P21).
 fn Emitter mut @lower_op_body(body Node, ret TyId) -> () {
+    if body.kind_of() == NodeKind.InterruptStmt {
+        @lo.lower_stmt(body)
+        return
+    }
     if body.kind_of() == NodeKind.Block {
         // A `-> never` operation asks no value of its block either: the
         // checker types such a body with `@tail_value_body` cleared (the
@@ -488,4 +494,51 @@ fn Emitter mut @emit_capture_read(c CaptureRow) -> () {
     } else {
         @body.append("_novac_cap->${c_ident(c.name)}")
     }
+}
+
+/// Call through the table selected by either dispatcher.
+fn Emitter mut @emit_operation_body(op EffectOpSig, ret str) -> () {
+    @body.append("    ${ret} result = h->${op.name}(h->ctx")
+    for j in 0..op.param_cnt { @body.append(", arg${j}") }
+    @body.append(");\n")
+}
+
+/// D61 section 9. Normal completion and an interrupt both leave this call
+/// with its result. An operation invoked inside it still sees the installed
+/// handlers, since a direct call does not rebind the thread's effect slot.
+fn Emitter mut @emit_direct_operation(name str, vt str, op EffectOpSig, ret str) -> () {
+    @body.append("static inline ${ret} ${effect_op_dispatcher_c(name, op.name, direct: true)}(${vt} *h")
+    for j in 0..op.param_cnt {
+        @body.append(", ${c_type(@ctx, @ctx.effects.op_params[op.param_off + j])} arg${j}")
+    }
+    @body.append(") {\n")
+    @print_if_head(false)
+    @body.append("!h || !h->${op.name}) { ${RT_DEATH_C}(")
+    @body.append("nova_str_from_cstr(\"unhandled direct operation ${name}.${op.name}\")); return (${ret}){0}; }\n")
+    @body.append("    NovaInterruptFrame frame;\n    nova_interrupt_push(&frame);\n")
+    @body.append("    _nova_current_handler_iframe = &frame;\n")
+    @print_if_head(false)
+    @body.append("setjmp(frame.jmp) != 0) {\n        nova_interrupt_pop();\n")
+    if is_unit_ty(@ctx, op.ret_id) {
+        @body.append("        return NOVA_UNIT;\n")
+    } else {
+        @body.append("        return (${ret})frame.value;\n")
+    }
+    @body.append("    }\n")
+    @emit_operation_body(op, ret)
+    @body.append("    _nova_current_handler_iframe = frame.saved_handler_iframe;\n")
+    @body.append("    nova_interrupt_pop();\n    return result;\n}\n")
+}
+
+/// A direct receiver is passed exactly once, before the operation arguments.
+fn Emitter mut @emit_operation(e Node, kids []Node, op EffectOpRef) -> () {
+    // A type name in E.op has no value. A receiver in h.op always has
+    // its checked Effect[E] type, including a complex receiver expression.
+    ro recv = @out.type_if_known(kids[0].id_of())
+    ro direct = is_ty(recv) && handled_effect_name(@ctx, recv) == op.eff
+    @body.append("${effect_op_dispatcher_c(op.eff, op.op, direct: direct)}(")
+    if direct { @emit_expr(kids[0]) } else { // Installed dispatch only receives its operation arguments.
+    }
+    @emit_bound_args(kids, 3, false, e.id_of(), no_row(), direct)
+    @body.append(")")
 }

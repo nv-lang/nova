@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc predicates_of, the owner obligations follow the method;
+// no trait solver here, just the declared bound of each receiver slot.
+// Role: carry D72 constraints from a nominal declaration into its methods.
+// Used by: collect.nv and harvest.nv, before callable rows are registered.
+// Guarded by: acceptance on d710_handler_body_bound_neg.nv and novac/fixtures/bound_call.
+
+module novac.sem
+
+import ../names.{DeclId, raw_decl}
+import ../tree.{Node}
+import ../types.{TyId, Interner, is_ty}
+import ../builtins.{TypeKind}
+
+/// Bind a nominal type and its constraints together. Aliases reuse that
+/// declaration and must not register the constraints a second time.
+fn DefTable mut @add_type_decl(name str, d DeclId, kids []Node) -> () {
+    @add(name, DefTarget.DefType(d))
+    @note_bounds(d, kids)
+}
+
+/// Declarations arrive in DeclId order. Ownership is by ID even where
+/// a private type and an imported one have the same spelling.
+fn DefTable mut @note_bounds(d DeclId, kids []Node) -> () {
+    ro bounds = generic_bounds(kids)
+    if bounds.len() == 0 { return }
+    while @bound_offsets.len() <= raw_decl(d) {
+        @bound_offsets.push(@owner_bounds.len())
+    }
+    @owner_bounds.append(bounds)
+    @bound_offsets.push(@owner_bounds.len())
+}
+
+/// A method need not repeat the declaration's bounds. A concrete
+/// specialization binds no parameter. Map each abstract argument to the
+/// slot used by the signature, leaving the method's own parameters alone.
+fn recv_bounds(defs DefTable, tys Interner, recv TyId, cnt int) -> []str {
+    mut out = []str.new()
+    for _ in 0..cnt { out.push("") }
+    if cnt == 0 || !is_ty(recv) || tys.kind_of(recv) != TypeKind.TkApp { return out }
+    ro id = raw_decl(tys.decl_head_of(recv))
+    if id + 1 >= defs.bound_offsets.len() { return out }
+    ro off = defs.bound_offsets[id]
+    for i in 0..tys.arg_count(recv) {
+        if off + i >= defs.bound_offsets[id + 1] { break }
+        ro arg = tys.arg(recv, i)
+        if tys.kind_of(arg) != TypeKind.TkParam { continue }
+        ro slot = tys.param_slot_of(arg)
+        if slot >= cnt { continue }
+        out[slot] = defs.owner_bounds[off + i]
+    }
+    out
+}

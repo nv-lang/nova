@@ -62,19 +62,14 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
 
 /// Opens a `with` in VALUE position (D61 section 10): `@begin_with`, and the
 /// interrupt frame's test gets an ELSE -- the landing, where the frame's value
-/// is read into `value` (`@end_with`). A with that binds no `Fail` has no arm
-/// to interrupt from: the checker refused it, so reaching here is an ice.
+/// is read into `value` (`@end_with`). The additional Fail frame controls
+/// typed throws only. All operations can target an interrupt frame.
 fn FnBuilder mut @begin_with_value(swaps []HandlerSwap, value Local) -> WithCtx {
-    for s in swaps {
-        if s.owner >= 0 {
-            return @open_with(swaps, value)
-        } else {
-            // Not a `Fail` binding: the next one may be.
-        }
+    if swaps.len() != 1 || raw_local(value) < 0 {
+        ice_at(
+            "novac/src/lower/ir_with.nv:69",
+            "lower: a value with needs a single checked handler and a destination")
     }
-    ice_at(
-        "novac/src/lower/ir_with.nv:75",
-        "lower: a value with that binds no Fail reached the lowering")
     @open_with(swaps, value)
 }
 
@@ -112,7 +107,7 @@ fn FnBuilder mut @open_with(swaps []HandlerSwap, value Local) -> WithCtx {
     // The test is the fail frame's for a `with Fail` (with an else of its own --
     // the landing), the body's for any other `with`.
     ro outer_cond = if owns { Cond.FailFrameEntered(f) } else { Cond.FrameEntered(f) }
-    ro outer_else = if owns { ElseShape.Braced } else { ElseShape.NoElse }
+    ro outer_else = if owns || raw_local(value) >= 0 { ElseShape.Braced } else { ElseShape.NoElse }
     mut landed = @begin_if(outer_cond, outer_else)
     mut c = landed
     if owns {
@@ -150,13 +145,13 @@ export fn FnBuilder mut @end_with(c WithCtx) -> () {
     }
     @end_if(c.cond)
     if @scopes.len() - 1 != c.scope {
-        ice_at("novac/src/lower/ir_with.nv:153", "lower: a with scope closed out of order")
+        ice_at("novac/src/lower/ir_with.nv:148", "lower: a with scope closed out of order")
     }
     @leave_scope(c.scope)
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the
     // error longjmp'd here, so the `with` is left exactly as on the fall-through --
     // the same door, the same statements -- and the error is closed after it.
-    if c.landed.els != c.landed.join {
+    if @scopes[c.scope].fail >= 0 {
         @begin_else(c.landed)
         @leave_scope(c.scope)
         @cur.push(Stmt.Caught(@scopes[c.scope].fail))

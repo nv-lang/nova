@@ -516,6 +516,20 @@ fn Checker mut @type_block(b Node) -> () {
         match c {
             Leaf(_) => {}
             Branch { .. } => {
+                if i == tail_at && c.kind_of() == NodeKind.WithStmt && !stmt_terminates(c) {
+                    ro mark = @out.len()
+                    ro saved = @value_expect
+                    @value_expect = @ret_expect
+                    @type_with_value(c)
+                    @value_expect = saved
+                    if @out.len() == mark {
+                        @judge_return(c, @tail_type_of(c, TypeRead.Recorded))
+                    } else {
+                        // A refused handler or body has no type to compare.
+                    }
+                    i += 1
+                    continue
+                }
                 if i == tail_at && c.kind_of() == NodeKind.Call {
                     if tail_is_stmt_only(c) {
                         // A STATEMENT-ONLY CALL (`println`, `print`) is not a
@@ -922,7 +936,10 @@ fn Checker mut @type_handler_result(e Node) -> () {
         return
     }
     ro mark = @out.len()
+    ro saved = @value_expect
+    @value_expect = @ret_expect
     @type_handler_lit(e)
+    @value_expect = saved
     if @out.len() == mark && !@handler_can_escape(e) {
         // SILENT-OK: the reference into the returning frame was diagnosed.
         return

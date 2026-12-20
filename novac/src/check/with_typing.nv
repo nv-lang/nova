@@ -21,7 +21,7 @@ import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
 import ../sem.{is_unit_ty, is_value_tail_kind, is_shell_outcome}
-import ../sem.{ty_source_name, decl_of_ty}
+import ../sem.{ty_source_name, decl_of_ty, handled_effect_name}
 import ../sem.{parallel_scope, parallel_child, detached, first_ident_of}
 import ../types.{TyId, is_ty, no_ty}
 
@@ -167,7 +167,9 @@ fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
         }
         ro hexpr_at = hj + 1
         ro hmark = @out.len()
-        if !@type_contextual_handler(kids[hexpr_at], nk, name, eff_tparams, eff_applied) {
+        if handlers_only && kids[hexpr_at].kind_of() == NodeKind.HandlerLit {
+            @type_handler_lit(kids[hexpr_at], inline_value: true)
+        } else if !@type_contextual_handler(kids[hexpr_at], nk, name, eff_tparams, eff_applied) {
             @type_expr(kids[hexpr_at])
         } else {
             // The contextual door answered; no second typing pass is needed.
@@ -176,6 +178,15 @@ fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
+                ro actual = handled_effect_name(@ctx, hty)
+                if hk == TypeKind.TkApp && actual == "" {
+                    @reject_first_leaf_of(nk, "a `with` binding needs a handler for `${name}`, not `${ty_source_name(@ctx, hty)}` (D61)")
+                    return
+                }
+                if actual != "" && is_ty(eff_applied) && @ctx.tys.arg(hty, 0) != eff_applied {
+                    @reject_first_leaf_of(nk, "a handler for `${actual}` cannot handle `${name}` (D61)")
+                    return
+                }
                 // A VALUE-TYPE kind is refused. The condition names the kinds
                 // that MAY carry a handler instead, so a kind added later is
                 // refused -- loud -- until someone judges it, rather than

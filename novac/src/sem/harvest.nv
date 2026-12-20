@@ -327,6 +327,7 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
             }
             ro id = DeclId(types.len())
             bind_import_type(defs, tname, id, module_dotted(d), hidden)
+            defs.note_bounds(id, nk)
             // A SUM IS TOLD BY THE NODE KIND, not by `DeclShape`: that sum has
             // four variants and none of them is a sum, because the shape reader
             // answers about a `type` declaration's TAIL while the parser already
@@ -524,9 +525,6 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     mut tps = if is_free { []str.new() } else { recv_type_params(recv_kids, recv_at) }
     ro recv_tp_cnt = tps.len()
     tps.append(generic_names(kids))
-    mut bounds = []str.new()
-    for _ in 0..recv_tp_cnt { bounds.push("") }
-    bounds.append(generic_bounds(kids))
     mut linear = if is_free { []bool.new() } else { recv_type_linear(recv_kids, recv_at) }
     linear.append(generic_linear(kids))
     mut prow = []TyId.new()
@@ -534,6 +532,8 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     ro recv_t = if is_free { no_ty() } else {
         ty_of_type_ref(recv_kids, recv_head_at(recv_kids, recv_at), no_ty(), tps, prow, types, defs, tys)
     }
+    mut bounds = recv_bounds(defs, tys, recv_t, recv_tp_cnt)
+    bounds.append(generic_bounds(kids))
     // From here on a drop still answers WHAT was dropped (registry 1558).
     ro key = HarvestKey { name: mname, on: recv_t, free: is_free }
     if !ret_unit && ret_kids.len() < 2 { return key }

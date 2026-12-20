@@ -446,7 +446,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
         if defs.declared_by_file(tname) { continue }
         if k == NodeKind.SumDecl {
             ro d = DeclId(types.len())
-            defs.add(tname, DefTarget.DefType(d))
+            defs.add_type_decl(tname, d, nk)
             // A SUM's value-ness is DERIVED, not declared: `is_value_sum` reads
             // it off the payloads (A4), so the row says nothing here.
             types.push(TypeDef { kind: TypeKind.TkSum, shape: RecordShape.Record,
@@ -473,7 +473,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
         // forward in this file.
         if effect_marker_of(c).is_some() {
             ro d = DeclId(types.len())
-            defs.add(tname, DefTarget.DefType(d))
+            defs.add_type_decl(tname, d, nk)
             mut opcnt = 0
             for m in nk {
                 opcnt += if m.kind_of() == NodeKind.EffectOp { 1 } else { 0 }
@@ -504,7 +504,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             }
             ShapeRecord => {
                 ro d = DeclId(types.len())
-                defs.add(tname, DefTarget.DefType(d))
+                defs.add_type_decl(tname, d, nk)
                 types.push(TypeDef { kind: TypeKind.TkRecord,
                                      tparam_cnt: generic_names(nk).len(), shape: shape_of_record_decl(c),
                                      ty_id: tys.record(d), name: tname,
@@ -521,7 +521,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
                 // The row exists now; its TERM waits for pass 2, because the
                 // representation is a type reference and may point forward.
                 ro d = DeclId(types.len())
-                defs.add(tname, DefTarget.DefType(d))
+                defs.add_type_decl(tname, d, nk)
                 types.push(TypeDef { kind: TypeKind.TkNewtype, shape: RecordShape.Record,
                                      tparam_cnt: 0, ty_id: no_ty(), name: tname,
                                      // A newtype is a DISTINCT type and D422 asks it for its own

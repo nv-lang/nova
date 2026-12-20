@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none -- D61 sections 6, 7, 9 and 10 and D87 define the two
+// results of a handler and the places that can observe each one.
+// Role: resolve the interrupt result of an operation independently from
+// its normal result. The application preserves it through aliases.
+// Used by: handler.nv, with_value.nv, methods.nv.
+// Guarded by: acceptance with spec_tests/conformance/standalone/r2357_interrupt_type.nv.
+
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../builtins.{INTERRUPT_WORD}
+import ../sem.{ParamMode, expr_leaf_name}
+import ../sem.{branch_children, handled_effect_name, is_int_prim, ty_source_name}
+import ../types.{TyId, is_ty, no_ty}
+
+/// A handler with one argument cannot interrupt. An unrelated value
+/// supplies no interrupt expectation, so an unannotated literal infers it.
+fn Checker @handler_irt(t TyId) -> TyId {
+    if !is_ty(t) || handled_effect_name(@ctx, t) == "" { return no_ty() }
+    if @ctx.tys.arg_count(t) == 1 { return @ctx.prims.never_id }
+    @ctx.tys.arg(t, 1)
+}
+
+/// Shapes that the dispatcher can carry in a frame or a boxed string.
+fn Checker @interrupt_abi(t TyId) -> bool =>
+    t == @ctx.prims.bool_id || t == @ctx.prims.str_id || is_int_prim(@ctx.tys, t)
+
+/// A name, a copy of it and a factory call all carry the same application.
+fn Checker mut @stored_interrupt(h Node, w TyId) -> bool {
+    ro irt = @handler_irt(@tail_type_of(h, TypeRead.Recorded))
+    if !is_ty(irt) {
+        @report_with_gap([]Node.of(h), "the interrupt type of this handler is unknown")
+        return false
+    }
+    if irt == @ctx.prims.never_id || irt == w { return true }
+    ro msg = "the handler interrupts with `${ty_source_name(@ctx, irt)}` but the with body returns `${ty_source_name(@ctx, w)}` (D87, E_INTERRUPT_WITH_TYPE)"
+    ro at = @interrupt_site(h)
+    if at < 0 {
+        @reject_first_leaf_of([]Node.of(h), msg)
+    } else {
+        @refuse_span_kind(at, at + INTERRUPT_WORD.byte_len(), msg, DiagKind.LangError)
+    }
+    false
+}
+
+/// Each operation contributes its own exits. Nested handlers and closures
+/// own theirs. Only a statement following a definite exit is unreachable.
+fn Checker mut @arm_exits(n Node, mut exits []Node) -> () {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode || k == NodeKind.HandlerLit ||
+            k == NodeKind.ClosureLit || k == NodeKind.SpawnStmt { return }
+    if k == NodeKind.InterruptStmt {
+        exits.push(n)
+        return
+    }
+    mut ended = false
+    for part in branch_children(n) {
+        if part.kind_of() == NodeKind.LeafNode { continue }
+        if ended {
+            @reject_first_leaf_of([]Node.of(part), "a handler cannot execute statements after it exits (D61 section 7, E_HANDLER_DEAD_CODE)")
+            return
+        }
+        @arm_exits(part, exits)
+        ended = k == NodeKind.Block && stmt_terminates(part)
+    }
+}
+
+/// Read types saved in operation scope, where parameters and captures
+/// were still visible. A numeric literal can take the declared width.
+fn Checker mut @handler_interrupts(lit Node, expected TyId) -> TyId {
+    ro mark = @out.len()
+    mut exits = []Node.new()
+    for part in branch_children(lit) {
+        if part.kind_of() != NodeKind.HandlerOp { continue }
+        ro op = branch_children(part)
+        @arm_exits(op[op.len() - 1], exits)
+    }
+    if @out.len() > mark { return no_ty() }
+    mut inferred = no_ty()
+    for st in exits {
+        if expected == @ctx.prims.never_id {
+            @reject_first_leaf_of([]Node.of(st), "this handler declares no interrupt result (D87, E_EFFECT_NEVER_INTERRUPTS)")
+            continue
+        }
+        ro expr = branch_children(st)[1]
+        ro adapted = is_ty(expected) && @literal_takes(expr, expected)
+        if @out.len() > mark { return no_ty() }
+        ro t = if adapted { expected } else { @tail_type_of(expr, TypeRead.Tail) }
+        if !is_ty(t) {
+            @reject_first_leaf_of([]Node.of(expr), WITH_VALUE_NO_OPERAND_MSG)
+            return no_ty()
+        }
+        if !adapted && !is_ty(@tail_type_of(expr, TypeRead.Recorded)) {
+            @record(expr, t)
+        } else {
+            // A non-literal already has its operation-scoped type.
+        }
+        if is_ty(inferred) && t != inferred {
+            @reject_first_leaf_of([]Node.of(lit), "handler operations interrupt with incompatible types (D87, E_INTERRUPT_INCOMPATIBLE_TYPES)")
+            return no_ty()
+        }
+        inferred = t
+    }
+    if !is_ty(inferred) { return expected }
+    if is_ty(expected) && expected != inferred {
+        @reject_first_leaf_of([]Node.of(exits[0]), "this handler interrupts with `${ty_source_name(@ctx, inferred)}` but `${ty_source_name(@ctx, expected)}` was expected (D87, E_INTERRUPT_WITH_TYPE)")
+        return no_ty()
+    }
+    if !@interrupt_abi(inferred) {
+        @report_with_gap([]Node.of(exits[0]), "an interrupt currently returns an integer, string or bool")
+        return no_ty()
+    }
+    inferred
+}
+
+/// Prefer the written interrupt when both it and its use are in scope.
+/// No source span is invented for an opaque factory or a mutable variable.
+fn Checker @interrupt_origin(e Node, t TyId, mode ParamMode) -> int {
+    if mode != ParamMode.ModeRo || !is_ty(t) || @ctx.tys.arg_count(t) != 2 { return -1 }
+    if handled_effect_name(@ctx, t) == "" { return -1 }
+    if e.kind_of() == NodeKind.HandlerLit {
+        for child in branch_children(e) {
+            if child.kind_of() != NodeKind.HandlerOp { continue }
+            ro op = branch_children(child)
+            ro pos = @first_interrupt(op[op.len() - 1])
+            if pos >= 0 { return pos }
+        }
+        return -1
+    }
+    @interrupt_site(e)
+}
+
+/// The lexical row changes under shadowing and is restored on block exit.
+fn Checker @interrupt_site(e Node) -> int {
+    if e.kind_of() != NodeKind.Name { return -1 }
+    ro row = @scope.row_of(expr_leaf_name(e))
+    if row < 0 { return -1 }
+    @scope.binds[row].interrupt_at
+}
+
+/// Locate the first interrupt belonging to this operation, never one
+/// in a nested handler, closure or child fiber. Return -1 for no exit.
+fn Checker @first_interrupt(n Node) -> int {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode || k == NodeKind.HandlerLit ||
+            k == NodeKind.ClosureLit || k == NodeKind.SpawnStmt { return -1 }
+    if k == NodeKind.InterruptStmt { return @first_leaf_offset(n) }
+    for child in branch_children(n) {
+        ro at = @first_interrupt(child)
+        if at >= 0 { return at }
+    }
+    -1
+}

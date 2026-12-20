@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: none -- the `with` statement is the language's own form (D61);
-// the binding-resolution and handler-value doors are novac's own design,
-// measured against the oracle's refusals. NOT taken: the `Effect[E, IRT]`
-// two-argument form (D87/D88) and lowering a with statement at all -- the
-// VALUE form of `with` is lowered since E.9 step 2 (its C is pinned by the
-// op-call-and-with test below); a handler LITERAL is lowered in step 3, so
-// the literal's tests still judge the CHECK path (`compile_with`).
+// the binding and handler checks follow D61 and D87. The tests exercise
+// both Effect[E] and Effect[E, IRT], typed bindings, direct operation calls,
+// and the restoration of an installed handler when an operation interrupts.
+// Check-only cases pin the type rules independently of C emission. The
+// native tests also observe operation arguments, results and captured
+// variables across normal returns and non-local exits.
 // Role: acceptance tests of the E4 wave (274.11): `with X = h { body }`
 // reads, resolves the binding to an effect declaration, types the handler
 // value and the body, and refuses a KNOWN value type as the handler.
@@ -294,24 +294,27 @@ test "handler literal: captures -- one block, aligned tail, `mut` by address, `r
     ro alloc = "(${vt}*)nova_alloc(sizeof(${vt}));"
     assert(c.matches(alloc).len() == c0.matches(alloc).len(), c)
     assert(c.matches("->ctx = NULL;").len() == c0.matches("->ctx = NULL;").len(), c)
-    assert(c.contains("->n = &n;"), c)
+    assert(c.contains("nova_int* n = (nova_int*)nova_alloc(sizeof(nova_int));"), c)
+    assert(c.contains("->n = &(*n);"), c)
     assert(c.contains("->b = b;"), c)
 }
 
 test "handler literal: a literal inside another literal's op takes the outer capture from that op's context (E.9 step 3)" {
     // The OUTER op never reads `n`; only the inner literal does. The outer
     // literal must still capture it (the capture-mark stack), and the inner
-    // context is filled from the outer op's context, not from `&n` -- no such
-    // local exists in the op function. Two fills of `n`, one of them `&n`:
-    // without the stack the outer fill is missing (one fill), without the
-    // emitter half both are `&n`.
+    // context is filled from the outer op's context. Only the enclosing
+    // function can take the address of the cell protecting n across a jump.
+    // The operation must forward the pointer it received without copying n.
     ro inner = "with Fs2 = effect Fs2 { read(q str) -> str {\n   n += 1\n   q\n  } } {\n   println(1)\n  }\n"
     ro src = "fn g() -> int {\n mut n = 1\n with Fs = effect Fs { read(p str) -> str {\n  ${inner}  p\n } } {\n  println(2)\n }\n n\n}\nfn main() {\n println(g())\n}"
     ro (d, c) = compile_to_c_with(src, parse_decls(handler_fx()), interop_surface())
     assert(d.len() == 0, messages(d))
     ro c0 = control_c()
     assert(c.matches("->n = ").len() == c0.matches("->n = ").len() + 2, c)
-    assert(c.matches("->n = &n;").len() == c0.matches("->n = &n;").len() + 1, c)
+    ro outer = "->n = &(*n);"
+    ro inner_ref = "->n = _novac_cap->n;"
+    assert(c.matches(outer).len() == c0.matches(outer).len() + 1, c)
+    assert(c.matches(inner_ref).len() == c0.matches(inner_ref).len() + 1, c)
 }
 
 test "handler literal: a HELD literal capturing a `mut` binding is refused by the position's name (E.9 step 3, E.5)" {
@@ -540,8 +543,12 @@ test "D441: a local effect reached through relay registers one TLS slot for both
     }
     assert(registrations == 1)
     assert(c.starts_with("/* nova-effect-count: 14 */"))
-    assert(c.contains("return h->sample(h->ctx);"))
-    assert(c.contains("return h->fallback(h->ctx);"))
+    // Both calls must install the owner of the selected handler before
+    // the operation and restore the previous frame before returning.
+    ro enter = "    _nova_current_handler_iframe = h->_novac_owner;\n"
+    ro leave = "\n    _nova_current_handler_iframe = saved;\n    return result;"
+    assert(c.contains("${enter}    nova_int result = h->sample(h->ctx);${leave}"), c)
+    assert(c.contains("${enter}    nova_int result = h->fallback(h->ctx);${leave}"), c)
     assert(c.contains("nova_os_thread_call("))
 }
 
@@ -558,7 +565,15 @@ test "D61: a local effect transfers str, int and bool arguments by value through
     assert(c.contains("    nova_int (*note)(void *, nova_str, nova_int, nova_bool);"), c)
     assert(c.contains("} ${vt};"), c)
     assert(c.contains("static inline nova_int ${disp}(nova_str arg0, nova_int arg1, nova_bool arg2) {"), c)
-    assert(c.contains("    return h->note(h->ctx, arg0, arg1, arg2);"), c)
+    ro call = "    nova_int result = h->note(h->ctx, arg0, arg1, arg2);"
+    ro enter = "    _nova_current_handler_iframe = h->_novac_owner;\n"
+    ro leave = "\n    _nova_current_handler_iframe = saved;\n    return result;"
+    assert(c.contains("${enter}${call}${leave}"), c)
+    ro direct = effect_op_dispatcher_c("Emit", "note", direct: true)
+    assert(c.contains("static inline nova_int ${direct}(${vt} *h, nova_str arg0, nova_int arg1, nova_bool arg2) {"), c)
+    assert(c.contains("if (setjmp(frame.jmp) != 0) {\n        nova_interrupt_pop();"), c)
+    ro restore = "    _nova_current_handler_iframe = frame.saved_handler_iframe;"
+    assert(c.contains("${call}\n${restore}\n    nova_interrupt_pop();\n    return result;"), c)
     assert(c.contains("NOVA_SLOT_BARRIER(); return &${slot}_tls;"), c)
     // The body reads the parameters under ITS OWN names.
     assert(c.contains("nova_str who, nova_int count, nova_bool seen) {"), c)
@@ -600,4 +615,68 @@ test "D61: a local handler literal's written parameter annotation, return type a
     ro (d5, _) = compile_to_c("type Emit effect {\n fn note(id []u8) -> int\n}\nfn main() -> () {\n with Emit = effect Emit {\n  note(id []u8) -> int => 1\n } {\n  ro _a = Emit.note([]u8.new())\n }\n}\n", []str.new())
     assert(d5.len() >= 1, messages(d5))
     assert(messages(d5).contains("effect `Emit` has no runtime pieces"), messages(d5))
+}
+
+test "D87: a second binding cannot erase an inferred interrupt type" {
+    ro src = "type Meter effect { fn get() -> int }\n\
+fn main() Io -> () {\n\
+    ro h = effect Meter { get() -> int => interrupt 1 }\n\
+    ro a Effect[Meter] = h\n\
+    println(a.get())\n\
+}"
+    ro (d, _) = compile_to_c(src, []str.new())
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("Effect[Meter, int]"), messages(d))
+    assert(messages(d).contains("E7301"), messages(d))
+}
+
+test "D61: a direct operation must be able to receive the interrupted result" {
+    ro src = "type Meter effect { fn get() -> int }\n\
+fn main() Io -> () {\n\
+    ro h = effect Meter { get() -> int => interrupt \"error\" }\n\
+    println(h.get())\n\
+}"
+    ro (d, _) = compile_to_c(src, []str.new())
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("E_INTERRUPT_WITH_TYPE"), messages(d))
+}
+
+test "D61: a normal exit from a tail with still has to fit the return type" {
+    ro src = "type Meter effect { fn get() -> int }\n\
+fn wrong() -> str {\n\
+    with Meter = effect Meter { get() -> int => 5 } { Meter.get() }\n\
+}\n\
+fn main() Io -> () { println(wrong()) }"
+    ro (d, _) = compile_to_c(src, []str.new())
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("E7301"), messages(d))
+}
+
+test "D61: a collection with type arguments has no handler table" {
+    ro src = "type Meter effect { fn get() -> int }\n\
+fn run(m []int) Io -> () {\n\
+    with Meter = m { println(Meter.get()) }\n\
+}\n\
+fn main() { }"
+    ro d = compile_with(src, parse_decls(handler_fx()), interop_surface())
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("a `with` binding needs a handler"), messages(d))
+}
+
+test "D24: purity follows the selected overload and rejects a direct operation" {
+    ro pre = "type Watch effect { fn seen() -> int }\n\
+fn eligible(n int) -> bool => true\n\
+fn eligible(s str) -> bool {\n\
+    with Watch = effect Watch { seen() -> int => 1 } { Watch.seen() > 0 }\n\
+}\n\
+fn positive(n int) -> int\n"
+    ro end = "\n{ n }\nfn main() Io -> () { println(positive(4)) }"
+    ro (d1, _) = compile_to_c("${pre}    requires eligible(n)${end}", []str.new())
+    assert(d1.len() == 0, messages(d1))
+    ro (d2, _) = compile_to_c("${pre}    requires eligible(\"no\")${end}", []str.new())
+    assert(d2.len() == 1, messages(d2))
+    assert(messages(d2).contains("requires it to be pure"), messages(d2))
+    ro (d3, _) = compile_to_c("${pre}    requires (Watch.seen() > n)${end}", []str.new())
+    assert(d3.len() == 1, messages(d3))
+    assert(messages(d3).contains("requires a pure condition"), messages(d3))
 }

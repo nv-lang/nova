@@ -153,6 +153,11 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         c.type_file(file)
         if c.out.len() == 0 {
             c.check_fail_reach()
+            if c.out.len() == 0 {
+                c.check_contract_calls(file_decls(file))
+            } else {
+                // Rule out a broken effect graph before walking contract calls.
+            }
         } else {
             // An incomplete call graph cannot establish an effect path.
         }
@@ -424,7 +429,12 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         // The consumption obligation of the instance's body (D133 step 1): the
         // file pass skipped the generic declaration, whose types exist only here.
         if c.out.len() == 0 {
-            c.check_consume_flow_instance(decl, body_file)
+            c.check_contract_calls([]Node.of(decl))
+            if c.out.len() == 0 {
+                c.check_consume_flow_instance(decl, body_file)
+            } else {
+                // The contract is already invalid.
+            }
             if c.out.len() == 0 {
                 c.check_safety_rows([]Node.of(decl))
             } else {

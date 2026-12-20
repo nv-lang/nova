@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT interrupted=11
+// EXPECT_STDOUT normal=100
+module standalone.d87_nested_exit
+
+type Meter effect {
+    fn get() -> int
+}
+
+fn nested(inner int) -> int {
+    with Meter = effect Meter {
+        get() -> int {
+            ro current = with Meter = effect Meter { get() -> int => inner } {
+                Meter.get()
+            }
+            if current > 0 { interrupt 11 }
+            current
+        }
+    } {
+        Meter.get() + 100
+    }
+}
+
+fn main() Io -> () {
+    println("interrupted=${nested(1)}")
+    println("normal=${nested(0)}")
+}

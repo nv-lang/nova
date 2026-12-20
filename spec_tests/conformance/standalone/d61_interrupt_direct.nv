@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 77
+// EXPECT_STDOUT 77
+// EXPECT_STDOUT 119
+// EXPECT_STDOUT 42
+module standalone.d61_interrupt_direct
+
+type Meter effect {
+    fn get() -> int
+}
+
+fn main() Io -> () {
+    ro a = effect Meter { get() -> int { interrupt 42 } }
+    ro b = effect Meter { get() -> int => 77 }
+    with Meter = b {
+        println(a.get())
+        println(Meter.get())
+        println(b.get())
+        println(a.get() + Meter.get())
+    }
+    println(a.get())
+}

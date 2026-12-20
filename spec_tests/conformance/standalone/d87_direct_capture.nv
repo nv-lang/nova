@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 13
+// EXPECT_STDOUT 12
+// EXPECT_STDOUT 12
+// EXPECT_STDOUT 117
+module standalone.d87_direct_capture
+
+type Bump effect {
+    fn get(n int) -> int
+}
+fn adjust(base int) -> Effect[Bump, int] => effect Bump {
+    get(n) -> int {
+        if n < 0 { interrupt base }
+        n + base
+    }
+}
+
+fn main() Io -> () {
+    ro a = adjust(12)
+    println(a.get(1))
+    println(a.get(-1))
+    ro b = with Bump = a {
+        Bump.get(-2) + 100
+    }
+    println(b)
+    ro c = with Bump = a {
+        Bump.get(5) + 100
+    }
+    println(c)
+}

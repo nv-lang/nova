@@ -319,7 +319,8 @@ fn Checker mut @type_untyped_bind(kids []Node) -> () {
             @bind_poisoned(vname, kids)
             return
         }
-        @bind_source(@scope.binding_site, vname, ht, bind_mode_at(kids))
+        ro mode = bind_mode_at(kids)
+        @bind_source(@scope.binding_site, vname, ht, mode, interrupt_at: @interrupt_origin(init, ht, mode))
         // SILENT-OK: typed and bound above, so this branch is fully decided
         return
     }
@@ -455,7 +456,8 @@ fn Checker mut @type_untyped_bind(kids []Node) -> () {
     // The BINDING's own mode, read from the keyword the author wrote: `ro x`,
     // `mut x` and `consume x` are three different classes at every call site
     // that passes `x` on (P14).
-    @bind_source(@scope.binding_site, vname, vtype, bind_mode_at(kids))
+    ro mode = bind_mode_at(kids)
+    @bind_source(@scope.binding_site, vname, vtype, mode, interrupt_at: @interrupt_origin(init, vtype, mode))
 }
 
 

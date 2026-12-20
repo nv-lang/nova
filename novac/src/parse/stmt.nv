@@ -47,7 +47,7 @@ fn Cursor mut @block(fail_arm bool = false) -> Node {
         }
         // A trailing unit exit keeps its three leaves in the statement form.
         // Every other operand is an expression, including a leading array literal.
-        ro word = @in_fail_arm && @peek_ident(INTERRUPT_WORD)
+        ro word = @in_interrupt_arm && @peek_ident(INTERRUPT_WORD)
         if word && (@peek(skip: 1) != TokenKind.LParen || @peek(skip: 2) != TokenKind.RParen) {
             mut ik = []Node.of(@take())
             ik.push(@expr())
@@ -664,10 +664,10 @@ fn Cursor mut @with_form(value_pos bool = false) -> Node {
                 @push_expected(ck, TokenKind.Pipe)
             }
             if @peek() == TokenKind.LBrace {
-                ro saved_arm = @in_fail_arm
-                @in_fail_arm = fail_arm && value_pos
+                ro saved_arm = @in_interrupt_arm
+                @in_interrupt_arm = fail_arm && value_pos
                 ck.push(@block(fail_arm: fail_arm))
-                @in_fail_arm = saved_arm
+                @in_interrupt_arm = saved_arm
             } else {
                 // Keep a unit exit in the D31 statement form. A value exit
                 // has the same node in an expression arm and in a block.

@@ -60,7 +60,7 @@ const FAIL_RETURN_MSG = "a Fail handler cannot return normally. Use `interrupt` 
 /// literal name right below in this same function -- and the language does
 /// not require them to be the same name this wave (the oracle's acceptance
 /// is the carrier's shape; the question is filed, not guessed).
-fn Checker mut @type_handler_lit(e Node) -> () {
+fn Checker mut @type_handler_lit(e Node, inline_value bool = false) -> () {
     ro kids = branch_children(e)
     // Geometry from the parser, kept as a contract: `effect`, the name,
     // `{`, the ops, `}`. A shorter shape is the walk's recovery business,
@@ -97,7 +97,7 @@ fn Checker mut @type_handler_lit(e Node) -> () {
                     Branch { .. } => {}
                 }
             } else {
-                @type_handler_resolved(e, kids, name, d)
+                @type_handler_resolved(e, kids, name, d, inline_value)
             }
         }
     }
@@ -106,7 +106,7 @@ fn Checker mut @type_handler_lit(e Node) -> () {
 /// THE LITERAL, RESOLVED: the effect declaration is a TkEffect row, so the
 /// schema is asked and every op is judged against it. Split from the
 /// resolving door so that door stays the with-arm's statement-match shape.
-fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId) -> () {
+fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId, inline_value bool) -> () {
     ro schema = @ctx.effects.def_of(name) ?? ice_at(
         "novac/src/check/handler.nv:110",
         "check: an effect declaration with no op schema reached the handler-literal typist")
@@ -120,6 +120,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(e.id_of())
     // This body can install local Fail keys but cannot borrow its creator's.
+    ro expected = @value_expect
     ro saved_fail = @scope.fail_base
     @scope.fail_base = @scope.fail_keys.len()
     for c in kids {
@@ -149,9 +150,21 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // declared `Effect[Fs]` with that malformed name in the sentence. The
     // with slot never noticed: its rule admits every application kind.
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-        "novac/src/check/handler.nv:151",
+        "novac/src/check/handler.nv:152",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
-    @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)))
+    mut args = []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)
+    if !inline_value {
+        ro irt = @handler_interrupts(e, @handler_irt(expected))
+        if @out.len() > before { return }
+        if is_ty(irt) && !is_never_ty(@ctx.tys, irt) {
+            args.push(irt)
+        } else {
+            // The one-argument form expresses the default never.
+        }
+    } else {
+        // The enclosing with checks its inline handler against the body.
+    }
+    @record(e, @ctx.tys.app(seed, args))
 }
 
 /// Is the effect declared by THIS file (a local effect whose table, slot
@@ -407,30 +420,27 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
     // inside the body is link-checked like any other (E.9 step 1). The
     // two shapes are a statement sequence, the
     // `@type_body` precedent -- no `else` after the variant test (P21).
-    if body.kind_of() == NodeKind.Block {
-        // The tail is a VALUE only when the op declares one -- the fn body's
-        // own door (`value_body_of`): an op `-> ()` whose block ends in a
-        // `println(...)` was typed as returning that call (E.9 step 3).
-        @tail_value_body = value_body_of(okids)
-        @type_block(body)
-        @ret_expect = saved_ret
-        @tail_value_body = saved_tail
-        @ret_unit = saved_unit
-        @ret_ro = saved_ro
-        @sup_split_depth = saved_split
-        @scope.release(pmark)
-        // SILENT-OK: the block body was typed and its tail judged inside
-        // `@type_block` through the very doors a fn body uses -- the
-        // decision this door exists for is made, and returning only hands
-        // the next op its turn.
-        return
-    }
+    ro stops = @first_interrupt(body) >= 0
     ro bmark = @out.len()
-    @type_tail_value(body)
-    if @out.len() == bmark {
-        @judge_return(body, @tail_type_of(body, TypeRead.Tail))
+    match body.kind_of() {
+        NodeKind.Block => {
+            @tail_value_body = if block_terminates(body) { no_node() } else { value_body_of(okids) }
+            @type_block(body)
+        }
+        NodeKind.InterruptStmt => @type_stmt(body)
+        other => {
+            @type_tail_value(body)
+            if @out.len() == bmark {
+                @judge_return(body, @tail_type_of(body, TypeRead.Tail))
+            } else {
+                // Refused while typing: the walk already spoke.
+            }
+        }
+    }
+    if stops && @out.len() == bmark && !@effect_is_local(eff_name) {
+        @report_with_gap(okids, "interrupting operations need a local effect dispatcher")
     } else {
-        // Refused while typing: the walk already spoke.
+        // Local operations route to the owner recorded at installation.
     }
     @ret_expect = saved_ret
     @tail_value_body = saved_tail
@@ -483,7 +493,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
     ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
-        "novac/src/check/handler.nv:485",
+        "novac/src/check/handler.nv:495",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {
         @report_first_leaf_of(branch_children(lit), HANDLER_LAMBDA_MULTI_OP_MSG)
@@ -603,7 +613,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:605",
+                "novac/src/check/handler.nv:615",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
             @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))

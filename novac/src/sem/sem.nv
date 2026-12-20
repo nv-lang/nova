@@ -396,10 +396,9 @@ fn seed(mut types []TypeDef, mut defs DefTable, mut tys Interner, name str, ordi
 /// would be the WRONG label here: the with-doors key on it, and it would
 /// admit `with Effect = h`.
 ///
-/// ARITY 1 IS THE WAVE'S SCOPE: `Effect[E]`. The two-argument `Effect[E, IRT]`
-/// of D87/D88 is DEFERRED — `app_term_of` accepts exactly the declared arity,
-/// so a 2-argument application is refused as an unknown type until that wave
-/// (named debt of plan 274.11, same as the deferred Effect-type stage).
+/// The required arity is one. The optional second type is the interrupt
+/// result (D87/D88). `app_term_of` normalizes `Effect[E, never]` to
+/// `Effect[E]`, preserving the same term and vtable for both spellings.
 fn seed_effect_ctor(mut types []TypeDef, mut defs DefTable, mut tys Interner) -> DeclId {
     ro id = DeclId(types.len())
     // THE HEAD TERM is a bare nominal row, exactly like a generic record
@@ -496,7 +495,7 @@ export fn Ctx @ty_of_name(name str) -> Option[TyId] {
 /// refusal names what it found instead -- no silent int default (#652 class).
 export fn Ctx @ty_of_name_or_ice(name str) -> TyId =>
     @ty_of_name(name) ?? ice_at(
-        "novac/src/sem/sem.nv:498",
+        "novac/src/sem/sem.nv:497",
         "sem: a name in TYPE position that the registry does not hold (#652 class)")
 
 /// A NAME in type position -> its type, or `no_ty()` when the registry does not

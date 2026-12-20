@@ -10,7 +10,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../builtins.{FAIL_EFFECT}
 import ../sem.{branch_children, leaf_text, first_ident_of, is_int_prim, ty_source_name}
-import ../types.{is_ty, no_ty}
+import ../types.{TyId, is_ty, no_ty}
 
 const WITH_VALUE_NO_TAIL_MSG = "a value `with` needs a body whose last statement is a value (D61 section 10)"
 const WITH_VALUE_NO_OPERAND_MSG = "the operand of `interrupt` has no type to compare to its `with` (D61 section 10)"
@@ -19,16 +19,6 @@ const WITH_VALUE_NO_OPERAND_MSG = "the operand of `interrupt` has no type to com
 /// Each refusal says which part of the shape does not fit.
 fn Checker mut @report_with_gap(kids []Node, reason str) -> () {
     @report_first_leaf_of(kids, "outside the subset: ${reason} (E5, D61 section 10)")
-}
-
-/// Does this node hold an `interrupt` statement anywhere below it?
-fn with_holds_interrupt(n Node) -> bool {
-    if n.kind_of() == NodeKind.InterruptStmt { return true }
-    if n.kind_of() == NodeKind.LeafNode || n.kind_of() == NodeKind.WithStmt { return false }
-    for c in branch_children(n) {
-        if with_holds_interrupt(c) { return true }
-    }
-    false
 }
 
 /// Type a `with` standing as a VALUE in a binding initializer (D61 section
@@ -58,47 +48,14 @@ fn Checker mut @type_with_value(st Node) -> () {
     ro nm = kids[1]
     ro nk = branch_children(nm)
     ro name = first_ident_of(nm)
-    if name != FAIL_EFFECT || nk.len() < 2 {
-        @report_with_gap(nk, "a value `with` binds `Fail[E]` with its error type written out")
-        return
-    }
     ro hexpr = kids[3]
-    if hexpr.kind_of() != NodeKind.ClosureLit {
-        @report_with_gap([]Node.of(hexpr), "a value `with` requires a handler lambda")
+    ro lambda = hexpr.kind_of() == NodeKind.ClosureLit
+    if !lambda && !@effect_is_local(name) {
+        @report_with_gap([]Node.of(hexpr), "a value `with` needs a local handler or a Fail lambda")
         return
     }
-    ro lk = branch_children(hexpr)
-    if lk.len() < 3 {
-        @report_with_gap(lk, "a handler lambda needs a body")
-        return
-    }
-    ro arm = lk[lk.len() - 1]
-    if arm.kind_of() != NodeKind.InterruptStmt && arm.kind_of() != NodeKind.Block {
-        @report_with_gap(lk, "a value Fail arm currently needs an explicit `interrupt`")
-        return
-    }
-    // THE ARM'S SHAPE: the block's LAST statement is its only `interrupt`,
-    // and none hides under another statement -- so every way the arm can end
-    // answers with a value of `W`, and never one of a different branch.
-    ro bkids = if arm.kind_of() == NodeKind.Block { branch_children(arm) } else { []Node.of(arm) }
-    ro last = last_branch_of(bkids)
-    mut top = []Node.new()
-    mut nested = 0
-    for c in bkids {
-        if c.kind_of() == NodeKind.InterruptStmt {
-            top.push(c)
-        } else if c.kind_of() != NodeKind.LeafNode && with_holds_interrupt(c) {
-            nested += 1
-        } else {
-            // A separator, or a statement with no interrupt below it.
-        }
-    }
-    if nested > 0 {
-        @report_with_gap(bkids, "an `interrupt` belongs at the top level, never under another statement")
-        return
-    }
-    if top.len() != 1 || last < 0 || bkids[last].kind_of() != NodeKind.InterruptStmt {
-        @report_with_gap(bkids, "a handler block ends in exactly one `interrupt` with a value")
+    if lambda && (name != FAIL_EFFECT || nk.len() < 2) {
+        @report_with_gap(nk, "a value handler lambda needs `Fail[E]` with its error type written out")
         return
     }
     ro body = kids[4]
@@ -121,8 +78,54 @@ fn Checker mut @type_with_value(st Node) -> () {
         @reject_first_leaf_of(bk, WITH_VALUE_NO_TAIL_MSG)
         return
     }
-    if w != @ctx.prims.bool_id && !is_int_prim(@ctx.tys, w) {
-        @report_with_gap([]Node.of(bk[last_branch_of(bk)]), "a value `with` supports integer types and `bool` only")
+    if !@interrupt_abi(w) {
+        @report_with_gap([]Node.of(bk[last_branch_of(bk)]), "a value `with` supports integer types, strings and bool")
+        return
+    }
+    if lambda {
+        ro lk = branch_children(hexpr)
+        @check_arm_interrupt(lk[lk.len() - 1], w)
+    } else if hexpr.kind_of() == NodeKind.HandlerLit {
+        ro _ = @handler_interrupts(hexpr, w)
+    } else if !@stored_interrupt(hexpr, w) {
+        // SILENT-OK: the stored handler reported its own interrupt mismatch.
+        return
+    } else {
+        // A stored handler carries its verified interrupt type.
+    }
+    if @out.len() > bmark { return }
+    @record(st, w)
+}
+
+/// The destination provides the type of the interrupt, independently
+/// of the normal return type declared by an operation (D61 sections 9-10).
+fn Checker mut @check_arm_interrupt(arm Node, w TyId) -> () {
+    if !@interrupt_abi(w) {
+        @report_with_gap([]Node.of(arm), "an interrupt currently returns an integer, string or bool")
+        return
+    }
+    // THE ARM'S SHAPE: the block's LAST statement is its only `interrupt`,
+    // and none hides under another statement -- so every way the arm can end
+    // answers with a value of `W`, and never one of a different branch.
+    ro bkids = if arm.kind_of() == NodeKind.Block { branch_children(arm) } else { []Node.of(arm) }
+    ro last = last_branch_of(bkids)
+    mut top = []Node.new()
+    mut nested = 0
+    for c in bkids {
+        if c.kind_of() == NodeKind.InterruptStmt {
+            top.push(c)
+        } else if c.kind_of() != NodeKind.LeafNode && @first_interrupt(c) >= 0 {
+            nested += 1
+        } else {
+            // A separator, or a statement with no interrupt below it.
+        }
+    }
+    if nested > 0 {
+        @report_with_gap(bkids, "an `interrupt` belongs at the top level, never under another statement")
+        return
+    }
+    if top.len() != 1 || last < 0 || bkids[last].kind_of() != NodeKind.InterruptStmt {
+        @report_with_gap(bkids, "a handler block ends in exactly one `interrupt` with a value")
         return
     }
     // The body supplies the operand type, including the width of a literal.
@@ -139,5 +142,4 @@ fn Checker mut @type_with_value(st Node) -> () {
         @reject_first_leaf_of([]Node.of(op), "the operand of `interrupt` has type `${ty_source_name(@ctx, t)}`, but the `with` expression's type is `${ty_source_name(@ctx, w)}`: an `interrupt` must match the value of its `with` (D61 section 10, E_INTERRUPT_WITH_TYPE)")
         return
     }
-    @record(st, w)
 }

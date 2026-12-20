@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 11
+// EXPECT_STDOUT after direct
+// EXPECT_STDOUT done
+module standalone.d87_ignored_direct
+
+type Meter effect {
+    fn get() -> int
+}
+
+fn main() Io -> () {
+    ro h = effect Meter { get() -> int => interrupt 11 }
+    with Meter = h {
+        println(h.get())
+        println("after direct")
+        ro _ = Meter.get()
+        println("should skip")
+    }
+    println("done")
+}
