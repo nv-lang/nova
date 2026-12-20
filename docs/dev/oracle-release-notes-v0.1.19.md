@@ -145,10 +145,11 @@ python3 scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
 
 Run `nova update` in your package and review the resolved commits.
 Older locks can still select sources with the previous syntax. The
-examples pin [compress](https://github.com/nv-lang/nova-compress) 0.2.4,
-[tls](https://github.com/nv-lang/nova-tls) 0.3.7,
-[http](https://github.com/nv-lang/nova-http) 0.3.6 and
-[polaris](https://github.com/nv-lang/nova-polaris) 0.2.14.
+examples pin [compress](https://github.com/nv-lang/nova-compress) 0.3.0,
+[tls](https://github.com/nv-lang/nova-tls) 0.4.0,
+[http](https://github.com/nv-lang/nova-http) 0.4.0,
+[polaris](https://github.com/nv-lang/nova-polaris) 0.3.0 and
+[socks](https://github.com/nv-lang/nova-socks) 0.1.3.
 
 Check stacked `#cfg` attributes together. All must hold. Check that folder
 peers declare the same module and that imports remain available when
@@ -168,6 +169,14 @@ paths to the intended slow files and enable their categories with `--full`.
   can fail. Export the intended public declarations or use a public wrapper.
   Remove file visibility from receiver methods. Check receiver mutability
   and parameter and result types against each required protocol.
+- A mutable record can still have a field whose contents are read-only.
+  Copy the contents before modifying them.
+- Check the actual receiver type when a method is missing, including when
+  a function returns a fixed array. A method on another type with the same
+  name cannot satisfy the call. For raw pointers to primitives or `()`,
+  use `==` to compare with a null pointer instead of calling `.is_null()`.
+- Use at most one `..` in an array pattern. If a method returns a tuple,
+  unpack it before assigning an element to a scalar.
 - Pass mandatory arguments positionally and each named argument once.
   Defaults may refer only to earlier parameters. Move generic defaults
   after the parameters they reference. Pass compile-time values to
