@@ -37295,6 +37295,7 @@ fn missing_fn_result(body: &FnBody, unit_ok: bool) -> Option<Span> {
 /// `method_table`: для каждого concrete-типа — методы (по имени), для
 /// проверки "type T satisfies protocol P".
 struct BoundCtx<'a, 'sig> {
+    module: &'a Module,
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
@@ -37694,7 +37695,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
         }
 
-        BoundCtx { pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -39692,19 +39693,58 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         self.check_body_result("callback", return_type.as_deref(), missing, errors);
     }
 
+    /// D43 (#2616). A module qualifier is not a value receiver. Select the
+    /// declaration from the caller's import, including a renamed import, so
+    /// a same-named instance method cannot supply the final parameter.
+    /// None denotes a value receiver. An ambiguous import belongs to F1.
+    fn imported_trailing_target(
+        &self,
+        obj: &Expr,
+        method: &str,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Option<&'a FnDecl>> {
+        let ExprKind::Ident(prefix) = &obj.kind else { return None };
+        if scope.contains_key(prefix) || is_intrinsic_namespace(prefix) {
+            return None;
+        }
+        let peers = &self.module.peer_files;
+        let imports = peers.iter().find(|p| p.file_id == obj.span.file_id)
+            .map_or(&self.module.imports, |p| &p.imports);
+        let target = imports.iter().find_map(|imp| {
+            let last = imp.path.last()?;
+            (imp.alias.as_ref().unwrap_or(last) == prefix).then_some(last)
+        })?;
+        let mut candidates = self.sig.fn_decls.get(method).into_iter().flatten().copied()
+            .filter(|f| f.is_export && !f.file_private && peers.iter().any(|p|
+                p.file_id == f.span.file_id && p.module_name.last() == Some(target)));
+        let first = candidates.next();
+        Some(if candidates.next().is_none() { first } else { None })
+    }
+
     fn check_trailing_slot(
         &self,
-        slot: Option<&TypeRef>,
+        slot: Option<(&TypeRef, &str)>,
         trailing: &crate::ast::Trailing,
         errors: &mut Vec<Diagnostic>,
     ) -> bool {
-        let Some(TypeRef::Func { return_type, .. }) = slot.and_then(|ty| self.callback_signature(ty)) else {
+        let Some((TypeRef::Func { params, return_type, .. }, name)) =
+            slot.and_then(|(ty, name)| self.callback_signature(ty).map(|sig| (sig, name)))
+        else {
             errors.push(Diagnostic::new(
                 "[E_TRAILING_NON_FUNCTION] a trailing argument requires a final function parameter (D43)",
                 trailing.span(),
             ));
             return false;
         };
+        if let crate::ast::Trailing::Block(block) = trailing {
+            if !params.is_empty() {
+                errors.push(Diagnostic::new(format!(
+                    "[E_TRAILING_BLOCK_ARITY] a block after ')' takes no parameters, but '{}' expects {}. Pass a closure as an argument or use a typed trailing fn.",
+                    name, params.len()
+                ), block.span));
+                return false;
+            }
+        }
         let unit_ok = accepts_unit_ok(return_type.as_deref());
         let missing = match trailing {
             crate::ast::Trailing::Block(b) => missing_block_result(b, unit_ok),
@@ -39766,7 +39806,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     if trailing.is_some() || args.iter().any(|a| is_closure_literal_expr(a.expr())) {
                         if let Some(TypeRef::Func { params, .. }) = self.callback_signature(local) {
                             if let Some(t) = trailing {
-                                self.check_trailing_slot(params.last(), t, errors);
+                                self.check_trailing_slot(params.last().map(|ty| (ty, "callback")), t, errors);
                             }
                             for (ty, arg) in params.iter().zip(args) {
                                 self.check_callback_argument(ty, arg.expr(), errors);
@@ -39802,6 +39842,16 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             // имя метода через все типы. Для остальных случаев codegen
             // резолвит через type-info.
             ExprKind::Member { obj, name: method_name } => {
+                if let Some(t) = trailing {
+                    if let Some(target) = self.imported_trailing_target(obj, method_name, scope) {
+                        if let Some(f) = target {
+                            self.check_trailing_slot(f.params.last().map(|p| (&p.ty, p.name.as_str())), t, errors);
+                        }
+                        // F1 binds the parenthesised arguments against the
+                        // same declaration, including defaults and duplicates.
+                        return;
+                    }
+                }
                 // A slice predicate is declared on []T. Do not select unrelated
                 // methods with the same name when checking its trailing block.
                 let resolved = if matches!(trailing, Some(crate::ast::Trailing::Block(_)))
@@ -39829,7 +39879,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // Также: если named-arg назван как trailing-bound param — это
         // double-bind (ловится ниже отдельно).
         if let Some(t) = trailing {
-            if !self.check_trailing_slot(callee_params.last().map(|p| &p.ty), t, errors) {
+            if !self.check_trailing_slot(callee_params.last().map(|p| (&p.ty, p.name.as_str())), t, errors) {
                 return;
             }
         }
@@ -39837,17 +39887,6 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         let effective_params: &[Param] = if trailing_present && !callee_params.is_empty() {
             // Проверка: named-arg для trailing-bound параметра — error.
             let last = &callee_params[callee_params.len() - 1];
-            if let (Some(crate::ast::Trailing::Block(block)), TypeRef::Func { params, .. }) =
-                (trailing, &last.ty)
-            {
-                if !params.is_empty() {
-                    errors.push(Diagnostic::new(format!(
-                        "[E_TRAILING_BLOCK_ARITY] a block after ')' takes no parameters, but '{}' expects {}. Pass a closure as an argument or use a typed trailing fn.",
-                        last.name, params.len()
-                    ), block.span));
-                    return;
-                }
-            }
             for a in args.iter() {
                 if a.arg_name() == Some(last.name.as_str()) {
                     errors.push(Diagnostic::new(

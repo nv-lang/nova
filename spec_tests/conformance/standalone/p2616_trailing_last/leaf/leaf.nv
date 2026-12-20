@@ -1,0 +1,11 @@
+// no-marker: Imported by the D43 final-parameter fixture.
+module p2616_trailing_last.leaf
+
+type Task alias fn() -> int
+export fn seven() -> int => 7
+export fn loc(body fn() -> int = seven, where CallerLoc = caller_loc()) -> int => body()
+export fn run(where CallerLoc = caller_loc(), body fn() -> int = seven) -> int => body()
+export fn use_task(body Task) -> int => body()
+export fn unary(body fn(int) -> int) -> int => body(4)
+export fn zero() -> int => 0
+export fn num(n int = 7) -> int => n
