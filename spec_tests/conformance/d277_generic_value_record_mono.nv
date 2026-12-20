@@ -63,8 +63,9 @@ test "nested generic-over-source chain through intermediate let-bindings (D277 S
     // NovaValue_<short> mono surface (not the heap Nova_<short>*), or the chained
     // method call on the next line references an undeclared struct.
     ro mapped = v.iter().map{|x| x + 1}
-    ro filtered = mapped.filter{|x| x % 2 == 0}
+    mut filtered = mapped.filter{|x| x % 2 == 0}
     assert(filtered.collect() == [2, 4, 6])
+    assert(filtered.next() == None)
 }
 
 test "self-referential nested generic-over-source: double map (D277 Stage 2)" {

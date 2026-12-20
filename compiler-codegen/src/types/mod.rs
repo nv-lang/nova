@@ -21235,7 +21235,14 @@ impl<'a> TypeCheckCtx<'a> {
         // Single-overload → codegen picks it regardless (c1). Multi-overload → record only
         // when EXACTLY ONE overload is type-compatible (the unambiguous choice); 0 or ≥2
         // compatible = error / genuine ambiguity → leave to codegen (no record).
-        let chosen_span = if rt_tuple && !compat_fns.is_empty() {
+        // A direct implementation already supplies the operation that a
+        // delegate would first obtain from another receiver (D355, #254).
+        // Decide this before the mode axis, including for a temporary.
+        let own = (!blankets.is_empty() && compat_fns.len() > 1)
+            .then(|| direct_blanket_candidate(&compat_fns)).flatten();
+        let chosen_span = if let Some(own) = own {
+            Some(own)
+        } else if rt_tuple && !compat_fns.is_empty() {
             // D355 for a tuple receiver: the declaration with the most fixed
             // elements answers; a tie is refused, never settled by order.
             match tuple_receiver::most_specific(&compat_fns) {
@@ -48051,6 +48058,35 @@ fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) -> Vec<Type
         }
     }
     out
+}
+
+/// Among applicable blanket methods, prefer a unique receiver bound
+/// that every alternative imposes on its intermediate type. For example,
+/// the direct Next[T] implementation beats Iter[I] with I Next[T].
+fn direct_blanket_candidate(choices: &[&FnDecl]) -> Option<Span> {
+    fn receiver(f: &FnDecl) -> Option<&GenericParam> {
+        let name = &f.receiver.as_ref()?.type_name;
+        f.generics.iter().find(|g| &g.name == name)
+    }
+    fn delegates(f: &FnDecl, direct: &FnDecl) -> bool {
+        let (Some(through), Some(own)) = (receiver(f), receiver(direct)) else { return false };
+        through.bounds.iter().any(|bound| {
+            let TypeRef::Named { generics, .. } = bound else { return false };
+            generics.iter().any(|arg| {
+                let TypeRef::Named { path, generics, .. } = arg else { return false };
+                if path.len() != 1 || !generics.is_empty() { return false; }
+                let Some(slot) = f.generics.iter().find(|g| g.name == path[0]) else { return false };
+                slot.bounds.iter().any(|need| own.bounds.iter().any(|have|
+                    matches!((need, have),
+                        (TypeRef::Named { path: a, generics: x, .. },
+                         TypeRef::Named { path: b, generics: y, .. }) if a == b && x.len() == y.len())))
+            })
+        })
+    }
+    let mut owners = choices.iter().filter(|owner| choices.iter()
+        .all(|other| other.span == owner.span || delegates(other, owner)));
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner.span)
 }
 
 /// Plan 172.2: map a generic method's RECEIVER type-params to the concrete

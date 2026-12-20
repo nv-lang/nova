@@ -1,9 +1,33 @@
 //! Receiver-bound substitutions and specialization of blanket method calls.
 
 use super::{impl_spec_base_name, CEmitter};
-use crate::ast::{CallArg, ExprId, FnDecl, GenericOrigin, TypeRef};
+use crate::ast::{CallArg, Expr, ExprId, FnDecl, GenericOrigin, TypeRef};
 
 impl CEmitter {
+    /// Share the receiver ABI for both checked and inferred blanket calls.
+    pub(super) fn emit_blanket_instance(
+        &mut self, f: &FnDecl, key: &str, obj: &Expr, obj_ty: &str, args: &[CallArg], id: ExprId,
+    ) -> Result<Option<String>, String> {
+        let concrete = obj_ty.trim_end_matches('*').trim();
+        if concrete.is_empty() || concrete == "void" { return Ok(None); }
+        let Some(recv) = &f.receiver else { return Ok(None) };
+        // #2553: strip the pointer only in the symbol, never in the binding.
+        let mut subst = vec![(key.to_string(), obj_ty.to_string())];
+        subst.extend(self.blanket_bound_elem_bindings(f, key, obj_ty, id));
+        let name = self.specialize_blanket_inputs(f, args, &mut subst, concrete, &f.name, id)?;
+        self.register_mono_method_instance(f, subst, &name, key);
+        let mut value = self.emit_expr(obj)?;
+        let forced = Self::recv_forced_ptr_decl(f);
+        if recv.mutable || forced {
+            value = self.prepare_method_recv_for(&value, obj_ty, recv.mutable, forced, Some(obj));
+        }
+        let mut rendered = vec![value];
+        for a in args {
+            rendered.push(self.emit_expr(a.expr())?);
+        }
+        Ok(Some(format!("{}({})", name, rendered.join(", "))))
+    }
+
     /// D514: different input types on the same receiver need different C
     /// symbols. Reuse method inference with the receiver binding already set.
     pub(super) fn specialize_blanket_inputs(

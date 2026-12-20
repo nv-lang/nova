@@ -22443,8 +22443,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // not `Nova_X nova_self` (value). Struct receivers are always passed
                 // by pointer in Nova's C backend.
                 if let Some(c_ty) = self.subst_c(other) {
-                    // Heap struct (`Nova_X`) must become a pointer (`Nova_X*`).
-                    if c_ty.starts_with("Nova_") && !c_ty.ends_with('*') {
+                    // D226: specialization retains the receiver convention.
+                    // A mutable value receiver refers to the caller's slot.
+                    if (c_ty.starts_with("Nova_") && !c_ty.ends_with('*'))
+                        || (Self::is_value_struct_val(&c_ty) && (recv_mutable || forced_ptr))
+                        || (Self::is_primitive_mut_recv_base(&c_ty) && recv_mutable)
+                    {
                         return format!("{}*", c_ty);
                     }
                     return c_ty;
@@ -49384,32 +49388,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     false
                                 };
                                 if protocols_match {
-                                    // Dispatch via blanket — same logic as bare-typevar path below
-                                    // (lines ~25365+). Inline it here because we identified the
-                                    // right fn_decl and tvname without going through method_receivers.
-                                    let concrete_t = recv_obj_ty.trim_end_matches('*').trim().to_string();
-                                    if !concrete_t.is_empty() && concrete_t != "void" {
-                                        let recv_g = fn_decl.generics.iter()
-                                            .find(|g| &g.name == tvname)
-                                            .or_else(|| fn_decl.generics.first());
-                                        if let Some(recv_g) = recv_g {
-                                            let mut type_subst: Vec<(String, String)> = Vec::new();
-                                            // #2553: only the symbol drops the pointer. T in the
-                                            // signature and body needs the actual receiver representation.
-                                            type_subst.push((recv_g.name.clone(), recv_obj_ty.clone()));
-                                            type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &recv_obj_ty, call_id));
-                                            let mono_name = self.specialize_blanket_inputs(
-                                                &fn_decl, args, &mut type_subst, &concrete_t, method, call_id)?;
-                                            let recv_type_key = tvname.clone();
-                                            self.register_mono_method_instance(
-                                                &fn_decl, type_subst, &mono_name, &recv_type_key);
-                                            let obj_c = self.emit_expr(obj)?;
-                                            let mut arg_strs = vec![obj_c];
-                                            for a in args {
-                                                arg_strs.push(self.emit_expr(a.expr())?);
-                                            }
-                                            return Ok(format!("{}({})", mono_name, arg_strs.join(", ")));
-                                        }
+                                    if let Some(call) = self.emit_blanket_instance(
+                                        &fn_decl, tvname, obj, &recv_obj_ty, args, call_id,
+                                    )? {
+                                        return Ok(call);
                                     }
                                 }
                             }
@@ -49532,34 +49514,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if is_instance && is_blanket {
                         if let Some(fn_decl) = self.mono_method_decls.get(&key).cloned() {
                             let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
-                            // Strip the pointer only for the symbol, as in protocol dispatch above.
-                            let concrete_t = obj_ty.trim_end_matches('*').trim().to_string();
-                            if !concrete_t.is_empty() && concrete_t != "void" {
-                                let mut type_subst: Vec<(String, String)> = Vec::new();
-                                // Plan 164 fix: find the generic whose name matches the
-                                // RECEIVER typevar (`type_name`), not blindly use first().
-                                // `fn[T Compare, I Next[T]] I mut @zmin()` has `I` as
-                                // the receiver but `T` as generics[0] — taking first()
-                                // would bind T→concrete_t and leave I unresolved, producing
-                                // wrong mono names and broken codegen.
-                                let recv_g = fn_decl.generics.iter()
-                                    .find(|g| g.name == type_name)
-                                    .or_else(|| fn_decl.generics.first());
-                                if let Some(recv_g) = recv_g {
-                                    type_subst.push((recv_g.name.clone(), obj_ty.clone()));
-                                    type_subst.extend(self.blanket_bound_elem_bindings(&fn_decl, &recv_g.name, &obj_ty, call_id));
-                                }
-                                let mono_name = self.specialize_blanket_inputs(
-                                    &fn_decl, args, &mut type_subst, &concrete_t, method, call_id)?;
-                                let recv_type = type_name.clone();
-                                self.register_mono_method_instance(
-                                    &fn_decl, type_subst, &mono_name, &recv_type);
-                                let obj_c = self.emit_expr(obj)?;
-                                let mut arg_strs = vec![obj_c];
-                                for a in args {
-                                    arg_strs.push(self.emit_expr(a.expr())?);
-                                }
-                                return Ok(format!("{}({})", mono_name, arg_strs.join(", ")));
+                            if let Some(call) = self.emit_blanket_instance(
+                                &fn_decl, &type_name, obj, &obj_ty, args, call_id,
+                            )? {
+                                return Ok(call);
                             }
                         }
                     }

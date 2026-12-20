@@ -35,9 +35,10 @@ export fn M295Letters mut @next() -> Option[str] {
 }
 
 test "(295-a) direct Next[str] blanket wins over the co-present Iter[I] delegate — T binds to str" {
-    ro l = M295Letters { cur: 0, letters: ["a", "b", "c"] }
+    mut l = M295Letters { cur: 0, letters: ["a", "b", "c"] }
     ro collected = l.collect()
     assert(collected == ["a", "b", "c"])
+    assert(l.cur == 3)
 }
 
 // (b) M295Words has NO `@next()` of its own — it can only reach `collect()`
