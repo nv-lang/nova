@@ -416,12 +416,21 @@ fn Checker mut @report_if_ctor_fields_wrong(ctor Node, t TyId) -> () {
     for c in kids {
         ro ck = c.kind_of()
         if ck == NodeKind.CtorSpread {
+            if Some(denial) = @spread_denial(t) {
+                @reject_first_leaf_of(branch_children(c), denial)
+                return
+            }
             spread = true
         } else if ck == NodeKind.CtorField {
             named_cnt += 1
             ro fk = branch_children(c)
             ro want = ctor_field_name(c)
-            if !@fres.has_field(@ctx.fields, @field_owner(t), want) || !@field_visible(t, want) {
+            ro denial = @field_denial(t, want, "E_PRIV_FIELD_INIT")
+            if denial != "" {
+                @reject_first_leaf_of(fk, denial)
+                return
+            }
+            if !@fres.has_field(@ctx.fields, @field_owner(t), want) {
                 @report_first_leaf_of(fk, CTOR_UNKNOWN_FIELD_MSG)
                 return
             } else {

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 19
+module standalone.d281_record_own_static
+
+type Cell value priv(type) { n int }
+fn Cell.new(v int) -> Cell => { n: v }
+fn Cell.peek(other Cell) -> int => other.n
+fn main() Io -> () { println(Cell.peek(Cell.new(19))) }

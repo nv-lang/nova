@@ -180,8 +180,9 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str, allow_pointer bool 
 fn past_field_visibility(kids []Node) -> ro []Node {
     if kids.len() == 0 || kids[0].kind_of() != NodeKind.LeafNode { return kids }
     if !is_field_visibility_word(leaf_text(kids[0])) { return kids }
+    ro start = if kids.len() > 3 && priv_token(kids[1], TokenKind.LParen) { 4 } else { 1 }
     mut out = []Node.new()
-    for i in 1..kids.len() {
+    for i in start..kids.len() {
         // nova:allow W_MANUAL_SLICE_COPY -- the head leaf stepped over, as `past_field_ro` does
         out.push(kids[i])
     }

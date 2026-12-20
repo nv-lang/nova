@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// EXPECT_STDOUT 13
+// EXPECT_STDOUT 4
+module standalone.d281_mixed
+
+type Mix priv {
+    pub ro label str
+    priv(type) mut seed int
+    extra int
+}
+fn Mix.new(v int) -> Mix => { label: "ok", seed: v, extra: 4 }
+fn Mix @read(other Mix) -> int => @seed + other.seed
+fn local(x Mix) -> int => x.extra
+
+fn main() Io -> () {
+    ro c = Mix.new(8)
+    println(c.label)
+    println(c.read(Mix.new(5)))
+    println(local(c))
+}

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 19
+module standalone.d281_record_cross_instance
+
+type Cell value priv(type) { n int }
+fn Cell @twice(other Cell) -> int => @n + other.n
+fn Cell.new(v int) -> Cell => { n: v }
+fn main() Io -> () {
+    ro a = Cell.new(4)
+    ro b = Cell.new(15)
+    println(a.twice(b))
+}

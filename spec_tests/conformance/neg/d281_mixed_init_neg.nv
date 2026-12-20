@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PRIV_FIELD_INIT
+module neg.d281_mixed_init_neg
+
+type Mix priv {
+    pub ro label str
+    priv(type) mut seed int
+    extra int
+}
+fn Mix.new(v int) -> Mix => { label: "ok", seed: v, extra: 4 }
+fn Mix @read(other Mix) -> int => @seed + other.seed
+
+fn main() Io -> () {
+    // nova:expect E_PRIV_FIELD_INIT
+    ro c = Mix { label: "ok", seed: 3, extra: 9 }
+    println(c.label)
+}

@@ -632,8 +632,14 @@ fn Checker mut @bind_record_fields(pat Node, ty TyId, ak []Node, dmode ParamMode
     mut ok = true
     for f in pattern_fields(pat) {
         ro fname = patfield_name(f)
-        ro ft = if @fres.has_field(@ctx.fields, ty, fname) {
-            @fres.field_type(@ctx.fields, ty, fname)
+        ro denial = @field_denial(ty, fname, "E_PRIV_FIELD_PATTERN")
+        if denial != "" {
+            @reject_first_leaf_of(branch_children(f), denial)
+            return false
+        }
+        ro base = @field_owner(ty)
+        ro ft = if @fres.has_field(@ctx.fields, base, fname) {
+            @field_under(ty, @fres.field_type(@ctx.fields, base, fname))
         } else {
             @report_first_leaf_of(ak, DESTR_NO_FIELD_PATTERN_MSG)
             ok = false
@@ -795,7 +801,7 @@ fn Checker mut @type_arm_in_scope(arm Node, scr_t TyId) -> Option[TyId] {
     }
     @value_expect = body_expect
     ro body = ak[arm_body_at(ak) ?? ice_at(
-        "novac/src/check/match_arms.nv:797",
+        "novac/src/check/match_arms.nv:803",
         "check: a match arm with no body reached the checker")]
     // A BLOCK BODY IN VALUE POSITION (274.5 wave B9): `0 => { return 1 }` is
     // statements that leave through `return`, so the arm yields NO value to

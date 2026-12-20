@@ -170,7 +170,7 @@ Variant =
   '|'? 'ident' ('{' Field* '}')? ('(' 'ident' (',' 'ident')* ')')?
 
 Field =
-  mode:'ident'? 'ident' TypeRefLeaves ('=' Expr)?
+  ('pub' | 'priv' ('(' ('type' | 'file') ')')?)? mode:'ident'? 'ident' TypeRefLeaves ('=' Expr)?
 
 ProtoMethod =
   '@' 'ident' ('(' Param* ')')? RetType?

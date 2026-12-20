@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PRIV_FIELD_WRITE
+module neg.d281_mixed_write_neg
+
+type Mix priv {
+    pub ro label str
+    priv(type) mut seed int
+    extra int
+}
+fn Mix.new(v int) -> Mix => { label: "ok", seed: v, extra: 4 }
+fn Mix @read(other Mix) -> int => @seed + other.seed
+
+fn main() Io -> () {
+    mut c = Mix.new(9)
+    // nova:expect E_PRIV_FIELD_WRITE
+    c.seed += 5
+    println(c.extra)
+}

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT aa
+// EXPECT_STDOUT aa
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT é
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT three
+module standalone.d281_string_matches
+
+fn main() Io -> () {
+    ro text = "aaaaa"
+    ro found = text.matches("aa")
+    println(found.len())
+    println(found[0])
+    println(found[1])
+    println(text.matches("").len())
+    println(text.matches("aaaab").len())
+    ro more = "éèéé!".matches("é")
+    println(more.len())
+    println(more[2])
+    ro lines = "one\r\ntwo\nthree".lines()
+    println(lines.len())
+    println(lines[2])
+}

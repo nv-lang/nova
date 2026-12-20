@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PRIV_FIELD_READ
+module neg.d281_record_own_free_neg
+
+type Cell value priv(type) { n int }
+fn Cell.new(v int) -> Cell => { n: v }
+// nova:expect E_PRIV_FIELD_READ
+fn get(c Cell) -> int => c.n
+fn main() Io -> () {
+    println(get(Cell.new(10)))
+}

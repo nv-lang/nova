@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PRIV_FIELD_READ
+module neg.d281_string_ro_ptr_neg
+
+fn main() Io -> () {
+    ro s = "hello"
+    // nova:expect E_PRIV_FIELD_READ
+    ro p = s.ptr
+    println(0)
+}

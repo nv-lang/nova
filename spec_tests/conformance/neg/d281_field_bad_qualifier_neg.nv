@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PRIV_QUALIFIER
+module neg.d281_field_bad_qualifier_neg
+
+// nova:expect E_PRIV_QUALIFIER
+type Cell { priv(module) mut n int }
+fn Cell.new(v int) -> Cell => { n: v }
+fn Cell @get() -> int => @n
+
+fn main() Io -> () {
+    println(Cell.new(1).get())
+}

@@ -155,14 +155,10 @@ export fn shape_of_record_decl(decl Node) -> RecordShape {
         match c {
             Leaf(t) => {
                 if t.text == VALUE_MARKER { return RecordShape.ValueRecord }
-                // ACCUMULATION, not a dispatch. Written as an `if` with an
-                // empty `else` this reddened P21: an `else` closing a test by
-                // KIND must be an honest refusal, and "the name, a generic
-                // bracket, a marker word" is not one. The flag only ever turns
-                // ON, so there is no "everything else" case to get silently
-                // wrong -- and stated as one expression there is no branch for
-                // either guard to judge.
-                paren = paren || leaf_kind(c) == TokenKind.LParen
+                // A qualifier such as priv(type) precedes the body. The
+                // opening brace settles the layout even after that group.
+                if t.kind == TokenKind.LBrace { return RecordShape.Record }
+                paren = paren || t.kind == TokenKind.LParen
             }
             Branch { .. } => {}
         }
@@ -290,7 +286,14 @@ export fn repr_is_one_name(kids []Node) -> bool {
 /// field written right there.
 export fn field_name_at(fk []Node) -> Option[int] {
     mut i = 0
+    ro qualified = fk.len() > 3 && is_leaf_kind(fk[1], TokenKind.LParen) &&
+                    is_leaf_kind(fk[3], TokenKind.RParen) && fk[0].kind_of() == NodeKind.LeafNode &&
+                    is_field_visibility_word(leaf_text(fk[0]))
     for c in fk {
+        if qualified && i < 4 {
+            i += 1
+            continue
+        }
         // The TERMINATOR is the branch (P21): `continue` for anything that is
         // not a leaf, so a new node kind cannot fall into an `else` that does
         // work. A match over NodeKind would need forty-five arms.

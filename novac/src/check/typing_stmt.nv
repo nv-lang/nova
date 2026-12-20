@@ -239,7 +239,7 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         // the same field used the dot (measured 2026-08-23, clang: "expression
         // is not assignable"). Typed BEFORE the right operand is recorded, so
         // the target's type can decide it (below).
-        @type_expr(kids[0])
+        @type_expr(kids[0], writing: true)
         if @out.len() > before { return }
         // An ELEMENT target writes through its own overload (registry 1524).
         @judge_index_store(@chan.store_base(@ctx, kids[0]))

@@ -22,8 +22,9 @@ module novac.sem
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../names.{raw_decl, no_decl, is_decl}
-import ../builtins.{TypeKind, PRIV_MARKER}
-import ../types.{Interner}
+import ../builtins.{TypeKind, PRIV_MARKER, RECV_BINDING}
+import ../types.{Interner, TyId}
+
 
 
 /// The FIELDS OF HANDED RECORDS, filled where the language lets the compiled
@@ -39,17 +40,15 @@ import ../types.{Interner}
 ///
 /// VISIBILITY IS THE LANGUAGE'S, D281 with D220 brought to it (2026-09-24):
 /// fields are public by default; a type-level bare `priv` makes them
-/// module-private; `priv(type)` and `priv(file)` narrow further. So a handed
-/// record of the SAME module shows its fields unless its `priv` is qualified,
-/// and one of ANOTHER module only when it is exported and carries no `priv` at
-/// all. Whatever this does not open stays "unknown field" -- a loud refusal,
-/// never a silent grant.
+/// module-private. Qualified fields belong to their type or declaration
+/// tree. Record the defining scope even for a sibling: later an instance
+/// from a different module may ask about the same field.
 ///
 /// The FIRST handed declaration of a name owns its row (harvest's own rule), so
 /// only that declaration fills it; a row the file itself declares shadows the
 /// handed one and is left to the file's own pass.
 fn fill_handed_fields(file Node, decls []Node, foreign_cnt int, mut types []TypeDef, mut defs DefTable,
-                      mut fields FieldTable, mut tys Interner) -> () {
+                      mut fields FieldTable, mut tys Interner, str_id TyId) -> () {
     ro own_module = module_dotted(file)
     mut seen = []bool.new()
     while seen.len() < foreign_cnt { seen.push(false) }
@@ -71,13 +70,13 @@ fn fill_handed_fields(file Node, decls []Node, foreign_cnt int, mut types []Type
         for w in branch_children(d) {
             if w.kind_of() != NodeKind.ExportDecl {
                 fill_one_handed(w, false, same_module, foreign_cnt, seen, types, defs, fields, tys,
-                                module_dotted(d), tree)
+                                module_dotted(d), tree, str_id)
                 continue
             }
             for inner in branch_children(w) {
                 if inner.kind_of() == NodeKind.LeafNode { continue }
                 fill_one_handed(inner, true, same_module, foreign_cnt, seen, types, defs, fields, tys,
-                                module_dotted(d), tree)
+                                module_dotted(d), tree, str_id)
             }
         }
     }
@@ -88,7 +87,7 @@ fn fill_handed_fields(file Node, decls []Node, foreign_cnt int, mut types []Type
 /// filled when D281 lets the compiled file see its fields.
 fn fill_one_handed(c Node, exported bool, same_module bool, foreign_cnt int, mut seen []bool,
                    mut types []TypeDef, defs DefTable, mut fields FieldTable, mut tys Interner,
-                   home str, tree int) -> () {
+                   home str, tree int, str_id TyId) -> () {
     if c.kind_of() != NodeKind.TypeDecl { return }
     if shape_of_decl(c) != DeclShape.ShapeRecord { return }
     ro nk = branch_children(c)
@@ -99,27 +98,33 @@ fn fill_one_handed(c Node, exported bool, same_module bool, foreign_cnt int, mut
     ro at = raw_decl(owner_id)
     // The file's own row shadows the handed one; its own pass fills it.
     if at >= foreign_cnt { return }
-    if types[at].name != tname || types[at].kind != TypeKind.TkRecord { return }
+    if types[at].name != tname { return }
+    // str keeps its seeded primitive identity. Its private fields come
+    // from the canonical prelude declaration, never from a namesake.
+    if types[at].kind != TypeKind.TkRecord && (types[at].ty_id != str_id || home != "prelude.core") {
+        return
+    }
     if seen[at] { return }
     seen[at] = true
-    ro marker_at = priv_marker_at(nk)
-    ro has_priv = marker_at >= 0
-    ro qualified = has_priv && marker_at + 1 < nk.len() && leaf_kind(nk[marker_at + 1]) == TokenKind.LParen
-    ro visible = if same_module { !qualified } else { exported && !has_priv }
-    // A field the file may NOT read is registered all the same, marked private
-    // to its module (274.11 E.10 step 4c-2): a body of that module this unit
-    // instantiates (`Vec[T] @len` reads `@len`) has every right to it. Until
-    // this day such a record got no fields at all, and its own body could not
-    // read them.
-    // WHERE a private field is visible from: its module for a bare `priv` (or a
-    // record not exported), its declaring FILE for a qualified one -- spelled
-    // `#<tree>`, which no module path can equal, so only a body read from that
-    // same tree reads it (`check.Checker @field_visible`).
-    // A FIELD's own `priv` (D220) hides it from another module; its `pub` lifts
-    // only a bare type-level `priv` of an exported record.
-    fill_record_fields(c, owner_id, tname, types, defs, fields, tys, !visible,
-                       if qualified { "#${tree}" } else { home },
-                       field_priv_hides: !same_module, pub_lifts: !same_module && exported && has_priv && !qualified)
+    fill_record_fields(c, owner_id, tname, types, defs, fields, tys, home, tree,
+                       same_module: same_module, exported: exported)
+}
+
+/// D281. A field's explicit visibility takes precedence over its owner's.
+/// RECV_BINDING cannot name a module or file. At lookup it asks for the
+/// declaring type, including static methods and cross-instance reads.
+fn field_home(kids []Node, marker int, home str, tree int) -> Option[str] {
+    if marker >= 0 && marker + 2 < kids.len() && is_leaf_kind(kids[marker + 1], TokenKind.LParen) {
+        if is_leaf_kind(kids[marker + 2], TokenKind.KwType) { return Some(RECV_BINDING) }
+        if kids[marker + 2].kind_of() != NodeKind.LeafNode || leaf_text(kids[marker + 2]) != "file" { return None }
+        if tree >= 0 { return Some("#${tree}") }
+        return Some("#own")
+    }
+    if marker >= 0 {
+        if tree < 0 && home == "" { return Some("#own") }
+        return Some(home)
+    }
+    None
 }
 
 /// Where a declaration's type-level privacy marker stands (D281), or -1 when it

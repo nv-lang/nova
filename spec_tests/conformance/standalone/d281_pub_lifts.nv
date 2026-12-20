@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 10
+module standalone.d281_pub_lifts
+
+type Cell priv(type) { pub mut n int }
+fn Cell.new(v int) -> Cell => { n: v }
+fn Cell @get() -> int => @n
+
+fn main() Io -> () {
+    mut c = Cell { n: 7 }
+    c.n += 3
+    println(c.n)
+}

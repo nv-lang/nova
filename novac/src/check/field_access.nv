@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D220 and D281, own-type methods share a field visibility scope.
+// Role: resolve record field visibility without exporting private fields.
+// Used by: projection, construction and record patterns.
+// Guarded by: acceptance with pipeline/handed_fields_test.nv and d281_string_matches.nv.
+
+module novac.check
+
+import ../builtins.{TypeKind, RECV_BINDING, PRIV_MARKER}
+import ../lex.{TokenKind}
+import ../tree.{Node, NodeKind}
+import ../types.{TyId, is_ty}
+import ../sem.{raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of, raw_frow, no_frow}
+
+/// A malformed qualifier can contain a recovery node.
+fn priv_token(c Node, k TokenKind) -> bool =>
+    c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == k
+
+/// Instance and static methods share their declaring type's fields.
+fn Checker @owns_field_scope(owner TyId) -> bool =>
+    is_ty(@self_ty) && @field_owner(@self_ty) == @field_owner(owner)
+
+/// Field qualifiers and type defaults have the same spelling. A type
+/// declaration can also carry the D457 package visibility marker.
+fn Checker mut @check_priv_qualifier(kids []Node, is_field bool) -> () {
+    for i in 0..kids.len() {
+        ro c = kids[i]
+        if c.kind_of() != NodeKind.LeafNode || leaf_text(c) != PRIV_MARKER { continue }
+        if i + 1 >= kids.len() || !priv_token(kids[i + 1], TokenKind.LParen) { return }
+        if i + 3 < kids.len() && priv_token(kids[i + 3], TokenKind.RParen) &&
+                kids[i + 2].kind_of() == NodeKind.LeafNode {
+            ro word = leaf_text(kids[i + 2])
+            if priv_token(kids[i + 2], TokenKind.KwType) || word == "file" { return }
+            if !is_field && word == "package" { return }
+        } else {
+            // An empty or malformed qualifier cannot denote a scope.
+        }
+        @reject_first_leaf_of([]Node.of(c), "use bare `priv` for module-private fields, `priv(type)` for methods of the type, or `priv(file)` for a file (D281, E_PRIV_QUALIFIER)")
+        return
+    }
+}
+
+/// Look up the declaration once per access. A module remains dotted here:
+/// C spelling loses the distinction between e.g. app.db and app_db (D381).
+/// Public and missing fields have no visibility error. The caller still
+/// checks membership before it asks the field index to read a type.
+fn Checker @field_denial(owner TyId, name str, action str) -> str {
+    ro home = match @fres.field_private_to(@ctx.fields, @field_owner(owner), name) {
+        None => return ""
+        Some(m) => m
+    }
+    if home == RECV_BINDING {
+        if @owns_field_scope(owner) { return "" }
+        return "private field `${name}` is only accessible from methods of its type (D281, ${action})"
+    }
+    ro handed = raw_row(@inst_row) >= 0 && !@ctx.fns.compiles_body(@inst_row)
+    if home.starts_with("#") {
+        ro here = if handed { "#${@ctx.handed.tree_of(@inst_row)}" } else { "#own" }
+        if home == here { return "" }
+        return "unknown field in this file: `${name}` is private to its defining file (D281)"
+    }
+    if handed {
+        if home == @ctx.fns.rows[raw_row(@inst_row)].handed_from { return "" }
+    } else if home != "" && home == @ctx.module_path {
+        return ""
+    }
+    "unknown field in this module: `${name}` is module-private (D281, E_FIELD_MODULE_PRIVATE)"
+}
+
+/// Copying unnamed fields through a spread still requires access (D221).
+fn Checker @spread_denial(owner TyId) -> Option[str] {
+    ro k = @ctx.tys.kind_of(owner)
+    if k != TypeKind.TkRecord && k != TypeKind.TkApp { return None }
+    ro span = field_range_of(decl_of_ty(@ctx, owner)) ?? (no_frow(), 0)
+    for i in 0..span.1 {
+        ro f = @ctx.fields.rows[raw_frow(span.0) + i]
+        if !f.private { continue }
+        ro denial = @field_denial(owner, f.name, "E_PRIV_FIELD_INIT_SPREAD")
+        if denial != "" { return Some(denial) }
+    }
+    None
+}

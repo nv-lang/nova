@@ -500,7 +500,19 @@ fn Cursor mut @effect_op() -> Node {
 /// NAMED by a reserved word (`with int`) was accepted, which D83 forbids.
 fn Cursor mut @push_field_visibility(mut fk []Node) -> () {
     if @peek() == TokenKind.Ident && is_field_visibility_word(@peek_text()) {
+        ro private = @peek_ident(PRIV_MARKER)
         fk.push(@take())
+        if private && @peek() == TokenKind.LParen {
+            fk.push(@take())
+            if @peek() != TokenKind.Eof && @peek() != TokenKind.RParen {
+                fk.push(@take())
+            } else {
+                // A missing qualifier is diagnosed on the group.
+            }
+            @push_expected(fk, TokenKind.RParen)
+        } else {
+            // Bare priv or pub.
+        }
     } else {
         // No modifier: the type's default visibility (D47, or D281's `priv`).
     }

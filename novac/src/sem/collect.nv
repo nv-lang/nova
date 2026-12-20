@@ -610,7 +610,8 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
                 // one. The arm is named rather than left to a `_` so that a new
                 // shape still stops the compiler here (P21).
                 ShapeProtocol => {}
-                ShapeRecord => fill_record_fields(c, owner_id, tname, types, defs, fields, tys, false, "")
+                ShapeRecord => fill_record_fields(c, owner_id, tname, types, defs, fields, tys,
+                                                  module_dotted(file), -1)
                 // Decided BEFORE this walk, by `fill_own_reprs`: a record
                 // above them in the file reads them, and in file order it
                 // read them undecided (registry 1513). Named, not `_` (P21).
@@ -766,7 +767,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     }
     // THE HANDED RECORDS' FIELDS, after every name exists (registry 1322): a
     // field's type may name any declaration, handed or the file's own.
-    fill_handed_fields(file, decls, foreign_types_cnt, types, defs, fields, tys)
+    fill_handed_fields(file, decls, foreign_types_cnt, types, defs, fields, tys, prims.str_id)
     // THE HANDED PROTOCOLS, at the same moment and for the same reason: a
     // signature may name any declaration (`Result[(), SerError]`). Until task
     // #14 a protocol of std was a fieldless RECORD and nothing else, so a bound
@@ -805,8 +806,10 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
 /// and the handed ones share (registry 1322), so the two cannot read a field
 /// two ways.
 fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, defs DefTable,
-                      mut fields FieldTable, mut tys Interner, private bool, private_to str,
-                      field_priv_hides bool = false, pub_lifts bool = false) -> () {
+                      mut fields FieldTable, mut tys Interner, home str, tree int,
+                      same_module bool = true, exported bool = true) -> () {
+    ro nk = branch_children(c)
+    ro type_home = field_home(nk, priv_marker_at(nk), home, tree)
     ro mine = types[raw_decl(owner_id)]
     ro off = fields.rows.len()
     mut cnt = 0
@@ -835,29 +838,31 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
         // a slice type was dropped from the registry.
         ro ft = ty_of_type_ref(fk, ftat, no_ty(), tps, prow, types, defs, tys)
         if !is_ty(ft) { continue }
-        // THE FIELD'S OWN MODIFIER over the type's default (D220): `priv` hides
-        // this field from where the caller says a field `priv` is hidden (another
-        // module), `pub` lifts a type-level bare `priv` off it.
         ro own = field_visibility_of(fk)
-        ro hidden = if own == PRIV_MARKER {
-            private || field_priv_hides
+        ro restriction = if own == PRIV_MARKER {
+            field_home(fk, 0, home, tree)
         } else if own != "" {
-            private && !pub_lifts
+            None
         } else {
-            private
+            type_home
         }
         // THE `consume` MARKER (D133) heads the field like any mode word: the
         // record owns the field's obligation, and the P14 class door reads it.
         ro owned = field_marked_consume(fk, fnat)
         ro ro_view = is_leaf_kind(fk[ftat], TokenKind.KwRo)
-        if hidden {
-            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, private_to, owned: owned)
+        if Some(where_at) = restriction {
+            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, where_at, owned: owned)
+        } else if !exported && !same_module {
+            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, home, owned: owned)
         } else {
             fields.add(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view: ro_view, owned: owned)
         }
         fields.safety[fields.rows.len() - 1] = slot_forbids(fk, branch_children(c))
         cnt += 1
     }
+    // A seeded primitive's ABI belongs to the runtime. Only the field
+    // resolver needs the declarations, not the record constructor.
+    if mine.kind == TypeKind.TkPrim { return }
     // THE LAYOUT AND THE GATE SURVIVE THE REWRITE: this pass replaces the row
     // to attach the field range, and a zero range here would erase what the
     // first pass read from the source.

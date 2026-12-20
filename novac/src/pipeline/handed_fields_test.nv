@@ -89,3 +89,56 @@ test "a PRIVATE type of another module does not stand for an exported one of the
     assert(d.len() == 0, messages(d))
 }
 
+/// An exported record with independent public, module, file and type fields.
+fn access_decls() -> []str {
+    mut decls = std_decls()
+    decls.push("module app.db\n\
+export type Vault priv {\n\
+    mut n int\n\
+    pub label int\n\
+    priv(type) hidden int\n\
+    priv(file) pin int\n\
+}\n\
+export type Pocket priv { mut n int }\n")
+    decls
+}
+
+test "D281: C names do not identify a module when checking access to fields" {
+    ro head = "fn get(p Pocket) -> int => p.n\nfn main() {\n println(1)\n}"
+    ro ok = compile_with("module app.db\n${head}", parse_decls(access_decls()), interop_surface())
+    assert(ok.len() == 0, messages(ok))
+    ro other = compile_with("module app_db\n${head}", parse_decls(access_decls()), interop_surface())
+    assert(other.len() == 1, messages(other))
+    assert(other[0].message.contains("E_FIELD_MODULE_PRIVATE"), messages(other))
+}
+
+test "D281: an explicit public field overrides the declaring type, not its neighbours" {
+    ro end = "\nfn main() {\n println(1)\n}"
+    ro label = "module client\nfn read(v Vault) -> int => v.label"
+    ro pub_read = compile_with("${label}${end}", parse_decls(access_decls()), interop_surface())
+    assert(pub_read.len() == 0, messages(pub_read))
+    ro name = "module app.db\nfn read(v Vault) -> int => v.n"
+    ro same = compile_with("${name}${end}", parse_decls(access_decls()), interop_surface())
+    assert(same.len() == 0, messages(same))
+    ro pin = "module app.db\nfn read(v Vault) -> int => v.pin"
+    ro peer = compile_with("${pin}${end}", parse_decls(access_decls()), interop_surface())
+    assert(peer.len() == 1, messages(peer))
+    assert(peer[0].message.contains("defining file"), messages(peer))
+    ro hidden = "module app.db\nfn read(v Vault) -> int => v.hidden"
+    ro free = compile_with("${hidden}${end}", parse_decls(access_decls()), interop_surface())
+    assert(free.len() == 1, messages(free))
+    assert(free[0].message.contains("E_PRIV_FIELD_READ"), messages(free))
+}
+
+test "D281: a spread, constructor, write or pattern cannot bypass a foreign module's visibility" {
+    ro end = "\nfn main() {\n println(1)\n}"
+    ro clone = "module client\nfn copy(p Pocket) -> Pocket => Pocket { ...p }"
+    ro set = "module client\nfn set(mut p Pocket) -> () {\n p.n = 1\n}"
+    ro init = "module client\nfn fresh() -> Pocket => Pocket { n: 1 }"
+    ro pat = "module client\nfn get(p Pocket) -> int {\n ro Pocket { n } = p\n n\n}"
+    for form in []str.of(clone, set, init, pat) {
+        ro d = compile_with("${form}${end}", parse_decls(access_decls()), interop_surface())
+        assert(d.len() == 1, "${form}${messages(d)}")
+        assert(d[0].message.contains("E_FIELD_MODULE_PRIVATE"), "${form}${messages(d)}")
+    }
+}

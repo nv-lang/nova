@@ -30,7 +30,7 @@ import ../sem.{c_ident}
 import ../sem.{int_literal_c_text, literal_digits, char_literal_code, interp_slices}
 import ../tree.{raw_node}
 import ../sem.{c_tag, c_maker, VariantRow, raw_vrow, no_vrow, call_arg_at, raw_row, slot_default_of}
-import ../sem.{is_value_record, slice_shape_of, is_value_sum, is_payload_free_sum, row_recv_by_pointer}
+import ../sem.{slice_shape_of, is_value_sum, is_payload_free_sum, row_recv_by_pointer}
 import ../sem.{row_returns_recv_pointer}
 import ../builtins.{EQUAL_METHOD, RECV_C_NAME, VEC_INDEX_METHOD, PANIC_FN}
 import ../builtins.{is_print_fn, option_variant}
@@ -477,7 +477,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // checker, nobody infers. A position the channel has no answer for
         // keeps the pointer form, which is what every record was before the
         // layout existed.
-        @body.append(if is_value_record(@ctx, @out.type_if_known(kids[0].id_of())) { "." } else { "->" })
+        @body.append(if inline_field_owner(@ctx, @out.type_if_known(kids[0].id_of())) { "." } else { "->" })
         @body.append(c_ident(leaf_text(kids[2])))
         @body.append(")")
     } else if k == NodeKind.MethodCall {

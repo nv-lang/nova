@@ -944,7 +944,8 @@ fn Checker mut @callable_member(e Node, kids []Node, call []Node) -> bool {
     }
     ro name = leaf_text(kids[2])
     ro base = @field_owner(owner)
-    if !@fres.has_field(@ctx.fields, base, name) || !@field_visible(owner, name) { return false }
+    if !@fres.has_field(@ctx.fields, base, name) { return false }
+    if @field_denial(owner, name, "E_PRIV_FIELD_READ") != "" { return false }
     ro t = @field_under(owner, @fres.field_type(@ctx.fields, base, name))
     if !@fn_slot(t) { return false }
     ro key = @method_arity_key(kids, owner)

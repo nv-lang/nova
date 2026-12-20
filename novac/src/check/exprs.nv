@@ -190,7 +190,7 @@ fn Checker @display_row_of(key []ArgSpec) -> Option[FnRow] {
 }
 
 /// One expression: record what the emitter asks about, walk what it emits.
-fn Checker mut @type_expr(e Node, result_slot bool = false) -> () {
+fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false) -> () {
     ro k = e.kind_of()
     if k == NodeKind.Try {
         // D85: `a?` returns, `a!!` throws. Both expose the payload.
@@ -597,7 +597,11 @@ fn Checker mut @type_expr(e Node, result_slot bool = false) -> () {
                 Leaf(t) => {
                     ro owner = @scope.type_of_name(RECV_BINDING)
                     ro base = @field_owner(owner)
-                    if @fres.has_field(@ctx.fields, base, t.text) {
+                    ro action = if writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
+                    ro denial = @field_denial(owner, t.text, action)
+                    if denial != "" {
+                        @reject(t, denial)
+                    } else if @fres.has_field(@ctx.fields, base, t.text) {
                         @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
                         @record(e, @field_under(owner, @fres.field_type(@ctx.fields, base, t.text)))
                     } else {
@@ -705,7 +709,11 @@ fn Checker mut @type_expr(e Node, result_slot bool = false) -> () {
         }
         match kids[2] {
             Leaf(t) => {
-                if !@fres.has_field(@ctx.fields, @field_owner(owner), t.text) || !@field_visible(owner, t.text) {
+                ro action = if writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
+                ro denial = @field_denial(owner, t.text, action)
+                if denial != "" {
+                    @reject(t, denial)
+                } else if !@fres.has_field(@ctx.fields, @field_owner(owner), t.text) {
                     @refuse(t, "unknown field: this type has no field with this name")
                 } else {
                     // The field exists -- and ITS TYPE IS A DECISION (274.4
@@ -968,28 +976,4 @@ fn Checker mut @field_under(owner TyId, ft TyId) -> TyId {
 fn Checker @field_owner(owner TyId) -> TyId {
     if !is_ty(owner) || @ctx.tys.kind_of(owner) != TypeKind.TkApp { return owner }
     decl_of_ty(@ctx, owner).ty_id
-}
-
-/// May THIS body read field `name` of `owner`? A public field, yes; a field its
-/// module keeps private (`FieldTable @add_private`), only from inside that
-/// module -- the file's own module, or the module of the handed body being
-/// instantiated (274.11 E.10 step 4c-2: `Vec[T] @len` reads `@len`). A
-/// private field is answered "unknown" outside, as the oracle answers it.
-fn Checker @field_visible(owner TyId, name str) -> bool {
-    ro home = match @fres.field_private_to(@ctx.fields, @field_owner(owner), name) {
-        None => return true
-        Some(m) => m
-    }
-    if raw_row(@inst_row) >= 0 && !@ctx.fns.compiles_body(@inst_row) {
-        // A handed body: its module, or -- for a file-private field (`#<tree>`)
-        // -- its very declaration tree.
-        return home == @ctx.fns.rows[raw_row(@inst_row)].handed_from ||
-            home == "#${@ctx.handed.tree_of(@inst_row)}"
-    } else {
-        // The file's own body: its module, in the C shape `Ctx.module_c` keeps;
-        // a file-private field of a handed file is never the file's, and
-        // neither is one whose module reads "" -- std's `#prelude` files --
-        // even when the file has no module line either (D281, #1521).
-        return home != "" && home.replace(".", "_") == @ctx.module_c
-    }
 }

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_MODULE_PRIVATE
+module neg.d281_vec_field_capacity_neg
+
+import std.collections.vec.{Vec}
+
+fn capacity(v Vec[int]) -> int {
+    // nova:expect E_FIELD_MODULE_PRIVATE
+    v.cap
+}
+
+fn main() Io -> () { println(capacity([1, 2])) }
