@@ -17,6 +17,54 @@ use std::path::{Path, PathBuf};
 use nova_lsp::compiler::{check_file, check_file_with_root, check_source_inner};
 use tower_lsp::lsp_types::Url;
 
+/// Exercise the actual diagnostic text, span, UTF-16 mapping and editor edit
+/// together. A suggested migration must leave a well-typed declaration.
+#[test]
+fn d514_receiver_quick_fixes_round_trip() {
+    use nova_lsp::code_actions::compute_code_actions;
+    use nova_lsp::diagnostic_mapping::{position_to_byte_offset, to_lsp};
+    use ropey::Rope;
+    use tower_lsp::lsp_types::{CodeActionOrCommand, NumberOrString, Position};
+
+    let uri = Url::parse("untitled:receivers.nv").unwrap();
+    let prefix = "module receivers\n// 🌿\r\ntype Source protocol { @read() -> int }\n";
+    let tail = " @size_for_test() -> int => 1\n";
+    let retracted = "E_RETRACTED_RECEIVER_PREFIX";
+    let undeclared = "E_UNDECLARED_TYPEVAR_IN_RECEIVER";
+    for (old, new, code) in [
+        ("fn[T] T", "fn gen[T]", retracted),
+        ("fn[U Source] [][]U mut", "fn [][]gen[U Source] mut", retracted),
+        ("fn[U, T] (T, U, T)", "fn (gen[T], gen[U], T)", retracted),
+        ("fn T", "fn gen[T]", "E_BARE_TYPEVAR_NEEDS_PREFIX"),
+        ("fn []T", "fn []gen[T]", undeclared),
+        ("export fn [][]T", "export fn [][]gen[T]", undeclared),
+        ("fn (T, U, T)", "fn (gen[T], gen[U], T)", undeclared),
+    ] {
+        let src = format!("{prefix}{old}{tail}");
+        let rope = Rope::from_str(&src);
+        let errors = check_source_inner(&src, None, None);
+        let diagnostic = errors
+            .iter()
+            .map(|d| to_lsp(d, &rope, &uri))
+            .find(|d| d.code == Some(NumberOrString::String(code.into())))
+            .unwrap_or_else(|| panic!("{old} did not report {code}: {errors:?}"));
+        let actions = compute_code_actions(&uri, &src, &rope, &[diagnostic]);
+        let [CodeActionOrCommand::CodeAction(action)] = &actions[..] else {
+            panic!("expected one code action for {old}: {actions:?}");
+        };
+        let changes = action.edit.as_ref().unwrap().changes.as_ref().unwrap();
+        let [edit] = &changes[&uri][..] else {
+            panic!("expected one receiver edit for {old}");
+        };
+        let offset = |p: Position| position_to_byte_offset(&rope, p.line, p.character);
+        let mut fixed = src.clone();
+        fixed.replace_range(offset(edit.range.start)..offset(edit.range.end), &edit.new_text);
+        assert_eq!(fixed, format!("{prefix}{new}{tail}"));
+        let remaining = check_source_inner(&fixed, None, None);
+        assert!(remaining.is_empty(), "{new}: {remaining:?}");
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────

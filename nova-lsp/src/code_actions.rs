@@ -85,10 +85,14 @@ pub fn compute_code_actions_with_stdlib(
 
         let ca: Option<CodeAction> = match code.as_str() {
             // ── 104.5.2: Plan 101 generic fixes ──────────────────────────────
-            "E_UNDECLARED_TYPEVAR_IN_RECEIVER" => fix_undeclared_typevar(uri, src, rope, diag),
-            "E_BARE_TYPEVAR_NEEDS_PREFIX"      => fix_bare_typevar(uri, src, rope, diag),
+            "E_UNDECLARED_TYPEVAR_IN_RECEIVER" | "E_BARE_TYPEVAR_NEEDS_PREFIX"
+            | "E_RETRACTED_RECEIVER_PREFIX" => receiver::fix(uri, src, rope, diag, &code),
             "E_DUPLICATE_GENERIC_DECL"         => fix_duplicate_generic(uri, src, rope, diag),
-            "E_PREFIX_SHADOWS_NAMED_TYPE"      => fix_prefix_shadows_named_type(uri, src, rope, diag),
+            // Renaming only the binder leaves every use behind. A suffix like
+            // T1 would also violate the single-letter rule in D30.
+            "E_PREFIX_SHADOWS_NAMED_TYPE" => Some(make_note_action(
+                "Rename this generic and all its uses to an unused uppercase letter", diag,
+            )),
             "E_UNUSED_PREFIX_TYPEVAR"          => fix_unused_prefix_typevar(uri, src, rope, diag),
             "E_BOUND_UNKNOWN"                  => fix_bound_unknown(uri, src, rope, diag, stdlib),
             "E_BOUND_NOT_PROTOCOL"             => fix_bound_not_protocol(uri, src, rope, diag),
@@ -298,72 +302,7 @@ pub fn levenshtein(a: &str, b: &str) -> usize {
 // 104.5.2: Plan 101 generic-type fixes
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Fix 1: E_UNDECLARED_TYPEVAR_IN_RECEIVER — `fn []T @foo()` → `fn[T] []T @foo()`.
-///
-/// The receiver has a typevar `T` that is not declared in the generic prefix.
-/// Strategy: find the `fn` keyword on the diagnostic line and insert `[T]` after it.
-/// We extract the typevar name from the diagnostic message.
-fn fix_undeclared_typevar(
-    uri: &tower_lsp::lsp_types::Url,
-    src: &str,
-    rope: &Rope,
-    diag: &Diagnostic,
-) -> Option<CodeAction> {
-    // Extract typevar name from message: pattern "fn []{T}" or "fn T @"
-    let typevar = extract_backtick_token(&diag.message, "fn []{")?;
-    let typevar = typevar.trim_end_matches('}');
-
-    let (start_byte, _) = range_to_byte_offsets(rope, diag.range);
-    let line = line_at_byte(src, start_byte);
-
-    // Find `fn` on the line and insert `[T]` after it.
-    let line_start_byte = src[..start_byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let fn_pos = line.find("fn ")?;
-    let insert_byte = line_start_byte + fn_pos + 2; // after "fn"
-    let insert_pos = byte_to_lsp_position(src, insert_byte);
-
-    let edit = insert_edit(uri, insert_pos, format!("[{}]", typevar));
-    Some(make_action(
-        &format!("Add generic prefix `fn[{}]`", typevar),
-        CodeActionKind::QUICKFIX,
-        edit,
-        diag,
-        true, // MachineApplicable → isPreferred
-    ))
-}
-
-/// Fix 2: E_BARE_TYPEVAR_NEEDS_PREFIX — same as fix_undeclared_typevar pattern.
-fn fix_bare_typevar(
-    uri: &tower_lsp::lsp_types::Url,
-    src: &str,
-    rope: &Rope,
-    diag: &Diagnostic,
-) -> Option<CodeAction> {
-    // Extract typevar name from message: "fn T @{m}" pattern
-    let typevar = extract_backtick_token(&diag.message, "fn ")?;
-    // Take the first word after "fn " as the typevar
-    let typevar = typevar.split_whitespace().next()?.to_string();
-    // Sanity: single uppercase letter or PascalCase
-    if !typevar.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-        return None;
-    }
-
-    let (start_byte, _) = range_to_byte_offsets(rope, diag.range);
-    let line = line_at_byte(src, start_byte);
-    let line_start_byte = src[..start_byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let fn_pos = line.find("fn ")?;
-    let insert_byte = line_start_byte + fn_pos + 2;
-    let insert_pos = byte_to_lsp_position(src, insert_byte);
-
-    let edit = insert_edit(uri, insert_pos, format!("[{}]", typevar));
-    Some(make_action(
-        &format!("Add generic prefix `fn[{}]`", typevar),
-        CodeActionKind::QUICKFIX,
-        edit,
-        diag,
-        true,
-    ))
-}
+mod receiver;
 
 /// Fix 3: E_DUPLICATE_GENERIC_DECL — remove duplicate `[T]` from receiver prefix.
 ///
@@ -399,53 +338,6 @@ fn fix_duplicate_generic(
         edit,
         diag,
         true,
-    ))
-}
-
-/// Fix 4: E_PREFIX_SHADOWS_NAMED_TYPE — rename the generic `T` → `T1`.
-///
-/// MaybeIncorrect because the rename must be consistent (only changes declaration here).
-fn fix_prefix_shadows_named_type(
-    uri: &tower_lsp::lsp_types::Url,
-    src: &str,
-    rope: &Rope,
-    diag: &Diagnostic,
-) -> Option<CodeAction> {
-    // The message has the form: "`fn[Foo]` shadows named type `Foo`"
-    // We extract the shadowed name — it appears inside `[...]` in the first backtick token.
-    // Strategy: extract from "[" inside the first backtick token.
-    let first_tick_token = extract_backtick_generic_name(&diag.message)?;
-    // If the token is like "fn[Foo]", extract "Foo" from inside [].
-    let shadowed = if let Some(bracket_start) = first_tick_token.find('[') {
-        let inner = &first_tick_token[bracket_start + 1..];
-        let bracket_end = inner.find(']').unwrap_or(inner.len());
-        inner[..bracket_end].to_string()
-    } else {
-        // Fallback: the token itself is the name (e.g., just "T").
-        first_tick_token
-    };
-    if shadowed.is_empty() { return None; }
-    let new_name = format!("{}1", shadowed);
-
-    let (start_byte, end_byte) = range_to_byte_offsets(rope, diag.range);
-    // The diagnostic range should point to the offending typevar in `[T]`.
-    if start_byte >= end_byte { return None; }
-    let token_in_src = src.get(start_byte..end_byte).unwrap_or("");
-    if !token_in_src.contains(shadowed.as_str()) {
-        // Span doesn't cover the name directly — produce a note action.
-        return Some(make_note_action(
-            &format!("Rename generic `{}` → `{}` to avoid shadowing named type", shadowed, new_name),
-            diag,
-        ));
-    }
-
-    let edit = single_edit(uri, diag.range, new_name.clone());
-    Some(make_action(
-        &format!("Rename generic `{}` → `{}` (avoids shadowing named type)", shadowed, new_name),
-        CodeActionKind::REFACTOR,
-        edit,
-        diag,
-        false, // MaybeIncorrect
     ))
 }
 
@@ -1857,4 +1749,6 @@ mod tests {
         let msg = "[E_DUPLICATE_GENERIC_DECL] generic `T` already introduced";
         assert_eq!(extract_backtick_generic_name(msg), Some("T".to_string()));
     }
+
+    mod receiver;
 }
