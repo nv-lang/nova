@@ -10196,7 +10196,7 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
             Nova_ChanWriter* code_tx = _nv_tmp_694.tx;
             Nova_ChanReader* code_rx = _nv_tmp_694.rx;
             typedef NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_lvt_48;
-            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* out_res = nova_make_NovaRes_NovaValue_Output_NovaValue_IoError_Err(nova_fn_3std2os14output_missing(_nova_strlit_bbeb7db525073011));
+            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* out_res = nova_make_NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError_Err(nova_fn_3std2os14output_missing(_nova_strlit_bbeb7db525073011));
             {
                 NovaFiberQueue _nova_scope_q_0 = {0};
                 nova_scope_init(&_nova_scope_q_0);
