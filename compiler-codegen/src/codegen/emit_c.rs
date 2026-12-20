@@ -29094,7 +29094,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if ret_c != "nova_unit" { self.mark_return_branches(trailing); }
                     self.emit_source_annotation_for_expr(trailing);
                     let trailing_ty = self.infer_expr_c_type(trailing);
-                    let val = self.emit_expr(trailing)?;
+                    let val = self.emit_specialized_tail(trailing, &ret_c, false)?;
                     if ret_c == "nova_unit" {
                         self.line(&format!("{};", val));
                     } else if trailing_ty == "nova_unit" && ret_c != "nova_unit" {
@@ -29159,11 +29159,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // this correctly (decodes `_NovaTuple_` elem types, recurses
                     // per element) — it just wasn't reached from here. See
                     // docs/plans/wip/closure-megacu-fix-notes.md.
-                    let val = if self.tail_takes_place_type(&ret_c, trailing) {
-                        self.emit_expr_with_target_type(trailing, &ret_c)?
-                    } else {
-                        self.emit_expr(trailing)?
-                    };
+                    let with_target = self.tail_takes_place_type(&ret_c, trailing);
+                    let val = self.emit_specialized_tail(trailing, &ret_c, with_target)?;
                     self.disarm_returned_value(trailing, ret_c == "nova_unit");
                     self.leave_defer_scope(block_id);
                     if ret_c == "nova_unit" {
@@ -34615,9 +34612,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // doesn't affect the call's own return value).
             self.disarm_auto_cleanup_receiver_call(trailing);
             // 172.4 Ф.3 блокер-1: trailing `@` fluent-метода — return-позиция ptr.
-            let fluent_self_ret = self.var_types.get("nova_self")
-                .map(|sv| Self::is_value_struct_ptr(sv) && sv == ret_ty)
-                .unwrap_or(false);
+            let fluent_self_ret = self.returns_receiver_address(ret_ty);
             let prev_recv_ret = self.in_recv_ptr_return_position.replace(fluent_self_ret);
             // Plan 172.14 (sret/_out §2): в теле __sret-варианта tail-Call
             // цепочки прокидывает `_out` — взводим armed на ExprId trailing;
@@ -36947,9 +36942,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some(v) = value {
                     let ret_ty = self.current_fn_return_ty.clone().unwrap_or_else(|| "nova_int".to_string());
                     // 172.4 Ф.3 блокер-1: fluent `-> @` value-record — return-позиция ptr.
-                    let fluent_self_ret = self.var_types.get("nova_self")
-                        .map(|sv| Self::is_value_struct_ptr(sv) && *sv == ret_ty)
-                        .unwrap_or(false);
+                    let fluent_self_ret = self.returns_receiver_address(&ret_ty);
                     let prev_recv_ret = self.in_recv_ptr_return_position.replace(fluent_self_ret);
                     // Plan 153.2: emit the return value with the function's return
                     // type as the target so type-directed literals resolve to the

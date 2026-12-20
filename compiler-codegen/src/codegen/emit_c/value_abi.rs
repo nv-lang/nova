@@ -61,6 +61,31 @@ impl super::CEmitter {
         }
     }
 
+    pub(super) fn returns_receiver_address(&self, result: &str) -> bool {
+        self.var_types.get("nova_self").is_some_and(|ty| {
+            ty == result && (Self::is_value_struct_ptr(ty) || Self::is_primitive_mut_recv_ptr(ty))
+        })
+    }
+
+    /// D132 lowers a fluent method to a block ending in `@`. Specialized
+    /// methods emit that tail outside the ordinary function-body path.
+    pub(super) fn emit_specialized_tail(
+        &mut self,
+        tail: &crate::ast::Expr,
+        result: &str,
+        with_target: bool,
+    ) -> Result<String, String> {
+        let by_address = self.returns_receiver_address(result);
+        let previous = self.in_recv_ptr_return_position.replace(by_address);
+        let emitted = if with_target {
+            self.emit_expr_with_target_type(tail, result)
+        } else {
+            self.emit_expr(tail)
+        };
+        self.in_recv_ptr_return_position.set(previous);
+        emitted
+    }
+
     /// A receiver that must stay a pointer although the method is not `mut @`: a fluent
     /// `-> @` returns the receiver itself (its chain must reach the caller's binding, the
     /// #1395 carrier), and `consume @` takes the receiver over. Read from the declaration.
