@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: the same omitted result across module boundaries and call forms.
+// Used by: the pipeline tests with the program driver's import graph.
+
+module novac.pipeline
+
+test "D45: imported free functions and both kinds of methods infer the same results as written signatures" {
+    ro paths = []str.of("p/main.nv", "p/unit/ops.nv")
+    ro scope = "module app\nimport ./unit.{Cell, make, answer}\n"
+    ro main = "fn main() Io {\n    ro c = make()\n    println(c.twice() + Cell.number() + answer())\n}\n"
+    ro head = "module app.unit\nexport type Cell { n int }\nexport fn make() -> Cell => { n: 21 }\n"
+    for r in []str.of("", " -> int") {
+        ro methods = "export fn Cell @twice()${r} => @n * 2\nexport fn Cell.number()${r} => 42\n"
+        ro answer = "export fn answer()${r} => 42\n"
+        assert_program_access(paths, []str.of("${scope}${main}", "${head}${methods}${answer}"), "")
+    }
+}
+
+test "D45: each body infers against the imports of its declaring module" {
+    ro paths = []str.of("p/main.nv", "p/unit/ops.nv", "p/other/base.nv")
+    ro main = "module app\nimport ./unit.{answer}\nfn main() Io {\n    println(answer() + 1)\n}\n"
+    ro ops = "module app.unit\nimport ../other.{one}\nexport fn answer() => one() + 1\n"
+    ro base = "module app.other\nexport fn one() => 41\n"
+    assert_program_access(paths, []str.of(main, ops, base), "")
+}
+
+test "D45: a repeated inferred unit succeeds while a refused result stays unavailable" {
+    ro paths = []str.of("p/main.nv", "p/unit/ops.nv")
+    ro main = "module app\nimport ./unit.{touch}\nfn main() Io {\n    touch()\n    touch()\n}\n"
+    ro ok = "module app.unit\nfn done(n int) -> () { }\nexport fn touch() => done(7)\n"
+    assert_program_access(paths, []str.of(main, ok), "")
+    ro cell = "module app.unit\nexport type Cell { n int }\nexport fn make() -> Cell => { n: 3 }\n"
+    ro bad = "export fn touch() => make().absent\n"
+    ro (diags, code) = compile_test_program(paths, []str.of(main, "${cell}${bad}"))
+    assert(code == "")
+    assert(diags.len() == 3, messages(diags))
+    mut calls = 0
+    mut fields = 0
+    for d in diags {
+        if d.message.contains("(D45)") {
+            calls += 1
+        } else if d.message.contains("unknown field") {
+            fields += 1
+        } else {
+            assert(false, messages(diags))
+        }
+    }
+    assert(calls == 2 && fields == 1, messages(diags))
+}
+
+test "D45: a local binding sees the same type with and without a result annotation in the imported module" {
+    ro paths = []str.of("p/main.nv", "p/unit/answer.nv")
+    ro scope = "module app\nimport ./unit.{answer}\n"
+    for r in []str.of("", " -> int") {
+        ro source = "module app.unit\nexport fn answer()${r} => 5\n"
+        ro ok = "fn main() Io {\n    ro n int = answer()\n    println(n)\n}\n"
+        ro bad = "fn main() Io {\n    ro n bool = answer()\n    println(n)\n}\n"
+        assert_program_access(paths, []str.of("${scope}${ok}", source), "")
+        assert_program_access(paths, []str.of("${scope}${bad}", source), "(E7301, D405)")
+    }
+}

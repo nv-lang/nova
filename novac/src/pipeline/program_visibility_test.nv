@@ -9,7 +9,7 @@ import ../diag.{Diagnostic}
 
 /// Each text is a separate module. Keep every import edge when selecting the
 /// program, including a direct edge whose target was already reachable.
-fn assert_program_access(paths []str, files []str, refusal str) -> () {
+fn compile_test_program(paths []str, files []str) -> ([]Diagnostic, str) {
     ro trees = parse_decls(files)
     mut ds = []Diagnostic.new()
     mut link = InteropTable.new()
@@ -21,7 +21,12 @@ fn assert_program_access(paths []str, files []str, refusal str) -> () {
         units.push(unit_of([]str.of(paths[i]), []str.of(files[i])))
     }
     link.describe_decls(paths, files)
-    ro (diags, c) = compile_program_to_c(units, 0, trees, link, EmbedTable.new())
+    compile_program_to_c(units, 0, trees, link, EmbedTable.new())
+}
+
+/// Assert both the verdict and the presence or absence of C for the full program.
+fn assert_program_access(paths []str, files []str, refusal str) -> () {
+    ro (diags, c) = compile_test_program(paths, files)
     if refusal == "" {
         assert(diags.len() == 0, messages(diags))
         assert(c != "", "the public call lost its program")

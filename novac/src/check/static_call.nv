@@ -251,8 +251,14 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     } else {
         // Callable: recorded below.
     }
+    // Inference can change the stored result after we copied the row.
+    if fd.tparam_cnt == 0 && !@ctx.fns.compiles_body(row) &&
+       !@handed_result_ready(row, e, kids) {
+        // SILENT-OK: the shared inference reports the refusal at the call.
+        return true
+    }
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), ids, slots)
-    @record(e, @ctx.tys.subst(fd.ret_id, ids))
+    @record(e, @ctx.tys.subst(@ctx.fns.rows[raw_row(row)].ret_id, ids))
     // A named or overloaded argument may first acquire its type here.
     // The slot map starts at zero: the receiver is a type, not a value.
     @adapt_literal_args(e, kids, 3, 0)
@@ -395,7 +401,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:397",
+                "novac/src/check/static_call.nv:403",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false

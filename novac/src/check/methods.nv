@@ -418,6 +418,8 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
                 // channel a bare int whose meaning depended on a second
                 // argument -- the pair that made a variant row indistinguishable
                 // from a callable one.
+                // SILENT-OK: a failed inference records the call and reports D45.
+                if !@ctx.fns.compiles_body(row) && !@handed_result_ready(row, e, branch_children(e)) { return }
                 ro mfd = @ctx.fns.rows[raw_row(row)]
                 // A `value` record receiver by POINTER (D488) takes a place's
                 // address; a TEMPORARY receiver (`mk().bump()`, `Pv { n: 4 }.bump()`)
@@ -455,7 +457,7 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
                     @record(e, @ctx.fns.rows[raw_row(row)].ret_id)
                 } else {
                     ro reason = if callable {
-                        "cannot determine the imported method result from its body (D45)"
+                        HANDED_RESULT_MSG
                     } else { no_shell_method_msg(t.text, ty_source_name(@ctx, key[0].type_id)) }
                     @refuse(t, reason)
                     // A refusal is ALSO a decision (274.4 step 2): the row is
@@ -774,7 +776,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     if handler == "" && !@effect_op_head(kids) { return false }
     ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:776",
+        "novac/src/check/methods.nv:778",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -782,7 +784,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:784",
+        "novac/src/check/methods.nv:786",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two

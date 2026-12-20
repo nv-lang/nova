@@ -1,36 +1,46 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: none -- D45 applies the same return inference to a handed expression body.
-// Role: resolve expression-bodied methods before their callers need the type.
-// Used by: methods.nv when a handed row has no written return.
+// Role: infer an omitted result from a handed expression body once per declaration.
+// Used by: free, static and instance calls of non-generic declarations.
 // Guarded by: nova test spec_tests --filter d45_handed_time_methods.
 
 module novac.check
 
-import ../tree.{raw_node}
+import ../tree.{raw_node, Node}
 import ../sem.{FnRow, raw_row, branch_children}
 import ../source.{SourceText}
 import ../types.{TyId}
 
-/// An omitted result and an explicit unit share the initial harvested type.
-/// Only an expression body without a written result requests inference.
+/// Keep the same diagnostic for an imported body at every call site.
+const HANDED_RESULT_MSG = "cannot determine the imported method result from its body (D45)"
+
+/// Preserve the call's type slot on rejection so a parent reading this
+/// expression cannot attempt a second resolution.
+fn Checker mut @handed_result_ready(row FnRow, e Node, kids []Node) -> bool {
+    if @infer_handed_result(row) { return true }
+    @report_first_leaf_of(kids, HANDED_RESULT_MSG)
+    @chan.record_type(e.id_of(), @ctx.fns.rows[raw_row(row)].ret_id)
+    false
+}
+
+/// Written unit, an omitted result and an inferred unit all start with
+/// the same signature. Only an unannotated expression body needs a check.
+/// The result is independent of the caller: check_instance uses the
+/// declaring module and its imports. Mark the row unavailable before
+/// recursion. A cycle cannot supply a result. Only a successful body
+/// publishes one, including a legitimate unit.
 fn Checker mut @infer_handed_result(row FnRow) -> bool {
     ro i = raw_row(row)
     ro result = @ctx.fns.rows[i].ret_id
-    if result != @ctx.prims.unit_id {
-        return true
-    }
+    if result != @ctx.prims.unit_id { return true }
     ro decl = match @ctx.handed.decl_of(row) {
         Some(d) => d
         None => {
             return true
         }
     }
-    if !inferred_result(branch_children(decl)) {
-        return true
-    }
-    if @ctx.handed.active[i] {
-        return false
-    }
+    if !inferred_result(branch_children(decl)) { return true }
+    if @ctx.handed.visited[i] { return @ctx.handed.inferred[i] }
     ro tree = @ctx.handed.tree_of(row)
     ro text = match @ctx.interop.decl_text(tree) {
         Some(s) => s
@@ -39,13 +49,14 @@ fn Checker mut @infer_handed_result(row FnRow) -> bool {
         }
     }
     ro file = @ctx.handed.files[tree]
-    @ctx.handed.active[i] = true
+    @ctx.handed.visited[i] = true
     ro (diags, _) = check_instance(decl, SourceText { text }, @ctx, row, []TyId.new(),
         raw_node(file.id_of()) + 1, file, @ctx.handed.caller_module)
-    @ctx.handed.active[i] = false
     if diags.len() > 0 {
+        // Discard any tentative result set before a later body error.
         @ctx.fns.resolve_result(row, result)
         return false
     }
+    @ctx.handed.inferred[i] = true
     true
 }

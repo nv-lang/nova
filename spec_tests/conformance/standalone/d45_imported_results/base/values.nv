@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d45_imported_results.base
+
+export fn offset() => 41

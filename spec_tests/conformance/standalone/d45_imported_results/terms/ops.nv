@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d45_imported_results.terms
+
+import ../base.{offset}
+
+export type Cell { n int }
+
+export fn create() -> Cell => { n: 21 }
+export fn Cell @twice() => @n * 2
+export fn Cell.number() => 42
+
+export fn answer() => offset() + 1
+
+fn done(n int) -> () { }
+export fn touch() => done(7)

@@ -544,6 +544,8 @@ fn Checker mut @record_free_callee(e Node, kids []Node, row FnRow, key []ArgSpec
         } else {
             // A handed std function the shell carries: called by the shell's name.
         }
+        // SILENT-OK: a failed inference records the call and reports D45.
+        if !@ctx.fns.extern_c(row) && !@handed_result_ready(row, e, kids) { return }
     } else {
         // The file's own callable, or a constructor row: nothing to ask the shell.
     }
@@ -866,7 +868,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:868",
+        "novac/src/check/calls.nv:870",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {
