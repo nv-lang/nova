@@ -199,12 +199,8 @@ fn Checker mut @substitute_row(n Node, v RowTerm, mut fl RowFlow, r int, reach b
             else if method { call_arg_at(kids, 3, if receiver { at - 1 } else { at }) }
             else { call_arg_at(kids, 1, at) }
         ro val = @row_value(arg, fl, r)
-        mut sent = val
-        if reach {
-            sent = fl.vreq
-        } else {
-            // The value's own marks are what the call site must bound.
-        }
+        // Read the value before selecting its row. It also sets fl.vreq.
+        ro sent = if reach { fl.vreq } else { val }
         out = out.union_term(sent)
     }
     out

@@ -276,7 +276,7 @@ fn Checker mut @judge_with_handlers(kids []Node, body Node) -> () {
                 }
             }
         }
-        bi = bi + 3
+        bi += 3
         if bi < kids.len() && kids[bi].kind_of() == NodeKind.LeafNode {
             bi += 1
         } else {

@@ -10,9 +10,9 @@
 // novac/src/check/safety_values.nv -- the value of a callable: marks and reached requirements.
 module novac.check
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, raw_node}
 import ../types.{is_ty}
-import ../sem.{SafetyMarks, no_marks}
+import ../sem.{SafetyMarks, no_marks, branch_children}
 import ../sem.{is_value_record}
 import ../builtins.{TypeKind}
 
