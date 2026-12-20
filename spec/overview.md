@@ -208,7 +208,7 @@ language explicitly optimized for the pair "LLM writes, human reviews".
 
    Each `#os_thread` call creates and joins a fresh OS thread (D441).
 
-A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. Trailing `fn` remains available during migration.
+A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. A block after `)` fills the final parameter in the declaration. It must accept a function. This rule also applies to a trailing `fn` during migration.
 
 ## What it borrows from whom
 

@@ -269,6 +269,8 @@ fn main() Io -> () {
   `type BadOrder(a int = 7, b int)`, и `fn g(x int = 0, y int)`.
   Разбирайте кортеж по именам через `{ x, y }`. Форма `(x, y)`
   предназначена для кортежа с позиционными полями.
+  В вызове функции блок после `)` заполняет последний параметр.
+  У этого параметра должен быть функциональный тип. См. [D43](decisions/03-syntax.md#current-d43).
   [D102](decisions/03-syntax.md#current-d102) ·
   [D215](decisions/02-types.md#current-d215) →
   [D482](decisions/02-types.md#current-d482)

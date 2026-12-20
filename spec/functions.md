@@ -196,8 +196,14 @@ Then override defaults by parameter name in any order, as in `by: 3`.
 Argument expressions run in source order. An unknown name, binding a
 parameter twice or placing a positional argument after a named one is
 a compile error. In `scale(6, 3)`, the second argument is invalid because
-`by` has a default. A parameterless block after the call can supply the
-last function argument even when it has a default. Omit its named argument.
+`by` has a default. A block after `)` supplies the final parameter in the
+declaration. That parameter must accept a function and may have a default.
+Do not also pass it by name. The same rule applies to a trailing `fn`
+during migration.
+
+For `loc() { 1 }` to pass the block to `body`, declare `where CallerLoc = caller_loc()` before `body fn() -> int = seven`. If `where` comes last,
+the compiler rejects the block. Use `loc(body: fn() -> int { 1 })` to
+supply `body` by name and keep the default call site.
 
 Each time a call omits an argument, the default expression is evaluated
 at the call site. It can refer to earlier parameters and module constants.

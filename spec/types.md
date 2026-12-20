@@ -262,6 +262,8 @@ The program prints one line.
   D482 and D102 rule out `type BadOrder(a int = 7, b int)` and
   `fn g(x int = 0, y int)`. Destructure by field name with `{ x, y }`.
   Use `(x, y)` for a tuple with positional fields.
+  For functions, a trailing block supplies the last parameter, which
+  must have a function type. See [D43](decisions/03-syntax.md#current-d43).
   [D102](decisions/03-syntax.md#current-d102) ·
   [D215](decisions/02-types.md#current-d215) →
   [D482](decisions/02-types.md#current-d482)
