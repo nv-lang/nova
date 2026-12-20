@@ -16094,6 +16094,11 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     self.f1_block(&arm.body, gs, scope, errors);
                 }
+                // #2620. Both channel families execute an arm for its
+                // effects. A select in a branch tail still has a result.
+                if e.id.is_set() {
+                    self.resolved_types_buf.borrow_mut().insert(e.id, ResolvedType::Unit);
+                }
             }
             ExprKind::Range { start, end, .. } => {
                 if let Some(s) = start { self.f1_expr(s, gs, scope, errors); }
@@ -29782,6 +29787,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Option<TypeRef> {
         match &expr.kind {
+            ExprKind::Select { .. } => Some(TypeRef::Unit(expr.span)),
             ExprKind::Loop { .. } => {
                 let rt = self.resolved_types_buf.borrow().get(&expr.id).cloned()?;
                 match rt {

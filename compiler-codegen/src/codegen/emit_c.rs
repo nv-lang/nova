@@ -55131,13 +55131,23 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     method(span, &next_id, ident(span, &next_id, &input.channel),
                         &format!("{phase}_{}", input.suffix)),
                     args, int_ty.clone())?;
+                // #2619. During registration the channel can publish a catalogue
+                // link before returning SELECT_WAITING. Defer cancellation until
+                // cleanup knows that the link is live, including the generated
+                // direct-call epilogue. User payloads have already been evaluated.
+                let publication = (phase == "probe").then(|| {
+                    let saved = self.fresh_tmp_named("sel_mask");
+                    self.line(&format!("int64_t {saved} = nv_consume_enter_shield(0);"));
+                    saved
+                });
                 let probe_c = self.emit_expr(&probe)?;
                 let status = self.fresh_tmp_named("sel_status");
                 self.line(&format!("nova_int {status} = {probe_c};"));
                 self.line(&format!("if ({status} >= 0) {which} = {status};"));
                 self.line(&format!("else if ({status} == -3) ++{dead};"));
-                if phase == "probe" {
+                if let Some(saved) = publication {
                     self.line(&format!("else if ({status} == -5) {} = 1;", input.linked));
+                    self.line(&format!("nv_consume_leave_shield({saved});"));
                 }
                 self.line("break;");
                 self.indent -= 1;
