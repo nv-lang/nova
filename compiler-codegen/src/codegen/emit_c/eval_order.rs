@@ -184,7 +184,7 @@ impl super::CEmitter {
                 && !matches!(refs.as_deref().unwrap_or(args)[i - offset].expr().kind, ExprKind::RefArg(_))
                 && self.is_scalar_read(op);
             if snapshot || ((before_read || statement.is_some_and(|last| i <= last)) && is_hoistable(op)) {
-                hoisted[i] = Some(self.hoist_operand(op)?);
+                hoisted[i] = Some(self.hoist_operand(op, i < offset)?);
             }
         }
         // Nothing moved: the call is unchanged, and rebuilding it would only
@@ -222,7 +222,7 @@ impl super::CEmitter {
     }
 
     /// Evaluate `op` now into a temporary and return the name as an expression.
-    fn hoist_operand(&mut self, op: &Expr) -> Result<Expr, String> {
+    fn hoist_operand(&mut self, op: &Expr, receiver: bool) -> Result<Expr, String> {
         let c = self.emit_expr(op)?;
         // A nominal callback is a closure pointer with a distinct method
         // set. Its checked identity survives staging even when several
@@ -263,10 +263,23 @@ impl super::CEmitter {
                 ty
             ));
         }
-        // A value-record fluent `-> @` call yields a pointer to its receiver
-        // (`NovaValue_X*`) while its Nova type is the value: reading it is a
-        // dereference (Р5), the same conversion a `ro` binding applies.
-        let c = if self.is_fluent_value_ptr_for_target(op, &ty) { format!("(*({}))", c) } else { c };
+        // A fluent value call returns the receiver's address even when
+        // its inferred type is the record. Keep the address for another
+        // method. A by-value argument reads the record at this point.
+        let value_ty = if self.starred_value_is_place(op, &ty) {
+            ty.strip_suffix('*').unwrap_or(&ty)
+        } else {
+            &ty
+        };
+        let (ty, c) = if self.is_fluent_value_ptr_for_target(op, value_ty) {
+            if receiver {
+                (format!("{value_ty}*"), c)
+            } else {
+                (value_ty.to_owned(), format!("(*({c}))"))
+            }
+        } else {
+            (ty, c)
+        };
         let tmp = self.fresh_tmp();
         self.line(&format!("{} {} = {};", ty, tmp, c));
         // A temporary has no source ExprId. Keep a returned callback's
@@ -275,9 +288,13 @@ impl super::CEmitter {
         if let Some(signature) = nominal.or_else(|| self.callback_expr_type(op)) {
             self.current_fn_param_typerefs.insert(tmp.clone(), signature);
         }
+        // A fluent value call can be staged before a later read (#685).
+        // Keep its checked place distinct from a raw pointer with the
+        // same C spelling. Later calls may still mutate that place.
+        let value_place = self.starred_value_is_place(op, &ty);
         self.var_types.insert(tmp.clone(), ty);
         let mut value = Expr::new(ExprKind::Ident(tmp), op.span);
-        if nominal_callback {
+        if nominal_callback || value_place {
             value.id = op.id;
         }
         Ok(value)
@@ -290,7 +307,7 @@ impl super::CEmitter {
         if !(may_write_statements(index) || self.inline_call(obj) && !is_literal(index)) || !is_hoistable(obj) {
             return Ok(None);
         }
-        let base = self.hoist_operand(obj)?;
+        let base = self.hoist_operand(obj, false)?;
         Ok(Some(Expr {
             kind: ExprKind::Index { obj: Box::new(base), index: Box::new(index.clone()) },
             span: e.span,

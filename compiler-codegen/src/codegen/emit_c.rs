@@ -63165,6 +63165,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if !Self::is_value_struct_val(target_c) {
             return false;
         }
+        // Operand ordering can materialize the receiver before the
+        // consuming call. A by-value parameter then reads the record.
+        if let ExprKind::Ident(name) = &expr.kind {
+            return self.var_types.get(name).is_some_and(|ty| {
+                ty.strip_suffix('*') == Some(target_c) && self.starred_value_is_place(expr, ty)
+            });
+        }
         let ExprKind::Call { func, args, .. } = &expr.kind else { return false };
         let ExprKind::Member { obj, name: mname } = &func.kind else { return false };
         let tn = target_c
