@@ -134,6 +134,7 @@ pub struct SigRegistry<'a> {
     /// D515: protocol conformance compares declared signatures even after
     /// the implementation result has been lowered to its representation.
     pub(crate) gen_declarations: HashMap<crate::diag::Span, &'a FnDecl>,
+    pub(crate) gen_access: crate::types::gen_result::MethodAccess,
     visibility: MethodVisibility,
     pub by_key: HashMap<(Option<String>, String), Vec<SigEntry<'a>>>,
     /// Nested checker index: `type → method → overloads`. BASE ONLY — synthesized
@@ -159,16 +160,20 @@ impl<'a> SigRegistry<'a> {
         self.visibility.visible(f.span, caller)
     }
 
+    pub(crate) fn method_visible_at(&self, f: &FnDecl, at: crate::diag::Span) -> bool {
+        self.gen_access.permits(f, at) || self.method_visible_from(f, at.file_id)
+    }
+
     pub(crate) fn visible_methods<'b>(
         &self,
         methods: &'b [&'a FnDecl],
         at: crate::diag::Span,
     ) -> std::borrow::Cow<'b, [&'a FnDecl]> {
-        if methods.iter().all(|f| self.method_visible_from(f, at.file_id)) {
+        if methods.iter().all(|f| self.method_visible_at(f, at)) {
             return std::borrow::Cow::Borrowed(methods);
         }
         std::borrow::Cow::Owned(methods.iter().copied()
-            .filter(|f| self.method_visible_from(f, at.file_id)).collect())
+            .filter(|f| self.method_visible_at(f, at)).collect())
     }
 
     /// Add an overload under `(receiver, name)`.

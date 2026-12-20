@@ -992,6 +992,8 @@ pub struct TupleCallChoice {
 pub struct ModuleEnv {
     /// D515. Representation templates keyed by declaration, never by name.
     gen_results: HashMap<Span, TypeRef>,
+    /// D515. Only uses checked against the public bound can call its witnesses.
+    gen_witness_sites: HashSet<(Span, Span)>,
     /// D500: proven direct argument sites and their storage and view types.
     pub fixed_views: HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     pub types: HashMap<String, TypeDecl>,
@@ -1836,6 +1838,7 @@ fn check_module_impl(
     let mut sig = crate::sig_registry::SigRegistry::build_base(module);
     if lowered.is_some() {
         gen_result::remember_declarations(&mut sig, source);
+        sig.gen_access = gen_result::MethodAccess::Concrete(std::mem::take(&mut env.gen_witness_sites));
     }
 
     let bound_ctx = BoundCtx::build(module, &sig);
@@ -30726,7 +30729,7 @@ impl<'a> TypeCheckCtx<'a> {
                             && (self.is_known_type(tn) || Self::is_primitive_type_name(tn))
                         {
                             if let Some(f) = self.method_overloads(tn, method_bare)
-                                .and_then(|fs| fs.iter().find(|f| self.sig.method_visible_from(f, expr.span.file_id)))
+                                .and_then(|fs| fs.iter().find(|f| self.sig.method_visible_at(f, expr.span)))
                             {
                                 if let Some(recv) = &f.receiver {
                                     let recv_ty = recv.receiver_ty.clone().unwrap_or_else(|| {
@@ -39354,7 +39357,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     ) -> Option<&'a FnDecl> {
         let mut widest: Option<&FnDecl> = None;
         for &f in overloads {
-            if !self.sig.method_visible_from(f, call.span.file_id)
+            if !self.sig.method_visible_at(f, call.span)
                 || crate::argbind::bind_call_args(Self::bindable_params(f, call), args).is_err()
             {
                 continue;
@@ -39378,7 +39381,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         let mut best = None;
         let mut fewest = usize::MAX;
         for &f in overloads {
-            if f.receiver.is_some() && !self.sig.method_visible_from(f, call.span.file_id) {
+            if f.receiver.is_some() && !self.sig.method_visible_at(f, call.span) {
                 continue;
             }
             let params = Self::bindable_params(f, call);
@@ -40037,7 +40040,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // nothing for this check to enforce.
         let candidates: Vec<&FnDecl> = overloads.iter()
             .copied()
-            .filter(|f| self.sig.method_visible_from(f, span.file_id))
+            .filter(|f| self.sig.method_visible_at(f, span))
             .filter(|f| f.receiver.as_ref().map_or(false, |r| {
                 matches!(r.kind, ReceiverKind::Instance) && !r.carrier_bounds.is_empty()
             }))
@@ -41033,7 +41036,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for (type_name, methods) in &self.sig.method_table {
             if let Some(overloads) = methods.get(method_name) {
                 for f in overloads {
-                    if !self.sig.method_visible_from(f, obj.span.file_id) { continue; }
+                    if !self.sig.method_visible_at(f, obj.span) { continue; }
                     if f.params.len() != arg_count_hint { continue; }
                     let inherent = self.is_inherent_method(type_name, &f.name);
                     if inherent {
@@ -41792,7 +41795,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for req in required {
             let found = concrete_methods.get(&req.name).map(|fns| {
                 fns.iter().any(|f| {
-                    self.sig.method_visible_from(f, span.file_id)
+                    self.sig.method_visible_at(f, span)
                         && structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
                 })
             }).unwrap_or(false);
@@ -43269,7 +43272,7 @@ impl<'a> CapabilityCtx<'a> {
             if let Some(methods) = self.sig.method_table.get(&path[0]) {
                 if let Some(fns) = methods.get(&path[1]) {
                     for callee in fns {
-                        if !self.sig.method_visible_from(callee, e.span.file_id) { continue; }
+                        if !self.sig.method_visible_at(callee, e.span) { continue; }
                         if !cap_call_arity_matches(callee, args) {
                             continue;
                         }

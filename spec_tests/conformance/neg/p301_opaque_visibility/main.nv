@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module neg.p301_opaque_visibility
+
+import ./lib.{Label, View, make, other}
+fn same[T View](x T, y T) -> int => x.read() + y.read()
+
+fn main() -> () {
+    ro hidden = make(3)
+    ro valid = hidden.read()
+    ro raw = Label { n: 1 }
+    // nova:expect E_UNKNOWN_METHOD -- the same witness on Label is private here
+    ro a = raw.read()
+    // nova:expect E7320 -- a public method outside the bound stays hidden
+    ro b = hidden.extra()
+    // nova:expect E7320 -- the bound has no field named n
+    ro c = hidden.n
+    // nova:expect E7301 -- two producers with the same representation are distinct
+    ro d = same(hidden, other(5))
+}

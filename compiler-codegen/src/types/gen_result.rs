@@ -200,6 +200,35 @@ impl TypeCheckCtx<'_> {
     }
 }
 
+/// The public pass sees a protocol projection. A private implementation is
+/// visible in the producer's module, but must not become an extension method
+/// on every value of that concrete type in the caller's module.
+#[derive(Default)]
+pub(crate) enum MethodAccess {
+    #[default]
+    None,
+    Abstract {
+        producers: HashMap<String, Span>,
+        uses: std::cell::RefCell<HashSet<(Span, Span, Span)>>,
+    },
+    Concrete(HashSet<(Span, Span)>),
+}
+
+impl MethodAccess {
+    pub(crate) fn permits(&self, method: &FnDecl, at: Span) -> bool {
+        match self {
+            Self::Abstract { producers, uses } if method.compiler_generated => {
+                let Some(producer) = method.receiver.as_ref().and_then(|r| producers.get(&r.type_name))
+                else { return false };
+                uses.borrow_mut().insert((*producer, method.span, at));
+                true
+            }
+            Self::Concrete(sites) => !sites.is_empty() && sites.contains(&(method.span, at)),
+            _ => false,
+        }
+    }
+}
+
 struct AbstractResult<'a> {
     bound: &'a TypeRef,
     name: String,
@@ -231,6 +260,7 @@ impl AbstractResult<'_> {
             }
             module.items.push(Item::Fn(FnDecl {
                 name: m.name.clone(),
+                compiler_generated: true,
                 params,
                 generics: m.generics.clone(),
                 effects: m.effects.iter().map(|t| subst_typeref(t, &bindings)).collect(),
@@ -311,6 +341,10 @@ pub(super) fn prepare(
     lower(&mut public, &decls.iter().map(|(&s, r)| (s, r.ty())).collect());
     let mut sig = SigRegistry::build_base(&public);
     remember_declarations(&mut sig, module);
+    sig.gen_access = MethodAccess::Abstract {
+        producers: decls.iter().map(|(sp, r)| (r.name.clone(), *sp)).collect(),
+        uses: Default::default(),
+    };
     for builtin in crate::codegen::external_registry::builtin_sig_modules() {
         sig.merge_module_fns(builtin);
     }
@@ -403,8 +437,11 @@ pub(super) fn prepare(
     // A hidden function can forward the result of another declaration.
     // Substitute its specialization and stop cycles before lowering.
     let by_name: HashMap<_, _> = decls.iter().map(|(s, d)| (&d.name, (s, d))).collect();
-    for (span, ty) in results.clone() {
-        let mut current = ty;
+    let templates = std::mem::take(results);
+    let mut origins = HashMap::new();
+    for (&span, ty) in &templates {
+        let mut current = ty.clone();
+        let mut origin = span;
         let mut seen = HashSet::new();
         while let TypeRef::Named { path, generics, .. } = &current {
             let Some(&(key, decl)) = path.last().and_then(|n| by_name.get(n)) else { break };
@@ -412,19 +449,41 @@ pub(super) fn prepare(
                 errors.push(invalid(decl.bound.span(), "recursive hidden result has no concrete type"));
                 break;
             }
-            let Some(template) = results.get(key) else {
+            let Some(template) = templates.get(key) else {
                 errors.push(invalid(decl.bound.span(), "cannot resolve the forwarded hidden result"));
                 break;
             };
             let bindings =
                 decl.params.iter().zip(generics).map(|(p, t)| (p.name.clone(), t.clone())).collect();
             current = subst_typeref(template, &bindings);
+            origin = *key;
         }
+        origins.insert(span, origin);
         results.insert(span, current);
     }
     drop(_module_guard);
     drop(ctx);
     drop(bounds);
+    // Resolve only the declared requirement, in the module that produced
+    // the representation. A forwarding function need not see that type.
+    if let MethodAccess::Abstract { uses, .. } = std::mem::take(&mut sig.gen_access) {
+        for (producer, requirement, at) in uses.into_inner() {
+            let Some(ty) = results.get(&producer) else { continue };
+            let Some(name) = TypeCheckCtx::typeref_named_base(ty) else { continue };
+            let bound = decls[&producer].bound;
+            let Some((proto, methods)) = protocols.get(bound) else { continue };
+            let Some(req) = methods.iter().find(|m| m.span == requirement) else { continue };
+            let Some(group) = sig.method_overloads(name, &req.name) else { continue };
+            let args = protocol_arguments(proto, bound);
+            for f in group {
+                if sig.method_visible_from(f, origins[&producer].file_id)
+                    && structural_method_matches(sig.declared_method(f), req, ty, &args)
+                {
+                    env.gen_witness_sites.insert((f.span, at));
+                }
+            }
+        }
+    }
     public.items.truncate(module.items.len());
     lower(&mut public, results);
     Some(public)

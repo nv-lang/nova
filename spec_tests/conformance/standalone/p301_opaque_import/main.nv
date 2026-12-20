@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3 6 9 12 4 15
+module standalone.p301_opaque_import
+
+import ./lib.{View, Readable, Maker, make, public_view, hold}
+
+fn relay() -> gen[View] => make(4)
+fn again() -> gen[View] => relay()
+fn pick(x gen[View]) -> int => x.read()
+fn same[T View](x T, y T) -> int => x.read() + y.read()
+
+fn main() Io -> () {
+    ro first = make(3)
+    ro second = make(6)
+    ro a = first.read()
+    ro b = make(6).read()
+    ro c = same(first, second)
+    ro d = pick(make(12))
+    ro e = again().read()
+    ro f = public_view(15).read()
+    ro maker = Maker { n: 5 }
+    assert(maker.build().read() == 5)
+    assert(hold(7).read() == 7)
+    assert(hold("item").read() == "item")
+    println("${a} ${b} ${c} ${d} ${e} ${f}")
+}
