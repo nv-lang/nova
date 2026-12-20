@@ -128,6 +128,16 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
         row = here
         cnt += 1
     }
+    if cnt == 0 {
+        if Some(denied) = @closed_call(mname, head_t, false, written) {
+            @reject_first_leaf_of(kids, denied)
+            return true
+        } else {
+            // Keep the ordinary lookup failure below.
+        }
+    } else {
+        // At least one public method of this name and arity.
+    }
     // SILENT-OK: no static method of this name -- the variant and method doors judge it.
     if named == 0 { return false }
     if cnt == 0 {
@@ -385,7 +395,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
             None => ice_at(
-                "novac/src/check/static_call.nv:387",
+                "novac/src/check/static_call.nv:397",
                 "check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false

@@ -59,6 +59,10 @@ fn typed_free_key(kids []Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIn
 /// that does not fit -- and in the last case, whether D429 makes the call legal
 /// Nova that novac merely cannot emit yet.
 fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
+    if Some(denied) = @closed_call(cname, no_ty(), false, key.len()) {
+        @reject_first_leaf_of(kids, denied)
+        return
+    }
     if !@res.has_name(cname) {
         @report_first_leaf_of(kids, "outside the subset: this name is not a callable novac knows")
         return
@@ -133,7 +137,7 @@ fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
 fn mode_refusal_msg(p ParamDef, got ArgClass) -> str {
     match p.mode {
         ModeRo => ice_at(
-            "novac/src/check/calls.nv:135",
+            "novac/src/check/calls.nv:139",
             "check: a `ro` parameter's mode never refuses an argument's class (P14)")
         // The RECEIVER of a `mut` method says what the receiver door says
         // (`@refuse_method_call`, methods.nv): one fact, one sentence.
@@ -247,7 +251,7 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
     }
     // Every slot matched, so `fits` refused for a reason the slots cannot
     // explain -- and it judges only the form, the binding and the slots.
-    ice_at("novac/src/check/calls.nv:250", "check: a candidate of the right arity refused with every position matching")
+    ice_at("novac/src/check/calls.nv:254", "check: a candidate of the right arity refused with every position matching")
 }
 
 /// WHY this call does not bind to this declaration -- or `None` when it binds
@@ -862,7 +866,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:864",
+        "novac/src/check/calls.nv:868",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

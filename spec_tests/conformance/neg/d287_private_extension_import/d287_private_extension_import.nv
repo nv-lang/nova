@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EXTENSION_METHOD_NEEDS_IMPORT
+// D287. A dependency imports the extension, but the caller must import
+// its defining module directly. The inherent method needs no extra import.
+module neg.d287_private_extension_import
+
+import ./builder.{make}
+
+fn main() Io -> () {
+    ro c = make()
+    ro v = c.base()
+    // nova:expect E_EXTENSION_METHOD_NEEDS_IMPORT -- the extension was imported by builder only
+    println(c.adjust(v))
+}

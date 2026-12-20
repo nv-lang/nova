@@ -77,6 +77,7 @@ export type FnLookup enum
 /// moved here whole (274.4 step 2), and the walk semantics are identical:
 /// `heads` answers the LAST registered row, `next` steps to earlier ones.
 export type FnIndex priv {
+    excluded NameTable /// D47 and D287: inaccessible rows, for diagnosis only.
     heads NameTable /// name -> LAST registered row of that name; `next` walks the earlier ones
     next []FnRow /// parallel to FnTable.rows: next row carrying the SAME name, `no_row()` at the end
     imp_segs []str /// #1493: per import, the last segment of the module path it names
@@ -97,20 +98,23 @@ export const PRELUDE_ASKER = "#prelude"
 /// caller of `check_instance` does not have.
 export fn FnIndex.build(fns FnTable, target_os str = "") -> FnIndex {
     mut unused_selected = []FnRow.new()
-    index_of(fns, target_os, unused_selected)
+    ro absent = NameTable.new(NamespaceId.NsCallables)
+    index_of(fns, target_os, unused_selected, "", false, absent)
 }
 
 /// The one construction both builders share -- a free function, so `build_for`
 /// reaches it without a call on a type (registry #1493 follow-up: every form here
 /// is one Carina's subset already compiles, the 0.2 measure did not grow).
-fn index_of(fns FnTable, target_os str, mut selected_rows []FnRow) -> FnIndex {
+fn index_of(fns FnTable, target_os str, mut selected_rows []FnRow,
+            asker str, scoped bool, direct NameTable) -> FnIndex {
     mut nx = []FnRow.new()
     mut im = []str.new()
     mut ix = FnIndex {
         heads: NameTable.new(NamespaceId.NsCallables), imp: NameTable.new(NamespaceId.NsCallables),
-        next: nx, imp_segs: im, vis_on: false, asker: "", file_mod: "",
+        excluded: NameTable.new(NamespaceId.NsCallables),
+        next: nx, imp_segs: im, vis_on: scoped, asker, file_mod: "",
     }
-    ix.fill(fns, target_os, selected_rows)
+    ix.fill(fns, target_os, selected_rows, direct)
     ix
 }
 
@@ -128,11 +132,14 @@ fn index_of(fns FnTable, target_os str, mut selected_rows []FnRow) -> FnIndex {
 /// its own module, and an instance of a handed body asks from the module the
 /// body was WRITTEN in, with that body's file's imports -- so `helper()` in
 /// `hp.geo`'s `Vec[T] @tag` names `hp.geo`'s helper, not the caller's.
-export fn FnIndex.build_for(fns FnTable, names []str, segs []str, asker str, file_mod str,
+export fn FnIndex.build_for(ctx Ctx, names []str, segs []str, asker str, file_mod str,
                             mut selected_rows []FnRow, target_os str = "") -> FnIndex {
-    mut ix = index_of(fns, target_os, selected_rows)
-    ix.vis_on = true
-    ix.asker = asker
+    mut direct = NameTable.new(NamespaceId.NsCallables)
+    for i in 0..ctx.interop.import_from.len() {
+        if ctx.interop.import_from[i] != asker { continue }
+        direct.put(ctx.interop.import_to[i], i)
+    }
+    mut ix = index_of(ctx.fns, target_os, selected_rows, asker, true, direct)
     ix.file_mod = file_mod
     ix.imp_segs = segs
     ix.index_imports(names)
@@ -260,23 +267,6 @@ fn seg_start(dotted str) -> int {
     0
 }
 
-/// Register every row -- the same chain `FnTable.add` grew in place before
-/// the split, per row: remember the previous head, become the head. The
-/// MUTATING form on purpose (П18): registration may allocate, a lookup door
-/// may not, and the guard tells them apart by exactly this shape.
-fn FnIndex mut @fill(fns FnTable, target_os str, mut selected_rows []FnRow) -> () {
-    for i in 0..fns.rows.len() {
-        if target_os != "" && !row_applies(fns.rows[i], target_os) {
-            @next.push(no_row())
-            continue
-        }
-        ro name = fns.rows[i].name
-        @next.push(FnRow(@heads.find(name)))
-        @heads.put(name, i)
-        selected_rows.push(FnRow(i))
-    }
-}
-
 /// True when the callable row applies to the selected target OS (known-true
 /// D495 state).
 fn row_applies(fd FnDef, target_os str) -> bool {
@@ -294,7 +284,10 @@ fn row_applies(fd FnDef, target_os str) -> bool {
 /// call, so a set-shaped answer would put an allocation on the hot path for the
 /// sake of a caller that runs once, off it.
 #realtime nogc
-export fn FnIndex @first_row_of(name str) -> FnRow => FnRow(@heads.find(name))
+export fn FnIndex @first_row_of(name str, hidden bool = false) -> FnRow {
+    if hidden { return FnRow(@excluded.find(name)) }
+    FnRow(@heads.find(name))
+}
 
 /// The next row carrying the SAME name, or `no_row()` at the end of the chain.
 #realtime nogc
@@ -450,7 +443,7 @@ export fn FieldIndex @field_type(fields FieldTable, owner_id TyId, fname str) ->
     // An INVARIANT (#700 triage 2026-09-30): a typo in a field name is refused
     // by check (`unknown field`, check/exprs.nv), and every caller of this
     // door asks `@has_field` first. Pinned by pipeline/handed_fields_test.nv.
-    ice_at("novac/src/resolve/resolve.nv:453", "resolve: unknown field past check -- every caller asks has_field first")
+    ice_at("novac/src/resolve/resolve.nv:446", "resolve: unknown field past check -- every caller asks has_field first")
 }
 
 /// Does this row take a call with these argument types?

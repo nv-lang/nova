@@ -49,6 +49,8 @@ export type InteropTable {
     stubs NameTable /// functions whose shell BODY is a constant in place of a refusal (registry 1643): the erased generic layer `Nova_Vec_method_equal(..) { (void)..; return (nova_bool){0}; }` -- carried, never callable; `@has` answers no for them (NsInterop namespace)
     receiver_abi NameTable /// shell method symbol -> 1 for a pointer receiver, 0 for a copied receiver; read from the linked C prototype
     struct_bodies NameTable /// identifiers the shell defines a `struct <name> {` BODY for -- a forward typedef is NOT here (C11 allows repeating it), so the declaration judge refuses only the real one-unit redefinition (NsInterop namespace)
+    import_from []str /// Program modules introducing each direct import (D287).
+    import_to []str /// Target module identities from the same D29 resolution, including aliases.
     decl_paths []str /// D29: paths normalized once, indexed by handed declaration tree.
     decl_dirs []str /// Directory of each normalized path, used to identify folder modules.
     decl_names []str /// per handed declaration tree (its index in the decls handed to `collect`): the file name it was read from -- a contract in a body instantiated from it prints that name (274.11 E.10 step 4c); empty when the decls were not described
@@ -83,6 +85,7 @@ export fn CNames @has(name str) -> bool => @names.find(name) >= 0
 /// An empty surface -- what a test builds when it wants no interop at all.
 export fn InteropTable.new() -> InteropTable =>
     { names: NameTable.new(NamespaceId.NsInterop), sym_cnt: 0,
+      import_from: []str.new(), import_to: []str.new(),
       invalid_manifest: "", package_name: "", package_root: "",
       public_owners: NameTable.new(NamespaceId.NsInterop),
       std_cnt: 0, public_names: NameTable.new(NamespaceId.NsInterop),

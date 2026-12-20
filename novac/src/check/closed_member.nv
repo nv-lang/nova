@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D47 module access, D286 inherent methods and D287 extension imports.
+// Role: explain a failed call only when the inaccessible declaration fits.
+// Used by: rules.nv, calls.nv, static_call.nv and methods.nv.
+// Guarded by: acceptance tests for program modules and method overloads.
+
+module novac.check
+
+import ../sem.{raw_row}
+import ../types.{TyId, is_ty}
+
+/// A name known only through a private declaration needs its receiver
+/// checked before the failure can be attributed to module visibility.
+fn Checker @has_closed(name str) -> bool => raw_row(@res.first_row_of(name, hidden: true)) >= 0
+
+/// Inspect the other chain only after ordinary lookup failed. A private
+/// function with the same spelling on another type cannot explain this call.
+fn Checker @closed_call(name str, owner TyId, method bool, written int) -> Option[str] {
+    mut row = @res.first_row_of(name, hidden: true)
+    while raw_row(row) >= 0 {
+        ro i = raw_row(row)
+        row = @res.next_row_of(row)
+        ro fd = @ctx.fns.rows[i]
+        if fd.has_recv != method { continue }
+        ro t = if method { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
+        if t != owner {
+            if !is_ty(t) || !is_ty(owner) { continue }
+            if !@ctx.tys.names_a_decl(t) || !@ctx.tys.names_a_decl(owner) { continue }
+            if @ctx.tys.decl_head_of(t) != @ctx.tys.decl_head_of(owner) { continue }
+        } else {
+            // The same type or two free functions.
+        }
+        if written > fd.param_cnt { continue }
+        mut fits = true
+        for k in written..fd.param_cnt {
+            fits = fits && @ctx.fns.params[fd.param_off + k].default_expr.is_some()
+        }
+        if !fits { continue }
+        if @ctx.fns.program_local[i] {
+            return Some("`${name}` is private to module `${fd.handed_from}` (D47)")
+        }
+        ro why = "extension method `${name}` requires an explicit import of `${fd.handed_from}` (D287)"
+        return Some("E_EXTENSION_METHOD_NEEDS_IMPORT: ${why}")
+    }
+    None
+}

@@ -71,7 +71,7 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         mv_state.push(0)
     }
     mut selected_fns = []FnRow.new()
-    ro res = FnIndex.build_for(ctx.fns, import_parts(file, false), import_parts(file, true),
+    ro res = FnIndex.build_for(ctx, import_parts(file, false), import_parts(file, true),
                                module_dotted(file), module_dotted(file), selected_fns,
                                target_os: ctx.target_os)
     mut c = Checker {
@@ -352,7 +352,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     mut selected_fns = []FnRow.new()
     mut c = Checker {
         src, ctx,
-        res: FnIndex.build_for(ctx.fns, import_parts(body_file, false), import_parts(body_file, true),
+        res: FnIndex.build_for(ctx, import_parts(body_file, false), import_parts(body_file, true),
                                asker, file_mod, selected_fns, target_os: ctx.target_os),
         fres: FieldIndex.build(ctx.fields),
         // An instance of the FILE's own body never tells its gap: syntax was

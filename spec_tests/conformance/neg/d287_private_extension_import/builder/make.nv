@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d287_private_extension_import.builder
+
+import ../model.{Meter}
+import ../numeric.{seven}
+
+export fn make() -> Meter => { n: seven() }

@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D47 module access, D286 inherent methods and D287 extension imports.
+// Role: decide callable visibility before overload selection.
+// Used by: both FnIndex builders in resolve.nv.
+// Guarded by: acceptance tests for program modules and method overloads.
+
+module novac.resolve
+
+import ../sem.{FnTable, FnRow, no_row}
+import ../names.{NameTable}
+
+/// Link every applicable row into exactly one chain for its spelling.
+/// Target-excluded declarations enter neither chain. A private overload
+/// cannot shadow a public one and never enters selection for codegen.
+fn FnIndex mut @fill(fns FnTable, target_os str, mut selected_rows []FnRow, direct NameTable) -> () {
+    for i in 0..fns.rows.len() {
+        if target_os != "" && !row_applies(fns.rows[i], target_os) {
+            @next.push(no_row())
+            continue
+        }
+        ro name = fns.rows[i].name
+        ro home = fns.rows[i].handed_from
+        if @vis_on && i < fns.program_local.len() && home != @asker {
+            if fns.program_local[i] || (fns.extension[i] && direct.find(home) < 0) {
+                @next.push(FnRow(@excluded.find(name)))
+                @excluded.put(name, i)
+                continue
+            } else {
+                // Inherent or directly imported.
+            }
+        } else {
+            // No module boundary or an unscoped index.
+        }
+        @next.push(FnRow(@heads.find(name)))
+        @heads.put(name, i)
+        selected_rows.push(FnRow(i))
+    }
+}

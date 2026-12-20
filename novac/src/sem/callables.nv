@@ -363,6 +363,8 @@ export fn FnTable @is_entry_row(row FnRow) -> bool
 /// built FROM these rows: this table holds payload and answers by ROW, and
 /// deliberately cannot answer by name (that was the second door).
 export type FnTable {
+    program_local []bool /// D47: only a caller in the declaring module can see this row.
+    extension []bool /// D287: an exported method declared outside the type's defining module.
     tparams []str /// type-parameter NAMES of every callable, grouped by tparam_off/cnt
     tbounds []str /// the BOUND of each type parameter (`""` = none), same grouping as `tparams` -- a parallel pool, so a slot's bound is one index away
     tlinear []bool /// each type parameter is `T consume` (D84 linearity axis), same grouping as `tparams`; `@add` fills it plain, `@mark_linear` marks
@@ -388,7 +390,8 @@ export type FnTable {
 
 /// An empty callable registry.
 export fn FnTable.new() -> FnTable =>
-    { rows: []FnDef.new(), safety: []SafetyContract.new(), plain_call: []bool.new(), unsafe_call: []bool.new(),
+    { program_local: []bool.new(), extension: []bool.new(),
+      rows: []FnDef.new(), safety: []SafetyContract.new(), plain_call: []bool.new(), unsafe_call: []bool.new(),
       relative: []RelativeModule.new(),
       import_errors: []ImportIssue.new(),
       unavailable_exports: []int.new(), missing_exports: []RelativeModule.new(),

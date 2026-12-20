@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: protect access checks on real program declarations before overload selection.
+// Used by: the pipeline tests, with the same import graph as the program driver.
+
+module novac.pipeline
+
+import ../sem.{InteropTable, EmbedTable}
+import ../diag.{Diagnostic}
+
+/// Each text is a separate module. Keep every import edge when selecting the
+/// program, including a direct edge whose target was already reachable.
+fn assert_program_access(paths []str, files []str, refusal str) -> () {
+    ro trees = parse_decls(files)
+    mut ds = []Diagnostic.new()
+    mut link = InteropTable.new()
+    ro live = select_program(link, trees, paths, files, 0, ds)
+    assert(ds.len() == 0, messages(ds))
+    mut units = []Unit.new()
+    for i in 0..files.len() {
+        assert(live[i], paths[i])
+        units.push(unit_of([]str.of(paths[i]), []str.of(files[i])))
+    }
+    link.describe_decls(paths, files)
+    ro (diags, c) = compile_program_to_c(units, 0, trees, link, EmbedTable.new())
+    if refusal == "" {
+        assert(diags.len() == 0, messages(diags))
+        assert(c != "", "the public call lost its program")
+    } else {
+        assert(diags.len() == 1, messages(diags))
+        assert(diags[0].code == "E_NOVAC_LANG", messages(diags))
+        assert(diags[0].message.contains(refusal), messages(diags))
+        assert(c == "", "a hidden call reached C")
+    }
+}
+
+test "D47: a private overload cannot shadow a public overload of another arity" {
+    ro paths = []str.of("p/main.nv", "p/a/item.nv")
+    ro a = "module app.a\nexport type Cell { n int }\nexport fn make() -> Cell => { n: 7 }\n"
+    ro hidden = "fn Cell @boom() -> int => @n + 2\n"
+    ro visible = "export fn Cell @boom(n int) -> int => @n + n\n"
+    ro entry = "module app\nimport ./a.{make}\nfn main() Io -> () {\n    ro c = make()\n"
+    ro bad = "    println(c.boom())\n}\n"
+    ro good = "    println(c.boom(9))\n}\n"
+    for i in 0..2 {
+        ro m = if i == 0 { "${a}${hidden}${visible}" } else { "${a}${visible}${hidden}" }
+        assert_program_access(paths, []str.of("${entry}${good}", m), "")
+        assert_program_access(paths, []str.of("${entry}${bad}", m), "private to module `app.a` (D47)")
+    }
+}
+
+test "D47: the receiver type must also be public when its method is exported" {
+    ro paths = []str.of("p/main.nv", "p/a/item.nv")
+    ro entry = "module app\nimport ./a.{make}\nfn main() Io -> () {\n    ro c = make()\n    println(c.boom())\n}\n"
+    ro a = "type Cell { n int }\nexport fn make() -> Cell => { n: 7 }\nexport fn Cell @boom() -> int => @n\n"
+    assert_program_access(paths, []str.of(entry, "module app.a\nexport ${a}"), "")
+    assert_program_access(paths, []str.of(entry, "module app.a\n${a}"), "private to module `app.a` (D47)")
+}
+
+test "D47: static methods and free functions are private by default" {
+    ro paths = []str.of("p/main.nv", "p/a/item.nv")
+    ro m = "module app.a\nexport type Cell { n int }\n"
+    ro f = "fn score() -> int => 14\n"
+    ro g = "fn Cell.base() -> int => 15\n"
+    ro e = "module app\nimport ./a.{score}\nfn main() Io -> () {\n    println(score())\n}\n"
+    ro s = "module app\nimport ./a.{Cell}\nfn main() Io -> () {\n    println(Cell.base())\n}\n"
+    assert_program_access(paths, []str.of(e, "${m}export ${f}"), "")
+    assert_program_access(paths, []str.of(e, "${m}${f}"), "private to module `app.a` (D47)")
+    assert_program_access(paths, []str.of(s, "${m}export ${g}"), "")
+    assert_program_access(paths, []str.of(s, "${m}${g}"), "private to module `app.a` (D47)")
+}
+
+test "D286 and D287: inherent methods follow a returned type, extensions need a direct import" {
+    ro paths = []str.of("p/main.nv", "p/a/item.nv", "p/ext/m.nv", "p/b/maker.nv")
+    ro a = "module app.a\nexport type Cell { n int }\nexport fn make() -> Cell => { n: 7 }\n"
+    ro cell = "${a}export fn Cell @boom() -> int => @n\n"
+    ro x = "module app.ext\nimport ../a.{Cell}\nexport fn Cell @extra() -> int => @n + 1\n"
+    ro ext = "${x}export fn other() -> int => 8\n"
+    ro b = "module app.b\nimport ../ext.{other}\nimport ../a.{Cell, make}\nexport fn fetch() -> Cell => make()\n"
+    ro h = "module app\nimport ./b.{fetch}\n"
+    ro e = "fn main() Io -> () {\n    ro c = fetch()\n"
+    ro tail = "    println(c.extra())\n}\n"
+    ro direct = "${h}import ./ext.{other}\n${e}${tail}"
+    assert_program_access(paths, []str.of("${h}${e}    println(c.boom())\n}\n", cell, ext, b), "")
+    assert_program_access(paths, []str.of(direct, cell, ext, b), "")
+    assert_program_access(paths, []str.of("${h}${e}${tail}", cell, ext, b), "E_EXTENSION_METHOD_NEEDS_IMPORT")
+}

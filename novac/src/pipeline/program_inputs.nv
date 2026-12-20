@@ -126,7 +126,7 @@ fn import_diagnostic(imp Node, file str, text str, problem str) -> Diagnostic {
 
 /// Only imports of reached files may select another unit. Mark at enqueue
 /// time so a D291 cycle visits each unit once.
-fn ProgramFiles @reachable_files(trees []Node, texts []str, entry int, link InteropTable,
+fn ProgramFiles @reachable_files(trees []Node, texts []str, entry int, mut link InteropTable,
                                  mut diags []Diagnostic) -> []bool {
     mut live = []bool.new()
     for _ in 0..@dirs.len() { live.push(entry < 0) }
@@ -150,7 +150,12 @@ fn ProgramFiles @reachable_files(trees []Node, texts []str, entry int, link Inte
                     diags.push(import_diagnostic(imp, @paths[i], texts[i], problem))
                     continue
                 }
-                if t < 0 || live[t] { continue }
+                if t < 0 { continue }
+                // Reachability can be transitive, extension visibility cannot.
+                // Keep even the edges to units already enqueued via another path.
+                link.import_from.push(@mods[k])
+                link.import_to.push(@mods[t])
+                if live[t] { continue }
                 live[t] = true
                 queue.push(t)
             }

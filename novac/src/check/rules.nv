@@ -813,7 +813,7 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
             // no locals yet, so the receiver's type is unknown and only
             // the name's existence is judged; the exact pair (receiver
             // type, name) is finding C9 of plan 274.3, wave 3.
-            if @res.has_name(t.text) { return false }
+            if @res.has_name(t.text) || @has_closed(t.text) { return false }
             // Only the typing pass can select the receiver's field.
             for field in @ctx.fields.rows {
                 if field.name == t.text && @fn_slot(field.type_id) { return false }

@@ -577,7 +577,39 @@ export fn collect_imports(file Node, decls []Node, interop InteropTable, imports
     // reads the shell itself -- one reader per input, and the reader of this one
     // lives beside the shell (emit_c.shell_surface).
     ctx.interop = interop
+    ctx.mark_module_locals()
     ctx
+}
+
+/// D47 applies to individual declarations, including individual overloads.
+/// A method of a private type cannot be made public by exporting the method.
+/// A public inherent method follows the type through any module (D286).
+fn Ctx mut @mark_module_locals() -> () {
+    mut at = 0 - 1
+    mut visible = []NodeId.new()
+    for i in 0..@fns.rows.len() {
+        ro row = FnRow(i)
+        ro tree = @handed.tree_of(row)
+        if tree < @interop.std_cnt || !@in_program(row) {
+            @fns.program_local.push(false)
+            @fns.extension.push(false)
+            continue
+        }
+        if tree != at {
+            at = tree
+            visible = exported_ids(@handed.files[tree])
+        } else {
+            // The same file's next declaration.
+        }
+        ro decl = @handed.decl_of(row) ?? ice_at(
+            "novac/src/sem/sem.nv:604", "sem: a handed declaration tree has no callable for its row")
+        ro fd = @fns.rows[i]
+        ro t = if fd.has_recv { @fns.params[fd.param_off].type_id } else { fd.owner }
+        ro inherent = receiver_in_defining_module(@, t, fd.handed_from)
+        ro hidden = inherent && !@interop.has_public(fd.handed_from, decl_of_ty(@, t).name)
+        @fns.program_local.push(hidden || !is_among(visible, decl.id_of()))
+        @fns.extension.push(fd.has_recv && !inherent)
+    }
 }
 
 /// The CONSTRUCTOR of every parenthesised record declaration in this file.

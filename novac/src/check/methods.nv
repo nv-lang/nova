@@ -159,6 +159,10 @@ fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId) -> () {
 /// types removed — if a row of this receiver and arity exists, the TYPES are
 /// the cause and `refuse_arg_type` names the first differing position.
 fn Checker mut @refuse_method_call(e Node, t Token, key []ArgSpec) -> () {
+    if Some(denied) = @closed_call(t.text, key[0].type_id, true, key.len()) {
+        @reject(t, denied)
+        return
+    }
     ro kids = branch_children(e)
     mut single_row = no_row()
     // THE ONE METHOD OF THIS NAME ON THIS RECEIVER (#1567): another type's
@@ -770,7 +774,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     if handler == "" && !@effect_op_head(kids) { return false }
     ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:772",
+        "novac/src/check/methods.nv:776",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -778,7 +782,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:780",
+        "novac/src/check/methods.nv:784",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
