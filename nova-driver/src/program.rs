@@ -461,34 +461,25 @@ fn rewrite_import_line(body: &str, staged_dir: &str, pairs: &[(String, String)])
 /// segment even when `to_dir` is an ancestor of `from_dir` (a bare `../..`
 /// carries no segment, and the seed's visibility match needs the module's
 /// last one). `None` when both are the same directory (a module never
-/// imports itself).
+/// imports itself) or the target has no module segment.
 fn rel_module_dir(from_dir: &str, to_dir: &str) -> Option<String> {
-    if from_dir == to_dir {
-        return None;
-    }
     let from: Vec<&str> = from_dir.split('/').filter(|s| !s.is_empty()).collect();
     let to: Vec<&str> = to_dir.split('/').filter(|s| !s.is_empty()).collect();
+    if to.is_empty() || from == to {
+        return None;
+    }
     let mut common = 0;
     while common < from.len() && common < to.len() && from[common] == to[common] {
         common += 1;
     }
-    let ups = from.len() - common;
-    let mut down: Vec<&str> = to[common..].to_vec();
-    let mut out = String::new();
-    if down.is_empty() {
-        // The target is an ancestor: name it from its parent so the last
-        // segment survives (`../dep`, never a bare `..`).
-        if ups == 0 {
-            return None;
-        }
-        for _ in 0..ups - 1 {
-            out.push_str("../");
-        }
-        down = to[common - 1..].to_vec();
-        out.push_str("../");
-        out.push_str(&down.join("/"));
-        return Some(out);
+    if common == to.len() {
+        // Name the ancestor from its parent: ascend one extra directory
+        // before descending through the last segment shared by both paths.
+        common -= 1;
     }
+    let ups = from.len() - common;
+    let down = &to[common..];
+    let mut out = String::new();
     if ups == 0 {
         out.push_str("./");
     } else {
@@ -1475,11 +1466,14 @@ ro b = embed_str("assets/other.txt",)
 
     #[test]
     fn rewrite_keeps_the_module_last_segment_for_ancestor_targets() {
-        // From `_deps/dep/sub` to `_deps/dep` the path must spell `../dep`,
-        // never a bare `..` (the seed matches the last segment).
+        // A bare `..` loses the name, while `../dep` selects a child of the target.
         assert_eq!(
             rel_module_dir("_deps/dep/sub", "_deps/dep"),
-            Some("../dep".to_owned())
+            Some("../../dep".to_owned())
+        );
+        assert_eq!(
+            rel_module_dir("_deps/dep/sub/nested", "_deps/dep"),
+            Some("../../../dep".to_owned())
         );
         assert_eq!(
             rel_module_dir("", "_deps/dep/types"),
@@ -1494,6 +1488,59 @@ ro b = embed_str("assets/other.txt",)
             Some("../../b".to_owned())
         );
         assert_eq!(rel_module_dir("_deps/dep", "_deps/dep"), None);
+    }
+
+    #[test]
+    fn rewritten_imports_resolve_to_the_original_staged_directory() {
+        let root = test_dir();
+        // Keep a namesake just below each ancestor: a short path may silently
+        // select it, so testing existence or only the last segment is insufficient.
+        let modules = [
+            "",
+            "_deps/dep",
+            "_deps/dep/dep",
+            "_deps/dep/sub",
+            "_deps/dep/sub/sub",
+            "_deps/dep/sub/nested/leaf",
+            "_deps/other",
+            "models",
+            "models/models",
+            "models/detail",
+        ];
+        for dir in modules {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for from in modules {
+            for to in modules {
+                let rel = rel_module_dir(from, to);
+                if from == to || to.is_empty() {
+                    assert_eq!(rel, None);
+                    continue;
+                }
+                let rel = rel.unwrap();
+                assert!(rel.starts_with("./") || rel.starts_with("../"));
+                assert_eq!(Path::new(&rel).file_name(), Path::new(to).file_name());
+                assert_eq!(
+                    root.join(from).join(&rel).canonicalize().unwrap(),
+                    root.join(to).canonicalize().unwrap(),
+                    "{from} via {rel} must reach {to}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn nested_reexport_keeps_the_ancestor_and_the_suffix() {
+        let pairs = vec![("dep".to_owned(), "_deps/dep".to_owned())];
+        assert_eq!(
+            rewrite_imports(
+                "  export import dep.{T} // forwarded\r\nimport dep as Root\n",
+                "_deps/dep/sub/inner",
+                &pairs,
+            ),
+            "  export import ../../../dep.{T} // forwarded\r\nimport ../../../dep as Root\n"
+        );
     }
 
     #[test]
