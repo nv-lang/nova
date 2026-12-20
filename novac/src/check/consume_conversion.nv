@@ -6,7 +6,8 @@
 
 module novac.check
 
-import ../sem.{FnRow, raw_row, ParamMode}
+import ../tree.{Node, NodeKind}
+import ../sem.{FnRow, raw_row, no_row, ParamMode, expr_leaf_name, branch_children, arg_expr_of}
 import ../types.{TyId, is_ty}
 
 /// The argument feeds the inserted call first, even if its result is borrowed.
@@ -16,6 +17,35 @@ fn Checker @conversion_consumes(via FnRow) -> bool {
     fd.has_recv && fd.param_cnt == 1 && @ctx.fns.params[fd.param_off].mode == ParamMode.ModeConsume
 }
 
+/// How an expression moves through a constructor, an arm or a block tail.
+#impl(Equal)
+type TrackedUse enum
+    | UntrackedUse /// Determine ownership from the expression's type.
+    | TrackedCopy /// D131: only a consuming call takes this finalizable binding.
+    | TrackedOwner /// D133: transferring the value takes the binding.
+
+/// Parentheses and argument labels carry the same place. Resolve the name against
+/// the live scope, including a shadow and its restoration on block exit. A field
+/// path is a separate place; `@field_slot_of` resolves it by slot identity.
+fn tracked_slot(c Node, fl ConsumeFlow) -> int {
+    ro e = arg_expr_of(c)
+    if e.kind_of() == NodeKind.Paren {
+        ro kids = branch_children(e)
+        if kids.len() >= 2 { return tracked_slot(kids[1], fl) }
+    } else {
+        // Look up a single name below.
+    }
+    if e.kind_of() != NodeKind.Name { return 0 - 1 }
+    local_flow_slot(fl, expr_leaf_name(e))
+}
+
+/// A type tracked only for D429 still copies into ordinary positions.
+fn Checker @tracked_move(c Node, fl ConsumeFlow) -> TrackedUse {
+    ro i = tracked_slot(c, fl)
+    if i < 0 { return TrackedUse.UntrackedUse }
+    if @is_owned_kind(fl.kinds, fl.owned_ty[i]) { TrackedUse.TrackedOwner } else { TrackedUse.TrackedCopy }
+}
+
 /// A finalizable binding may be left unused unless the type itself requires consumption.
 fn Checker @has_finalizer(t TyId) -> bool {
     if !is_ty(t) { return false }
@@ -23,4 +53,56 @@ fn Checker @has_finalizer(t TyId) -> bool {
         if p.from_id == t && @conversion_consumes(p.via_row) { return true }
     }
     false
+}
+
+/// A D429 finalize takes its source at the call even when the source has
+/// no D133 exit obligation. Track that binding in every mode. A plain name
+/// that shadows an entry also needs a slot until the inner scope exits.
+fn Checker @flow_copy_binding(mut fl ConsumeFlow, name str, t TyId, at Node) -> () {
+    if name == "_" || name == "" { return }
+    if !@has_finalizer(t) && local_flow_slot(fl, name) < 0 { return }
+    flow_own(fl, name, t, at)
+}
+
+/// A D131 state and, when available, a D429 R7 witness on one reaching path.
+/// The node offset is converted to a source line only for a diagnostic.
+type MoveFact value {
+    status VarState /// ownership on all paths to this point
+    offset int /// first byte of a call with an implicit finalize, or -1
+    via FnRow /// conversion chosen for the argument
+    target FnRow /// callee whose parameter required the conversion
+}
+
+/// A state without a consuming conversion.
+fn move_fact(status VarState) -> MoveFact =>
+    MoveFact { status, offset: -1, via: no_row(), target: no_row() }
+
+/// Keep a deterministic, reachable witness. An arm that returned or diverged
+/// never reaches this join. Its conversion cannot become the reported site.
+fn join_move_fact(a MoveFact, b MoveFact) -> MoveFact {
+    ro status = if a.status == b.status { a.status } else { VarState.VsMaybe }
+    ro first = if a.offset < 0 || (b.offset >= 0 && b.offset < a.offset) { b } else { a }
+    MoveFact { status, offset: first.offset, via: first.via, target: first.target }
+}
+
+/// Only a successful move gives evidence. An earlier move may have caused a
+/// rejection, in which case its site must survive the second call.
+fn Checker mut @flow_finalize(arg Node, call Node, via FnRow, target FnRow, mut fl ConsumeFlow) -> () {
+    @flow_expr(arg, fl, true)
+    if fl.stopped || fl.dead { return }
+    ro i = tracked_slot(arg, fl)
+    if i < 0 || fl.state[i].status != VarState.VsConsumed { return }
+    fl.state[i] = MoveFact { status: VarState.VsConsumed, offset: @first_leaf_offset(call), via, target }
+}
+
+/// Preserve the D131 reason, adding the origin of the implicit consumption.
+fn Checker @consumed_at(fl ConsumeFlow, i int) -> str {
+    ro fact = fl.state[i]
+    ro name = fl.nm[i]
+    ro msg = if fact.status == VarState.VsMaybe { maybe_consumed_msg(name) } else { used_after_consume_msg(name) }
+    if fact.offset < 0 { return msg }
+    ro via = @ctx.fns.rows[raw_row(fact.via)].name
+    ro target = @ctx.fns.rows[raw_row(fact.target)].name
+    ro line = @line_at(fact.offset)
+    "${msg}. Implicit #coerce finalization `${via}()` in the call to `${target}` on line ${line} consumes this value. Use an explicit view method to read it without consuming it (D429)"
 }

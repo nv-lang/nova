@@ -100,11 +100,8 @@ export fn Checker mut @flow_spawn_consume(st Node, mut fl ConsumeFlow) -> () {
         ro name = expr_leaf_name(n)
         ro idx = fl.names.find(name)
         if idx >= 0 {
-            if fl.state[idx] == VarState.VsConsumed {
-                @flow_reject(n, used_after_consume_msg(name), fl)
-                return
-            } else if fl.state[idx] == VarState.VsMaybe {
-                @flow_reject(n, maybe_consumed_msg(name), fl)
+            if fl.state[idx].status != VarState.VsLive {
+                @flow_reject(n, @consumed_at(fl, idx), fl)
                 return
             } else {
                 // Owned on every path: it moves below.

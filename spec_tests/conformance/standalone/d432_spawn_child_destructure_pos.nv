@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// D432: both components belong to the child and leave through consuming calls.
+module standalone.d432_spawn_child_destructure_pos
+
+type Half consume { id int }
+fn Half.new(id int) -> Half => { id }
+fn Half consume @take() -> int {
+    ro result = @id
+    consume @
+    result
+}
+fn halves() -> (Half, Half) => (Half.new(1), Half.new(2))
+
+fn main() Io {
+    supervised {
+        spawn {
+            consume (a, b) = halves()
+            println(a.take() + b.take())
+        }
+    }
+}

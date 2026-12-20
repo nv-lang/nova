@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+// D131 at a join: the finalize ran on one arm only, so the binding is consumed
+// on some of the paths that reach the use.
+module neg.d131_finalize_one_branch_neg
+
+type Source { n int }
+type Target { n int }
+
+#coerce fn Source consume @into_target() -> Target => { @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn pick(c bool) -> int {
+    ro s = Source { n: 8 }
+    ro a = if c { read_target(s) } else { 0 }
+    println(a)
+    // nova:expect D131 -- consumed on the `then` arm only
+    s.n
+}
+
+fn main() Io {
+    println(pick(true))
+}

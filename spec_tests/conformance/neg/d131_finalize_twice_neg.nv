@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+// D131: the first finalize takes the copyable binding; the same call again is a
+// use after the consume call.
+module neg.d131_finalize_twice_neg
+
+type Source { n int }
+type Target { n int }
+
+#coerce fn Source consume @into_target() -> Target => { @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn main() Io {
+    ro s = Source { n: 8 }
+    ro a = read_target(s)
+    println(a)
+    // nova:expect D131 -- taken by the call on the line above
+    ro b = read_target(s)
+    println(b)
+}

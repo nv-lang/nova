@@ -63,7 +63,7 @@ fn Checker mut @flow_exit(mut fl ConsumeFlow, mark int, at Node, exit str) -> ()
             // Strictly linear: an error below.
         }
         ro t = fl.owned_ty[i]
-        ro partly = fl.state[i] == VarState.VsMaybe
+        ro partly = fl.state[i].status == VarState.VsMaybe
         @reject_first_leaf_of([]Node.of(at),
             exit_not_consumed_msg(fl.nm[i], ty_source_name(@ctx, t), @ways_out(t), exit, partly))
         fl.stopped = true
@@ -81,7 +81,7 @@ fn Checker mut @flow_exit(mut fl ConsumeFlow, mark int, at Node, exit str) -> ()
 /// value is owned (it leaves their body first, which this step does not follow).
 fn Checker mut @flow_diverge(e Node, mut fl ConsumeFlow) -> () {
     if fl.stopped { return }
-    if fl.depth > 0 && flow_any_live(fl) {
+    if fl.depth > 0 && @flow_any_live(fl) {
         @flow_stop(e, "left by a diverging call inside a `with`, a `spawn`, a handler or an assignment while one is tracked", fl)
         return
     } else if fl.scope_ok && @chan.cleanup_first(fl.scope_call.id_of()) >= 0 {
@@ -91,7 +91,7 @@ fn Checker mut @flow_diverge(e Node, mut fl ConsumeFlow) -> () {
         // No body of another kind to leave first, no temporary: the owned values below.
     }
     for i in 0..fl.owned_ty.len() {
-        if fl.auto_at[i] >= 0 && fl.state[i] != VarState.VsConsumed {
+        if fl.auto_at[i] >= 0 && fl.state[i].status != VarState.VsConsumed {
             @flow_stop(e, "left by a diverging call before its `@cleanup` (the Panic outcome, D432)", fl)
             return
         } else {
@@ -136,9 +136,9 @@ fn Checker mut @flow_loop_ctl(st Node, mut fl ConsumeFlow) -> () {
 fn Checker mut @flow_branch(n Node, mut fl ConsumeFlow, moved bool) -> () {
     ro k = n.kind_of()
     ro kids = branch_children(n)
-    mut joined = []VarState.new()
+    mut joined = []MoveFact.new()
     mut paths = 0
-    mut entry = []VarState.new()
+    mut entry = []MoveFact.new()
     if k == NodeKind.MatchExpr {
         if kids.len() < 2 { return }
         mut owns = false
@@ -158,7 +158,7 @@ fn Checker mut @flow_branch(n Node, mut fl ConsumeFlow, moved bool) -> () {
             if fl.stopped { return }
             if a.kind_of() != NodeKind.MatchArm { continue }
             ro ak = branch_children(a)
-            mut guard_out = []VarState.new()
+            mut guard_out = []MoveFact.new()
             ro came_out = @flow_arm(a, true, ak[0], moved, arm_entry, fl, joined, paths, guard_out)
             if fl.stopped { return }
             if guard_out.len() > 0 {
@@ -184,7 +184,7 @@ fn Checker mut @flow_branch(n Node, mut fl ConsumeFlow, moved bool) -> () {
         // The then-arm binds what an `if`-let's pattern binds; a plain condition
         // binds nothing (its "pattern" is the condition, which owns nothing).
         ro pat = if k == NodeKind.IfLet { kids[1] } else { kids[0] }
-        mut no_guard = []VarState.new()
+        mut no_guard = []MoveFact.new()
         if @flow_arm(kids[then_at], false, pat, moved, entry, fl, joined, paths, no_guard) {
             paths += 1
         } else {
@@ -240,7 +240,7 @@ fn Checker mut @flow_short_circuit(e Node, mut fl ConsumeFlow, builds bool) -> (
     } else {
         // Both paths come out: joined below.
     }
-    mut joined = []VarState.new()
+    mut joined = []MoveFact.new()
     flow_join(joined, fl.state, 0)
     flow_join(joined, entry, 1)
     fl.state = joined
@@ -249,7 +249,7 @@ fn Checker mut @flow_short_circuit(e Node, mut fl ConsumeFlow, builds bool) -> (
 /// One operand of a short-circuit form: a must-consume part moves when the form's
 /// value does (`builds`), as in `@flow_expr`'s last arm; anything else is used.
 fn Checker mut @flow_operand(c Node, mut fl ConsumeFlow, builds bool) -> () {
-    ro part_owned = @is_tracked_name(c, fl) ||
+    ro part_owned = @tracked_move(c, fl) == TrackedUse.TrackedOwner ||
                     (is_node(c.id_of()) && @is_owned_kind(fl.kinds, @chan.type_if_known(c.id_of())))
     fl.forced = builds && part_owned
     @flow_expr(c, fl, builds && part_owned)
@@ -269,7 +269,7 @@ fn Checker mut @flow_coalesce_return(e Node, kids []Node, mut fl ConsumeFlow) ->
     } else {
         // A bare `?? return` of a unit body: no value leaves.
     }
-    if fl.depth > 0 && flow_any_live(fl) {
+    if fl.depth > 0 && @flow_any_live(fl) {
         @flow_stop(e, "left early by a `?? return` inside a `with`, a `spawn` or a handler", fl)
     } else if fl.scope_ok && @chan.cleanup_first(fl.scope_call.id_of()) >= 0 {
         @flow_stop(e, "left early by a `?? return` while a D476 temporary of the same call is alive", fl)
@@ -292,7 +292,7 @@ fn is_short_circuit(e Node) -> bool {
 
 /// After a join: the paths that came out decide the state; when none did, the code
 /// after it is not reached (the state stays `entry`, which nothing reads).
-fn Checker mut @flow_come_out(mut fl ConsumeFlow, joined []VarState, paths int, entry []VarState) -> () {
+fn Checker mut @flow_come_out(mut fl ConsumeFlow, joined []MoveFact, paths int, entry []MoveFact) -> () {
     if paths == 0 {
         fl.state = flow_states_copy(entry)
         fl.dead = true
@@ -319,9 +319,9 @@ fn pattern_takes(p Node) -> bool {
 /// itself. `moved`: the arm's value leaves with the branch's. `guard_out`: the state a
 /// guard leaves for the values bound before the branch -- the state its FALSE path
 /// carries to the next arm (left empty with no guard, or one that never comes out).
-fn Checker mut @flow_arm(a Node, is_match_arm bool, pat Node, moved bool, entry []VarState,
-                         mut fl ConsumeFlow, mut joined []VarState, paths int,
-                         mut guard_out []VarState) -> bool {
+fn Checker mut @flow_arm(a Node, is_match_arm bool, pat Node, moved bool, entry []MoveFact,
+                         mut fl ConsumeFlow, mut joined []MoveFact, paths int,
+                         mut guard_out []MoveFact) -> bool {
     fl.state = flow_states_copy(entry)
     fl.dead = false
     ro mark = fl.owned_ty.len()
@@ -372,9 +372,9 @@ fn Checker mut @flow_arm(a Node, is_match_arm bool, pat Node, moved bool, entry 
 /// twice (registry 221.1 #1726, second carrier; fixture must_consume/neg_45). Removed
 /// when the binders of the arms below start MaybeConsumed from the scrutinee's state --
 /// the guard's state carried into the patterns that bind the same value again.
-fn Checker mut @flow_guard_out(g Node, mark int, mut fl ConsumeFlow, mut guard_out []VarState) -> () {
+fn Checker mut @flow_guard_out(g Node, mark int, mut fl ConsumeFlow, mut guard_out []MoveFact) -> () {
     for i in mark..fl.owned_ty.len() {
-        if fl.state[i] != VarState.VsLive {
+        if fl.state[i].status != VarState.VsLive {
             @flow_stop(g, "moved in a `match` guard while its own pattern bound it", fl)
             return
         } else {
@@ -396,15 +396,18 @@ fn flow_arm_body_node(a Node) -> Node {
 /// The body of an arm: a block of statements, or one statement or expression. Its
 /// value is the arm's: it MOVES -- a forced move, plan 293 -- when the branch's
 /// value leaves (`moved`); a tracked name standing alone otherwise is a move out of
-/// a branch, which is not followed.
+/// a branch, which is not followed. A copyable tracked name
+/// is copied as an arm's value and left owned.
 fn Checker mut @flow_arm_body(b Node, moved bool, mut fl ConsumeFlow) -> () {
+    ro tm = @tracked_move(b, fl)
     if b.kind_of() == NodeKind.Block {
         @flow_block(b, fl, moved)
-    } else if !moved && @is_tracked_name(b, fl) {
+    } else if !moved && tm == TrackedUse.TrackedOwner {
         @flow_stop(b, "moved out of a branch, a loop or a nested block", fl)
     } else {
-        fl.forced = moved
-        @flow_stmt(b, fl, moved)
+        ro mv = moved && tm != TrackedUse.TrackedCopy
+        fl.forced = mv
+        @flow_stmt(b, fl, mv)
     }
 }
 
@@ -475,15 +478,15 @@ fn Checker mut @flow_loop(n Node, mut fl ConsumeFlow) -> () {
     ro saved_cont = flow_states_copy(fl.cont)
     ro saved_cont_paths = fl.cont_paths
     fl.loop_mark = fl.owned_ty.len()
-    fl.brk = []VarState.new()
+    fl.brk = []MoveFact.new()
     fl.brk_paths = 0
-    mut exits = []VarState.new()
+    mut exits = []MoveFact.new()
     mut exit_paths = 0
     mut start = flow_states_copy(fl.state)
     for pass in 0..2 {
         fl.state = flow_states_copy(start)
         fl.dead = false
-        fl.cont = []VarState.new()
+        fl.cont = []MoveFact.new()
         fl.cont_paths = 0
         if k != NodeKind.ForStmt && !is_loop {
             @flow_expr(head, fl, takes)
@@ -559,31 +562,32 @@ fn Checker mut @flow_cancel_body(body Node, mut fl ConsumeFlow) -> () {
 }
 
 /// A copy of a state vector: each arm starts from its own.
-fn flow_states_copy(v []VarState) -> []VarState {
-    mut out = []VarState.new()
+fn flow_states_copy(v []MoveFact) -> []MoveFact {
+    mut out = []MoveFact.new()
     out.append(v)
     out
 }
 
 /// The first `n` entries of a state: the values bound before a loop.
-fn flow_states_prefix(v []VarState, n int) -> []VarState {
+fn flow_states_prefix(v []MoveFact, n int) -> []MoveFact {
     mut out = flow_states_copy(v)
     out.truncate(n)
     out
 }
 
-/// Do two states agree on every entry?
-fn flow_states_eq(a []VarState, b []VarState) -> bool {
+/// The loop converges on ownership. A witness describes an earlier move
+/// and never changes the transfer function.
+fn flow_states_eq(a []MoveFact, b []MoveFact) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {
-        if a[i] != b[i] { return false }
+        if a[i].status != b[i].status { return false }
     }
     true
 }
 
 /// Join one path's state into `joined` (the first path is taken as it is): where
 /// the paths disagree the value is MAYBE consumed.
-fn flow_join(mut joined []VarState, st []VarState, paths int) -> () {
+fn flow_join(mut joined []MoveFact, st []MoveFact, paths int) -> () {
     if paths == 0 {
         joined.append(st)
         return
@@ -592,7 +596,7 @@ fn flow_join(mut joined []VarState, st []VarState, paths int) -> () {
     }
     for i in 0..joined.len() {
         if i >= st.len() { break }
-        if joined[i] != st[i] { joined[i] = VarState.VsMaybe } else { continue }
+        joined[i] = join_move_fact(joined[i], st[i])
     }
 }
 

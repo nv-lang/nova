@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 108
+// EXPECT_STDOUT 8
+module standalone.d429_finalize_named_shadow_pos
+
+type Source { n int }
+type Target { n int }
+
+#coerce fn Source consume @into_target() -> Target => { @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn alternative(d Target) -> int => 100 + d.n
+
+fn pick(c bool) -> int {
+    ro s = Source { n: 8 }
+    if c {
+        ro v = alternative(s)
+        ro s = 0
+        return v + s
+    }
+    read_target(s)
+}
+
+fn main() Io {
+    println(pick(true))
+    println(pick(false))
+}

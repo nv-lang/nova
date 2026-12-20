@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.d429_finalize_skip_return_neg
+
+type Source { n int }
+type Target { n int }
+
+#coerce fn Source consume @into_target() -> Target => { @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn alternative(d Target) -> int => 100 + d.n
+
+fn pick(c bool) -> int {
+    ro s = Source { n: 8 }
+    if c { return alternative(s) }
+    ro n = read_target((s))
+    // nova:expect D131 -- only read_target reaches this use
+    s.n + n
+}
+
+fn main() Io {
+    println(pick(true))
+    println(pick(false))
+}

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/pipeline/flow_conversion_test.nv -- ownership through implicit calls.
+// Donor: D131 path joins and D429 R7 on reporting the conversion site.
+// Role: compile a finalizer, distinguish ordinary copies and check the reported path.
+// Used by: the module test runner.
+// Guarded by: check-novac-module-tests.sh and the D429 conformance fixtures.
+
+module novac.pipeline
+
+/// The caller below starts on line six. Both functions require the inserted call.
+fn conversion_prelude() -> str {
+    ro types = "type Source { n int }\ntype Target { n int }\n"
+    ro way = "#coerce fn Source consume @finish() -> Target => { @n }\n"
+    ro reads = "fn left(t Target) -> int => t.n\nfn right(t Target) -> int => t.n\n"
+    "${types}${way}${reads}"
+}
+
+test "D429, a returning arm cannot supply the origin of a later move" {
+    ro head = conversion_prelude()
+    ro start = "fn read(c bool) -> int {\n    ro s = Source { n: 8 }\n    if c { return left(s) }\n"
+    ro src = "${head}${start}    ro v = right((s))\n    s.n + v\n}\nfn main() Io { println(read(false)) }\n"
+    ro (bad, _) = compile_to_c(src, std_decls())
+    assert(bad.len() == 1, messages(bad))
+    ro m = bad[0].message
+    assert(m.contains("D131") && m.contains("D429"), m)
+    assert(m.contains("`finish()`") && m.contains("`right` on line 9"), m)
+    assert(!m.contains("possibly") && !m.contains("`left`"), m)
+}
+
+test "D429, only one arm finalizes the source" {
+    ro head = conversion_prelude()
+    ro start = "fn read(c bool) -> int {\n    ro s = Source { n: 8 }\n"
+    ro expr = "    ro v = if c { 0 } else { left(s) }\n    v + s.n\n}\n"
+    ro (bad, _) = compile_to_c("${head}${start}${expr}fn main() Io { println(read(true)) }\n", std_decls())
+    assert(bad.len() == 1, messages(bad))
+    ro m = bad[0].message
+    assert(m.contains("D131") && m.contains("possibly"), m)
+    assert(m.contains("`finish()`") && m.contains("`left` on line 8"), m)
+}
+
+test "D131, copying through an arm preserves the binding, consuming the copy takes only the copy" {
+    ro head = conversion_prelude()
+    ro start = "fn read(c bool) -> int {\n    ro s = Source { n: 8 }\n"
+    ro expr = "    ro x = if c { ((s)) } else { Source { n: 1 } }\n    left(x) + right(s)\n}\n"
+    ro (ds, _) = compile_to_c("${head}${start}${expr}fn main() Io { println(read(true)) }\n", std_decls())
+    assert(ds.len() == 0, messages(ds))
+}

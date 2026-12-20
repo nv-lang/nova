@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.d432_spawn_child_destructure_neg
+
+type Half consume { id int }
+fn Half.new(id int) -> Half => { id }
+fn Half consume @take() -> int {
+    ro result = @id
+    consume @
+    result
+}
+fn halves() -> (Half, Half) => (Half.new(1), Half.new(2))
+
+fn main() Io {
+    supervised {
+        // nova:expect D133-not-consumed -- a still belongs to the child at its exit
+        spawn { consume (a, b) = halves(); println(b.take()) }
+    }
+}

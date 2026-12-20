@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.d131_after_finalize_neg
+
+type Source { n int }
+type Target { n int }
+type Holder { src Source }
+
+fn Holder.new(src Source) -> Holder => { src }
+
+#coerce fn Source consume @into_target() -> Target => { @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn main() Io {
+    ro s = Source { n: 8 }
+    ro h = Holder { src: s }
+    ro h2 = Holder.new(s)
+    ro picked = if h.src.n > 1 { Source { n: 0 } } else { s }
+    println(picked.n)
+    ro _ = read_target(s)
+    // nova:expect D131 -- the finalize consumed s; the field, the call and the arm copied it
+    println(s.n)
+}

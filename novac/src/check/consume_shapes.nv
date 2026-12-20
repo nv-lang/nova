@@ -196,10 +196,11 @@ fn Checker mut @flow_record_ctor(e Node, mut fl ConsumeFlow) -> () {
 fn Checker mut @flow_ctor_field(c Node, mut fl ConsumeFlow) -> () {
     ro fk = branch_children(c)
     if fk.len() == 1 && fk[0].kind_of() == NodeKind.LeafNode {
-        // A pun: the leaf IS the name of the value.
+        // A pun: the leaf IS the name of the value. A copyable tracked binding
+        // (its type is not must-consume) is copied into the plain field.
         ro i = fl.names.find(leaf_text(fk[0]))
         if i < 0 { return }
-        @flow_take(c, i, true, true, fl)
+        @flow_take(c, i, @is_owned_kind(fl.kinds, fl.owned_ty[i]), true, fl)
         return
     } else {
         // `name: value`: the value is the last child.
@@ -209,8 +210,9 @@ fn Checker mut @flow_ctor_field(c Node, mut fl ConsumeFlow) -> () {
         Leaf(_) => return
         Branch { .. } => {}
     }
-    // A tracked name is owned whatever typing recorded for it here.
-    ro owned = @is_tracked_name(v, fl) ||
+    // A tracked name is owned whatever typing recorded for it here -- a copyable
+    // one is copied into a plain field.
+    ro owned = @tracked_move(v, fl) == TrackedUse.TrackedOwner ||
                (is_node(v.id_of()) && @is_owned_kind(fl.kinds, @chan.type_if_known(v.id_of())))
     fl.forced = owned
     @flow_expr(v, fl, owned)
@@ -506,9 +508,9 @@ fn Checker mut @flow_field_use(e Node, slot int, moved bool, whole bool, mut fl 
     ro first = root + 1
     ro end = if root < 0 { fl.fields } else { local_end(fl, root) }
     for j in first..end {
-        if fl.state[j] == VarState.VsLive { continue }
+        if fl.state[j].status == VarState.VsLive { continue }
         ro other = fl.nm[j]
-        ro maybe = fl.state[j] == VarState.VsMaybe
+        ro maybe = fl.state[j].status == VarState.VsMaybe
         if path_in_record(fl, slot, j) {
             @flow_reject(e, field_used_after_consume_msg(path, other, maybe), fl)
             return
@@ -529,7 +531,7 @@ fn Checker mut @flow_field_use(e Node, slot int, moved bool, whole bool, mut fl 
         // (`@flow_close_record`) -- a join keeps "`@inner` moved on one path,
         // `@inner.body` on the other" as two closed paths, not two maybes.
         for j in slot..end {
-            if path_in_record(fl, j, slot) { fl.state[j] = VarState.VsConsumed } else { continue }
+            if path_in_record(fl, j, slot) { fl.state[j] = move_fact(VarState.VsConsumed) } else { continue }
         }
     }
 }
@@ -568,14 +570,14 @@ fn Checker mut @flow_close_fields(at Node, when str, mut fl ConsumeFlow) -> () {
         mut closed = 0
         mut partly = false
         for j in i..stop {
-            if fl.state[j] == VarState.VsMaybe {
+            if fl.state[j].status == VarState.VsMaybe {
                 partly = true
             } else {
                 // Live or Consumed on every path.
             }
             if !path_is_leaf(fl, j, stop) { continue }
             leaves += 1
-            if fl.state[j] == VarState.VsConsumed { closed += 1 } else { continue }
+            if fl.state[j].status == VarState.VsConsumed { closed += 1 } else { continue }
         }
         if closed == leaves {
             // Closed: moved whole, or emptied path by path.

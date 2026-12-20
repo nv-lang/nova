@@ -44,7 +44,7 @@ type ConsumeFlow {
     nm []str /// per entry: the name it was bound under
     owned_ty []TyId /// per entry: the value's type
     at []Node /// per entry: where it was bound, for the refusal
-    state []VarState /// per entry: owned, consumed, or consumed on only some paths
+    state []MoveFact /// per entry: owned, consumed, or consumed on only some paths
     loose []bool /// per entry: bound by a pattern WITHOUT `consume` -- its one use must move it on (plan 293)
     auto_at []int /// per entry: its type's index in `autos` when the entry is cleaned where it is left (D432: a `consume x = e` binding or a `consume` parameter of an affine type), -1 = strictly linear
     origin []Node /// per entry: what bound it -- the `consume x = e` statement, the function for a parameter -- the key an exit's cleanup names it by
@@ -59,9 +59,9 @@ type ConsumeFlow {
     nest int /// how many arms, loop bodies or nested blocks enclose the walk: a tracked name as their value moves out of them
     dead bool /// this path has left (`return`, `break`, `continue`, a diverging call): what follows is not reached
     loop_mark int /// the first entry the innermost loop's body bound, `-1` outside a loop
-    brk []VarState /// the innermost loop: the joined state at its `break`s, for the values bound before it
+    brk []MoveFact /// the innermost loop: the joined state at its `break`s, for the values bound before it
     brk_paths int /// how many `break`s joined into `brk`
-    cont []VarState /// the innermost loop's pass: the joined state at its `continue`s
+    cont []MoveFact /// the innermost loop's pass: the joined state at its `continue`s
     cont_paths int /// how many `continue`s (and pass ends) joined into `cont`
     forced bool /// the expression walked next stands where the grammar forces a move (an arm's or a body's value, a `return`, a constructor argument)
     scope_call Node /// the call whose value is a statement's or a binding's own (D476 s2: a scope can embrace it), valid while `scope_ok`
@@ -232,11 +232,11 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
     ro fk = branch_children(f)
     if fk.len() == 0 { return }
     mut fl = ConsumeFlow { kinds, names: NameTable.new(NamespaceId.NsLocals), nm: []str.new(),
-                           owned_ty: []TyId.new(), at: []Node.new(), state: []VarState.new(), loose: []bool.new(),
+                           owned_ty: []TyId.new(), at: []Node.new(), state: []MoveFact.new(), loose: []bool.new(),
                            auto_at: []int.new(), origin: []Node.new(), autos, fn_effects: effect_names_of(f),
                            fn_export: exported,
-                           depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []VarState.new(), brk_paths: 0,
-                           cont: []VarState.new(), cont_paths: 0, forced: false, scope_call: f,
+                           depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []MoveFact.new(), brk_paths: 0,
+                           cont: []MoveFact.new(), cont_paths: 0, forced: false, scope_call: f,
                            scope_ok: false, child_depth: 0, child_marks: []int.new(), stopped: false,
                            recv_end_here: false, recv_required: false, fields: 0, paths: []MovePath.new() }
     @flow_begin_receiver(fd, fk[0], fl)
@@ -272,7 +272,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
         }
         // An `=>` body has no block whose end could hold a cleanup call.
         for i in 0..fl.owned_ty.len() {
-            if fl.auto_at[i] >= 0 && fl.state[i] != VarState.VsConsumed {
+            if fl.auto_at[i] >= 0 && fl.state[i].status != VarState.VsConsumed {
                 @flow_stop(fl.at[i], "cleaned at the end of an `=>` body (its `@cleanup`, D432)", fl)
                 return
             } else {
@@ -308,7 +308,7 @@ fn Checker mut @flow_scope_end(mut fl ConsumeFlow, mark int, site Node) -> () {
         } else {
             // Strictly linear: judged below.
         }
-        match fl.state[i] {
+        match fl.state[i].status {
             VsConsumed => {}
             VsLive => {
                 @reject_first_leaf_of([]Node.of(fl.at[i]),
@@ -332,10 +332,10 @@ fn Checker mut @flow_scope_end(mut fl ConsumeFlow, mark int, site Node) -> () {
 /// a `consume` PARAMETER owned on some paths (its flag would live outside a body
 /// statement, where the lowering lays none).
 fn Checker mut @flow_settle_auto(mut fl ConsumeFlow, i int) -> () {
-    if fl.state[i] == VarState.VsConsumed { return }
+    if fl.state[i].status == VarState.VsConsumed { return }
     if !@flow_cleanup_effects_ok(fl.at[i], fl.nm[i], fl.auto_at[i], fl) {
         // Refused, by name or as a language error: tracking stopped.
-    } else if fl.state[i] == VarState.VsMaybe && fl.origin[i].kind_of() == NodeKind.FnDecl {
+    } else if fl.state[i].status == VarState.VsMaybe && fl.origin[i].kind_of() == NodeKind.FnDecl {
         @flow_stop(fl.at[i], "consumed on only some paths before its `@cleanup` would run, as a `consume` parameter (its drop flag, D432 s5)", fl)
     } else {
         // An effect-free cleanup, owned on every path or behind the drop flag:
@@ -353,7 +353,7 @@ fn Checker mut @flow_record_cleanups(mut fl ConsumeFlow, mark int, site Node) ->
     if fl.stopped { return }
     if @chan.cleanup_first(site.id_of()) >= 0 {
         for i in mark..fl.owned_ty.len() {
-            if fl.auto_at[i] < 0 || fl.state[i] != VarState.VsMaybe { continue }
+            if fl.auto_at[i] < 0 || fl.state[i].status != VarState.VsMaybe { continue }
             if !@chan.mark_cond(site.id_of(), fl.origin[i].id_of()) {
                 @flow_stop(fl.at[i], "moved on every path of a loop's first pass and on some paths of a later one, before its `@cleanup` (the drop flag, D432 s5)", fl)
                 return
@@ -368,9 +368,9 @@ fn Checker mut @flow_record_cleanups(mut fl ConsumeFlow, mark int, site Node) ->
     mut i = fl.owned_ty.len() - 1
     while i >= mark {
         ro a = fl.auto_at[i]
-        if a >= 0 && fl.state[i] != VarState.VsConsumed {
+        if a >= 0 && fl.state[i].status != VarState.VsConsumed {
             @chan.record_cleanup(site.id_of(), fl.origin[i].id_of(), fl.nm[i], fl.autos.rows[a],
-                                 fl.state[i] == VarState.VsMaybe)
+                                 fl.state[i].status == VarState.VsMaybe)
         } else {
             // Consumed, or strictly linear: nothing to clean here.
         }
@@ -416,23 +416,21 @@ fn Checker mut @flow_block(b Node, mut fl ConsumeFlow, value_body bool) -> () {
             Branch { .. } => {
                 // A tracked name as the last statement of a nested block or an arm
                 // whose value does NOT leave is a move out of it, which is not followed.
-                ro tracked_tail = !value_body && (fl.depth > 0 || fl.nest > 0) && i == last && @is_tracked_name(c, fl)
+                // A copyable tracked name is copied instead.
+                ro tm = if i == last { @tracked_move(c, fl) } else { TrackedUse.UntrackedUse }
+                ro tracked_tail = !value_body && tm == TrackedUse.TrackedOwner && (fl.depth > 0 || fl.nest > 0)
                 if tracked_tail {
                     @flow_stop(c, "moved out of a branch, a loop or a nested block", fl)
                 } else {
-                    fl.forced = value_body && i == last
-                    @flow_stmt(c, fl, value_body && i == last)
+                    ro carried = value_body && i == last && tm != TrackedUse.TrackedCopy
+                    fl.forced = carried
+                    @flow_stmt(c, fl, carried)
                 }
             }
         }
         i += 1
     }
 }
-
-/// Is `c` a plain name of a value this body tracks?
-#realtime nogc
-fn Checker @is_tracked_name(c Node, fl ConsumeFlow) -> bool =>
-    c.kind_of() == NodeKind.Name && fl.names.find(expr_leaf_name(c)) >= 0
 
 /// A `with`, `supervised` or `spawn` body, a handler, an assignment, walked with the
 /// depth raised: inside it a value may be USED, and a fresh one may be made and
@@ -480,10 +478,12 @@ fn Checker mut @flow_child(c Node, mut fl ConsumeFlow) -> () {
     @flow_stmt(c, fl, false)
 }
 
-/// Is any tracked value still owned, on some path? An early exit then skips its
-/// obligation.
-fn flow_any_live(fl ConsumeFlow) -> bool {
+/// Is any MUST-CONSUME value still owned, on some path? An early exit then skips
+/// its obligation. A copyable tracked binding owes nothing at an exit and does
+/// not count.
+fn Checker @flow_any_live(fl ConsumeFlow) -> bool {
     for i in fl.fields..fl.state.len() {
+        if !@is_owned_kind(fl.kinds, fl.owned_ty[i]) { continue }
         if !local_obligation_closed(fl, i) { return true }
     }
     false
@@ -567,11 +567,10 @@ fn Checker mut @flow_bind(st Node, mut fl ConsumeFlow) -> () {
         // there is a scope D476 can embrace (its value lands in the binding).
         flow_open_scope(init, fl)
         @flow_expr(init, fl, false)
-        if bind_mode_at(kids) == ParamMode.ModeConsume && kids[1].kind_of() == NodeKind.LeafNode &&
-           @has_finalizer(it) {
-            flow_own(fl, leaf_text(kids[1]), it, kids[1])
+        if kids[1].kind_of() == NodeKind.LeafNode {
+            @flow_copy_binding(fl, leaf_text(kids[1]), it, kids[1])
         } else {
-            // No consuming conversion to follow.
+            // Pattern bindings have their own scope.
         }
         fl.scope_ok = false
         return
@@ -622,7 +621,8 @@ fn Checker mut @flow_destructure(st Node, mut fl ConsumeFlow) -> () {
     if bind_mode_at(kids) != ParamMode.ModeConsume {
         @flow_reject(st, consume_keyword_missing_msg(ty_source_name(@ctx, it)), fl)
         return
-    } else if fl.depth > 0 {
+    } else if fl.depth > 0 && fl.depth != fl.child_depth {
+        // A spawn child's own depth binds here as a function's does.
         @flow_stop(st, "bound inside a `with`, a `spawn`, a handler or an assignment", fl)
         return
     } else if is_kind_of(fl.kinds, it) || @is_consume_decl(it) {
@@ -721,7 +721,7 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
             match c {
                 Leaf(_) => {}
                 Branch { .. } => {
-                    ro part_owned = @is_tracked_name(c, fl) ||
+                    ro part_owned = @tracked_move(c, fl) == TrackedUse.TrackedOwner ||
                                     (is_node(c.id_of()) && @is_owned_kind(fl.kinds, @chan.type_if_known(c.id_of())))
                     fl.forced = builds && part_owned
                     @flow_expr(c, fl, builds && part_owned)
@@ -745,7 +745,7 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
 /// was made (the temporary is no owned entry the exit could clean).
 fn Checker mut @flow_try_exit(e Node, mut fl ConsumeFlow) -> () {
     if fl.stopped { return }
-    if fl.depth > 0 && flow_any_live(fl) {
+    if fl.depth > 0 && @flow_any_live(fl) {
         @flow_stop(e, "left early by a `?` inside a `with`, a `spawn` or a handler", fl)
     } else if fl.scope_ok && @chan.cleanup_first(fl.scope_call.id_of()) >= 0 {
         @flow_stop(e, "left early by a `?` while a D476 temporary of the same call is alive", fl)
@@ -761,7 +761,7 @@ fn Checker mut @flow_name(e Node, mut fl ConsumeFlow, moved bool, forced bool) -
     ro i = fl.names.find(expr_leaf_name(e))
     if i >= 0 {
         @flow_take(e, i, moved, forced, fl)
-        if fl.stopped || moved || fl.state[i] != VarState.VsLive { return }
+        if fl.stopped || moved || fl.state[i].status != VarState.VsLive { return }
         @flow_require_intact(e, i, i + 1, local_end(fl, i), false, fl)
     } else if moved && is_node(e.id_of()) && !@chan.has_callee(e.id_of()) &&
               @is_owned_kind(fl.kinds, @chan.type_if_known(e.id_of())) {
@@ -776,15 +776,15 @@ fn Checker mut @flow_name(e Node, mut fl ConsumeFlow, moved bool, forced bool) -
 /// (plan 293) may only be moved on where the grammar forces it (`forced`); a move
 /// consumes it.
 fn Checker mut @flow_take(e Node, i int, moved bool, forced bool, mut fl ConsumeFlow) -> () {
-    if fl.state[i] == VarState.VsConsumed {
-        @flow_reject(e, used_after_consume_msg(fl.nm[i]), fl)
-    } else if fl.state[i] == VarState.VsMaybe {
+    if fl.state[i].status == VarState.VsConsumed {
+        @flow_reject(e, @consumed_at(fl, i), fl)
+    } else if fl.state[i].status == VarState.VsMaybe {
         // A read does not change the path state. The independent obligation
         // on the live arm must still be checked when the record leaves scope.
         if !moved && local_end(fl, i) > i + 1 {
-            @reject_first_leaf_of([]Node.of(e), maybe_consumed_msg(fl.nm[i]))
+            @reject_first_leaf_of([]Node.of(e), @consumed_at(fl, i))
         } else {
-            @flow_reject(e, maybe_consumed_msg(fl.nm[i]), fl)
+            @flow_reject(e, @consumed_at(fl, i), fl)
         }
     } else if fl.loose[i] && !(moved && forced) {
         @flow_reject(e, pattern_required_msg(fl.nm[i], ty_source_name(@ctx, fl.owned_ty[i])), fl)
@@ -817,14 +817,13 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
     ro typed_never = is_never_ty(@ctx.tys, @chan.type_if_known(e.id_of()))
     ro row = match @chan.callee_of(e.id_of()).target {
         CalleeFn(r) => r
-        // A variant, a constructor, a display, an effect operation: every
-        // argument is a payload or a field, which this step moves.
         // A variant's payload and a constructor's argument are FORCED moves (plan 293).
         CalleeVariant(_) | CalleeCtor(_) => {
             @flow_args_moved(kids, from, is_method, true, fl)
             return
         }
-        // Door A: a fn TYPE has no parameter modes -- args used, not moved (consume slot: door caveat).
+        // A function value has no parameter modes. Passing a must-consume
+        // argument transfers it (registry #55), but is not a forced move.
         CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => {
             @flow_args_moved(kids, from, is_method, false, fl)
             if typed_never {
@@ -846,7 +845,7 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
         ro arg = if is_method && at == 0 { kids[0] } else { call_arg_at(kids, from, written) }
         ro mode = if s < fd.param_cnt { @ctx.fns.params[fd.param_off + s].mode } else { ParamMode.ModeRo }
         if @conversion_consumes(slots[s].via_row) {
-            @flow_expr(arg, fl, true)
+            @flow_finalize(arg, e, slots[s].via_row, row, fl)
         } else if chain && is_method && at == 0 {
             // The receiver of a `-> @` call whose value moves: it moves with it.
             @flow_expr(arg, fl, true)
@@ -960,8 +959,9 @@ fn Checker mut @flow_record_temp(call Node, arg Node, row FnRow) -> () {
     @chan.record_cleanup(call.id_of(), arg.id_of(), "", row, false)
 }
 
-/// The arguments of a call that names no callable row: each moves into what is built
-/// (`forced`: a variant's payload or a constructor's argument, plan 293).
+/// Without a callable row, a must-consume argument moves (#55). Only
+/// construction forces a transfer from an unmarked pattern binder (D157).
+/// The two decisions are independent: a copyable argument still copies.
 fn Checker mut @flow_args_moved(kids []Node, from int, is_method bool, forced bool, mut fl ConsumeFlow) -> () {
     if is_method {
         // The receiver of a built value's method is only read.
@@ -977,8 +977,10 @@ fn Checker mut @flow_args_moved(kids []Node, from int, is_method bool, forced bo
             match c {
                 Leaf(_) => {}
                 Branch { .. } => {
-                    fl.forced = forced
-                    @flow_expr(c, fl, true)
+                    // A copyable tracked name is copied by what is built here.
+                    ro mv = @tracked_move(c, fl) != TrackedUse.TrackedCopy
+                    fl.forced = forced && mv
+                    @flow_expr(c, fl, mv)
                 }
             }
         } else {

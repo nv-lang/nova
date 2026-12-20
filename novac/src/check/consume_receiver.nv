@@ -29,7 +29,7 @@ fn Checker mut @flow_begin_receiver(fd FnDef, at Node, mut fl ConsumeFlow) -> ()
 /// Require discharge at function exits, including joins with a live path.
 fn Checker mut @flow_check_receiver_exit(at Node, mut fl ConsumeFlow) -> () {
     if !fl.recv_required { return }
-    if fl.state[fl.fields] == VarState.VsConsumed { return }
+    if fl.state[fl.fields].status == VarState.VsConsumed { return }
 
     @flow_reject(at, "consuming method still owns its receiver on this path (D133-not-consumed): transfer it or end it with `consume @`", fl)
 }
@@ -86,13 +86,13 @@ fn Checker mut @flow_receiver_expr(e Node, mut fl ConsumeFlow, moved bool, force
         return true
     }
     for j in 0..fl.fields {
-        if fl.state[j] == VarState.VsLive { continue }
+        if fl.state[j].status == VarState.VsLive { continue }
         @flow_reject(e, "cannot transfer the receiver after moving one of its fields (D133)", fl)
         return true
     }
     @flow_take(e, i, true, forced, fl)
     if fl.stopped { return true }
-    for j in 0..fl.fields { fl.state[j] = VarState.VsConsumed }
+    for j in 0..fl.fields { fl.state[j] = move_fact(VarState.VsConsumed) }
     true
 }
 

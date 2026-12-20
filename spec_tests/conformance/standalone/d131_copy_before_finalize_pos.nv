@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 8
+// D131 with D429 R2: a binding of a copyable type moves at a
+// `consume` call, including an implicit conversion. A constructor field,
+// a constructor call's argument and an arm's value copy it, so the name is still
+// owned after all three.
+module standalone.d131_copy_before_finalize_pos
+
+type Source { n int }
+type Target { n int }
+type Holder { src Source }
+
+fn Holder.new(src Source) -> Holder => { src }
+
+#coerce fn Source consume @into_target() -> Target => { @n }
+
+fn read_target(d Target) -> int => d.n
+
+fn main() Io {
+    ro s = Source { n: 8 }
+    ro h = Holder { src: s }
+    ro h2 = Holder.new(s)
+    ro picked = if h.src.n > 1 { s } else { Source { n: 0 } }
+    println(read_target(picked) + read_target(s) + h2.src.n - 16)
+}
