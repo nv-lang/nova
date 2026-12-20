@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left/right/7
+// EXPECT_STDOUT left/right/7
+// EXPECT_STDOUT in/out
+module standalone.d133_owned_field
+
+type Parcel consume {
+    consume data StringBuilder
+    number int
+}
+
+fn Parcel consume @finish() -> str {
+    ro s = @data.into_str()
+    consume @
+    s
+}
+
+type Bundle consume {
+    consume head Parcel
+    consume tail StringBuilder
+}
+
+fn Bundle consume @finish() -> str {
+    ro n = @head.number
+    ro a = @head.finish()
+    ro b = @tail.into_str()
+    consume @
+    "${a}/${b}/${n}"
+}
+
+fn parcel(text str) -> Parcel {
+    consume b = StringBuilder.new(cap: 8)
+    b.append(text)
+    Parcel { data: b, number: 7 }
+}
+
+fn bundle() -> Bundle {
+    consume b = StringBuilder.new(cap: 8)
+    b.append("right")
+    Bundle { head: parcel("left"), tail: b }
+}
+
+// Both arms discharge every leaf. Only the second still has a plain sibling.
+fn unpack(consume b Bundle, whole bool) -> str {
+    if whole {
+        b.finish()
+    } else {
+        consume first = b.head.data
+        ro a = first.into_str()
+        ro n = b.head.number
+        ro rest = b.tail.into_str()
+        "${a}/${rest}/${n}"
+    }
+}
+
+fn main() Io -> () {
+    println(unpack(bundle(), true))
+    println(unpack(bundle(), false))
+    consume p = parcel("out")
+    if true {
+        consume p = parcel("in")
+        print(p.data.into_str())
+    }
+    println("/${p.data.into_str()}")
+}

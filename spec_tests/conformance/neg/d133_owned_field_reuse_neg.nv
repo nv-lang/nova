@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D131
+module neg.d133_owned_field_reuse_neg
+
+type Parcel consume {
+    consume data StringBuilder
+    number int
+}
+
+fn Parcel consume @finish() -> str {
+    ro s = @data.into_str()
+    consume @
+    s
+}
+
+fn transfer(consume p Parcel) -> Parcel {
+    p.data.into_str()
+    // nova:expect D131
+    return p
+}
+
+fn take_twice(consume p Parcel) -> str {
+    consume first = p.data
+    first.into_str()
+    // nova:expect D131
+    p.data.into_str()
+}
+
+fn lost_on_one_arm(consume p Parcel, whole bool) -> int {
+    if whole { p.finish() } else { p.data.into_str() }
+    // nova:expect D131
+    p.number
+}
+
+fn main() {}

@@ -18,7 +18,7 @@ fn Checker mut @flow_begin_receiver(fd FnDef, at Node, mut fl ConsumeFlow) -> ()
     if pd.mode != ParamMode.ModeConsume { return }
     ro t = @concrete(pd.type_id)
     if !is_ty(t) { return }
-    @flow_own_fields(fl, "@", t, at, 0)
+    @flow_own_fields(fl, "@", t, at, 0 - 1)
     fl.fields = fl.owned_ty.len()
     flow_own(fl, "@", t, at)
     fl.recv_end_here = receiver_in_defining_module(@ctx, t, fd.handed_from)
@@ -79,15 +79,19 @@ fn Checker mut @flow_receiver_expr(e Node, mut fl ConsumeFlow, moved bool, force
         return fl.stopped
     }
     if k != NodeKind.SelfExpr { return false }
-    if moved {
-        for j in 0..fl.fields {
-            if fl.state[j] == VarState.VsLive { continue }
-            @flow_reject(e, "cannot transfer the receiver after moving one of its fields (D133)", fl)
-            return true
-        }
+    if !moved {
+        @flow_take(e, i, false, forced, fl)
+        if fl.stopped { return true }
+        @flow_require_intact(e, i, 0, fl.fields, false, fl)
+        return true
     }
-    @flow_take(e, i, moved, forced, fl)
-    if !moved || fl.stopped { return true }
+    for j in 0..fl.fields {
+        if fl.state[j] == VarState.VsLive { continue }
+        @flow_reject(e, "cannot transfer the receiver after moving one of its fields (D133)", fl)
+        return true
+    }
+    @flow_take(e, i, true, forced, fl)
+    if fl.stopped { return true }
     for j in 0..fl.fields { fl.state[j] = VarState.VsConsumed }
     true
 }

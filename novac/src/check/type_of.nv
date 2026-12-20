@@ -27,7 +27,7 @@ import ../sem.{literal_prim_of}
 import ../sem.{call_callee_text, is_expr_kind, leaf_text, leaf_kind, expr_leaf_name, subst_type, raw_vrow, no_vrow}
 import ../sem.{is_vrow, is_arg_node, arg_expr_of, arg_name_of}
 import ../types.{TyId, no_ty, is_ty}
-import ../sem.{decl_of_ty}
+import ../sem.{decl_of_ty, is_frow}
 import ../resolve.{FieldIndex}
 import ../sem.{option_payload, for_head_elem}
 import ../sem.{is_numeric_prim, is_float_prim}
@@ -182,37 +182,29 @@ fn typed_arg_class(e Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex)
     } else {
         // Not a call that returns its receiver: the shape decides below.
     }
-    // AN OWNED FIELD OF AN OWNED RECEIVER (D133, "Field-aware flow"): inside a
-    // `consume` method, `@body` of a field declared `consume body T` is the
-    // record's own obligation, and moving it out -- `@body.into_str()` -- is
-    // how the method closes the record (at its exit every `consume` field is
-    // Consumed). `field_class` lends a field as `mut` and nothing more; this
-    // is the one place a field hands over ownership. Refused by P14 until
-    // registry #1719 (novac's own emit_c.nv `@into_parts`).
+    // D133: a path is transferable only through owned fields of an owned root.
+    // The flow pass judges whole-record versus individual-field transfers.
     if owned_field_of_owned_recv(e, ctx, scope, chan, fres) { return ArgClass.ArgConsume }
     arg_class(e, scope)
 }
 
-/// Is `e` a field path rooted at `@` -- `@f`, `@f.g`, through parens -- whose
-/// every link is declared `consume` (D133), inside a method whose receiver is
-/// `consume`? Only such a place may move out (02-types.md, "Field-aware flow"
-/// and "Nested field paths": `@inner.tx.commit()`). A receiver that is `mut`
-/// keeps the field a `mut` place here: the D133 rotate pattern (consume, then
-/// rebind before the exit) needs the field's state tracked, which the flow
-/// does not do yet -- refused by P14, registry #1723.
+/// D133: the receiver of the consuming call may be a field. Its root can be
+/// the enclosing method's consuming receiver or a consuming binding.
+/// Every projected link must own its field. A mutable view is not an owner.
 fn owned_field_of_owned_recv(e Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex) -> bool {
     ro k = e.kind_of()
+    if k == NodeKind.Name { return class_of_binding(expr_leaf_name(e), scope) == ArgClass.ArgConsume }
     if k == NodeKind.Paren { return owned_field_of_owned_recv(branch_children(e)[1], ctx, scope, chan, fres) }
     ro kids = branch_children(e)
     if k == NodeKind.SelfField {
         if kids.len() < 2 || class_of_binding(RECV_BINDING, scope) != ArgClass.ArgConsume { return false }
         ro owner = scope.type_of_name(RECV_BINDING)
-        return is_ty(owner) && fres.field_is_owned(ctx.fields, owner, leaf_text(kids[1]))
+        return is_ty(owner) && is_frow(fres.owned_field_row(ctx.fields, owner, leaf_text(kids[1])))
     }
     if k != NodeKind.FieldAccess || kids.len() < 3 { return false }
     if !owned_field_of_owned_recv(kids[0], ctx, scope, chan, fres) { return false }
     ro owner = chan.type_if_known(kids[0].id_of())
-    is_ty(owner) && fres.field_is_owned(ctx.fields, owner, leaf_text(kids[2]))
+    is_ty(owner) && is_frow(fres.owned_field_row(ctx.fields, owner, leaf_text(kids[2])))
 }
 
 /// The RECEIVER expression of a method call whose decided callee returns its
@@ -430,7 +422,7 @@ fn cast_target_of(e Node, ctx Ctx) -> TyId {
     }
     if !is_ty(found) {
         ice_at(
-            "novac/src/check/type_of.nv:432",
+            "novac/src/check/type_of.nv:424",
             "check: a cast whose target type the registry does not know reached the lattice")
     } else {
         // A type the registry holds: that is the cast's value type.
@@ -490,7 +482,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             return clos_t
         } else {
             ice_at(
-                "novac/src/check/type_of.nv:492",
+                "novac/src/check/type_of.nv:484",
                 "check: a closure literal without its context signature reached the lattice (E.11)")
         }
     }
@@ -560,7 +552,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             // name an earlier refusal bound with no type (`args_read_poisoned`).
             if args_read_poisoned(kids, 3, scope) { return no_ty() }
             ice_at(
-                "novac/src/check/type_of.nv:562",
+                "novac/src/check/type_of.nv:554",
                 "check: method call reached type_of with no decision in the channel (274.4 pass-order)")
         }
         return ctx.fns.rows[raw_row(chan.callee_of(nid).callable_row())].ret_id
@@ -665,7 +657,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 return type_of(branch_children(c)[1], ctx, scope, chan)
             }
         }
-        ice_at("novac/src/check/type_of.nv:668", "check: anonymous constructor without a spread")
+        ice_at("novac/src/check/type_of.nv:660", "check: anonymous constructor without a spread")
     }
     if k == NodeKind.IsTest {
         // A type test is a `bool` (D54); its legality was the walk's.
@@ -724,7 +716,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             Equal | NotEqual => { return ctx.prims.bool_id }
             AndAlso | OrElse => { return ctx.prims.bool_id }
             Range => { ice_at(
-                "novac/src/check/type_of.nv:726",
+                "novac/src/check/type_of.nv:718",
                 "check: a range is not an expression outside a for-head") }
             // Arithmetic AND the bitwise family: the operands' OWN numeric type,
             // decided below -- `u8 & 0x0F` is a `u8` (D405: one concrete integer
@@ -769,7 +761,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // returns before exprs.nv records this node's type -- the only road
         // here. Pinned by pipeline/handed_fields_test.nv and check_test.nv.
         ice_at(
-            "novac/src/check/type_of.nv:771",
+            "novac/src/check/type_of.nv:763",
             "check: binary arithmetic on non-numeric operands past check (#652 class)")
     }
     if k == NodeKind.MatchExpr {
@@ -799,7 +791,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 // unknown type travelled on, which is the same shape the
                 // sibling case below already refuses out loud.
                 ro at = arm_body_at(ak) ?? ice_at(
-                    "novac/src/check/type_of.nv:801",
+                    "novac/src/check/type_of.nv:793",
                     "check: a match arm with no body reached type_of")
                 // A BLOCK arm leaves through `return` and yields the match no
                 // value (274.5 wave B9): `no_ty()` is that answer, and the
@@ -855,7 +847,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // An INVARIANT (#700 triage 2026-09-30): a value `match` with no arms
         // is refused by `@type_match` (check/match_arms.nv, EMPTY_MATCH_MSG)
         // before its type is recorded. Pinned by check/check_test.nv.
-        ice_at("novac/src/check/type_of.nv:858", "check: match without arms past check")
+        ice_at("novac/src/check/type_of.nv:850", "check: match without arms past check")
     }
     if k == NodeKind.Call {
         // `size_of[T]()` (D216) is no row's call: the checker recorded its
@@ -918,7 +910,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             return sid
         }
         ro def = ctx.defs.def_of(cname) ?? ice_at(
-            "novac/src/check/type_of.nv:920",
+            "novac/src/check/type_of.nv:912",
             "check: call target not in the registry (#652 class)")
         if DefFn(decl_row) = def.target {
             // The ROW the checker resolved, when it recorded one: `defs` is
@@ -963,13 +955,13 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 // until V2b, when the rule made the case real.
                 CalleeFn(row) => ctx.fns.rows[raw_row(row)].ret_id
                 CalleeVariant(_) => ice_at(
-                    "novac/src/check/type_of.nv:965",
+                    "novac/src/check/type_of.nv:957",
                     "check: a type in call position recorded as a variant construction")
                 CalleeSynthDisplay(_) => ice_at(
-                    "novac/src/check/type_of.nv:968",
+                    "novac/src/check/type_of.nv:960",
                     "check: a type in call position recorded as a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, never on a call")
                 CalleeEffectOp(_) => ice_at(
-                    "novac/src/check/type_of.nv:971",
+                    "novac/src/check/type_of.nv:963",
                     "check: a type in call position recorded as an effect operation -- an operation's head is an EFFECT, never a type in call position")
                 // A LOCAL fn callee (door A) whose name shadows a declared
                 // type: the early read above answers first, so this arm is
@@ -981,11 +973,11 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // Nothing recorded: the form was refused (a record's positional
         // construction, a wrong arity), and a refused node has no type.
         ice_at(
-            "novac/src/check/type_of.nv:983",
+            "novac/src/check/type_of.nv:975",
             "check: a type in call position with no construction recorded -- the refusal should have stopped this walk")
     }
     ice_at(
-        "novac/src/check/type_of.nv:987",
+        "novac/src/check/type_of.nv:979",
         "check: expression kind without a type rule — no silent int default (#652 class)")
 }
 

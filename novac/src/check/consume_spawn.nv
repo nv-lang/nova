@@ -109,7 +109,8 @@ export fn Checker mut @flow_spawn_consume(st Node, mut fl ConsumeFlow) -> () {
             } else {
                 // Owned on every path: it moves below.
             }
-            fl.state[idx] = VarState.VsConsumed
+            @flow_move_whole(n, idx, fl)
+            if fl.stopped { return }
             if fl.auto_at[idx] >= 0 && is_node(n.id_of()) {
                 // The move sets the parent's drop flag (D432 s5), read where
                 // the binding's cleanup is conditional; the emitter sets it
@@ -135,7 +136,7 @@ export fn Checker mut @flow_spawn_consume(st Node, mut fl ConsumeFlow) -> () {
     for i in 0..leaves.len() {
         if !is_ty(moved_tys[i]) { continue }
         flow_own(fl, expr_leaf_name(leaves[i]), moved_tys[i], leaves[i])
-        flow_mark_auto(fl, leaves[i])
+        @flow_mark_auto(fl, leaves[i])
     }
     fl.child_marks.push(mark)
     ro was_dead = fl.dead

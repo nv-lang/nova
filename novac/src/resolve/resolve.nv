@@ -39,7 +39,7 @@ import ../names.{NameTable, NamespaceId}
 import ../builtins.{ENTRY_FN, TypeKind, is_derived_proto}
 import ../types.{TyId, is_ty, Interner}
 import ../sem.{FnTable, FnDef, FnRow, raw_row, no_row, Ctx, ProtoSig, ArgSpec, CallForm, bind_fault, ParamMode}
-import ../sem.{SafetyMarks, no_marks, FieldTable, FieldRow, raw_frow, is_frow}
+import ../sem.{SafetyMarks, no_marks, FieldTable, FieldRow, raw_frow, is_frow, no_frow}
 import ../sem.{bind_slot_of, mode_admits, type_admits, lit_admits, slot_binding_in}
 import ../sem.{form_reaches_owner}
 import ../sem.{ty_source_name, decl_of_ty, gate_names}
@@ -411,19 +411,19 @@ export fn FieldIndex @field_is_ro(fields FieldTable, owner_id TyId, fname str) -
     false
 }
 
-/// Is `owner_id`.`fname` declared `consume` (`consume f T`, D133) -- the record
-/// holds the field's obligation? Tolerant like `field_is_ro`: an unknown field
-/// answers false, and the field door names it. Asked by the P14 class door
-/// (check/type_of.nv) for a field of an owned receiver.
+/// Which declared consuming field does this projection name? The P14
+/// ownership check and the D133 flow walk share this row. An unknown
+/// field or a borrowed field carries no obligation. The ordinary field
+/// check diagnoses a name that the record does not declare.
 #realtime nogc
-export fn FieldIndex @field_is_owned(fields FieldTable, owner_id TyId, fname str) -> bool {
+export fn FieldIndex @owned_field_row(fields FieldTable, owner_id TyId, fname str) -> FieldRow {
     mut r = FieldRow(@names.find(fname))
     while is_frow(r) {
         ro fd = fields.rows[raw_frow(r)]
-        if fd.owner_id == owner_id { return fd.owned }
+        if fd.owner_id == owner_id { return if fd.owned { r } else { no_frow() } }
         r = @next[raw_frow(r)]
     }
-    false
+    no_frow()
 }
 
 /// D493: a field and its safety contract have the same owner.

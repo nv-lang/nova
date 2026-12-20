@@ -22,13 +22,13 @@ import ../sem.{branch_children, expr_leaf_name, ty_source_name, leaf_kind, is_co
 import ../sem.{iflet_body_at, iflet_else_at, arm_body_at, loop_ctl_is_break}
 import ../builtins.{is_true_literal}
 import ../lex.{TokenKind}
-import ../sem.{pattern_mode_word}
+import ../sem.{pattern_mode_word, is_frow}
 
 /// D133-not-consumed at an EXIT POINT: the value is still owned, on every path or on
 /// some, when `exit` leaves its scope.
 fn exit_not_consumed_msg(name str, ty str, how str, exit str, partly bool) -> str {
     ro state = if partly { "is consumed on only some paths" } else { "is still owned" }
-    "`${name}` (type `${ty}`) ${state} when ${exit} leaves its scope -- consume it first: ${how}, return it, or pass it to a `consume` parameter (D133)"
+    "`${name}` (type `${ty}`) ${state} when ${exit} leaves its scope -- consume it first: ${how}, return it, or pass it to a `consume` parameter (D133-not-consumed)"
 }
 
 /// The kinds whose arms are JOINED: every arm starts from the same state.
@@ -53,9 +53,8 @@ fn Checker mut @flow_exit(mut fl ConsumeFlow, mark int, at Node, exit str) -> ()
         // A loop's `break` or `continue`: it leaves an iteration, not the method.
     }
     for i in past_fields(fl, mark)..fl.owned_ty.len() {
-        if fl.nm[i] == "@" { continue }
+        if fl.nm[i] == "@" || local_obligation_closed(fl, i) { continue }
         if !@is_owned_kind(fl.kinds, fl.owned_ty[i]) { continue }
-        if fl.state[i] == VarState.VsConsumed { continue }
         if fl.auto_at[i] >= 0 {
             // An affine value is cleaned at this exit (D432).
             @flow_settle_auto(fl, i)
@@ -600,6 +599,7 @@ fn flow_join(mut joined []VarState, st []VarState, paths int) -> () {
 /// Forget every entry from `mark` on -- the values a scope bound -- and let each
 /// name mean its latest entry before it again (a scope may have shadowed one).
 fn flow_drop_from(mut fl ConsumeFlow, mark int) -> () {
+    fl.paths.truncate(mark)
     fl.nm.truncate(mark)
     fl.owned_ty.truncate(mark)
     fl.at.truncate(mark)
@@ -608,5 +608,8 @@ fn flow_drop_from(mut fl ConsumeFlow, mark int) -> () {
     fl.auto_at.truncate(mark)
     fl.origin.truncate(mark)
     fl.names.clear()
-    for i in 0..mark { fl.names.put(fl.nm[i], i) }
+    for i in 0..mark {
+        if is_frow(fl.paths[i].field) { continue }
+        fl.names.put(fl.nm[i], i)
+    }
 }

@@ -25,7 +25,7 @@ module novac.check
 import ../tree.{Node, NodeKind, is_node}
 import ../lex.{TokenKind}
 import ../sem.{branch_children, leaf_text, file_decls, ty_source_name, binder_text}
-import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow, pattern_mode_word}
+import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow, FieldRow, pattern_mode_word}
 import ../sem.{decl_index_of_ty, first_ident_of}
 import ../sem.{FnRow, ParamMode, decl_fn_row, raw_row, no_row}
 import ../types.{TyId, no_ty, is_ty}
@@ -274,6 +274,7 @@ fn Checker mut @flow_own_binders(p Node, marked bool, mut fl ConsumeFlow) -> () 
         }
         flow_own(fl, name, t, p)
         fl.loose[fl.loose.len() - 1] = !marked
+        if marked { @flow_local_fields(fl) } else { return }
         return
     } else {
         // A structural pattern, or one with a mode word: its parts below.
@@ -429,34 +430,49 @@ fn field_part_consumed_msg(path str, gone str, maybe bool) -> str {
 /// being must-consume, not by its marker alone: a marker on a type that carries
 /// nothing is refused once by `@check_field_markers` (D133-marker-on-non-consume),
 /// and an obligation seeded from it would be judged again at every exit -- a second
-/// refusal for one cause (`must_consume/neg_25`). A record holds itself only
-/// through an indirection, which owns nothing here; the depth bound keeps a
-/// malformed table from walking forever.
-fn Checker mut @flow_own_fields(mut fl ConsumeFlow, prefix str, t TyId, at Node, depth int) -> () {
-    if depth >= 8 || decl_index_of_ty(@ctx, t) < 0 { return }
+/// refusal for one cause (`must_consume/neg_25`). Stop a cycle on its current
+/// path, without truncating distinct records at an arbitrary depth.
+fn Checker mut @flow_own_fields(mut fl ConsumeFlow, prefix str, t TyId, at Node, root int) -> () {
+    mut ancestors = []TyId.new()
+    @flow_project_fields(fl, prefix, t, at, root, root, ancestors)
+}
+
+/// A preorder traversal keeps each record's descendants contiguous in every flow snapshot.
+fn Checker mut @flow_project_fields(mut fl ConsumeFlow, prefix str, t TyId, at Node, root int,
+                                   parent_slot int, mut ancestors []TyId) -> () {
+    if decl_index_of_ty(@ctx, t) < 0 || is_kind_of(ancestors, t) { return }
     ro range = match field_range_of(decl_of_ty(@ctx, t)) {
         Some(r) => r
         // SILENT-OK: a sum or an opaque type has no fields to own.
         None => return
     }
+    ancestors.push(t)
     for j in 0..range.1 {
         ro fd = @ctx.fields.rows[raw_frow(range.0) + j]
         if !fd.owned || !@is_owned_kind(fl.kinds, fd.type_id) { continue }
         ro path = "${prefix}.${fd.name}"
-        flow_own(fl, path, fd.type_id, at)
-        @flow_own_fields(fl, path, fd.type_id, at, depth + 1)
+        ro slot = fl.nm.len()
+        ro step = MovePath { root, parent_slot, field: FieldRow(raw_frow(range.0) + j) }
+        flow_register(fl, path, fd.type_id, at, step)
+        @flow_project_fields(fl, path, fd.type_id, at, root, slot, ancestors)
     }
+    ro _ = ancestors.pop()
 }
 
-/// The entry of the receiver's field path `e` names (`@body`, `@inner.body`), or -1
-/// when `e` is no such path or the receiver does not own it.
-fn field_slot_of(e Node, fl ConsumeFlow) -> int {
-    ro path = field_path_of(e)
-    if path == "" { return 0 - 1 }
-    for i in 0..fl.fields {
-        if fl.nm[i] == path { return i }
+/// Resolve the root in the active scope, then follow declared field links.
+/// Comparing slot identities also distinguishes fields in shadowing records.
+fn Checker @field_slot_of(e Node, fl ConsumeFlow) -> int {
+    ro k = e.kind_of()
+    if k == NodeKind.Name { return local_flow_slot(fl, binding_name_of(e)) }
+    ro kids = branch_children(e)
+    if k == NodeKind.Paren && kids.len() >= 2 { return @field_slot_of(kids[1], fl) }
+    if k == NodeKind.SelfField && kids.len() >= 2 && kids[1].kind_of() == NodeKind.LeafNode {
+        return @field_child_slot(fl, -1, leaf_text(kids[1]))
     }
-    0 - 1
+    if k != NodeKind.FieldAccess || kids.len() < 3 || kids[2].kind_of() != NodeKind.LeafNode { return 0 - 1 }
+    ro base = @field_slot_of(kids[0], fl)
+    if base < 0 { return 0 - 1 }
+    @field_child_slot(fl, base, leaf_text(kids[2]))
 }
 
 /// The path a field place of `@` spells -- `@.body`, `@.inner.body` -- or "" when
@@ -480,21 +496,24 @@ fn field_path_of(e Node, locals bool = false) -> str {
 /// Is path `p` the path `outer` or one inside it (`@.inner.tx` within `@.inner`)?
 fn path_within(p str, outer str) -> bool => p == outer || p.starts_with("${outer}.")
 
-/// One use of the receiver's field path, entry `slot`, at `e`. Gone already -- the
-/// path itself or a field that holds it -- is D131; MOVING it out is refused as well
-/// when a field inside it is gone. A move consumes the path; the paths below it
-/// are then read as gone through it (`path_within`).
-fn Checker mut @flow_field_use(e Node, slot int, moved bool, mut fl ConsumeFlow) -> () {
+/// One use of an owned field path, entry `slot`, at `e`. Gone already -- the
+/// path itself or a field that holds it -- is D131. A whole move or view
+/// also requires intact descendants. A move consumes the path. Its descendants
+/// are then read as gone through it (`path_in_record`).
+fn Checker mut @flow_field_use(e Node, slot int, moved bool, whole bool, mut fl ConsumeFlow) -> () {
     ro path = fl.nm[slot]
-    for j in 0..fl.fields {
+    ro root = fl.paths[slot].root
+    ro first = root + 1
+    ro end = if root < 0 { fl.fields } else { local_end(fl, root) }
+    for j in first..end {
         if fl.state[j] == VarState.VsLive { continue }
         ro other = fl.nm[j]
         ro maybe = fl.state[j] == VarState.VsMaybe
-        if path_within(path, other) {
+        if path_in_record(fl, slot, j) {
             @flow_reject(e, field_used_after_consume_msg(path, other, maybe), fl)
             return
-        } else if moved && path_within(other, path) {
-            @flow_reject(e, field_part_consumed_msg(path, other, maybe), fl)
+        } else if whole && path_in_record(fl, j, slot) {
+            @flow_reject(e, field_incomplete_msg(path, other, maybe, moved), fl)
             return
         } else {
             // Another field: no bearing on this one.
@@ -502,15 +521,15 @@ fn Checker mut @flow_field_use(e Node, slot int, moved bool, mut fl ConsumeFlow)
     }
     if !moved {
         // Read in place: still owned.
-    } else if fl.depth > 0 {
+    } else if fl.depth > 0 && (root < 0 || !spawn_child_owns(root, fl)) {
         @flow_stop(e, "consumed inside a `with`, a `spawn`, a handler or an assignment", fl)
     } else {
         // The move takes the paths below it too (they follow it, `@flow_own_fields`):
         // each path then carries its own state, and an exit judges them one by one
         // (`@flow_close_record`) -- a join keeps "`@inner` moved on one path,
         // `@inner.body` on the other" as two closed paths, not two maybes.
-        for j in slot..fl.fields {
-            if path_within(fl.nm[j], path) { fl.state[j] = VarState.VsConsumed } else { continue }
+        for j in slot..end {
+            if path_in_record(fl, j, slot) { fl.state[j] = VarState.VsConsumed } else { continue }
         }
     }
 }
@@ -519,7 +538,7 @@ fn Checker mut @flow_field_use(e Node, slot int, moved bool, mut fl ConsumeFlow)
 /// `when` -- "this `consume` method ends", or the exit leaving it.
 fn field_not_closed_msg(path str, ty str, how str, when str, partly bool) -> str {
     ro state = if partly { "is consumed on only some paths" } else { "is still owned" }
-    "the field `${path}` (type `${ty}`) ${state} when ${when} -- a `consume` method closes its record (D133 \"Field-aware flow\"): ${how}, return it, or pass it to a `consume` parameter first"
+    "the field `${path}` (type `${ty}`) ${state} when ${when} -- a `consume` method closes its record (D133 \"Field-aware flow\"): ${how}, return it, or pass it to a `consume` parameter first (D133-not-consumed)"
 }
 
 /// An exit of a `consume` method CLOSES ITS RECORD (D133 "Field-aware flow": at the exit
@@ -543,9 +562,8 @@ fn Checker mut @flow_close_record(mut fl ConsumeFlow, at Node, when str) -> () {
 fn Checker mut @flow_close_fields(at Node, when str, mut fl ConsumeFlow) -> () {
     mut i = 0
     while i < fl.fields {
-        ro below = "${fl.nm[i]}."
         mut stop = i + 1
-        while stop < fl.fields && fl.nm[stop].starts_with(below) { stop += 1 }
+        while stop < fl.fields && path_in_record(fl, stop, i) { stop += 1 }
         mut leaves = 0
         mut closed = 0
         mut partly = false
@@ -555,8 +573,7 @@ fn Checker mut @flow_close_fields(at Node, when str, mut fl ConsumeFlow) -> () {
             } else {
                 // Live or Consumed on every path.
             }
-            ro leaf = j + 1 >= stop || !fl.nm[j + 1].starts_with("${fl.nm[j]}.")
-            if !leaf { continue }
+            if !path_is_leaf(fl, j, stop) { continue }
             leaves += 1
             if fl.state[j] == VarState.VsConsumed { closed += 1 } else { continue }
         }

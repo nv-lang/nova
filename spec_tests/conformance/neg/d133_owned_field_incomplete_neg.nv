@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.d133_owned_field_incomplete_neg
+
+type Parcel consume {
+    consume left StringBuilder
+    consume right StringBuilder
+}
+
+fn Parcel consume @finish() -> () {
+    @left.into_str()
+    @right.into_str()
+    consume @
+}
+
+// nova:expect D133-not-consumed
+fn incomplete(consume p Parcel, whole bool) -> () {
+    if whole { p.finish() } else { p.left.into_str() }
+}
+
+fn main() {}

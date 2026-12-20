@@ -50,6 +50,7 @@ type ConsumeFlow {
     origin []Node /// per entry: what bound it -- the `consume x = e` statement, the function for a parameter -- the key an exit's cleanup names it by
     recv_end_here bool /// whether this method may explicitly end its receiver
     recv_required bool /// whether every method exit must transfer or end its receiver
+    paths []MovePath /// parent and owning root of each binding or projected field
     fields int /// how many LEADING entries are field paths of a `consume` receiver (`@.f1.f2`, D133 "Field-aware flow"): judged at each use, and at each exit of the method as one record (`@flow_close_record`), never by a scope's own end
     autos AutoCleanups /// the file's affine types (D432)
     fn_effects []str /// the effects the walked function declares -- an auto-cleanup's must be among them in an exported one (D432 s1 amendment)
@@ -79,11 +80,11 @@ type VarState enum
 
 /// D133-not-consumed, worded like the oracle's: the name, the type, the ways out.
 fn not_consumed_msg(name str, ty str, how str) -> str =>
-    "`${name}` (type `${ty}`) is not consumed before the end of its scope -- ${how}, return it, or pass it to a `consume` parameter (D133)"
+    "`${name}` (type `${ty}`) is not consumed before the end of its scope -- ${how}, return it, or pass it to a `consume` parameter (D133-not-consumed)"
 
 /// D133-not-consumed on PART of the paths: the arms of a branch disagreed.
 fn partly_consumed_msg(name str, ty str, how str) -> str =>
-    "`${name}` (type `${ty}`) is consumed on only some paths before the end of its scope -- every path must ${how}, return it, or pass it to a `consume` parameter (D133)"
+    "`${name}` (type `${ty}`) is consumed on only some paths before the end of its scope -- every path must ${how}, return it, or pass it to a `consume` parameter (D133-not-consumed)"
 
 /// D131 after a join: the value may be gone already.
 fn maybe_consumed_msg(name str) -> str =>
@@ -216,8 +217,7 @@ fn is_kind_of(kinds []TyId, t TyId) -> bool {
 }
 
 /// One function: its `consume` parameters of a must-consume type are owned from the
-/// start (the receiver of a `consume` method is the consumption itself, so `@` is not
-/// tracked), its body is walked, and whatever is still owned at its end is refused.
+/// start. Walk its body and judge all outstanding obligations at every exit.
 fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool) -> () {
     // SILENT-OK: a generic body is walked per INSTANCE (`@check_consume_flow_instance`), as it is typed.
     if @is_generic_decl(f) && @substs.len() == 0 { return }
@@ -238,7 +238,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
                            depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []VarState.new(), brk_paths: 0,
                            cont: []VarState.new(), cont_paths: 0, forced: false, scope_call: f,
                            scope_ok: false, child_depth: 0, child_marks: []int.new(), stopped: false,
-                           recv_end_here: false, recv_required: false, fields: 0 }
+                           recv_end_here: false, recv_required: false, fields: 0, paths: []MovePath.new() }
     @flow_begin_receiver(fd, fk[0], fl)
     ro first = if fd.has_recv { 1 } else { 0 }
     for p in first..fd.param_cnt {
@@ -248,7 +248,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
             flow_own(fl, pd.name, pt, fk[0])
             // D432 rev-2: a `consume` parameter of an affine type is cleaned as a
             // binding is; its key is the function itself.
-            flow_mark_auto(fl, f)
+            @flow_mark_auto(fl, f)
         } else {
             // A view, a `mut` view, or no must-consume type: nothing owned.
         }
@@ -299,7 +299,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
 /// next pass would say it again).
 fn Checker mut @flow_scope_end(mut fl ConsumeFlow, mark int, site Node) -> () {
     for i in past_fields(fl, mark)..fl.owned_ty.len() {
-        if fl.nm[i] == "@" { continue }
+        if fl.nm[i] == "@" || local_obligation_closed(fl, i) { continue }
         ro t = fl.owned_ty[i]
         if !@is_owned_kind(fl.kinds, t) { continue }
         if fl.auto_at[i] >= 0 {
@@ -376,26 +376,6 @@ fn Checker mut @flow_record_cleanups(mut fl ConsumeFlow, mark int, site Node) ->
         }
         i -= 1
     }
-}
-
-/// The entry just owned is AFFINE when its type is (D432) -- `origin` is what bound
-/// it, the key its cleanup names it by.
-fn flow_mark_auto(mut fl ConsumeFlow, origin Node) -> () {
-    ro last = fl.owned_ty.len() - 1
-    fl.auto_at[last] = auto_index_of(fl.autos, fl.owned_ty[last])
-    fl.origin[last] = origin
-}
-
-/// Own a new value: a fresh entry, and the name now means it.
-fn flow_own(mut fl ConsumeFlow, name str, t TyId, at Node) -> () {
-    fl.names.put(name, fl.owned_ty.len())
-    fl.nm.push(name)
-    fl.owned_ty.push(t)
-    fl.at.push(at)
-    fl.state.push(VarState.VsLive)
-    fl.loose.push(false)
-    fl.auto_at.push(0 - 1)
-    fl.origin.push(at)
 }
 
 /// A LANGUAGE error at `n`, and tracking stops: what follows is drawn from a state
@@ -504,7 +484,7 @@ fn Checker mut @flow_child(c Node, mut fl ConsumeFlow) -> () {
 /// obligation.
 fn flow_any_live(fl ConsumeFlow) -> bool {
     for i in fl.fields..fl.state.len() {
-        if fl.state[i] != VarState.VsConsumed { return true }
+        if !local_obligation_closed(fl, i) { return true }
     }
     false
 }
@@ -619,7 +599,7 @@ fn Checker mut @flow_bind(st Node, mut fl ConsumeFlow) -> () {
     if fl.stopped { return }
     flow_own(fl, leaf_text(kids[1]), it, kids[1])
     // A bare `consume x = e` of an affine type is cleaned where it is left (D432 s2).
-    flow_mark_auto(fl, st)
+    @flow_mark_auto(fl, st)
 }
 
 /// `consume (a, b) = e`, `ro (a, b) = e`: a destructuring binding. A must-consume
@@ -684,21 +664,21 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
         // Not a plain name: its parts below.
     }
     if @flow_receiver_expr(e, fl, moved, forced) { return }
-    if fl.fields > 0 && (k == NodeKind.SelfField || k == NodeKind.FieldAccess) {
-        // A field path the `consume` receiver owns (`@body`, `@inner.body`) is
-        // judged by its own entry; any other field is a place, below.
-        ro slot = field_slot_of(e, fl)
+    if fl.owned_ty.len() > 0 && (k == NodeKind.SelfField || k == NodeKind.FieldAccess) {
+        // An owned projection rooted in a local or a receiver has its own entry.
+        ro slot = @field_slot_of(e, fl)
         if slot >= 0 {
-            @flow_field_use(e, slot, moved, fl)
+            @flow_field_use(e, slot, moved, true, fl)
             return
         } else {
             // Not an owned field path.
         }
     } else {
-        // No receiver fields are tracked, or not a field.
+        // No paths are tracked, or not a field.
     }
     ro t = if is_node(e.id_of()) { @chan.type_if_known(e.id_of()) } else { no_ty() }
     ro owned = @is_owned_kind(fl.kinds, t)
+    if !owned && fl.owned_ty.len() > 0 && @flow_plain_projection(e, forced, fl) { return }
     // A call of a `-> @` method (D409) answers its RECEIVER: a place, not a fresh value.
     // A `-> @` call that MOVES continues its receiver's value (D409): the value moves
     // through the chain to its first link, judged there (`@flow_call`'s `chain`) --
@@ -781,6 +761,8 @@ fn Checker mut @flow_name(e Node, mut fl ConsumeFlow, moved bool, forced bool) -
     ro i = fl.names.find(expr_leaf_name(e))
     if i >= 0 {
         @flow_take(e, i, moved, forced, fl)
+        if fl.stopped || moved || fl.state[i] != VarState.VsLive { return }
+        @flow_require_intact(e, i, i + 1, local_end(fl, i), false, fl)
     } else if moved && is_node(e.id_of()) && !@chan.has_callee(e.id_of()) &&
               @is_owned_kind(fl.kinds, @chan.type_if_known(e.id_of())) {
         // (A name with a recorded callee is a bare VARIANT, `None`: a value, not a place.)
@@ -797,13 +779,20 @@ fn Checker mut @flow_take(e Node, i int, moved bool, forced bool, mut fl Consume
     if fl.state[i] == VarState.VsConsumed {
         @flow_reject(e, used_after_consume_msg(fl.nm[i]), fl)
     } else if fl.state[i] == VarState.VsMaybe {
-        @flow_reject(e, maybe_consumed_msg(fl.nm[i]), fl)
+        // A read does not change the path state. The independent obligation
+        // on the live arm must still be checked when the record leaves scope.
+        if !moved && local_end(fl, i) > i + 1 {
+            @reject_first_leaf_of([]Node.of(e), maybe_consumed_msg(fl.nm[i]))
+        } else {
+            @flow_reject(e, maybe_consumed_msg(fl.nm[i]), fl)
+        }
     } else if fl.loose[i] && !(moved && forced) {
         @flow_reject(e, pattern_required_msg(fl.nm[i], ty_source_name(@ctx, fl.owned_ty[i])), fl)
     } else if moved && fl.depth > 0 && !spawn_child_owns(i, fl) {
         @flow_stop(e, "consumed inside a `with`, a `spawn`, a handler or an assignment", fl)
     } else if moved {
-        fl.state[i] = VarState.VsConsumed
+        @flow_move_whole(e, i, fl)
+        if fl.stopped { return }
         // An affine binding's move sets its drop flag (D432 s5) -- read where the
         // binding is cleaned on some paths only, ignored elsewhere.
         if fl.auto_at[i] >= 0 && is_node(e.id_of()) {

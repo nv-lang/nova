@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: novac/src/check/consume_shapes.nv, the D133 receiver projection paths.
+// Role: close local record obligations at exits without reviving partially moved records.
+// Used by: check/consume_flow.nv and check/consume_paths.nv at moves and exits.
+// Guarded by: nova test spec_tests --filter d133_owned_field.
+
+module novac.check
+
+import ../types.{TyId}
+import ../sem.{FieldRow, no_frow, is_frow}
+import ../tree.{Node, NodeKind}
+import ../sem.{branch_children}
+
+/// Identity of a projection independent of the diagnostic's dotted spelling.
+type MovePath value {
+    root int /// index of the owning local, -1 for a binding or a receiver field
+    parent_slot int /// immediate prefix, -1 for a binding or a direct receiver field
+    field FieldRow /// declaration row, absent for an unprojected binding
+}
+
+/// The entry just owned is AFFINE when its type is (D432) -- `origin` is what bound
+/// it, the key its cleanup names it by.
+fn Checker mut @flow_mark_auto(mut fl ConsumeFlow, origin Node) -> () {
+    ro last = fl.owned_ty.len() - 1
+    fl.auto_at[last] = auto_index_of(fl.autos, fl.owned_ty[last])
+    fl.origin[last] = origin
+    if fl.auto_at[last] < 0 { @flow_local_fields(fl) } else { return }
+}
+
+/// Own a new value: a fresh entry, and the name now means it.
+fn flow_own(mut fl ConsumeFlow, name str, t TyId, at Node) -> () {
+    fl.names.put(name, fl.owned_ty.len())
+    flow_register(fl, name, t, at, MovePath { root: -1, parent_slot: -1, field: no_frow() })
+}
+
+/// Bindings enter the lexical name index. Projected fields are instead
+/// identified by the parent slot and the field declaration within that record.
+fn flow_register(mut fl ConsumeFlow, name str, t TyId, at Node, path MovePath) -> () {
+    fl.nm.push(name)
+    fl.paths.push(path)
+    fl.owned_ty.push(t)
+    fl.at.push(at)
+    fl.state.push(VarState.VsLive)
+    fl.loose.push(false)
+    fl.auto_at.push(0 - 1)
+    fl.origin.push(at)
+}
+
+/// Strictly linear locals own their declared fields. D432 drop flags remain
+/// attached to the whole affine value; it cannot be dismantled here.
+fn Checker mut @flow_local_fields(mut fl ConsumeFlow) -> () {
+    ro i = fl.owned_ty.len() - 1
+    @flow_own_fields(fl, fl.nm[i], fl.owned_ty[i], fl.at[i], i)
+}
+
+/// One past the projected entries for this binding, before later siblings or shadows.
+fn local_end(fl ConsumeFlow, root int) -> int {
+    mut end = root + 1
+    while end < fl.paths.len() && fl.paths[end].root == root { end += 1 }
+    end
+}
+
+/// In preorder a non-leaf's next entry is its first child.
+fn path_is_leaf(fl ConsumeFlow, i int, end int) -> bool =>
+    i + 1 >= end || fl.paths[i + 1].parent_slot != i
+
+/// A field is judged with its root. Only the leaves decide discharge at a
+/// join: one arm can move a record and another can empty all of its fields.
+/// The parent remains readable for plain siblings until the whole moves.
+fn local_obligation_closed(fl ConsumeFlow, i int) -> bool {
+    if fl.paths[i].root >= 0 || fl.state[i] == VarState.VsConsumed { return true }
+    ro end = local_end(fl, i)
+    if end == i + 1 { return false }
+    for j in i + 1..end {
+        if path_is_leaf(fl, j, end) && fl.state[j] != VarState.VsConsumed { return false }
+    }
+    true
+}
+
+/// A move as a unit needs every field intact. Once moved, every descendant
+/// is gone too, so both a later projection and a second whole move fail.
+fn Checker mut @flow_move_whole(e Node, i int, mut fl ConsumeFlow) -> () {
+    ro end = local_end(fl, i)
+    @flow_require_intact(e, i, i + 1, end, true, fl)
+    if fl.stopped { return }
+    for j in i..end { fl.state[j] = VarState.VsConsumed }
+}
+
+/// A view of the entire value can read any field, including a moved one.
+/// A projection onto a different field needs only its own prefix intact.
+fn Checker mut @flow_require_intact(e Node, i int, first int, end int, moved bool, mut fl ConsumeFlow) -> () {
+    for j in first..end {
+        if fl.state[j] == VarState.VsLive { continue }
+        ro msg = field_incomplete_msg(fl.nm[i], fl.nm[j], fl.state[j] == VarState.VsMaybe, moved)
+        @flow_reject(e, msg, fl)
+        return
+    }
+}
+
+/// Keep the move diagnostic for transfers. A view needs a distinct reason.
+fn field_incomplete_msg(path str, gone str, maybe bool, moved bool) -> str {
+    if moved { return field_part_consumed_msg(path, gone, maybe) }
+    ro how = if maybe { "possibly consumed" } else { "consumed" }
+    "cannot borrow `${path}` as a whole after its field `${gone}` was ${how} (D131, D133)"
+}
+
+/// Read through a plain field, without also borrowing its siblings.
+/// The path resolution only succeeds on names and field projections.
+fn Checker mut @flow_plain_projection(e Node, forced bool, mut fl ConsumeFlow) -> bool {
+    if e.kind_of() != NodeKind.FieldAccess { return false }
+    ro base = branch_children(e)[0]
+    ro slot = @field_slot_of(base, fl)
+    if slot < 0 { return false }
+    if is_frow(fl.paths[slot].field) {
+        @flow_field_use(base, slot, false, false, fl)
+    } else {
+        @flow_take(base, slot, false, forced, fl)
+    }
+    true
+}
+
+/// A branch or a loop may merge states, but the path identities never merge.
+fn path_in_record(fl ConsumeFlow, candidate int, outer int) -> bool {
+    mut at = candidate
+    while at >= outer {
+        if at == outer { return true }
+        at = fl.paths[at].parent_slot
+    }
+    false
+}
+
+/// The first field of a consuming receiver is registered before its root.
+/// A local's fields follow the binding, until the next local begins.
+fn Checker @field_child_slot(fl ConsumeFlow, parent_slot int, name str) -> int {
+    if parent_slot < 0 && fl.fields == 0 { return 0 - 1 }
+    ro owner_slot = if parent_slot < 0 { fl.fields } else { parent_slot }
+    ro owner = fl.owned_ty[owner_slot]
+    ro id = @fres.owned_field_row(@ctx.fields, owner, name)
+    if !is_frow(id) { return 0 - 1 }
+    ro first = parent_slot + 1
+    ro end = if parent_slot < fl.fields {
+        fl.fields
+    } else if fl.paths[parent_slot].root >= 0 {
+        local_end(fl, fl.paths[parent_slot].root)
+    } else {
+        local_end(fl, parent_slot)
+    }
+    for j in first..end {
+        if fl.paths[j].parent_slot == parent_slot && fl.paths[j].field == id { return j }
+    }
+    0 - 1
+}
+
+/// Only a lexical name is a key. An inner binding hides every path of an outer one.
+#realtime nogc
+fn local_flow_slot(fl ConsumeFlow, name str) -> int => fl.names.find(name)
