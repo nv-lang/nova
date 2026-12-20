@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 5
+module standalone.d61_lambda_record_parameter
+
+type Pt value { x int }
+
+type Geo effect {
+    fn x_of(p Pt) -> int
+}
+
+fn main() Io {
+    with Geo = |p| p.x + 2 {
+        println(Geo.x_of(Pt { x: 3 }))
+    }
+}

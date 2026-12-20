@@ -40,7 +40,7 @@ import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD, SUPERVI
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{param_type_at, ty_of_type_ref, call_callee_text}
-import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
+import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of, is_scalar_prim, decl_index_of_ty}
 import ../sem.{applied_args, subst_type, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -664,4 +664,17 @@ fn Checker mut @supervisor_exit(n Node) -> bool {
         if @supervisor_exit(child) { return true }
     }
     false
+}
+
+/// D61 and D133. The handler borrows an ordinary record or receives an
+/// inline value. Operations with ownership or pinned storage requirements
+/// cannot use this parameter convention.
+fn Checker @effect_param_carried(t TyId) -> bool {
+    if !is_ty(t) { return false }
+    if is_scalar_prim(@ctx.tys, t) { return true }
+    if @ctx.tys.kind_of(t) != TypeKind.TkRecord { return false }
+    ro i = decl_index_of_ty(@ctx, t)
+    if i < 0 { return false }
+    ro td = @ctx.types[i]
+    !td.must_consume && !td.copy_pinned
 }

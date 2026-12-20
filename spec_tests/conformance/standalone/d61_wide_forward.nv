@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 51
+// EXPECT_STDOUT 6
+module standalone.d61_wide_forward
+
+type Reader effect {
+    fn read(b Batch, node Counter) -> int
+}
+
+type Batch value { one int, two int, more Other }
+type Other value { three int, four int, five int, six int }
+type Counter { n int }
+
+fn main() Io {
+    ro b = Batch { one: 1, two: 2, more: Other { three: 3, four: 4, five: 5, six: 6 } }
+    mut counter = Counter { n: 21 }
+    ro h = effect Reader {
+        read(b Batch, node Counter) -> int {
+            ro first = b.one + b.two + b.more.three
+            ro last = b.more.four + b.more.five + b.more.six
+            first + last + node.n
+        }
+    }
+    println(h.read(b, counter))
+    counter.n = 30
+    with Reader = h {
+        println(Reader.read(b, counter))
+    }
+    println(b.more.six)
+}

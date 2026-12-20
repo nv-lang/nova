@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 102
+// EXPECT_STDOUT 2
+module standalone.d61_parameter_order
+
+type AVal value { v int }
+type BVal value { w int }
+
+type Mix effect {
+    fn tick() -> int
+    fn mix(a AVal, b BVal) -> int
+}
+
+fn main() Io {
+    mut n = 0
+    with Mix = effect Mix {
+        tick() -> int {
+            n += 1
+            n
+        }
+        mix(a AVal, b BVal) -> int => a.v * 100 + b.w
+    } {
+        println(Mix.mix(AVal { v: Mix.tick() }, BVal { w: Mix.tick() }))
+        println(n)
+    }
+}

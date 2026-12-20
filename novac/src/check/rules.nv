@@ -28,7 +28,7 @@ import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics
 import ../sem.{contains_call}
 import ../sem.{decl_of_ty, decl_name_at, DeclShape, RecordShape, shape_of_decl, shape_of_record_decl}
 import ../sem.{branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind, expr_leaf_name}
-import ../sem.{generic_bounds, effect_marker_of, is_int_prim, is_scalar_prim, c_ident, effect_op_dispatcher_c}
+import ../sem.{generic_bounds, effect_marker_of, is_int_prim, c_ident, effect_op_dispatcher_c}
 import ../sem.{param_mode_at, ParamMode}
 import ../sem.{effect_slot_c, effect_vtable_c}
 import ../sem.{is_arg_node, is_collection_head}
@@ -584,12 +584,9 @@ fn Checker mut @report_if_misplaced_generics(kids []Node) -> () {
     }
 }
 
-/// The owner walk follows an operation's actuals into the installed body by
-/// position, so an ARGUMENT is proven when it is a scalar the C wire carries
-/// by value: `is_scalar_prim` reads the family off the one universe table
-/// (int of any width, f32/f64, bool, char, str). An aggregate, a slice or a
-/// pointer still has no transfer proof -- its refusal stays where it was.
-/// The RETURN stays `int`/`bool`/`()`: no heap value leaves a handler here.
+/// Local operations carry scalars and copyable records in the parameter
+/// positions. Results also travel through the direct interrupt dispatcher,
+/// which currently has scalar and unit result slots.
 fn Checker @native_effect(name str) -> bool {
     if !@owner_native && @chan.dedicated_rows.len() != 0 { return false }
     ro schema = match @ctx.effects.def_of(name) {
@@ -607,8 +604,7 @@ fn Checker @native_effect(name str) -> bool {
         ro op = @ctx.effects.ops[i]
         if !is_ty(op.ret_id) { return false }
         for j in 0..op.param_cnt {
-            ro ty = @ctx.effects.op_params[op.param_off + j]
-            if !is_ty(ty) || !is_scalar_prim(@ctx.tys, ty) { return false }
+            if !@effect_param_carried(@ctx.effects.op_params[op.param_off + j]) { return false }
         }
         if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
             !is_int_prim(@ctx.tys, op.ret_id) { return false }

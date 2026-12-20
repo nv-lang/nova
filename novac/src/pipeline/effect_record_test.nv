@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/pipeline/effect_record_test.nv -- local operation parameters.
+// Donor: D61 operation signatures, direct calls and handler selection.
+// Role: compile a handler declared before the record it reads. Check both kinds of call.
+// Used by: the module test runner.
+// Guarded by: check-novac-module-tests.sh and the D61 record fixtures.
+
+module novac.pipeline
+
+/// The two parameter types have identical fields but different declarations.
+fn record_op_program(arg str, direct bool) -> str {
+    ro op = "type Meter effect { fn read(p Point) -> int }\n"
+    ro records = "type Point value { n int }\ntype Other value { n int }\n"
+    ro start = "fn main() Io {\n    ro p = ${arg} { n: 9 }\n"
+    ro handler = "    ro h = effect Meter { read(p Point) -> int => p.n }\n"
+    ro installed = "    with Meter = h { println(Meter.read(p)) }\n"
+    ro use_op = if direct { "    println(h.read(p))\n" } else { installed }
+    "${op}${records}${start}${handler}${use_op}}\n"
+}
+
+test "D61, a record passed to an installed operation has its declared type" {
+    ro (os, _) = compile_to_c(record_op_program("Point", false), std_decls())
+    assert(os.len() == 0, messages(os))
+    ro (bad, _) = compile_to_c(record_op_program("Other", false), std_decls())
+    assert(bad.len() == 1, messages(bad))
+    ro m = bad[0].message
+    assert(m.contains("argument 1") && m.contains("`Other`") && m.contains("`Point`"), m)
+}
+
+test "D61, a direct call checks the same operation signature" {
+    ro (os, _) = compile_to_c(record_op_program("Point", true), std_decls())
+    assert(os.len() == 0, messages(os))
+    ro (bad, _) = compile_to_c(record_op_program("Other", true), std_decls())
+    assert(bad.len() == 1, messages(bad))
+    ro m = bad[0].message
+    assert(m.contains("argument 1") && m.contains("`Other`") && m.contains("`Point`"), m)
+}

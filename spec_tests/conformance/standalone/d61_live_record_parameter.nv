@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 5
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 2
+module standalone.d61_live_record_parameter
+
+type Box { hits int }
+
+type Tap effect {
+    fn seen(b Box) -> int
+    fn label(b Box) -> int
+}
+
+fn main() Io {
+    mut b = Box { hits: 1 }
+    b.hits = b.hits + 4
+    with Tap = effect Tap {
+        seen(b Box) -> int => b.hits
+        label(b Box) -> int => b.hits * 2
+    } {
+        println(Tap.seen(b))
+        b.hits = b.hits - 3
+        println(Tap.label(b))
+        println(b.hits)
+    }
+}
