@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 0 7 7 12 7 3
+// Check the values on both sides of the module boundary.
+module p2604_callback_value.use_value
+
+import ./leaf
+
+fn accept_factory(f fn() -> fn() -> int) -> int {
+    ro callback = f()
+    callback()
+}
+
+fn main() Io -> () {
+    ro a = leaf.make()
+    ro b = leaf.make(task: leaf.seven())
+    ro c = leaf.need(leaf.seven())
+    ro d fn(int) -> int = leaf.add(7)
+    ro e = accept_factory(leaf.seven)
+    ro f = leaf.need(|| 3)
+    print("${a()} ${b()} ${c} ${d(5)} ${e} ${f}")
+}

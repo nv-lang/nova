@@ -27067,7 +27067,7 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(l) = literal {
             return Some(l.to_string());
         }
-        let found = self.infer_expr_type(expr, scope)?;
+        let found = self.fn_slot_value_type(expr, scope)?;
         if matches!(found, TypeRef::Func { .. }) || self.typeref_is_func_compatible(&found) {
             return None;
         }
@@ -27084,6 +27084,32 @@ impl<'a> TypeCheckCtx<'a> {
             _ => false,
         };
         certain.then(|| typeref_display(&found))
+    }
+
+    /// #2604: retain a factory's resolved signature at function-typed
+    /// positions. The ordinary scalar conversion drops Func. A chained
+    /// call consumes one callable layer per invocation, even across imports.
+    /// Do not change inference for unrelated expressions or overloads.
+    fn fn_slot_value_type(&self, expr: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
+        if let ExprKind::Call { func, .. } = &expr.kind {
+            if expr.id.is_set() {
+                if let Some(rt @ ResolvedType::Func { .. }) = self.resolved_types_buf.borrow().get(&expr.id) {
+                    if let Some(at) = self.call_return_decl_span.borrow().get(&expr.id) {
+                        if let Some(ty) = Self::callable_payload_type(rt, *at) {
+                            return Some(ty);
+                        }
+                    }
+                }
+            }
+            if matches!(func.kind, ExprKind::Call { .. }) {
+                if let Some(inner) = self.fn_slot_value_type(func, scope) {
+                    if let Some(Some(result)) = self.peel_func_return_depth(&inner, 0) {
+                        return Some(result);
+                    }
+                }
+            }
+        }
+        self.infer_expr_type(expr, scope)
     }
 
     fn typeref_is_func_compatible(&self, tr: &TypeRef) -> bool {
@@ -28472,10 +28498,12 @@ impl<'a> TypeCheckCtx<'a> {
         let fp_peeled = peel(fp);
         let provider = self.fn_alias_expand(ep_peeled, 0);
         let consumer = self.fn_alias_expand(fp_peeled, 0);
+        let from = provider.as_ref().unwrap_or(ep_peeled);
+        let to = consumer.as_ref().unwrap_or(fp_peeled);
         if let (
             TypeRef::Func { params: supplied, return_type: sr, .. },
             TypeRef::Func { params: required, return_type: rr, .. },
-        ) = (provider.as_ref().unwrap_or(ep_peeled), consumer.as_ref().unwrap_or(fp_peeled)) {
+        ) = (from, to) {
             if supplied.len() != required.len() {
                 return Some(Compat::Bad { found: found_display.to_owned() });
             }
@@ -28488,6 +28516,24 @@ impl<'a> TypeCheckCtx<'a> {
                 return self.protocol_flow(s, r, found_display, false, depth + 1);
             }
             return None;
+        }
+        // #2604: a returned function and a concrete scalar occupy different
+        // slots. Compare known nested leaves here, before Func collapses
+        // to Any. Keep literals, type variables and erased slots under
+        // the existing D497 item 7 rules.
+        let simple = |t: &TypeRef| {
+            let rt = ResolvedType::from_type_ref(t);
+            (is_prim_leaf_rt(&rt) || matches!(rt, ResolvedType::Unit)).then_some(rt)
+        };
+        let mismatch = match (from, to) {
+            (TypeRef::Func { .. }, t) | (t, TypeRef::Func { .. }) => simple(t).is_some(),
+            _ if depth > 0 => matches!(
+                (simple(from), simple(to)), (Some(a), Some(b)) if !cat_compatible_rt(&a, &b)
+            ),
+            _ => false,
+        };
+        if mismatch {
+            return Some(Compat::Bad { found: found_display.to_owned() });
         }
         match (proto(ep_peeled), proto(fp_peeled)) {
             (Some(exp_td), Some(found_td)) => {
@@ -28738,7 +28784,7 @@ impl<'a> TypeCheckCtx<'a> {
         let unverified = || isolation_required.then(|| Compat::FnDoor {
             msg: "[E_LOCK_SLOT_UNVERIFIED] this value lacks a verified isolation contract for the function slot".to_string(),
         });
-        let Some(found_tr) = self.infer_expr_type(expr, scope) else {
+        let Some(found_tr) = self.fn_slot_value_type(expr, scope) else {
             return unverified();
         };
         let found_peeled = peel(&found_tr);
