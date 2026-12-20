@@ -4,7 +4,9 @@
 //! including when the same caller invokes it again on other storage.
 
 use super::{field_type_of, typeref_named_base, FnFacts, FnSafety, PassBCtx, SeedCall, Tag};
-use crate::ast::{AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Module, ReceiverKind, Stmt, TypeRef};
+use crate::ast::{
+    ArrayElem, AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Module, ReceiverKind, Stmt, TypeRef,
+};
 use crate::diag::Span;
 use crate::types::lock_isolation::contracts::{std_allocation, std_copy};
 use std::collections::{HashMap, HashSet};
@@ -66,7 +68,7 @@ impl Results {
         if id.is_set() {
             if proof == Some(Storage::StringBytes) && std_copy(module, method).is_some() {
                 self.0.insert(id, Storage::FreshBuffer);
-            } else if record_literal(method) {
+            } else if library.records.contains(&method.span) {
                 self.0.insert(id, Storage::FreshRecord);
             } else if string_view(method, module) {
                 self.0.insert(id, Storage::StringBytes);
@@ -88,6 +90,7 @@ pub(super) struct Library<'a> {
     module: &'a Module,
     resolved: &'a HashMap<ExprId, Span>,
     allocators: [Option<Span>; 2],
+    records: HashSet<Span>,
 }
 
 impl<'a> Library<'a> {
@@ -113,7 +116,7 @@ impl<'a> Library<'a> {
                 seen[count] = true;
             }
         }
-        Self { module, resolved, allocators }
+        Self { module, resolved, allocators, records: record_factories(functions, resolved) }
     }
 
     fn allocated(&self, source: Producer) -> bool {
@@ -252,10 +255,54 @@ pub(super) fn unguarded_reason(facts: &FnFacts) -> &'static str {
     }
 }
 
-fn record_literal(factory: &FnDecl) -> bool {
-    let FnBody::Expr(result) = &factory.body else { return false };
-    let ExprKind::RecordLit { fields, .. } = &result.kind else { return false };
-    !fields.iter().any(|f| f.is_spread)
+// A return hidden inside a field initializer or an argument can bypass
+// the apparent result of an expression body. Only follow straight-line
+// construction. Side effects of the calls are judged by the usual edges.
+fn straight_line(e: &Expr) -> bool {
+    use ExprKind::*;
+    match &e.kind {
+        Ident(_) | Path(_) | SelfAccess | IntLit(_) | FloatLit(_) | StrLit(_) | HexBlobLit(_) | BoolLit(_)
+        | UnitLit | CharLit(_) | NullPtrLit => true,
+        Member { obj, .. } | TurboFish { base: obj, .. } | Unary { operand: obj, .. } | As(obj, _) => {
+            straight_line(obj)
+        }
+        Binary { left, right, .. } => straight_line(left) && straight_line(right),
+        RecordLit { fields, .. } => fields.iter().all(|f| !f.is_spread && f.value.as_ref().is_none_or(straight_line)),
+        TupleLit(items) => items.iter().all(straight_line),
+        ArrayLit(items) => items.iter().all(|v| matches!(v, ArrayElem::Item(item) if straight_line(item))),
+        Call { func, args, trailing: None } => straight_line(func) && args.iter().all(|a| straight_line(a.expr())),
+        _ => false,
+    }
+}
+
+// A direct call forwarding another factory's entire result preserves its
+// fresh outer record. Use only resolved free or static calls. Propagate
+// backwards from literals so an unresolved target or cycle proves nothing.
+fn record_factories(functions: &HashMap<Span, &FnDecl>, resolved: &HashMap<ExprId, Span>) -> HashSet<Span> {
+    let mut users = HashMap::<Span, Vec<Span>>::new();
+    let mut pending = Vec::new();
+    for fd in functions.values() {
+        let FnBody::Expr(e) = &fd.body else { continue };
+        match &e.kind {
+            ExprKind::RecordLit { .. } if straight_line(e) => pending.push(fd.span),
+            ExprKind::Call { .. } if e.id.is_set() => {
+                let Some(target) = resolved.get(&e.id).and_then(|id| functions.get(id)) else { continue };
+                if target.receiver.as_ref().is_none_or(|r| r.kind == ReceiverKind::Static) && straight_line(e) {
+                    users.entry(target.span).or_default().push(fd.span);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut records = HashSet::new();
+    while let Some(span) = pending.pop() {
+        if records.insert(span) {
+            if let Some(callers) = users.remove(&span) {
+                pending.extend(callers);
+            }
+        }
+    }
+    records
 }
 
 // A fresh record owns its top-level slots even when a field refers to

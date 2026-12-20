@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.p301_factory_forward_neg
+
+type Policy { mut limit int }
+fn Policy.build(limit int) -> Policy => { limit }
+fn Policy mut @set(n int) -> @ { @limit = n }
+fn borrow(mut p Policy) -> Policy => p
+fn relay(mut p Policy) -> Policy => borrow(p)
+fn indirect(mut p Policy) -> Policy => relay(p).set(1)
+
+fn reject(mut p Policy) {
+    supervised {
+        // nova:expect E_CONCURRENT_MUT_CAPTURE -- the mutable parameter belongs to the enclosing scope
+        spawn {
+            ro _ = Policy.build(1).set(2)
+            // nova:expect E_FIBER_UNSAFE_CALL -- forwarding the return of a callee does not erase aliases
+            ro _ = relay(p).set(3)
+            // nova:expect E_FIBER_UNSAFE_CALL -- the same receiver remains reachable through a helper
+            ro _ = indirect(p)
+        }
+    }
+}
+
+// An argument or field initializer can return from the factory first.
+fn via_arg(mut p Policy, use_old bool) -> Policy => Policy.build(if use_old { return p } else { 42 })
+fn via_field(mut p Policy, use_old bool) -> Policy => { limit: if use_old { return p } else { 42 } }
+
+fn reject_early(mut p Policy) {
+    supervised {
+        // nova:expect E_CONCURRENT_MUT_CAPTURE -- the mutable parameter belongs to the enclosing scope
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the call can be bypassed
+            ro _ = via_arg(p, true).set(1)
+            // nova:expect E_FIBER_UNSAFE_CALL -- so can allocation of the outer record
+            ro _ = via_field(p, true).set(1)
+        }
+    }
+}
