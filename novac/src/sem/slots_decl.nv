@@ -250,6 +250,9 @@ export fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
 /// bare head: a wrong type, not a refusal. Asked by `repr_of_decl` and by
 /// check's refusal of the form -- one answer for both.
 export fn repr_is_one_name(kids []Node) -> bool {
+    // D52: exactly one representation name inside the outer parentheses.
+    if kids.len() == 5 && kids[1].is_ident() && is_leaf_kind(kids[2], TokenKind.LParen) &&
+        kids[3].is_ident() && is_leaf_kind(kids[4], TokenKind.RParen) { return true }
     mut seen_name = false
     mut words = 0
     for c in kids {

@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+type Ticket(int)
+fn keep(t Ticket) -> Ticket => t
+fn main() Io {
+    println(keep(Ticket(42)))
+}

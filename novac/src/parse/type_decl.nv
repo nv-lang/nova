@@ -282,14 +282,11 @@ fn Cursor mut @type_decl() -> Node {
             @push_if(kids, TokenKind.Comma)
         }
         @push_expected(kids, TokenKind.RBrace)
-    } else if @peek() == TokenKind.LParen && @peek(skip: 1) == TokenKind.Star {
-        // A single positional POINTER is the representation of a NEWTYPE:
-        // `type Hnd(*())`, the opaque handle's parenthesised spelling (D214,
-        // D52 tuple newtype), and `type Buf(*u8)` beside the bare `type Buf *u8`.
-        // The pointer goes through the one type door; the delimiters are kept,
-        // so the declaration reads `[type Hnd ( * ( ) )]` and source positions
-        // stay lossless. Named record fields (`type Pair(x int, y int)`) and a
-        // single positional NON-pointer are not this branch.
+    } else if @peek() == TokenKind.LParen && (@peek(skip: 1) == TokenKind.Star ||
+                (kids.len() == 2 && @single_repr_name())) {
+        // D52/D214: one positional type is the representation of a newtype.
+        // Keep both delimiters. A field name followed by a type, a comma or
+        // a default must still reach the record parser below.
         kids.push(@take())
         kids.append(@type_ref())
         @push_expected(kids, TokenKind.RParen)
@@ -299,9 +296,7 @@ fn Cursor mut @type_decl() -> Node {
         // in one line and whose constructor is a CALL -- the same fields the
         // brace form declares, so it produces the SAME `Field` nodes and rides
         // the record path from here (plan 274.6 wave V2). Positional fields
-        // (`type Point(f64, f64)`) are NOT read here: the oracle cannot compile
-        // them from TWO components up -- registry #888, narrowed by the
-        // integrator, `type One(int)` DOES build -- so that form waits for V3;
+        // (`type Point(f64, f64)`) from two components up wait for V3 (#888);
         // a leaf where a field name belongs falls to the recovery bucket.
         kids.push(@take())
         while @peek() == TokenKind.Ident || @at_mode_word() {
@@ -509,4 +504,13 @@ fn Cursor mut @push_field_visibility(mut fk []Node) -> () {
     } else {
         // No modifier: the type's default visibility (D47, or D281's `priv`).
     }
+}
+
+/// At the opening parenthesis. Declaration markers are not representation
+/// names: the later declaration scan gives them a different meaning.
+fn Cursor @single_repr_name() -> bool {
+    if @peek(skip: 1) != TokenKind.Ident || @peek(skip: 2) != TokenKind.RParen { return false }
+    ro word = @peek_text(skip: 1)
+    word != ALIAS_MARKER && word != PROTOCOL_MARKER && word != VALUE_MARKER &&
+        word != SUM_MARKER && word != EFFECT_MARKER
 }
