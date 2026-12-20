@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR D131
+//
+// USE AFTER A LEAF WAS MOVED (registry 221.1 №2578; D131, D133 "Nested field
+// paths"). A leaf slot is consumed exactly once: the same leaf again, the
+// record that owns it, and anything below a record that moved whole are all
+// uses of a consumed value. Only a plain field of a record emptied by its
+// leaves stays readable.
+module neg.m2211_2578_empty_container_use_after_leaf_neg
+
+type Pad consume {
+    n int
+    consume body StringBuilder
+}
+
+fn Pad consume @finish() -> str {
+    ro s = @body.into_str()
+    consume @
+    s
+}
+
+fn sink(consume p Pad) -> () {
+    p.finish()
+}
+
+type Outer consume {
+    consume inner Pad
+    consume mid Mid
+    consume tag StringBuilder
+}
+
+type Mid consume {
+    m int
+    consume inner Pad
+    consume side StringBuilder
+}
+
+// The same leaf twice.
+fn Outer consume @leaf_twice() -> () {
+    @inner.body.into_str()
+    // nova:expect D131 -- `@inner.body` was moved on the previous line
+    @inner.body.into_str()
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+}
+
+// The leaf is gone, the record that owned it is not whole any more.
+fn Outer consume @record_after_leaf() -> () {
+    @inner.body.into_str()
+    // nova:expect D131 -- `@inner` lost its only consume leaf
+    @inner.finish()
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+}
+
+// The record moved whole: its leaf went with it.
+fn Outer consume @leaf_after_record() -> () {
+    @inner.finish()
+    // nova:expect D131 -- `@inner` moved whole on the previous line
+    @inner.body.into_str()
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+}
+
+// The record moved whole: so did its plain fields.
+fn Outer consume @plain_after_record() -> () {
+    @inner.finish()
+    // nova:expect D131 -- `@inner` moved whole on the previous line
+    ro n = @inner.n
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+}
+
+// A record moved whole two links up closes the leaf below it.
+fn Outer consume @leaf_under_record() -> () {
+    @mid.inner.finish()
+    // nova:expect D131 -- `@mid.inner` moved whole on the previous line
+    @mid.inner.body.into_str()
+    @mid.side.into_str()
+    @inner.finish()
+    @tag.into_str()
+    consume @
+}
+
+fn main() {}

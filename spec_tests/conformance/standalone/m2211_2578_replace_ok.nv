@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2 old:left old:right first:second
+// Plain fields have no obligation. Every replacement starts with fresh leaves.
+module standalone.m2211_2578_replace_ok
+
+type Session consume {
+    mut phase int
+    mut outbound []u8
+}
+
+fn Session consume @close() -> int {
+    if @phase == 1 {
+        @phase = 2
+    }
+    @outbound = []u8.new()
+    ro result = @phase
+    consume @
+    result
+}
+
+type Buffer consume { consume data StringBuilder }
+type Holder consume { consume inner Buffer }
+
+fn buf(s str) -> Buffer {
+    consume b = StringBuilder.new(cap: 8)
+    b.append(s)
+    Buffer { data: b }
+}
+
+fn Buffer consume @take() -> str {
+    ro s = @data.into_str()
+    consume @
+    s
+}
+
+fn Holder consume @replace(flag bool) -> str {
+    ro first = @inner.data.into_str()
+    if flag {
+        @inner = buf("left")
+    } else {
+        @inner = buf("right")
+    }
+    ro next = @inner.data.into_str()
+    consume @
+    "${first}:${next}"
+}
+
+fn rebound() -> str {
+    consume b = buf("first")
+    ro first = b.data.into_str()
+    consume b = buf("second")
+    ro second = b.take()
+    "${first}:${second}"
+}
+
+fn main() Io -> () {
+    consume s = Session { phase: 1, outbound: []u8.new() }
+    consume a = Holder { inner: buf("old") }
+    consume b = Holder { inner: buf("old") }
+    print("${s.close()} ${a.replace(true)} ${b.replace(false)} ${rebound()}")
+}

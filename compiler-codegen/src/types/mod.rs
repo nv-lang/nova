@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 /// enforcement (Ф.2). See `fiber_safety.rs`'s module doc for the full
 /// design and `docs/plans/238-fiber-memory-model.md`.
 mod receiver_ownership;
+mod places;
 mod fiber_safety;
 mod lock_isolation;
 mod fiber_transfer;
@@ -50445,11 +50446,11 @@ struct ConsumeCtx<'a> {
     /// читается РОВНО в `check_obligations_at_exit` — там, где раньше
     /// спрашивался транзиентный `arm_pattern_exit_check`.
     binding_origin: HashMap<String, BindingOrigin>,
-    /// Plan 100.1 (D133 / D5): состояние consume-полей receiver'а.
-    /// Ключ — имя поля (без "@."), значение — VarState.
-    /// Для consume-методов: поля должны быть Consumed на exit'е.
-    /// Для не-consume методов: consume-поля должны быть Live на exit'е.
-    field_states: HashMap<String, VarState>,
+    /// D133. Both borrowing and consuming methods track changes in
+    /// states, including sub-places. This set identifies the required roots.
+    receiver_fields: std::collections::BTreeSet<String>,
+    /// Control transfers collected by the first walk of the innermost loop.
+    loop_moves: Option<places::LoopMoves>,
     /// Plan 100.2 (D156): generic-параметры с `[T consume]` bound.
     /// Внутри тела функции, параметры с типами из этого набора
     /// трактуются как consume-obligations (strict-mode).
@@ -50601,7 +50602,8 @@ impl<'a> ConsumeCtx<'a> {
             all_declared_consume: HashSet::new(),
             binding_origin: HashMap::new(),
             consume_bound_names: HashSet::new(),
-            field_states: HashMap::new(),
+            receiver_fields: std::collections::BTreeSet::new(),
+            loop_moves: None,
             consume_bound_generics: HashSet::new(),
             view_params: HashSet::new(),
             consume_closures: HashMap::new(),
@@ -50705,6 +50707,8 @@ impl<'a> ConsumeCtx<'a> {
         // Свежий binding — не алиас (рвём прежнюю alias-связь при shadow).
         self.aliases.remove(name);
         self.states.insert(name.to_string(), VarState::Live);
+        self.forget_sub_places(&self.canonical(name));
+        self.forget_sub_places(name);
         match ty {
             Some(t) => { self.var_types.insert(name.to_string(), t); }
             None => { self.var_types.remove(name); }
@@ -50746,45 +50750,8 @@ impl<'a> ConsumeCtx<'a> {
 
     /// Использование переменной — проверка use-after-consume.
     fn use_var(&self, name: &str, span: Span, errors: &mut Vec<Diagnostic>) {
-        let canon = self.canonical(name);
-        match self.states.get(&canon) {
-            Some(VarState::Consumed(at)) => {
-                // Plan 214 (D429) R7: an implicit `#coerce` finalize insertion
-                // must name itself in the diagnostic ("потреблён неявной
-                // #coerce-финализацией `<method>` в вызове … (строка N)"),
-                // not the generic "значение потреблено здесь" note an
-                // EXPLICIT consuming call gets (the source already names
-                // itself there). Falls back to the generic note otherwise.
-                let note = match self.coerce_consumed_via.get(at) {
-                    Some(method) => format!(
-                        "потреблён неявной #coerce-финализацией `{method}()` в вызове \
-                         (D429 R7); для чтения без потребления используйте явный \
-                         view-метод вместо implicit-коэрсии"
-                    ),
-                    None => "значение потреблено здесь".to_string(),
-                };
-                errors.push(Diagnostic::new(
-                    format!(
-                        "использование потреблённой переменной `{}` (D131): \
-                         её значение отдано consume-вызовом и больше недоступно",
-                        name),
-                    span,
-                ).with_note_at(note, *at));
-            }
-            Some(VarState::MaybeConsumed(at)) => {
-                errors.push(Diagnostic::new(
-                    format!(
-                        "использование, возможно, потреблённой переменной `{}` \
-                         (D131): значение потребляется не на всех путях \
-                         выполнения — компилятор не может гарантировать, что \
-                         оно ещё доступно",
-                        name),
-                    span,
-                ).with_note_at(
-                    "значение потенциально потреблено здесь".to_string(), *at));
-            }
-            _ => {}
-        }
+        let ty = self.root_slot_type(name);
+        self.use_slot(&self.canonical(name), name, ty.as_deref(), span, errors);
     }
 
     /// Вывести тип значения `let`-binding'а (best-effort).
@@ -51447,14 +51414,11 @@ impl<'a> ConsumeCtx<'a> {
                 state,
                 Some(VarState::Live) | Some(VarState::MaybeConsumed(_))
             );
-            if !live {
+            let ty = self.var_types.get(&sh).or_else(|| self.var_types.get(&canon));
+            if !live || self.closed_on_all_paths(ty.map(String::as_str), &canon) {
                 continue;
             }
-            let ty = self.var_types.get(&sh)
-                .or_else(|| self.var_types.get(&canon))
-                .cloned()
-                .unwrap_or_default();
-            let ty_disp = if ty.is_empty() { "?".to_string() } else { ty };
+            let ty_disp = ty.map(String::as_str).unwrap_or("?");
             errors.push(crate::diag::Diagnostic::new(
                 format!(
                     "[E_REBIND_LIVE_CONSUME] `{sh}` (type `{ty}`) still carries an \
@@ -51579,6 +51543,16 @@ impl<'a> ConsumeCtx<'a> {
                     _ => ty,
                 }
             } else { ty };
+            // №2578 (D133 "empty container"): closed on every path -- moved
+            // whole, or emptied by its consume leaves -- is consumed at exit.
+            let closed = VarState::Consumed(exit_span);
+            let state = if matches!(state, Some(VarState::Live | VarState::MaybeConsumed(_)))
+                && self.closed_on_all_paths(Some(ty.as_str()), &canon)
+            {
+                Some(&closed)
+            } else {
+                state
+            };
             let cleanup_row_owned = if is_strict_generic { None }
                 else { self.lin_reg.cleanup_effects_for(&ty, full_ty) };
             let cleanup_row = cleanup_row_owned.as_ref();
@@ -51754,40 +51728,24 @@ impl<'a> ConsumeCtx<'a> {
 
     // ── Plan 100.1 (D133 / D5): field-state tracking ─────────────────────
 
-    /// Инициализировать состояние consume-поля receiver'а как Live.
     fn init_field_live(&mut self, field_name: &str) {
-        self.field_states.insert(field_name.to_string(), VarState::Live);
+        self.receiver_fields.insert(field_name.to_string());
+        self.states.insert(format!("@{field_name}"), VarState::Live);
     }
 
-    /// Пометить consume-поле как Consumed.
     fn mark_field_consumed(&mut self, field_name: &str, span: Span) {
-        if self.field_states.contains_key(field_name) {
-            if self.owner.is_some() {
-                self.states.insert(format!("@{field_name}"), VarState::Consumed(span));
-            } else {
-                self.field_states.insert(field_name.to_string(), VarState::Consumed(span));
-            }
+        if self.receiver_fields.contains(field_name) {
+            self.states.insert(format!("@{field_name}"), VarState::Consumed(span));
         }
     }
 
-    /// Пометить consume-поле как Live (после rebind через assign).
-    fn mark_field_live(&mut self, field_name: &str) {
-        if self.field_states.contains_key(field_name) {
-            if self.owner.is_some() {
-                self.states.insert(format!("@{field_name}"), VarState::Live);
-            } else {
-                self.field_states.insert(field_name.to_string(), VarState::Live);
-            }
-        }
-    }
-
-    /// Consuming methods use the path-sensitive receiver slots instead.
     fn check_borrowed_fields_at_exit(&self,
                              receiver_type: &str,
                              fn_name: &str,
                              errors: &mut Vec<Diagnostic>) {
-        for (field_name, state) in &self.field_states {
-            match state {
+        for field_name in &self.receiver_fields {
+            let ty = self.field_type(receiver_type, field_name);
+            match &self.place_state(ty.as_deref(), &format!("@{field_name}")) {
                 VarState::Consumed(at) => {
                     // Non-consume метод потребил поле без rebind.
                     errors.push(Diagnostic::new(
@@ -53726,11 +53684,30 @@ fn consume_join2(a: &VarState, b: &VarState) -> VarState {
 fn consume_join(saved: &HashMap<String, VarState>,
                 a: &HashMap<String, VarState>,
                 b: &HashMap<String, VarState>) -> HashMap<String, VarState> {
+    let live = VarState::Live;
+    let mut keys: Vec<&String> = saved.keys().chain(a.keys()).chain(b.keys()).collect();
+    keys.sort();
+    keys.dedup();
     let mut out = HashMap::new();
-    for (k, base) in saved {
-        let sa = a.get(k).unwrap_or(base);
-        let sb = b.get(k).unwrap_or(base);
-        out.insert(k.clone(), consume_join2(sa, sb));
+    for k in keys {
+        if !k.contains(places::SEP) && !saved.contains_key(k) {
+            continue;
+        }
+        // №2578: a leaf slot first written inside one branch is absent from
+        // the pre-branch basis (the untouched branch read the leaf Live); on
+        // an arm that moved an ancestor whole and never wrote the slot, the
+        // leaf went with that ancestor.
+        // Each arm is a complete snapshot. Replacing a record drops
+        // its old sub-places. A missing child now belongs to the new live
+        // value, unless the entire parent was moved on that arm.
+        let base = if k.contains(places::SEP) { &live } else { saved.get(k).unwrap_or(&live) };
+        let on_arm = |arm: &HashMap<String, VarState>| {
+            arm.get(k)
+                .cloned()
+                .or_else(|| ConsumeCtx::moved_with_ancestor(arm, k))
+                .unwrap_or_else(|| base.clone())
+        };
+        out.insert(k.clone(), consume_join2(&on_arm(a), &on_arm(b)));
     }
     out
 }
@@ -54993,6 +54970,7 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
                         // получает новый объект → live и сам по себе.
                         ctx.dissolve_alias_class(name);
                         ctx.aliases.remove(name);
+                        ctx.forget_sub_places(name);
                         ctx.states.insert(name.clone(), VarState::Live);
                     } else {
                         // compound `+=` и т.п. читают старое значение.
@@ -55001,36 +54979,10 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
                         ctx.states.insert(canon, VarState::Live);
                     }
                 }
-                // Plan 100.1 (D5.1): `@<field> = v` — field rebind.
-                // Если поле consume-типа и было Live → D133-assign-live-field.
-                // После assign — поле Live снова (rebind).
-                ExprKind::Member { obj, name: field_name }
-                    if matches!(obj.kind, ExprKind::SelfAccess)
-                        && matches!(op, AssignOp::Assign) =>
-                {
-                    // Plan 100.1 (D5.1): check: если поле было Live (полностью
-                    // не consumed, без частичного consume sub-fields) →
-                    // silent-overwrite error. MaybeConsumed = sub-field was
-                    // consumed (D5.2 nested pattern) → assign is OK (rebind).
-                    ctx.use_var("@", target.span, errors);
-                    let live = if ctx.owner.is_some() {
-                        matches!(ctx.states.get(&format!("@{field_name}")), Some(VarState::Live | VarState::MaybeConsumed(_)))
-                    } else {
-                        matches!(ctx.field_states.get(field_name), Some(VarState::Live))
-                    };
-                    if live {
-                        errors.push(Diagnostic::new(
-                            format!(
-                                "[D133-assign-live-field] присваивание в Live \
-                                 consume-поле `@.{}` без предшествующего consume — \
-                                 silent leak. Сначала consume: `@{}.<consume-method>()`, \
-                                 затем присвойте новое значение.",
-                                field_name, field_name),
-                            target.span,
-                        ));
+                ExprKind::Member { .. } if matches!(op, AssignOp::Assign) => {
+                    if !ctx.assign_receiver_place(target, errors) {
+                        consume_walk_expr(ctx, target, errors);
                     }
-                    // Rebind → поле Live снова (восстановлено независимо от предыдущего состояния).
-                    ctx.mark_field_live(field_name);
                 }
                 _ => consume_walk_expr(ctx, target, errors),
             }
@@ -55076,6 +55028,8 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
             if matches!(s, Stmt::Return { .. }) {
                 if let Some(v) = value { ctx.transfer_place(v, errors); }
                 ctx.receiver_exit(*span, errors);
+            } else {
+                ctx.record_loop_edge(true);
             }
         }
         Stmt::Throw { value, .. } => {
@@ -55083,7 +55037,8 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
             ctx.receiver_exit(value.span, errors);
         }
         Stmt::ConsumeReceiver(span) => ctx.end_receiver(*span, errors),
-        Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::Continue(_) => ctx.record_loop_edge(false),
+        Stmt::Reveal { .. } => {}
         // defer/errdefer/okdefer/defer-with-result исполняются на scope-exit.
         // Plan 100.4.5 (D162): тело walk'ается изолированно (use-after-consume
         // ловится, consume наружу не протекает), НО любой consume-call над
@@ -55686,45 +55641,17 @@ fn d157_scan_block(b: &Block, outer: &HashSet<String>, ctx: &ConsumeCtx, out: &m
     if let Some(t) = &b.trailing { d157_scan_expr(t, outer, ctx, out); }
 }
 
-/// Only a live outer binding can become newly consumed on a back edge.
-/// Downgrading an earlier move to MaybeConsumed would rearm D432 at exits
-/// inside and after the loop (#325, #2427).
-fn consumed_in_loop(
-    before: &HashMap<String, VarState>,
-    after: &HashMap<String, VarState>,
-) -> Vec<String> {
-    before.iter()
-        .filter(|(name, state)| matches!(state, VarState::Live)
-            && matches!(after.get(*name), Some(VarState::Consumed(_) | VarState::MaybeConsumed(_))))
-        .map(|(name, _)| name.clone())
-        .collect()
-}
-
-/// Walk тела цикла (for/while/loop) — пессимистично: переменная,
-/// потреблённая в теле, становится maybe-consumed (consume на 2-й
-/// итерации = use-after-consume).
+/// Probe the first iteration and join only reachable loop edges.
 fn consume_walk_loop(ctx: &mut ConsumeCtx, loop_vars: &[String],
                      body: &Block, errors: &mut Vec<Diagnostic>) {
     let pre = ctx.states.clone();
     // Pass 1 — обнаружить consume в теле (ошибки в throwaway sink).
     for v in loop_vars { ctx.declare(v, None); }
-    let mut throwaway: Vec<Diagnostic> = Vec::new();
-    consume_walk_block(ctx, body, &mut throwaway);
-    let consumed = consumed_in_loop(&pre, &ctx.states);
-    // Reset к pre, pre-mark consumed-в-теле как maybe-consumed.
-    ctx.states = pre.clone();
-    for k in &consumed {
-        ctx.states.insert(k.clone(), VarState::MaybeConsumed(body.span));
-    }
-    // Pass 2 — реальный walk (ошибки эмитятся).
+    let (head, exit) = ctx.probe_loop(&pre, body);
+    ctx.states = head;
     for v in loop_vars { ctx.declare(v, None); }
-    consume_walk_block(ctx, body, errors);
-    // Post-loop: цикл мог не выполниться ни разу → consumed-в-теле
-    // переменные maybe-consumed; ветка-локальные сбрасываются.
-    ctx.states = pre;
-    for k in &consumed {
-        ctx.states.insert(k.clone(), VarState::MaybeConsumed(body.span));
-    }
+    ctx.walk_iteration(body, errors);
+    ctx.states = exit;
 }
 
 /// Plan 100.2 (D156): `for consume x in iter { body }` semantics.
@@ -55748,22 +55675,15 @@ fn consume_walk_consume_for(
     for n in loop_var_names {
         ctx.declare_consume_binding(n, None, BindingOrigin::LoopVar);
     }
-    let mut throwaway: Vec<Diagnostic> = Vec::new();
-    consume_walk_block(ctx, body, &mut throwaway);
-    let outer_consumed = consumed_in_loop(&pre, &ctx.states);
-
-    // ── Reset for pass 2: restore + pessimistic outer-consumed ──
-    ctx.states = pre.clone();
-    for k in &outer_consumed {
-        ctx.states.insert(k.clone(), VarState::MaybeConsumed(body.span));
-    }
+    let (head, exit) = ctx.probe_loop(&pre, body);
+    ctx.states = head;
     ctx.consume_obligations = pre_obligations.clone();
 
     // ── Pass 2: real walk with error collection ──
     for n in loop_var_names {
         ctx.declare_consume_binding(n, None, BindingOrigin::LoopVar);
     }
-    consume_walk_block(ctx, body, errors);
+    ctx.walk_iteration(body, errors);
 
     // ── Check loop vars BEFORE resetting state ──
     let body_span = body.span;
@@ -55797,10 +55717,7 @@ fn consume_walk_consume_for(
     }
 
     // ── Post-loop: restore pre state with pessimistic outer-consumed ──
-    ctx.states = pre;
-    for k in &outer_consumed {
-        ctx.states.insert(k.clone(), VarState::MaybeConsumed(body.span));
-    }
+    ctx.states = exit;
 
     // Mark iter variable as Consumed after for-consume loop.
     // Pragmatic (D156): even early break → iter considered Consumed.
@@ -56679,6 +56596,14 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             // receiver is recognised as consumed (a `consume @json_as[T]()` method
             // otherwise left `resp` un-consumed → spurious D133-not-consumed).
             let func = func.unwrap_turbofish();
+            // №2578 (D133 empty container): `@a.b.m()` / `p.b.m()` -- a consuming
+            // call on a consume LEAF closes that leaf's slot, not its record's.
+            // The receiver expression, the arguments and every commit below
+            // are walked as before; the leaf is closed after all of them.
+            let leaf_call = match &func.kind {
+                ExprKind::Member { obj, name: method } => ctx.leaf_call(obj, method),
+                _ => None,
+            };
             match &func.kind {
                 // Method call: obj.method(args).
                 ExprKind::Member { obj, name: method } => {
@@ -57219,7 +57144,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         // Plan 100.1 (D5): `@field.method()` — field-level
                         // consume tracking. SelfAccess = `@`.
                         if matches!(inner_obj.kind, ExprKind::SelfAccess) {
-                            if ctx.owner.is_some() { consume_walk_expr(ctx, obj, errors); }
+                            consume_walk_expr(ctx, obj, errors);
                             for a in args { consume_walk_expr(ctx, a.expr(), errors); }
                             if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                             // Если метод — consume-метод типа поля → mark field Consumed.
@@ -57241,54 +57166,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                     ctx.reg.methods.contains(&key) && !recv_mode_pair(ctx.reg.method_recv_shapes.get(&key))
                                 });
                             if is_consume_method {
-                                // Verify field indeed tracked (is a consume-field).
-                                if ctx.field_states.contains_key(field_name.as_str()) {
-                                    // check use-after-consume for field
-                                    if let Some(VarState::Consumed(at)) =
-                                        ctx.field_states.get(field_name.as_str())
-                                    {
-                                        let at = *at;
-                                        errors.push(Diagnostic::new(
-                                            format!(
-                                                "использование потреблённого поля \
-                                                 `@.{}` (D133): поле уже потреблено",
-                                                field_name),
-                                            obj.span,
-                                        ).with_note_at(
-                                            "поле потреблено здесь".to_string(), at));
-                                    }
-                                    ctx.mark_field_consumed(field_name, e.span);
-                                }
+                                ctx.mark_field_consumed(field_name, e.span);
                             }
-                        } else if let ExprKind::Member {
-                            obj: deep_obj,
-                            name: parent_field,
-                        } = &inner_obj.kind {
-                            // Plan 100.1 (D5.2): `@parent.field.method()` —
-                            // nested field consume. Mark parent field as
-                            // MaybeConsumed (partially consumed sub-field).
-                            if matches!(deep_obj.kind, ExprKind::SelfAccess) {
-                                let is_consume_method = ctx.lin_reg.consume_levels.iter()
-                                    .filter(|(_, lvl)| **lvl == ConsumeLevel::MustConsume)
-                                    .any(|(ty, _)| ctx.lin_reg.consume_methods
-                                        .get(ty.as_str())
-                                        .map_or(false, |ms| ms.contains(method)));
-                                if is_consume_method
-                                    && ctx.field_states.contains_key(parent_field.as_str())
-                                {
-                                    // Mark parent as MaybeConsumed: sub-field was
-                                    // consumed but parent was not directly consumed.
-                                    // This prevents D5.1 false positive on rebind.
-                                    if ctx.owner.is_some() {
-                                        ctx.states.insert(format!("@{parent_field}"), VarState::MaybeConsumed(e.span));
-                                    } else {
-                                        ctx.field_states.insert(parent_field.clone(), VarState::MaybeConsumed(e.span));
-                                    }
-                                }
-                            }
-                            consume_walk_expr(ctx, obj, errors);
-                            for a in args { consume_walk_expr(ctx, a.expr(), errors); }
-                            if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                         } else {
                             consume_walk_expr(ctx, obj, errors);
                             for a in args { consume_walk_expr(ctx, a.expr(), errors); }
@@ -57562,6 +57441,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                 }
             }
+            if let Some((root, path, ty)) = &leaf_call {
+                ctx.close_place(root, path, ty, e.span);
+            }
             // Commit moves only after evaluating the arguments.
             if let (Some((ty, true)), ExprKind::Member { obj, name }) = (&ctx.self_recv, &func.kind) {
                 let key = (ty.clone(), name.clone());
@@ -57596,9 +57478,28 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
 
         // ─── Доступы / операторы ───
         ExprKind::Member { obj, name } => {
-            consume_walk_expr(ctx, obj, errors);
-            if ctx.owner.is_some() && matches!(obj.kind, ExprKind::SelfAccess) {
-                ctx.use_var(&format!("@{name}"), e.span, errors);
+            // №2578: `@a.b` / `p.b` reads the sub-place, not the whole record.
+            match places::place_parts(e) {
+                Some((root, path)) if root == "@" => {
+                    ctx.use_var("@", e.span, errors);
+                    ctx.read_sub_place("@", &path, e.span, errors);
+                }
+                Some((root, path)) => {
+                    let canon = ctx.canonical(&root);
+                    // The record moved whole, above or on one arm of an `if`:
+                    // everything below it went along.
+                    if matches!(ctx.states.get(&canon), Some(VarState::Consumed(_) | VarState::MaybeConsumed(_))) {
+                        ctx.use_var(&root, e.span, errors);
+                    } else {
+                        ctx.read_sub_place(&canon, &path, e.span, errors);
+                    }
+                }
+                _ => {
+                    consume_walk_expr(ctx, obj, errors);
+                    if ctx.owner.is_some() && matches!(obj.kind, ExprKind::SelfAccess) {
+                        ctx.use_var(&format!("@{name}"), e.span, errors);
+                    }
+                }
             }
         }
         ExprKind::Index { obj, index } => {
@@ -57902,22 +57803,14 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 let pre_body = ctx.states.clone();
                 // Проход 1 — какие ВНЕШНИЕ имена потребляет тело (ошибки в
                 // throwaway, как в `consume_walk_loop`).
-                let mut throwaway: Vec<Diagnostic> = Vec::new();
-                consume_walk_block(ctx, body, &mut throwaway);
-                let outer_consumed = consumed_in_loop(&saved, &ctx.states);
-                // Проход 2 — настоящий walk с диагностиками.
+                let (head, exit) = ctx.probe_loop(&saved, body);
                 ctx.states = pre_body;
-                for k in &outer_consumed {
-                    ctx.states.insert(k.clone(), VarState::MaybeConsumed(body.span));
-                }
-                consume_walk_block(ctx, body, errors);
+                ctx.states.extend(head);
+                ctx.walk_iteration(body, errors);
                 check_and_clear_arm_pattern_obligations(
                     ctx, &obligations_before_pattern, body.span, errors);
                 // Post-loop: цикл мог не выполниться ни разу.
-                ctx.states = saved;
-                for k in &outer_consumed {
-                    ctx.states.insert(k.clone(), VarState::MaybeConsumed(body.span));
-                }
+                ctx.states = exit;
             }
         }
         ExprKind::Loop { body, .. } => consume_walk_loop(ctx, &[], body, errors),

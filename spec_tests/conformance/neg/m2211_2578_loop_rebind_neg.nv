@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D133
+// A fresh field must be discharged on the back edge and on every exit.
+module neg.m2211_2578_loop_rebind_neg
+
+type Buffer consume { consume data StringBuilder }
+type Holder consume { consume inner Buffer }
+type Envelope consume { consume box Holder }
+
+fn buf(text str) -> Buffer {
+    consume b = StringBuilder.new(cap: 8)
+    b.append(text)
+    Buffer { data: b }
+}
+
+fn Holder consume @one_turn(flag bool) -> () {
+    @inner.data.into_str()
+    while flag {
+        @inner = buf("one")
+        break
+    }
+    // nova:expect D133-not-consumed -- the break carries the fresh value out of the loop
+    consume @
+}
+
+fn Holder consume @many(mut n int, skip bool) -> () {
+    @inner.data.into_str()
+    while n > 0 {
+        // nova:expect D133-assign-live-field -- continue may carry the previous value into another turn
+        @inner = buf("next")
+        n -= 1
+        if skip { continue }
+        @inner.data.into_str()
+    }
+    // nova:expect D133-not-consumed -- a skipped cleanup also matters on the last turn
+    consume @
+}
+
+fn Holder consume @fresh_exit(mut c bool) -> () {
+    @inner.data.into_str()
+    while c {
+        // nova:expect D133-assign-live-field -- the back edge has a live field
+        @inner = buf("new")
+        c = false
+    }
+    // nova:expect D133-not-consumed -- the new field was never consumed
+    consume @
+}
+
+fn Envelope consume @nested_live() -> () {
+    // nova:expect D133-assign-live-field -- the old deep field is still live
+    @box.inner = buf("new")
+    @box.inner.data.into_str()
+    consume @
+}
+
+fn sink(consume h Holder) -> () { h.inner.data.into_str() }
+
+fn Envelope consume @parent_moved() -> () {
+    sink(@box)
+    // nova:expect D131 -- assigning a descendant cannot recreate a transferred parent
+    @box.inner = buf("new")
+    consume @
+}
+
+fn main() {}

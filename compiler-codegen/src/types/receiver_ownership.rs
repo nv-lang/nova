@@ -1,6 +1,7 @@
 //! D133/D432. Keep the receiver and its owned fields in the same flow map as
 //! local bindings so branch joins and loop snapshots preserve path sensitivity.
 //! The '@' prefix cannot collide with a source binding.
+use super::places::place_parts;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -57,9 +58,6 @@ impl ConsumeCtx<'_> {
             cleanup: is_cleanup_method(f),
         });
         self.states.insert("@".into(), VarState::Live);
-        for name in self.field_states.keys() {
-            self.states.insert(format!("@{name}"), VarState::Live);
-        }
     }
 
     pub(super) fn receiver_exit(&self, span: Span, errors: &mut Vec<Diagnostic>) {
@@ -85,13 +83,11 @@ impl ConsumeCtx<'_> {
                 span,
             ));
         }
-        let mut fields: Vec<_> = self.field_states.keys().collect();
-        fields.sort();
-        for field in fields {
-            if !matches!(
-                self.states.get(&format!("@{field}")),
-                Some(VarState::Consumed(_))
-            ) {
+        for field in &self.receiver_fields {
+            // №2578: a field closed by its consume leaves (D133 "empty
+            // container", recursively) needs no transfer of its own.
+            let ty = self.place_type("@", std::slice::from_ref(field));
+            if !self.closed_on_all_paths(ty.as_deref(), &format!("@{field}")) {
                 errors.push(Diagnostic::new(
                     format!("[D133-not-consumed] transfer or consume field `@{field}` before ending receiver ownership."),
                     span,
@@ -118,22 +114,37 @@ impl ConsumeCtx<'_> {
             return;
         }
         self.use_var("@", span, errors);
-        for name in self.field_states.keys() {
-            let key = format!("@{name}");
-            self.use_var(&key, span, errors);
-            self.states.insert(key, VarState::Consumed(span));
+        let names: Vec<_> = self.receiver_fields.iter().cloned().collect();
+        for name in &names {
+            self.use_var(&format!("@{name}"), span, errors);
+        }
+        for name in names {
+            self.mark_field_consumed(&name, span);
         }
         self.states.insert("@".into(), VarState::Consumed(span));
     }
 
     pub(super) fn transfer_place(&mut self, e: &Expr, errors: &mut Vec<Diagnostic>) {
-        if self.owner.is_none() {
-            return;
-        }
         match &e.kind {
-            ExprKind::SelfAccess => self.transfer_receiver(e.span, errors),
-            ExprKind::Member { obj, name } if matches!(obj.kind, ExprKind::SelfAccess) => {
+            ExprKind::SelfAccess if self.owner.is_some() => self.transfer_receiver(e.span, errors),
+            ExprKind::Member { obj, name }
+                if matches!(obj.kind, ExprKind::SelfAccess) && self.owner.is_some() =>
+            {
                 self.mark_field_consumed(name, e.span);
+            }
+            // №2578: a consume leaf moved out (`consume x = p.leaf`,
+            // `sink(@a.b)`) closes that leaf's slot.
+            ExprKind::Member { .. } => {
+                let Some((root, path)) = place_parts(e) else { return };
+                if root == "@" && self.owner.is_none() {
+                    return;
+                }
+                let root = if root == "@" { root } else { self.canonical(&root) };
+                let Some(ty) = self.place_type(&root, &path).filter(|t| self.is_must_consume(t)) else {
+                    return;
+                };
+                self.use_sub_place(&root, &path, e.span, errors);
+                self.close_place(&root, &path, &ty, e.span);
             }
             ExprKind::TupleLit(items) => {
                 for item in items {

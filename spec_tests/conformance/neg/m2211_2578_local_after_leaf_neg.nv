@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR D131
+//
+// A LOCAL RECORD AFTER ITS LEAF MOVED (registry 221.1 №2578; D131). The empty
+// container of a `consume` binding is tracked like the receiver's: `p.body`
+// is its own slot. Reading a plain sibling is a use; disposing of `p` again --
+// its consume method, a transfer, a consume parameter, a return, a second move
+// of the same leaf -- is a use of a value already moved. The Oracle used to
+// admit all of them.
+module neg.m2211_2578_local_after_leaf_neg
+
+type Pad consume {
+    n int
+    consume body StringBuilder
+}
+
+fn Pad consume @finish() -> str {
+    ro s = @body.into_str()
+    consume @
+    s
+}
+
+fn sink(consume p Pad) -> () {
+    p.finish()
+}
+
+// The consume method after the leaf.
+fn own_method(consume p Pad) -> str {
+    ro s = p.body.into_str()
+    // nova:expect D131 -- `p` lost its only consume leaf
+    p.finish()
+    s
+}
+
+// A transfer after the leaf.
+fn transfer(consume p Pad) -> str {
+    p.body.into_str()
+    // nova:expect D131 -- `p` lost its only consume leaf
+    consume q = p
+    q.finish()
+}
+
+// A consume parameter after the leaf.
+fn to_sink(consume p Pad) -> () {
+    p.body.into_str()
+    // nova:expect D131 -- `p` lost its only consume leaf
+    sink(p)
+}
+
+// A return after the leaf.
+fn returned(consume p Pad) -> Pad {
+    p.body.into_str()
+    // nova:expect D131 -- `p` lost its only consume leaf
+    return p
+}
+
+// The same leaf twice; the plain sibling between the two moves is not a move.
+// The first move already emptied `p`: the refused second one is the only error.
+fn leaf_twice(consume p Pad) -> str {
+    p.body.into_str()
+    ro n = p.n
+    // nova:expect D131 -- `p.body` was moved above the plain read
+    ro s = p.body.into_str()
+    "${s}${n}"
+}
+
+// A leaf moved out by a transfer, then the record.
+fn leaf_moved_out(consume p Pad) -> str {
+    consume s = p.body
+    // nova:expect D131 -- `p` lost its only consume leaf
+    p.finish()
+    s.into_str()
+}
+
+fn main() {}

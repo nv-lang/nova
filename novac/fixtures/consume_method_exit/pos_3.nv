@@ -11,18 +11,28 @@ type Pad consume {
     consume body StringBuilder
 }
 
-fn Pad consume @finish() -> str => "${@body.into_str()}/${@n}"
+fn Pad consume @finish() -> str {
+    ro result = "${@body.into_str()}/${@n}"
+    consume @
+    result
+}
 
 type Outer consume {
     consume inner Pad
     consume tag StringBuilder
 }
 
-fn Outer consume @whole() -> str => "${@inner.finish()}|${@tag.into_str()}"
+fn Outer consume @whole() -> str {
+    ro result = "${@inner.finish()}|${@tag.into_str()}"
+    consume @
+    result
+}
 
 fn Outer consume @parts() -> str {
     ro s = @inner.body.into_str()
-    "${s}:${@inner.n}|${@tag.into_str()}"
+    ro result = "${s}:${@inner.n}|${@tag.into_str()}"
+    consume @
+    result
 }
 
 fn mk(n int, s str) -> Outer {

@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR D133
+module neg.m2211_2578_replace_neg
+
+type Pair consume {
+    consume a StringBuilder
+    consume b StringBuilder
+}
+type Owner consume { consume inner Pair }
+
+fn fresh() -> Pair {
+    Pair { a: StringBuilder.new(cap: 8), b: StringBuilder.new(cap: 8) }
+}
+
+fn Pair consume @finish() -> () {
+    @a.into_str()
+    @b.into_str()
+    consume @
+}
+
+fn Owner consume @partial() -> () {
+    @inner.a.into_str()
+    // nova:expect D133-assign-live-field -- inner.b still belongs to the old record
+    @inner = fresh()
+    @inner.finish()
+    consume @
+}
+
+fn Owner consume @conditional(flag bool) -> () {
+    @inner.a.into_str()
+    @inner.b.into_str()
+    if flag {
+        @inner = fresh()
+    }
+    // nova:expect D133-not-consumed -- the branch with a replacement owes two fresh leaves
+    consume @
+}
+fn main() {}

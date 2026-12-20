@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR D131
+//
+// A RECORD CLOSED DIFFERENTLY ON TWO ARMS, THEN READ (registry 221.1 №2578;
+// D131, D133 "Nested field paths"). A consume record is closed on an arm
+// when it is moved whole or when every consume leaf under it is moved, so
+// the join of the two arms owes nothing at exit. But on the whole arm the
+// record is gone with its plain fields: a read below it after the join is a
+// use of a value consumed on some path (D131), not a forgotten obligation.
+module neg.m2211_2578_branch_join_neg
+
+type Pad consume {
+    n int
+    consume body StringBuilder
+}
+
+fn Pad consume @finish() -> str {
+    ro s = @body.into_str()
+    consume @
+    s
+}
+
+type Pair consume {
+    n int
+    consume a StringBuilder
+    consume b StringBuilder
+}
+
+fn Pair consume @finish() -> str {
+    ro x = @a.into_str()
+    ro y = @b.into_str()
+    consume @
+    "${x}${y}"
+}
+
+type Deep consume {
+    consume inner Pad
+    consume tag StringBuilder
+}
+
+fn Deep consume @finish() -> str {
+    ro x = @inner.finish()
+    ro y = @tag.into_str()
+    consume @
+    "${x}${y}"
+}
+
+// Whole on one arm, the only leaf on the other.
+fn whole_or_leaf(consume p Pad, flag bool) -> int {
+    if flag { p.finish() } else { p.body.into_str() }
+    // nova:expect D131 -- `p` moved whole on the `flag` arm
+    p.n
+}
+
+// The same with the arms swapped.
+fn leaf_or_whole(consume p Pad, flag bool) -> int {
+    if flag { p.body.into_str() } else { p.finish() }
+    // nova:expect D131 -- `p` moved whole on the `else` arm
+    p.n
+}
+
+// Whole on one arm, one of two leaves on the other: the record is still
+// owned on that arm.
+// nova:expect D133-not-consumed -- `p.b` is open on the `else` arm
+fn whole_or_half(consume p Pair, flag bool) -> str {
+    if flag { p.finish() } else { p.a.into_str() }
+    "done"
+}
+
+// Whole on one arm, every leaf on the other.
+fn whole_or_leaves(consume p Pair, flag bool) -> int {
+    if flag { p.finish() } else { p.a.into_str(); p.b.into_str() }
+    // nova:expect D131 -- `p` moved whole on the `flag` arm
+    p.n
+}
+
+// Whole on one arm, nothing on the other: the plain read, and the record
+// itself is still owned on the other arm.
+// nova:expect D133-not-consumed -- `p` is whole on the `else` arm
+fn whole_or_nothing(consume p Pad, flag bool) -> int {
+    if flag { p.finish() }
+    // nova:expect D131 -- `p` moved whole on the `flag` arm
+    p.n
+}
+
+// Two links down: the nested record is gone with its owner.
+fn nested_read(consume p Deep, flag bool) -> int {
+    if flag { p.finish() } else { p.inner.body.into_str(); p.tag.into_str() }
+    // nova:expect D131 -- `p` moved whole on the `flag` arm
+    p.inner.n
+}
+
+// No branch: the nested record moved whole, its leaf and its plain field went
+// with it.
+fn nested_whole(consume p Deep) -> str {
+    p.tag.into_str()
+    p.inner.finish()
+    // nova:expect D131 -- `p.inner` moved whole on the previous line
+    p.inner.body.into_str()
+}
+
+fn nested_whole_plain(consume p Deep) -> int {
+    p.tag.into_str()
+    p.inner.finish()
+    // nova:expect D131 -- `p.inner` moved whole on the previous line
+    p.inner.n
+}
+
+// A local binding, whole on one arm and the only leaf on the other.
+fn local_whole_or_leaf(flag bool) -> int {
+    consume p = Pad { n: 1, body: StringBuilder.new(cap: 8) }
+    if flag { p.finish() } else { p.body.into_str() }
+    // nova:expect D131 -- `p` moved whole on the `flag` arm
+    p.n
+}
+
+fn main() {}
+
+// Taking the complete record after one of its fields has moved is a
+// second transfer of that field, even if only one branch does it.
+fn partial_then_whole(consume p Deep, flag bool) -> () {
+    p.tag.into_str()
+    // nova:expect D131 -- tag already moved before the branch
+    if flag { p.finish() } else { p.inner.body.into_str() }
+}
