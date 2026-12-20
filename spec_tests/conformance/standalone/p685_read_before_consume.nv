@@ -3,7 +3,7 @@ module standalone.p685_read_before_consume
 import std.runtime.sync.{AtomicIntCell}
 
 type Meter consume { mut n int }
-fn Meter consume @finish() -> int {
+fn Meter consume @into_finish() -> int {
     @n = 0
     consume @
     0
@@ -11,7 +11,7 @@ fn Meter consume @finish() -> int {
 fn pair(first int, second int) -> int => first * 10 + second
 fn labelled(first int = 1, second int = 2) -> int => first * 10 + second
 fn access(counter AtomicIntCell) -> int => counter.fetch_add(1) + 3
-fn before(consume m Meter) -> int => pair(m.n, m.finish()) / 10
+fn before(consume m Meter) -> int => pair(m.n, m.into_finish()) / 10
 fn update(mut dst int, delta int) -> () { dst += delta }
 fn main() Io -> () {
     ro seen = before(Meter { n: 7 })

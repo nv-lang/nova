@@ -3,15 +3,15 @@
 module standalone.p2609_early_return
 
 type P2609Ticket consume { n int }
-fn P2609Ticket consume @take() -> int {
+fn P2609Ticket consume @into_take() -> int {
     ro n = @n
     consume @
     n
 }
 
 fn choose(consume held P2609Ticket, early bool) -> int {
-    if early { return held.take() }
-    held.take()
+    if early { return held.into_take() }
+    held.into_take()
 }
 
 fn transfer(consume held P2609Ticket, early bool) -> P2609Ticket {
@@ -20,13 +20,13 @@ fn transfer(consume held P2609Ticket, early bool) -> P2609Ticket {
 }
 
 fn both(consume held P2609Ticket, early bool) -> int {
-    if early { return held.take() } else { return held.take() }
+    if early { return held.into_take() } else { return held.into_take() }
 }
 
 fn inner(consume held P2609Ticket) -> int {
     ro code = || { return }
     code()
-    held.take()
+    held.into_take()
 }
 
 fn main() Io -> () {
@@ -36,5 +36,5 @@ fn main() Io -> () {
     consume d = transfer(P2609Ticket { n: 13 }, false)
     ro e = both(P2609Ticket { n: 15 }, false)
     ro f = inner(P2609Ticket { n: 17 })
-    println("${a} ${b} ${c.take()} ${d.take()} ${e} ${f}")
+    println("${a} ${b} ${c.into_take()} ${d.into_take()} ${e} ${f}")
 }
