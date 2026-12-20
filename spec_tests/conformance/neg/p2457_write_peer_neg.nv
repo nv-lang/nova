@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+// This sink implements prelude.Write. The carrier is declared in a
+// different file from std.io.Write, which needs a fallible write.
+module neg.p2457_write_peer_neg
+
+import std.io.{BufWriter, IoError}
+
+type Sink { count int }
+fn Sink mut @write(bytes []u8) -> () {}
+fn Sink mut @flush() -> Result[(), IoError] => Ok(())
+
+// nova:expect E_BOUND_NOT_SATISFIED -- the sibling protocol requires Result[int, IoError]
+fn inspect(w BufWriter[Sink]) -> () {}
+
+fn main() -> () {}

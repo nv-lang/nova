@@ -36762,6 +36762,23 @@ impl<'a> BoundProtocols<'a> {
             // Same precedence as TypeCheckCtx::types_get_for_file.
             let peers = &self.module.peer_files;
             if let Some(file) = peers.iter().find(|f| f.file_id == span.file_id) {
+                // A folder module shares its declarations across files. As in
+                // types_get_for_file, a sibling outranks imports and the
+                // prelude, but a namesake in another package does not (#2457).
+                if path.len() == 1 && !file.module_name.is_empty() {
+                    let mut local = candidates.iter().copied().filter(|td| {
+                        !td.file_private && peers.iter().any(|other| {
+                            other.file_id == td.span.file_id
+                                && other.module_name == file.module_name
+                                && other.path.parent() == file.path.parent()
+                        })
+                    });
+                    if let Some(td) = local.next() {
+                        if local.next().is_none() {
+                            return Some(td);
+                        }
+                    }
+                }
                 for import in &file.imports {
                     for td in candidates {
                         if peers.iter().any(|f| f.file_id == td.span.file_id

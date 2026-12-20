@@ -1,0 +1,14 @@
+// EXPECT_STDOUT bytes 2
+// A bound written in buffered.nv refers to the protocol in the same
+// folder module, even if the caller only imports the concrete types.
+module standalone.p2457_write_peer
+
+import std.io.{BufWriter, BytesWriter}
+
+fn main() Io -> () {
+    mut sink = BytesWriter.new()
+    consume writer = BufWriter[BytesWriter].new(sink)
+    assert(writer.write("ab").is_ok())
+    assert(writer.close().is_ok())
+    println("bytes ${sink.len()}")
+}
