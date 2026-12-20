@@ -20411,7 +20411,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 !f.generics.is_empty() || !self.sig.method_visible_from(f, span.file_id)
                             }));
                         // #2479: call results must reach the fixed-array method gate.
-                        matches!(self.spell_through_aliases(t), TypeRef::FixedArray(..))
+                        matches!(self.spell_through_aliases(t), TypeRef::FixedArray(..) | TypeRef::Pointer(..))
                             || self.blanket_method_names.contains_key(method_name)
                             || needs_check || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
@@ -20455,31 +20455,20 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => break,
             }
         }
-        // D216 §5 and D47: the implicit dereference retains target visibility.
-        if let TypeRef::Pointer(pointee, _) = rt {
-            if is_raw_pointer_intrinsic_method(method_name) || method_name == "dist" {
-                return;
-            }
-            let pointee = self.method_receiver_identity(pointee.strip_modifiers(), method_name);
-            let TypeRef::Named { path, .. } = &pointee else { return };
-            let Some(pointee_name) = path.last() else { return };
-            // A type parameter's methods are the instantiation's, not declared here.
-            if gs.contains_key(pointee_name) { return; }
-            let _decl = self.enter_receiver_decl_ty(Some(&pointee));
-            let Some(overloads) = self.method_overloads(pointee_name, method_name) else {
-                return;
-            };
-            if self.visible_call_methods(overloads, span).is_empty() {
-                if already_refused_as_unknown_method(errors, span, method_name) {
-                    return;
-                }
-                errors.push(Diagnostic::new(
-                    format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{pointee_name}`"),
-                    span,
-                ));
-            }
-            return;
-        }
+        // Record the chosen declaration for codegen, including overloads
+        // and aliases. A visibility-only check leaves name-based dispatch
+        // free to pick an unrelated method with the same spelling.
+        let _pointee_decl;
+        let target;
+        let recv_ty = if let TypeRef::Pointer(pointee, _) = rt {
+            let Some(ty) = self.pointer_method_target(pointee, method_name, gs) else { return };
+            target = ty;
+            _pointee_decl = self.enter_receiver_decl_ty(Some(&target));
+            rt = &target;
+            rt
+        } else {
+            &recv_ty
+        };
         let type_name: String = match rt {
             TypeRef::Named { path, .. } if path.len() == 1 => path[0].clone(),
             TypeRef::Array(_, _) | TypeRef::FixedArray(_, _, _) => "Vec".to_string(),
@@ -20951,7 +20940,7 @@ impl<'a> TypeCheckCtx<'a> {
             // amendment orders the rejection, with the candidates listed.
             // D464 amendment 2026-09-25: a plain-`[T]` twin stays only for a
             // provably ordinary `T` (filter 2b), then the mode and linearity axes.
-            let lin_fns = self.linearity_filter(Some(&recv_ty), &compat_fns, args, gs, scope);
+            let lin_fns = self.linearity_filter(Some(recv_ty), &compat_fns, args, gs, scope);
             let single = (lin_fns.len() == 1 && compat_fns.len() > 1)
                 .then(|| ModeAxisVerdict::Winner(lin_fns[0].span));
             match single.unwrap_or_else(|| self.mode_axis_tiebreak(Some(obj), &lin_fns, args)) {
@@ -21026,7 +21015,7 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(sp) = chosen_span {
             if let Some(f) = overloads.iter().find(|o| o.span == sp) {
                 let mut subst = blanket_subst(f).or_else(|| {
-                    f.receiver.as_ref().map(|r| build_recv_subst(r, &recv_ty))
+                    f.receiver.as_ref().map(|r| build_recv_subst(r, recv_ty))
                 }).unwrap_or_default();
                 // D119: brackets bind method parameters independently of the receiver.
                 for (g, ty) in f.generics.iter().zip(explicit.unwrap_or_default()) {
@@ -26729,6 +26718,22 @@ impl<'a> TypeCheckCtx<'a> {
         };
         if own { recv.clone() } else { self.spell_through_aliases_in(recv, Some(span.file_id)) }
     }
+    /// D216 §5, D47 (#2586, #2610). Check the actual target declaration
+    /// before treating the call as an ordinary instance call. Raw pointer
+    /// operations keep their own signatures and priority.
+    fn pointer_method_target(&self, pointee: &TypeRef, method: &str, gs: &GenericScope) -> Option<TypeRef> {
+        if is_raw_pointer_intrinsic_method(method) || method == "dist" {
+            return None;
+        }
+        let target = self.method_receiver_identity(pointee.strip_modifiers(), method);
+        let TypeRef::Named { path, .. } = &target else { return None };
+        let name = path.last()?;
+        if gs.contains_key(name) { return None; }
+        let _decl = self.enter_receiver_decl_ty(Some(&target));
+        self.method_overloads(name, method)?;
+        Some(target)
+    }
+
 
     /// The same chain; with `use_file` each link is looked up in the file its
     /// predecessor was written in (№2586: a pointer receiver spelled through an alias
@@ -31887,6 +31892,14 @@ impl<'a> TypeCheckCtx<'a> {
                 TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) => peeled = i,
                 _ => break,
             }
+        }
+        // The result and the overload must come from the same declaration.
+        let target;
+        let _pointee_decl;
+        if let TypeRef::Pointer(pointee, _) = peeled {
+            target = self.pointer_method_target(pointee, method, gs)?;
+            _pointee_decl = self.enter_receiver_decl_ty(Some(&target));
+            peeled = &target;
         }
         // A method of a specialized protocol returns the instantiated type
         // of its declared slot. Recover it while the file and the complete
