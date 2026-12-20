@@ -1,0 +1,64 @@
+// Registry 221.1 №1915 POSITIVE: a generic fn-type slot `fn(T)` judged by the
+// resolved `T` (D497 items 1, 4, 9) keeps accepting what it must -- the identical
+// protocol in both argument orders, an UNRESOLVED `T` (the caller is itself
+// generic, item 7: permissive), a concrete `T` that satisfies the callee's
+// protocol (item 4, second sentence), `T` in the return position and in a nested
+// fn-type, a sound explicit type argument, and a non-protocol `T` (int, record).
+// The negative controls: neg/p1915_generic_slot_neg.nv.
+// EXPECT_STDOUT identical 7 7
+// EXPECT_STDOUT generic 7 5
+// EXPECT_STDOUT unresolved 9 9
+// EXPECT_STDOUT concrete 6
+// EXPECT_STDOUT plain 8 8 6 6 8
+// EXPECT_STDOUT codegen 8 7 8 7 5
+module standalone.p1915_generic_slot_codegen
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @extra() -> int; @size() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn size(x Measured) -> int => x.size()
+fn produce(x Measured) -> ro Measured => x
+fn invoke(f fn(Measured) -> int, x Measured) -> int => f(x) + 5
+fn measured() -> ro Measured => Box { width: 7 }
+fn detailed() -> ro Detailed => Box { width: 7 }
+
+fn runF[T](f fn(T) -> int, x T) -> int => f(x)
+fn runX[T](x T, f fn(T) -> int) -> int => f(x)
+fn apply[T](f fn(T) -> T, x T) -> T => f(x)
+fn nest[T](g fn(fn(T) -> int, T) -> int, x T) -> int => 5
+
+// An UNRESOLVED `T`: `wrap` passes its own type parameter through; nothing is
+// decidable until `wrap` is instantiated (D497 item 7), and the instantiation
+// below is sound.
+fn wrap[T](f fn(T) -> int, x T) -> int => runF(f, x) + 2
+fn wrapDeep[T](g fn(fn(T) -> int, T) -> int, x T) -> int => nest(g, x) + 4
+
+// A concrete `T`: the record satisfies the callee's protocol (item 4).
+type Plain { width int }
+fn Plain @size() -> int => @width
+fn make(x Measured) -> ro Measured => x
+
+// A non-protocol `T`.
+type Pt { x int }
+fn takesU8(x u8) -> int => x as int + 1
+fn takesPt(p Pt) -> int => p.x * 2
+
+// A concrete `T` (item 4, second sentence) and T read from the value argument
+// in both argument orders, EXECUTED: the codegen side of registry 221.1 No. 1915.
+fn concreteControl() -> int => runF(size, Plain { width: 8 })
+fn directionControl() -> int => runF(size, detailed())
+
+fn main() Io -> () {
+    ro m = measured()
+    ro d = detailed()
+    println("identical ${runF(size, m)} ${runX(m, size)}")
+    ro r = apply(produce, m)
+    println("generic ${r.size()} ${nest[Measured](invoke, m)}")
+    println("unresolved ${wrap(size, m)} ${wrapDeep(invoke, m)}")
+    println("concrete ${make(Plain { width: 6 }).size()}")
+    println("plain ${runF(takesU8, 7)} ${runX(7, takesU8)} ${runF(takesPt, Pt { x: 3 })} ${runX(Pt { x: 3 }, takesPt)} ${runF[u8](takesU8, 7)}")
+    println("codegen ${concreteControl()} ${directionControl()} ${runX(Plain { width: 8 }, size)} ${runX(detailed(), size)} ${nest(invoke, m)}")
+}

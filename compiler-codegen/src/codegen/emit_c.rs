@@ -31,6 +31,7 @@ mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
 mod self_value; // #1395: `Self` by position, see its doc
 mod opt_eq_split; // #1405: `nova_opt_eq` body late, see its doc
 mod protocol_callback;
+mod protocol_box; // registry 221.1 No. 1915: the box of a generic protocol value, see its doc
 mod callable_result;
 mod defer_shield;
 mod decl_module_symbol; // #1097: free-fn symbol by declaring module (D134), see its doc
@@ -1075,6 +1076,9 @@ pub struct CEmitter {
     protocol_var_vtable: HashMap<String, String>,
     /// Plan 72 P3-B: emitted vtable struct type names to avoid duplication.
     emitted_vtable_types: HashSet<String>,
+    /// Concrete boxes inferred by the checker may have no written type site.
+    /// Keep requests unique and emit them in a stable order (#1915).
+    pending_protocol_boxes: std::cell::RefCell<std::collections::BTreeSet<(String, Vec<String>)>>,
     /// Plan 72 P3-B: emitted vtable instances — (vtable_struct, concrete_mangled).
     emitted_vtable_instances: HashSet<(String, String)>,
     /// Maps struct name → field name → C type
@@ -2714,6 +2718,20 @@ pub struct CEmitter {
 #[derive(Clone)]
 struct FrameLocal { c_name: String, c_ty: String, scope: Vec<u64> }
 
+/// Why `resolve_mono_type_args` (CEmitter) refused a call. It has one refusal:
+/// a type parameter no source bound. Typed, not a `String`, so a caller decides
+/// by kind and never by the wording of `message`.
+#[derive(Debug, Clone)]
+pub(crate) struct UnboundTypeArg {
+    /// The parameter that stayed open.
+    pub(crate) name: String,
+    /// The parameters the sources DID bind, in the callee's declaration
+    /// order (an explicit turbofish included).
+    pub(crate) bound: Vec<(String, String)>,
+    /// The diagnostic to report when nothing else solves the call.
+    pub(crate) message: String,
+}
+
 /// A C function being emitted: the brace depth outside it, and the blocks
 /// and locals of the C function it was written into (see `track_c_blocks`).
 struct OpenCFn {
@@ -3131,6 +3149,7 @@ impl CEmitter {
             protocol_decl_file: HashMap::new(),
             protocol_var_vtable: HashMap::new(),
             emitted_vtable_types: HashSet::new(),
+            pending_protocol_boxes: Default::default(),
             emitted_vtable_instances: HashSet::new(),
             record_schemas: HashMap::new(),
             named_tuple_field_defaults: HashMap::new(),
@@ -5762,11 +5781,18 @@ impl CEmitter {
             // path below (unreachable for the prelude `Vec`).
             "Vec" if args.len() == 1 => return self.resolved_array_to_c(&args[0]),
             _ => {
-                // Protocol (value-erased): non-generic → NovaBox_<proto> (the bare name,
-                // mirroring type_ref_to_c's `path.last()`); generic → void*.
-                if self.protocol_types.contains(&full) || self.protocol_types.contains(name) {
+                // A homonymous type in another module must keep its own ABI.
+                if (self.protocol_types.contains(&full) || self.protocol_types.contains(name))
+                    && self.protocol_matches_ref(name, &full, module, args.len())
+                {
                     if args.is_empty() {
                         return Ok(format!("NovaBox_{}", name));
+                    }
+                    // Registry 221.1 No. 1915: with every argument concrete the
+                    // generic protocol is its box, the same type a declared
+                    // signature gets; erased only when an argument is not.
+                    if let Some(box_c) = self.generic_protocol_box_c(name, args) {
+                        return Ok(box_c);
                     }
                     return Ok("void*".to_string());
                 }
@@ -10472,6 +10498,7 @@ impl CEmitter {
         // non-Record kinds (Sum/Newtype/etc.) remain in this buffer,
         // untouched direct path — safely able to depend on anything in the
         // unified section since it now comes textually BEFORE this marker.
+        self.emit_pending_protocol_boxes()?;
         let generic_type_defs = std::mem::take(&mut self.generic_type_defs_buf);
         self.fill_section("/*__GENERIC_TYPE_DEFS__*/", &generic_type_defs);
         // [M-153.2-flat-map-inner-option]: splice value-record NovaOpt typedefs
@@ -26078,7 +26105,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         fn_decl: &crate::ast::FnDecl,
         turbofish_refs: &[crate::ast::TypeRef],
         args: &[crate::ast::CallArg],
-    ) -> Result<Vec<(String, String)>, String> {
+    ) -> Result<Vec<(String, String)>, UnboundTypeArg> {
         let type_params: Vec<String> = fn_decl.generics.iter().map(|g| g.name.clone()).collect();
         if type_params.is_empty() {
             return Ok(vec![]);
@@ -26540,15 +26567,48 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         format!(" — appears in {}", positions.join(", "))
                     };
-                    return Err(format!(
-                        "cannot infer type argument `{name}` for generic function `{}`{}; \
-                         use turbofish: `{}[{name}](...)`",
-                        fn_decl.name, where_used, fn_decl.name
-                    ));
+                    return Err(UnboundTypeArg {
+                        message: format!(
+                            "cannot infer type argument `{name}` for generic function `{}`{}; \
+                             use turbofish: `{}[{name}](...)`",
+                            fn_decl.name, where_used, fn_decl.name
+                        ),
+                        name,
+                        bound: result,
+                    });
                 }
             }
         }
         Ok(result)
+    }
+
+    /// The callee's substitution for a call legacy left with an unbound type
+    /// argument: `bound` (what legacy solved, see `UnboundTypeArg::bound`) for
+    /// those parameters, the checker's per-call substitution for the open ones.
+    /// `None` unless the channel carries EVERY open parameter and it lowers to
+    /// a concrete C type — a name the channel omits (unsolved at the call
+    /// site), a residual type parameter and an erased `void*` all refuse.
+    fn channel_mono_type_args(
+        &self,
+        fn_decl: &crate::ast::FnDecl,
+        call_id: crate::ast::ExprId,
+        bound: &[(String, String)],
+    ) -> Option<Vec<(String, String)>> {
+        let channel = self.node_substs.get(&call_id)?;
+        let mut pairs = Vec::with_capacity(fn_decl.generics.len());
+        for param in fn_decl.generics.iter() {
+            if let Some((_, c_ty)) = bound.iter().find(|(n, _)| n == &param.name) {
+                pairs.push((param.name.clone(), c_ty.clone()));
+                continue;
+            }
+            let (_, rt) = channel.iter().find(|(n, _)| n == &param.name)?;
+            let c_ty = self.resolved_type_to_c(rt).ok()?;
+            if c_ty.is_empty() || c_ty == "void*" || self.debt_is_generic_stub_c(&c_ty) {
+                return None;
+            }
+            pairs.push((param.name.clone(), c_ty));
+        }
+        Some(pairs)
     }
 
     /// Plan 196.5 Stage-B1 — channel-first preamble for `resolve_mono_type_args` (Q10
@@ -26580,6 +26640,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// directly, unchanged) — only the two out-of-zone `emit_call` call-sites are flipped
     /// to this entry point (§8 point 1: "resolve_mono_type_args MIXED → detach вне-зонных
     /// сайтов, зонный ждёт волну-1").
+    ///
+    /// Registry 221.1 No. 1915: the legacy engine binds a type parameter from
+    /// a value argument only through shapes it re-derives itself, so `T` that
+    /// the value argument states plainly can stay unbound when the parameter
+    /// sits inside a nested fn type (`nest(invoke, m)`). The checker solved
+    /// that very call and wrote its substitution into the channel. When legacy
+    /// reports an UNBOUND type argument (a typed refusal, never a parsed
+    /// message), the parameters legacy already bound — an explicit turbofish
+    /// above all — are kept as they are, and only the open ones are read from
+    /// the channel; an open one the channel does not carry as a concrete C
+    /// type keeps the legacy diagnostic. A call legacy solved is not touched.
     fn resolve_mono_type_args_ch(
         &self,
         fn_decl: &crate::ast::FnDecl,
@@ -26589,10 +26660,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ) -> Result<Vec<(String, String)>, String> {
         let legacy = self.resolve_mono_type_args(fn_decl, turbofish_refs, args);
         let trace = std::env::var_os("NOVA_NODE_SUBSTS_TRACE").is_some();
-        let Ok(legacy_pairs) = legacy else {
-            // Legacy already loud-errors (turbofish-required diagnostics, §7) — Stage-B
-            // does not paper over an Err with an unverified channel guess.
-            return legacy;
+        let legacy_pairs = match legacy {
+            Ok(pairs) => pairs,
+            Err(unbound) => match self.channel_mono_type_args(fn_decl, call_id, &unbound.bound) {
+                Some(pairs) => {
+                    if trace {
+                        eprintln!(
+                            "[NODE_SUBSTS] consumer=mono_type_args call_id={:?} hit-unbound-channel \
+                             name={} n={}",
+                            call_id, unbound.name, pairs.len()
+                        );
+                    }
+                    return Ok(pairs);
+                }
+                None => return Err(unbound.message),
+            },
         };
         let channel = self.node_substs.get(&call_id);
         // [M-196.5-stage-c2] Plan 196.5 Stage-C2 — before degrading to legacy on a
@@ -50871,7 +50953,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     ))?,
                                     None => "nova_unit".into(),
                                 };
-                                self.current_type_subst = saved_inner;
+                                // Takes the call-site substitution back out: the fn-value
+                                // arm below judges its slot by it (D497 §9).
+                                let slot_subst = std::mem::replace(&mut self.current_type_subst, saved_inner);
                                 // Register temporarily so closure body knows the concrete sig
                                 let prev_sig = self.fn_param_sigs.insert(
                                     param_decl.name.clone(), (inner_ptys.clone(), inner_ret.clone()));
@@ -50905,7 +50989,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     ExprKind::Lambda { params, body, return_type, .. } => {
                                         self.emit_lambda(params, body, Some(&ctx), return_type.as_ref(), a.expr().id)?
                                     }
-                                    _ => self.emit_expr(a.expr())?,
+                                    _ => {
+                                        let value = self.emit_expr(a.expr())?;
+                                        // D497 §1/§8/§9: a fn value is adapted to the slot
+                                        // AS SUBSTITUTED at this call site. A slot with no
+                                        // type parameter of the callee is left as declared.
+                                        let proven = self.node_substs.get(&call_id).cloned();
+                                        let slot = self.concretize_callback_slot(
+                                            &param_decl.ty, &fn_decl.generics,
+                                            &turbofish_type_refs, proven.as_deref(), &slot_subst);
+                                        match slot.and_then(|slot| self.adapter_for_slot(a.expr(), &slot)) {
+                                            Some(adapter) => self.wrap_callback(&adapter, value),
+                                            None => value,
+                                        }
+                                    }
                                 };
                                 match prev_sig {
                                     Some(old) => { self.fn_param_sigs.insert(param_decl.name.clone(), old); }

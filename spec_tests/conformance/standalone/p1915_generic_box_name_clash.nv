@@ -1,0 +1,12 @@
+// Registry 221.1 №1915: a protocol whose bare name is also a std generic type (`Slot[K, V]`
+// of the hash map). The std reference must keep ITS declaration; the protocol keeps its box.
+// EXPECT_STDOUT w4 7
+module standalone.p1915_generic_box_name_clash
+type Slot protocol { @extra() -> int }
+type IntBox { width int }
+fn IntBox @extra() -> int => @width
+fn makeSlot() -> ro Slot => IntBox { width: 7 }
+fn main() Io -> () {
+    ro s Slot = makeSlot()
+    println("w4 ${s.extra()}")
+}

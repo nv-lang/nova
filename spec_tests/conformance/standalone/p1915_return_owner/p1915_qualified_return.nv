@@ -1,0 +1,14 @@
+// EXPECT_STDOUT alpha 1 7
+// EXPECT_STDOUT beta 2 9
+// A method on a returned, module-qualified protocol has its declared
+// return type even when an unrelated get() returns Option[str].
+module p1915_return_owner.p1915_qualified_return
+import alpha.{make_alpha}
+import beta.{make_beta}
+
+fn pick[T](f fn() -> ro T) -> ro T => f()
+
+fn main() Io -> () {
+    println("alpha ${pick[alpha.Pair[int]](make_alpha).tag()} ${pick[alpha.Pair[int]](make_alpha).get()}")
+    println("beta ${pick[beta.Pair[int]](make_beta).tag()} ${pick[beta.Pair[int]](make_beta).get()}")
+}

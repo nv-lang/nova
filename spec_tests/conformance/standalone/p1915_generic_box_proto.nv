@@ -1,0 +1,26 @@
+// Registry 221.1 №1915 POSITIVE: a GENERIC protocol as the substituted type of
+// a fn-type slot (D497 §9). The callee's fn returns the wider `Wide[int]`, the
+// slot demands `Narrow[int]`: the adapter copies the provided method, in both
+// argument orders, and the same generic protocol on both sides needs no
+// adapter. Executed: the control is the value.
+// EXPECT_STDOUT same 5 7
+// EXPECT_STDOUT proto 7 7
+module standalone.p1915_generic_box_proto
+
+type Wide[T] protocol { @extra() -> int; @get() -> T }
+type Narrow[T] protocol { @get() -> T }
+type IntBox { width int }
+fn IntBox @get() -> int => @width
+fn IntBox @extra() -> int => 5
+
+fn makeSlot() -> ro Wide[int] => IntBox { width: 7 }
+
+fn pick[T](f fn() -> ro T) -> ro T => f()
+fn pickLast[T](x int, f fn() -> ro T) -> int => f().get()
+
+fn main() Io -> () {
+    ro same = pick[Wide[int]](makeSlot)
+    println("same ${same.extra()} ${same.get()}")
+    ro s Narrow[int] = pick[Narrow[int]](makeSlot)
+    println("proto ${s.get()} ${pickLast[Narrow[int]](1, makeSlot)}")
+}

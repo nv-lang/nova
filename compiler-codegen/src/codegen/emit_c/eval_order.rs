@@ -154,7 +154,14 @@ impl super::CEmitter {
         // call's effect (a counter copied by value). Finish such calls
         // before the next observable operand, including another inline call.
         let statement = ops.iter().rposition(|o| may_write_statements(o)).filter(|i| *i != 0);
-        let last_read = ops.iter().rposition(|o| !is_literal(o)).unwrap_or(0);
+        // A resolved nullary constructor or a literal has no storage to
+        // read. Keep earlier payloads in their contextual type until there
+        // is a real ordering boundary (e.g. Some(None) before None).
+        let last_read = ops.iter().rposition(|o| match &o.kind {
+            ExprKind::Ident(name) => self.var_types.contains_key(name)
+                || self.current_fn_param_typerefs.contains_key(name),
+            _ => !is_literal(o),
+        }).unwrap_or(0);
         let last_call = ops.iter().rposition(|o| self.inline_call(o)).unwrap_or(0);
         if statement.is_none() && last_call == 0 && !(last_read > 0 && self.inline_call(ops[0])) {
             return Ok(None);
@@ -217,7 +224,38 @@ impl super::CEmitter {
     /// Evaluate `op` now into a temporary and return the name as an expression.
     fn hoist_operand(&mut self, op: &Expr) -> Result<Expr, String> {
         let c = self.emit_expr(op)?;
-        let ty = self.infer_expr_c_type(op);
+        // A nominal callback is a closure pointer with a distinct method
+        // set. Its checked identity survives staging even when several
+        // imports declare a factory with the same spelling (D484, #90).
+        let mut checked = self.channel_arg_rt(op);
+        while let Some(crate::types::ResolvedType::Readonly(inner)) = checked {
+            checked = Some(*inner);
+        }
+        let nominal = match &checked {
+            Some(crate::types::ResolvedType::Named { name, .. }) => {
+                // A factory need not export the name of the type it returns.
+                // Resolve the name in the chosen declaration's file (P27/P35).
+                let fid = self.resolved_callees.get(&op.id)
+                    .map(|decl| decl.file_id).or_else(|| self.ref_file());
+                self.fn_newtype_sigs.get(&self.type_key_in(fid, name)).cloned()
+            }
+            _ => None,
+        };
+        let ty = if nominal.is_some() {
+            "void*".to_string()
+        } else if let ExprKind::Call { func, args, trailing } = &op.kind {
+            if let Some(constructor) = self.qualified_variant_ctor_as_bare(func) {
+                // Use the same constructor spelling as emit_call (#716).
+                let mut bare = op.clone();
+                bare.kind = ExprKind::Call { func: Box::new(constructor),
+                    args: args.clone(), trailing: trailing.clone() };
+                self.infer_expr_c_type(&bare)
+            } else {
+                self.infer_expr_c_type(op)
+            }
+        } else {
+            self.infer_expr_c_type(op)
+        };
         if ty.trim().is_empty() || ty.trim() == "void" {
             return Err(format!(
                 "internal: #1627 evaluation order -- an operand precedes a form that \
@@ -231,8 +269,18 @@ impl super::CEmitter {
         let c = if self.is_fluent_value_ptr_for_target(op, &ty) { format!("(*({}))", c) } else { c };
         let tmp = self.fresh_tmp();
         self.line(&format!("{} {} = {};", ty, tmp, c));
+        // A temporary has no source ExprId. Keep a returned callback's
+        // declared signature: its C closure alone erases protocol adapters.
+        let nominal_callback = nominal.is_some();
+        if let Some(signature) = nominal.or_else(|| self.callback_expr_type(op)) {
+            self.current_fn_param_typerefs.insert(tmp.clone(), signature);
+        }
         self.var_types.insert(tmp.clone(), ty);
-        Ok(Expr::new(ExprKind::Ident(tmp), op.span))
+        let mut value = Expr::new(ExprKind::Ident(tmp), op.span);
+        if nominal_callback {
+            value.id = op.id;
+        }
+        Ok(value)
     }
 
     /// #1627, the door for `obj[index]`: the index arm emits the index BEFORE

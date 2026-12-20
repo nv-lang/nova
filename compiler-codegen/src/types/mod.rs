@@ -22322,6 +22322,15 @@ impl<'a> TypeCheckCtx<'a> {
                     // a residual → skip → legacy (mirrors the concrete-caller invariant
                     // of the method-channel gs-gate).
                     let mut subst: HashMap<String, TypeRef> = HashMap::new();
+                    // D497 items 1/9 (registry 221.1 row 1915): the PARAMETER positions
+                    // of a fn-typed parameter are contravariant, so they must not bind
+                    // a type parameter before the ordinary value arguments do. Bound
+                    // first, `run[T](f fn(T) -> int, x T)` at `run(demand, m)` took
+                    // `T` from `demand: fn(Large) -> int`, the slot then equalled the
+                    // callee and the fn-type door saw nothing to refuse. Deferred here,
+                    // unified after the value arguments; the fn argument is then judged
+                    // against the substituted slot (`fn(Measured)`).
+                    let mut deferred_fn_params: Vec<(TypeRef, TypeRef)> = Vec::new();
                     for (p, binding) in callee.params.iter().zip(mapping.iter().flatten()) {
                         if let crate::argbind::ArgBinding::Variadic(indices) = binding {
                             // D69: an item supplies T, a spread supplies []T.
@@ -22342,10 +22351,29 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                         let Some(a) = binding.supplied(args) else { continue };
                         if let Some(a_ty) = self.infer_expr_type(a.expr(), scope) {
+                            if let (
+                                TypeRef::Func { params: fpp, return_type: Some(fpr), .. },
+                                TypeRef::Func { params: app, return_type: Some(apr), .. },
+                            ) = (&p.ty, &a_ty)
+                            {
+                                let _ = crate::const_fn_trampoline::unify_type(
+                                    fpr, apr, &callee_gs_inner, &mut subst,
+                                );
+                                if fpp.len() == app.len() {
+                                    deferred_fn_params
+                                        .extend(fpp.iter().cloned().zip(app.iter().cloned()));
+                                }
+                                continue;
+                            }
                             let _ = crate::const_fn_trampoline::unify_type(
                                 &p.ty, &a_ty, &callee_gs_inner, &mut subst,
                             );
                         }
+                    }
+                    for (x, y) in deferred_fn_params {
+                        let _ = crate::const_fn_trampoline::unify_type(
+                            &x, &y, &callee_gs_inner, &mut subst,
+                        );
                     }
                     // [M-196.5 producers-widen, Class-1] closure-return-bound: a
                     // fn-typed param whose arg is a closure LITERAL (`f fn() -> T`,
@@ -28779,7 +28807,36 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None
             }
-            // SLOT not a protocol → the existing resolved_cat_of path decides.
+            // п.4, second sentence: a protocol callee parameter in a CONCRETE
+            // slot -- the concrete type must satisfy the callee's protocol by the
+            // structural machinery (`protocol_mismatch_found`'s). A resolved
+            // generic slot `fn(T)` with `T` bound to a record reaches this arm
+            // too; it used to fall through permissive.
+            (None, Some(_)) => {
+                let pair = match (ep_peeled, fp_peeled) {
+                    (
+                        TypeRef::Named { path, generics, .. },
+                        TypeRef::Named { path: fpath, span, .. },
+                    ) if generics.is_empty() => Some((path, fpath, *span)),
+                    _ => None,
+                };
+                if let Some((path, fpath, span)) = pair.filter(|_| self.is_concrete_nominal(ep_peeled)) {
+                    let (Some(concrete), Some(proto)) = (path.last(), fpath.last()) else {
+                        return None;
+                    };
+                    let mut seen = HashSet::new();
+                    if !self
+                        .protocol_missing_methods(
+                            concrete, ep_peeled, fp_peeled, proto, span.file_id, &mut seen,
+                        )
+                        .is_empty()
+                    {
+                        return Some(Compat::Bad { found: found_display.to_string() });
+                    }
+                }
+                None
+            }
+            // Neither side a protocol → the existing resolved_cat_of path decides.
             _ => None,
         }
     }
@@ -31700,6 +31757,34 @@ impl<'a> TypeCheckCtx<'a> {
             match peeled {
                 TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) => peeled = i,
                 _ => break,
+            }
+        }
+        // A method of a specialized protocol returns the instantiated type
+        // of its declared slot. Recover it while the file and the complete
+        // module path are still known, before a bare method-name lookup.
+        if let TypeRef::Named { path, generics, span } = peeled {
+            if !generics.is_empty() && explicit_type_args.is_none() {
+                if let Some(td) = self.type_decl_by_reference(path, *span) {
+                    if let TypeDeclKind::Protocol { methods, .. } = &td.kind {
+                        let mut matching = methods.iter().filter(|m| {
+                            m.name.trim_start_matches('@') == method
+                                && arity.is_none_or(|n| m.params.len() == n)
+                        });
+                        if let (Some(m), None) = (matching.next(), matching.next()) {
+                            if m.generics.is_empty() && td.generics.len() == generics.len() {
+                                if let Some(id) = call_id {
+                                    self.note_protocol_lock_slot(id, m);
+                                }
+                                return Some(match &m.return_type {
+                                    None => TypeRef::Unit(m.span),
+                                    Some(TypeRef::Named { path, .. }) if path.len() == 1
+                                        && path[0] == "Self" => peeled.clone(),
+                                    Some(ret) => self.subst_receiver_generics(ret, &td.generics, generics),
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
         let type_name: String = match peeled {
@@ -35762,7 +35847,7 @@ fn prim_ref(name: &str, span: Span) -> TypeRef {
 /// reject a half-substituted return type (one still carrying a method-level
 /// typevar the turbofish did not bind). Recurses through every TypeRef shape
 /// that can carry a generic name.
-fn typeref_mentions_any(ty: &TypeRef, names: &impl GenericNameSet) -> bool {
+pub(crate) fn typeref_mentions_any(ty: &TypeRef, names: &impl GenericNameSet) -> bool {
     match ty {
         TypeRef::Named { path, generics, .. } => {
             (path.len() == 1 && names.has_generic_name(&path[0]))

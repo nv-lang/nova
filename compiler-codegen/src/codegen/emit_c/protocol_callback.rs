@@ -1,7 +1,9 @@
 //! D497 permits different protocol layouts across a callback boundary.
 //! Adapt the closure signature, including nested callbacks, before erasing it.
 use super::CEmitter;
-use crate::ast::{EffectMethod, Expr, ExprId, ExprKind, FnDecl, TypeRef};
+use crate::ast::{EffectMethod, Expr, ExprId, ExprKind, FnDecl, GenericParam, TypeRef};
+use crate::types::ResolvedType;
+use std::collections::{HashMap, HashSet};
 
 impl CEmitter {
     pub(super) fn register_callback_type(&mut self, f: &FnDecl) {
@@ -92,6 +94,56 @@ impl CEmitter {
     pub(super) fn adapter_for_slot(&mut self, value: &Expr, slot: &TypeRef) -> Option<String> {
         let actual = self.callback_expr_type(value)?;
         self.emit_callback_adapter(&actual, slot, 0)
+    }
+
+    /// D497 §9: the fn-typed slot of a generic callee is judged by the
+    /// substitution at the call site, not by its declaration with `T`.
+    /// Explicit type arguments win; the rest come from the checker's own
+    /// per-call substitution (`node_substs`), and only for a name it leaves
+    /// out from the mono map of the call site. Whatever the argument order:
+    /// every fn-typed argument is emitted after the substitution is resolved.
+    /// Only the callee's own parameters are looked up; `int` and other
+    /// declared names pass through unchanged. A slot naming no type parameter
+    /// is judged as declared, like the slot of a non-generic callee. `None`
+    /// for a slot that stays unsolved: a parameter the call site did not
+    /// bind, or one carried only as a C name (`Raw`) with no type behind it.
+    pub(super) fn concretize_callback_slot(
+        &self,
+        ty: &TypeRef,
+        generics: &[GenericParam],
+        turbofish: &[TypeRef],
+        proven: Option<&[(String, ResolvedType)]>,
+        subst: &HashMap<String, ResolvedType>,
+    ) -> Option<TypeRef> {
+        let names: HashSet<String> = generics.iter().map(|g| g.name.clone()).collect();
+        if !crate::types::typeref_mentions_any(ty, &names) {
+            return Some(ty.clone());
+        }
+        let span = ty.span();
+        let mut bindings: HashMap<String, TypeRef> = HashMap::new();
+        for (param, explicit) in generics.iter().zip(turbofish) {
+            bindings.insert(param.name.clone(), explicit.clone());
+        }
+        for param in generics {
+            if bindings.contains_key(&param.name) {
+                continue;
+            }
+            let solved = proven
+                .and_then(|p| p.iter().find(|(n, _)| n == &param.name))
+                .map(|(_, rt)| rt)
+                .or_else(|| subst.get(&param.name));
+            if let Some(ty) = solved.and_then(|rt| self.resolved_type_to_typeref_named(rt, span)) {
+                bindings.insert(param.name.clone(), ty);
+            }
+        }
+        if bindings.is_empty() {
+            return None;
+        }
+        let slot = crate::types::subst_typeref(ty, &bindings);
+        if crate::types::typeref_mentions_any(&slot, &names) {
+            return None;
+        }
+        Some(slot)
     }
 
     pub(super) fn adapt_callback_value(
@@ -196,6 +248,24 @@ impl CEmitter {
                     "    NovaClosBase* {value}_clos = nova_alloc(sizeof(NovaClosBase));\n    {value}_clos->fn = (void*){adapter};\n    {value}_clos->env = {value};\n"
                 ));
                 return format!("{value}_clos");
+            }
+        }
+        if let (Ok(from_c), Some((box_c, proto, type_args))) = (
+            self.type_ref_to_c(from.strip_modifiers()),
+            self.protocol_box_c_type_for(to.strip_modifiers()),
+        ) {
+            // By TYPE, not by the lowered string: a generic protocol also
+            // lowers to `void*`, and boxing it "as a concrete value" gave it
+            // the implementer `void` (`_vt_Small_nova_int__void`).
+            if self.protocol_box_c_type_for(from.strip_modifiers()).is_none()
+                && !from_c.starts_with("NovaBox_")
+            {
+                // D497 item 4: a concrete record that satisfies the callee's
+                // protocol (the checker refuses one that does not) is boxed
+                // on its way into the callee, like any other protocol argument.
+                let boxed = self.box_value_for_protocol(value.to_owned(), &from_c, &proto, &type_args);
+                body.push_str(&format!("    {box_c} {value}_box = {boxed};\n"));
+                return format!("{value}_box");
             }
         }
         if let (Some((src, source, _)), Some((dst, proto, _))) = (

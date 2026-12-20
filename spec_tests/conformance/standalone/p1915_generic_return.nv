@@ -1,0 +1,60 @@
+// EXPECT_STDOUT explicit 7 5 7 5
+// EXPECT_STDOUT nested 7 5
+// EXPECT_STDOUT returned 7 5
+// EXPECT_STDOUT argument 7 7 7 7
+// EXPECT_STDOUT value 7 7
+// EXPECT_STDOUT beside 7
+// EXPECT_STDOUT nested argument 7
+// EXPECT_STDOUT default 10
+module standalone.p1915_generic_return
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @extra() -> int; @size() -> int }
+type Extra protocol { @extra() -> int }
+type Wide protocol { @size() -> int; @extra() -> int }
+type Target protocol { @size() -> int; @total() -> int => @size() + 3 }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn makeDetailed() -> ro Detailed => Box { width: 7 }
+fn makeWide() -> ro Wide => Box { width: 7 }
+fn makeLate() -> fn() -> ro Detailed => makeDetailed
+fn makeLateWide() -> fn() -> ro Wide => makeWide
+fn size(x Measured) -> int => x.size()
+fn total(x Target) -> int => x.total()
+fn get(x int) -> ro Detailed => Box { width: x }
+fn getBox(x Box) -> ro Wide => x
+fn callSmall(g fn() -> ro Measured) -> int => g().size()
+
+// The slot names T: at the call site T is fully known.
+fn pick[T](f fn() -> ro T) -> ro T => f()
+fn pickNested[T](f fn() -> fn() -> ro T) -> int => f()().size()
+fn pickNestedExtra[T](f fn() -> fn() -> ro T) -> int => f()().extra()
+fn first[T](f fn(T) -> int, x T) -> int => f(x)
+fn last[T](x T, f fn(T) -> int) -> int => f(x)
+fn valueFirst[T](f fn(int) -> ro T, x int) -> int => f(x).size()
+fn valueLast[T](x int, f fn(int) -> ro T) -> int => f(x).size()
+fn beside[T, U](f fn() -> ro T, x U) -> int => f().size() + (x - 7)
+fn feed[T](h fn(fn() -> ro T) -> int, mk fn() -> ro T) -> int => h(mk)
+fn returned() -> ro Measured => pick[Measured](makeDetailed)
+fn returnedExtra() -> ro Extra => pick[Extra](makeWide)
+
+fn main() Io -> () {
+    ro f = makeDetailed
+    ro g = makeWide
+    ro d Detailed = Box { width: 7 }
+    // Both table orders: the method the slot lacks comes first, then second.
+    ro r Measured = pick[Measured](f)
+    ro e Extra = pick[Extra](g)
+    // Same signature on both sides: the control keeps both methods.
+    ro same Detailed = pick[Detailed](makeDetailed)
+    println("explicit ${r.size()} ${e.extra()} ${same.size()} ${same.extra()}")
+    println("nested ${pickNested[Measured](makeLate)} ${pickNestedExtra[Extra](makeLateWide)}")
+    println("returned ${returned().size()} ${returnedExtra().extra()}")
+    println("argument ${first[Detailed](size, d)} ${last[Detailed](d, size)} ${first(size, d)} ${last(d, size)}")
+    println("value ${valueFirst[Measured](get, 7)} ${valueLast[Measured](7, get)}")
+    println("beside ${beside[Measured, int](makeDetailed, 7)}")
+    println("nested argument ${feed[Wide](callSmall, makeWide)}")
+    println("default ${pick[Target](makeDetailed).total()}")
+}

@@ -200,7 +200,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// sum; an alias of the import (`g.Pick`) names the imported module's. A
     /// bare name is read as the reference's file sees it (№2576). `None` when
     /// two declarations answer the written path alike.
-    fn type_decl_by_reference(&self, path: &[String], span: Span) -> Option<&'a TypeDecl> {
+    pub(super) fn type_decl_by_reference(&self, path: &[String], span: Span) -> Option<&'a TypeDecl> {
         let name = path.last()?;
         if path.len() == 1 {
             return self.type_decl_at_ref(name, span);

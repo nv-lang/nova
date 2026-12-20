@@ -1,0 +1,7 @@
+// no-marker: imported by p1915_qualified_return
+module p1915_return_owner.beta
+export type Pair[T] protocol { @get() -> T; @tag() -> int }
+type BetaBox { value int }
+fn BetaBox @get() -> int => @value
+fn BetaBox @tag() -> int => 2
+export fn make_beta() -> ro Pair[int] => BetaBox { value: 9 }

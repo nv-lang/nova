@@ -1,0 +1,37 @@
+// Registry 221.1 №1915 NEGATIVE: a generic protocol in a fn-type slot widens
+// only by OMITTED methods. A method the callee demands that the slot's
+// protocol does not provide, or provides with another signature, is refused
+// by the checker before any C is written. Both argument orders.
+// EXPECT_COMPILE_ERROR E_FN_PROTO_METHOD_RETURN_MISMATCH
+module neg.p1915_generic_box_proto_neg
+
+type Wide[T] protocol { @extra() -> int; @get() -> T }
+type Shown[T] protocol { @get() -> str }
+type Keyed[T] protocol { @get(x int) -> T }
+type Tally[T] protocol { @get() -> T; @bump() -> int }
+type IntBox { width int }
+fn IntBox @get() -> int => @width
+fn IntBox @extra() -> int => 5
+
+fn demandShown(x Shown[int]) -> int => 0
+fn demandKeyed(x Keyed[int]) -> int => x.get(1)
+fn demandTally(x Tally[int]) -> int => x.bump()
+fn run[T](f fn(T) -> int, x T) -> int => f(x)
+fn runLast[T](x T, f fn(T) -> int) -> int => f(x)
+fn makeSlot() -> ro Wide[int] => IntBox { width: 7 }
+
+fn main() Io -> () {
+    ro s = makeSlot()
+    // nova:expect E_FN_PROTO_METHOD_RETURN_MISMATCH -- `get` returns str in the callee, T in the slot (item 2)
+    println("c ${run(demandShown, s)}")
+    // nova:expect E_FN_PROTO_METHOD_RETURN_MISMATCH -- the same pair, the fn parameter declared last
+    println("d ${runLast(s, demandShown)}")
+    // nova:expect E7301 -- `get` takes int in the callee (item 2); the fn-type door names the slot
+    println("e ${run(demandKeyed, s)}")
+    // nova:expect E7301 -- the same pair, the fn parameter declared last
+    println("f ${runLast(s, demandKeyed)}")
+    // nova:expect E7301 -- the callee demands `bump`, the slot's protocol does not provide it
+    println("g ${run(demandTally, s)}")
+    // nova:expect E7301 -- the same pair, the fn parameter declared last
+    println("h ${runLast(s, demandTally)}")
+}
