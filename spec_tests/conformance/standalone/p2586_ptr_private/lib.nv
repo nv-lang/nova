@@ -1,0 +1,15 @@
+module p2586_ptr_private.lib
+export type Ticket { token int }
+// A method of the declaring module that is not exported.
+fn Ticket @read_private() -> int => @token
+export fn Ticket @read() -> int => @token
+export fn Ticket @token_of() -> int => @token
+// A free function with the same name as the private method: a legal namesake.
+export fn read_private() -> int => 5
+export type TAlias alias Ticket
+export type TOwned alias Ticket
+fn TOwned @own_private() -> int => 11
+export fn TOwned @own() -> int => 12
+// The declaring module reaches its own private method through a pointer.
+export fn inside(p *Ticket) -> int => p.read_private()
+export fn Ticket @peek() -> int => @token

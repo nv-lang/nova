@@ -20407,6 +20407,31 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => break,
             }
         }
+        // D216 §5 and D47: the implicit dereference retains target visibility.
+        if let TypeRef::Pointer(pointee, _) = rt {
+            if is_raw_pointer_intrinsic_method(method_name) || method_name == "dist" {
+                return;
+            }
+            let pointee = self.method_receiver_identity(pointee.strip_modifiers(), method_name);
+            let TypeRef::Named { path, .. } = &pointee else { return };
+            let Some(pointee_name) = path.last() else { return };
+            // A type parameter's methods are the instantiation's, not declared here.
+            if gs.contains_key(pointee_name) { return; }
+            let _decl = self.enter_receiver_decl_ty(Some(&pointee));
+            let Some(overloads) = self.method_overloads(pointee_name, method_name) else {
+                return;
+            };
+            if self.visible_call_methods(overloads, span).is_empty() {
+                if already_refused_as_unknown_method(errors, span, method_name) {
+                    return;
+                }
+                errors.push(Diagnostic::new(
+                    format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{pointee_name}`"),
+                    span,
+                ));
+            }
+            return;
+        }
         let type_name: String = match rt {
             TypeRef::Named { path, .. } if path.len() == 1 => path[0].clone(),
             TypeRef::Array(_, _) | TypeRef::FixedArray(_, _, _) => "Vec".to_string(),
@@ -22918,20 +22943,38 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         let Some(obj_tr) = inferred else { return; };
-        // Plan 118 D216 §5: auto-deref one level для typed pointer `*T` —
-        // permissive в type-checker (skip f3 not-found error so codegen может
-        // attempt arrow `p->field`). Full proper auto-deref resolution
-        // с codegen integration (emit `p->field` C consistently для both
-        // record and primitive pointee) — Ф.4 followup work. V1: skip check
-        // для pointer types — permissive (codegen may produce CC-FAIL if
-        // arrow codegen path не handles *T properly yet).
+        // Plan 118 D216 §5: a pointer receiver stays permissive for a FIELD read
+        // (`p.field` is the emitter's arrow path, Ф.4 followup work).
         // Plan 118.5: pointer-like = Pointer | Mut | Unsafe (all auto-deref candidates).
-        if matches!(
-            obj_tr,
-            TypeRef::Pointer(_, _) | TypeRef::Mut(_, _) | TypeRef::Uninit(_, _)
-        ) {
+        if matches!(obj_tr, TypeRef::Mut(_, _) | TypeRef::Uninit(_, _)) {
             return; // permissive — defer to codegen + Ф.4 full integration
         }
+        // №2586 (221.1): a method CALL on a typed pointer is the one-level
+        // auto-deref of D216 §5, so its pointee is the receiver this pass judges --
+        // the same rules as a direct call on that type (before, the pointer left
+        // here unjudged and `p.nope()` with `p *Counter` died in the emitter).
+        // A field read keeps the permissive way: `p.field` is the emitter's arrow
+        // path, not this fix.
+        let (obj_tr, member_id) = match &obj_tr {
+            TypeRef::Pointer(inner, _) if is_call_func => {
+                // The pointer's own operations are not the pointee's members: left to
+                // the arms below, `p.read()` on a record pointee would be refused.
+                if is_raw_pointer_intrinsic_method(name) || name == "dist" {
+                    return;
+                }
+                let pointee = self.method_receiver_identity(inner.strip_modifiers(), name);
+                // Nothing is materialized into the channel for a deref'd receiver:
+                // the member is the pointer's expression, not the pointee's.
+                (pointee, crate::ast::ExprId::UNSET)
+            }
+            TypeRef::Pointer(_, _) => return, // permissive — a field read, see above
+            // A direct receiver spelled through an alias is the same call on the
+            // aliased type (`a.nope()` with `a Alias` died in the emitter too). The
+            // identity is applied to a CALL only: a member read `a.field` on an
+            // alias keeps its way, it is the field block's, not this fix's.
+            _ if is_call_func => (self.method_receiver_identity(&obj_tr, name), member_id),
+            _ => (obj_tr, member_id),
+        };
         // Plan 172.1 U.4.4 generic-Member: capture the receiver's type-args (`recv_type_args`)
         // so a generic field's type can be substituted before the channel gate (see the hook
         // at the field-found site below). `[]` for a non-generic receiver → no substitution.
@@ -26466,6 +26509,49 @@ impl<'a> TypeCheckCtx<'a> {
     /// alias, another count, a chain past eight links -- is returned where the
     /// chain stopped.
     fn spell_through_aliases(&self, tr: &TypeRef) -> TypeRef {
+        self.spell_through_aliases_in(tr, None)
+    }
+
+    /// №2586 (221.1): the type a method call on `recv` is declared on, for the
+    /// member pass. Plan 279 P31, as `check_instance_overload` reads it: the
+    /// alias's own method of that name wins; only a call it does not declare is
+    /// spelled through to the aliased type. Under the receiver's declaration guard,
+    /// as every `method_overloads` read is (№2494); an alias is not owned by
+    /// declaration there, so for a same-named alias of another file the own-method
+    /// answer is a name-only one. A receiver that is not a single-segment name is
+    /// returned as it is. The resolver is bounded (eight links): a chain that does
+    /// not end comes back as the name it stopped at, an `Alias` declaration this
+    /// pass does not judge -- unknown stays unknown. Resolved in the file the
+    /// receiver is written in.
+    fn method_receiver_identity(&self, recv: &TypeRef, name: &str) -> TypeRef {
+        let TypeRef::Named { path, span, .. } = recv else {
+            return recv.clone();
+        };
+        if path.len() != 1 {
+            return recv.clone();
+        }
+        // Only an alias is spelled through; a record is judged under its own name.
+        // An unresolved name is not a verdict either.
+        let Some(td) = self.type_decl_at_ref(&path[0], *span) else {
+            return recv.clone();
+        };
+        if !matches!(td.kind, TypeDeclKind::Alias(_)) {
+            return recv.clone();
+        }
+        let own = {
+            let _recv_decl = self.enter_receiver_decl_ty(Some(recv));
+            self.method_overloads(&path[0], name).is_some()
+                || self.synth_methods.get(&path[0]).is_some_and(|m| m.contains_key(name))
+        };
+        if own { recv.clone() } else { self.spell_through_aliases_in(recv, Some(span.file_id)) }
+    }
+
+    /// The same chain; with `use_file` each link is looked up in the file its
+    /// predecessor was written in (№2586: a pointer receiver spelled through an alias
+    /// must not resolve the alias by another module's namesake). `None` is the
+    /// name-only chain above, link after link, unchanged for its callers.
+    fn spell_through_aliases_in(&self, tr: &TypeRef, use_file: Option<crate::diag::FileId>) -> TypeRef {
+        let mut use_file = use_file;
         let mut peeled = tr;
         loop {
             peeled = match peeled {
@@ -26476,8 +26562,15 @@ impl<'a> TypeCheckCtx<'a> {
         let mut cur = peeled.clone();
         for _ in 0..8 {
             let TypeRef::Named { path, generics, .. } = &cur else { return cur };
-            let Some(td) = path.last().and_then(|n| self.types_get_here(n)) else { return cur };
+            let named = path.last().and_then(|n| match use_file {
+                Some(f) => self.types_get_for_file(n, f),
+                None => self.types_get_here(n),
+            });
+            let Some(td) = named else { return cur };
             let TypeDeclKind::Alias(inner) = &td.kind else { return cur };
+            // A file-aware chain reads its next link in the alias declaration's own
+            // file; the name-only chain stays name-only to the end.
+            use_file = use_file.map(|_| td.span.file_id);
             if td.generics.len() != generics.len() {
                 return cur;
             }

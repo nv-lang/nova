@@ -1,0 +1,101 @@
+// Registry 221.1 №2586, named pointee — positive boundary of
+// neg/p2586_ptr_named_pointee_neg.nv: everything a pointer to a declared named
+// type answers stays legal under the member pass. The pointee's ro and mut
+// methods, the mut arm of a ro/mut overload pair, an alias pointee with and
+// without a method of its own, the pointer's own operations on a record pointee
+// (`read`, `write`, `offset`, `offset_from` -- D216 operations, not members), and
+// a type parameter without a declared type. Left out, because the emitter does not
+// lower them on the base compiler either (not this fix's): the ro arm of a ro/mut
+// overload pair read through a pointer, a method on an alias that reads a field of
+// the aliased record, and a ro pointer as the argument of `offset_from`. (A
+// bare-`T` blanket through a pointer passes the checker
+// but is not lowered by the emitter -- not this fixture's either.)
+module spec_tests.conformance
+
+type P2586PCounter { n int }
+
+fn P2586PCounter @get() -> int => @n
+
+fn P2586PCounter mut @bump() -> () { @n += 1 }
+
+fn P2586PCounter @peek() -> int => @n
+fn P2586PCounter mut @peek(v int) -> () { @n = v }
+
+type P2586PAlias alias P2586PCounter
+
+type P2586POwned alias P2586PCounter
+fn P2586POwned @twice() -> int => @get() * 2
+
+type P2586PChain alias P2586PAlias
+
+fn ro_methods(p *P2586PCounter) -> int => p.get()
+
+fn mut_methods(mut q *mut P2586PCounter) -> int {
+    q.bump()
+    q.peek(10)
+    q.get()
+}
+
+fn through_alias(p *P2586PAlias) -> int => p.get()
+
+fn through_chain(p *P2586PChain) -> int => p.get()
+
+// The same identity on the value of an alias type. (The value is built as the
+// aliased record: a record literal written through an alias crashes at run time on
+// the base compiler -- not a method question, not this fixture's.)
+fn direct_alias(a P2586PAlias) -> int => a.get()
+
+fn direct_alias_own(o P2586POwned) -> int => o.twice()
+
+fn alias_own_method(p *P2586POwned) -> int => p.twice()
+
+fn operations(p *P2586PCounter, mut q *mut P2586PCounter) {
+    unsafe {
+        ro moved = q.offset(1)
+        // `q`, not the ro `p`: a ro pointer as the argument of `offset_from` is
+        // refused by the C compiler (a `const` mismatch), on the base too.
+        ro count = moved.offset_from(q)
+        q.write(P2586PCounter { n: 5 })
+        q.read()
+        p.read_unaligned()
+        assert(count == 1)
+    }
+}
+
+fn through_parameter[T](p *T) -> () { () }
+
+test "a pointer to a record answers the record's ro methods and the mut arm of an overload pair" {
+    mut c = P2586PCounter { n: 1 }
+    assert(ro_methods(&c) == 1)
+    assert(c.n == 1)
+    mut d = P2586PCounter { n: 1 }
+    assert(mut_methods(&d) == 10)
+    assert(d.n == 10)
+}
+
+test "an alias pointee is the aliased type, and keeps a method of its own" {
+    mut c = P2586PCounter { n: 3 }
+    assert(through_alias(&c) == 3)
+    assert(alias_own_method(&c) == 6)
+    assert(through_chain(&c) == 3)
+}
+
+test "the value of an alias type answers the aliased type's methods and its own" {
+    mut a = P2586PCounter { n: 4 }
+    assert(direct_alias(a) == 4)
+    assert(direct_alias_own(a) == 8)
+    assert(a.n == 4)
+}
+
+test "the pointer's operations on a record pointee are the pointer's, not members" {
+    mut a = P2586PCounter { n: 0 }
+    mut b = P2586PCounter { n: 0 }
+    operations(&a, &b)
+    assert(a.n == 0 && b.n == 5)
+}
+
+test "a pointer to a type parameter takes no verdict of its own" {
+    mut c = P2586PCounter { n: 0 }
+    through_parameter(&c)
+    assert(c.n == 0)
+}

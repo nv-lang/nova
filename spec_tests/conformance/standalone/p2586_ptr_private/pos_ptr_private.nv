@@ -1,0 +1,32 @@
+// EXPECT_STDOUT P2586-PRIV-POS
+// stays legal when the pointee's visibility is judged: exported methods
+// through `*T`, `*Alias` and an alias with a method of its own, the free
+// function that shares the private method's name, the pointer's own `read`
+// on a record pointee, the declaring module's own call through a pointer.
+module p2586_ptr_private.pos_ptr_private
+
+import lib.{Ticket, TAlias, TOwned, read_private, inside}
+
+fn named(p *Ticket) -> int => p.token_of()
+fn alias_ptr(a *TAlias) -> int => a.token_of()
+fn alias_own(o *TOwned) -> int => o.own() + o.token_of()
+fn namesake() -> int => read_private()
+
+fn pointer_read(p *Ticket) -> Ticket {
+    unsafe {
+        ro copy = p.read()
+        assert(copy.token == 7)
+        copy
+    }
+}
+
+fn main() Io -> () {
+    mut t = Ticket { token: 7 }
+    assert(named(&t) == 7)
+    assert(alias_ptr(&t) == 7)
+    assert(alias_own(&t) == 19)
+    assert(namesake() == 5)
+    assert(pointer_read(&t).token == 7)
+    assert(inside(&t) == 7)
+    print("P2586-PRIV-POS")
+}

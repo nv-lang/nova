@@ -47,10 +47,11 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// №2586 (221.1): the method set of a raw pointer is D216's built-in operations plus
-    /// the methods of its pointee (one-level auto-deref, D216 §5). Judged only for a
-    /// primitive or `()` pointee, whose method set the checker holds completely (same
-    /// calibration as the primitive gate in `check_instance_overload`); any other pointee
-    /// keeps the existing fall-through.
+    /// the methods of its pointee (one-level auto-deref, D216 §5). A primitive or `()`
+    /// pointee is judged here, where the checker's knowledge is complete (same
+    /// calibration as the primitive gate in `check_instance_overload`). A declared named
+    /// pointee is judged by the member pass on the pointee itself (`f3_check_member_ctx`,
+    /// the rules of a direct call on that type); anything else keeps the fall-through.
     fn check_pointer_receiver_method(
         &self,
         pointee: &TypeRef,
