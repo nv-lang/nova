@@ -3843,21 +3843,21 @@ static inline NovaRes_nova_int_NovaValue_IoError* Nova_Io_read_in(Nova_Vec____no
     NOVA_FORBID_CHECK("Io");
     if (!_nova_handler_Io) { _nova_handler_Io = (NovaVtable_Io*)nova_gc_pin(nova_fn_3std2io7real_io()); }
     NovaVtable_Io* _nv_h = _nova_handler_Io;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Io.read_in`: no active handler (missing `with Io = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->read_in(_nv_h->ctx, buf);
+    if (!_nv_h || !_nv_h->read_in) { nv_panic(nova_str_from_cstr("unhandled effect `Io.read_in`: no active handler (missing `with Io = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->read_in(_nv_h->ctx, buf);
 }
 
 static inline NovaRes_nova_int_NovaValue_IoError* Nova_Io_write_out(Nova_Vec____nova_byte* data) {
     NOVA_FORBID_CHECK("Io");
     if (!_nova_handler_Io) { _nova_handler_Io = (NovaVtable_Io*)nova_gc_pin(nova_fn_3std2io7real_io()); }
     NovaVtable_Io* _nv_h = _nova_handler_Io;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Io.write_out`: no active handler (missing `with Io = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->write_out(_nv_h->ctx, data);
+    if (!_nv_h || !_nv_h->write_out) { nv_panic(nova_str_from_cstr("unhandled effect `Io.write_out`: no active handler (missing `with Io = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->write_out(_nv_h->ctx, data);
 }
 
 static inline NovaRes_nova_int_NovaValue_IoError* Nova_Io_write_err(Nova_Vec____nova_byte* data) {
     NOVA_FORBID_CHECK("Io");
     if (!_nova_handler_Io) { _nova_handler_Io = (NovaVtable_Io*)nova_gc_pin(nova_fn_3std2io7real_io()); }
     NovaVtable_Io* _nv_h = _nova_handler_Io;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Io.write_err`: no active handler (missing `with Io = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->write_err(_nv_h->ctx, data);
+    if (!_nv_h || !_nv_h->write_err) { nv_panic(nova_str_from_cstr("unhandled effect `Io.write_err`: no active handler (missing `with Io = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->write_err(_nv_h->ctx, data);
 }
 
 static NovaVtable_Time* nova_fn_4time8duration9real_time(void);
@@ -3937,189 +3937,189 @@ static inline NovaRes_Nova_File_p_NovaValue_IoError* Nova_Fs_open_checked(Nova_V
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.open_checked`: no active handler (missing `with Fs = …` around this call)")); return (NovaRes_Nova_File_p_NovaValue_IoError*){0}; } return _nv_h->open_checked(_nv_h->ctx, path, regular, no_follow_final);
+    if (!_nv_h || !_nv_h->open_checked) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.open_checked`: no active handler (missing `with Fs = …` around this call)")); return (NovaRes_Nova_File_p_NovaValue_IoError*){0}; } return _nv_h->open_checked(_nv_h->ctx, path, regular, no_follow_final);
 }
 
 static inline nova_int Nova_Fs_open(Nova_Vec____nova_byte* path, nova_int flags, nova_int mode) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.open`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->open(_nv_h->ctx, path, flags, mode);
+    if (!_nv_h || !_nv_h->open) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.open`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->open(_nv_h->ctx, path, flags, mode);
 }
 
 static inline nova_int Nova_Fs_close(nova_int fd) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.close`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->close(_nv_h->ctx, fd);
+    if (!_nv_h || !_nv_h->close) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.close`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->close(_nv_h->ctx, fd);
 }
 
 static inline nova_int Nova_Fs_read(nova_int fd, Nova_Vec____nova_byte* buf) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.read`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->read(_nv_h->ctx, fd, buf);
+    if (!_nv_h || !_nv_h->read) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.read`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->read(_nv_h->ctx, fd, buf);
 }
 
 static inline nova_int Nova_Fs_write(nova_int fd, Nova_Vec____nova_byte* data) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.write`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->write(_nv_h->ctx, fd, data);
+    if (!_nv_h || !_nv_h->write) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.write`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->write(_nv_h->ctx, fd, data);
 }
 
 static inline nova_int Nova_Fs_read_at(nova_int fd, Nova_Vec____nova_byte* buf, nova_int offset) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.read_at`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->read_at(_nv_h->ctx, fd, buf, offset);
+    if (!_nv_h || !_nv_h->read_at) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.read_at`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->read_at(_nv_h->ctx, fd, buf, offset);
 }
 
 static inline nova_int Nova_Fs_write_at(nova_int fd, Nova_Vec____nova_byte* data, nova_int offset) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.write_at`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->write_at(_nv_h->ctx, fd, data, offset);
+    if (!_nv_h || !_nv_h->write_at) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.write_at`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->write_at(_nv_h->ctx, fd, data, offset);
 }
 
 static inline int64_t Nova_Fs_seek(nova_int fd, int64_t offset, nova_int whence) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.seek`: no active handler (missing `with Fs = …` around this call)")); return (int64_t){0}; } return _nv_h->seek(_nv_h->ctx, fd, offset, whence);
+    if (!_nv_h || !_nv_h->seek) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.seek`: no active handler (missing `with Fs = …` around this call)")); return (int64_t){0}; } return _nv_h->seek(_nv_h->ctx, fd, offset, whence);
 }
 
 static inline nova_int Nova_Fs_sync_all(nova_int fd) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.sync_all`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->sync_all(_nv_h->ctx, fd);
+    if (!_nv_h || !_nv_h->sync_all) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.sync_all`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->sync_all(_nv_h->ctx, fd);
 }
 
 static inline nova_int Nova_Fs_sync_data(nova_int fd) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.sync_data`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->sync_data(_nv_h->ctx, fd);
+    if (!_nv_h || !_nv_h->sync_data) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.sync_data`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->sync_data(_nv_h->ctx, fd);
 }
 
 static inline nova_int Nova_Fs_stat(Nova_Vec____nova_byte* path, Nova_Vec____nova_byte* img) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.stat`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->stat(_nv_h->ctx, path, img);
+    if (!_nv_h || !_nv_h->stat) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.stat`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->stat(_nv_h->ctx, path, img);
 }
 
 static inline nova_int Nova_Fs_lstat(Nova_Vec____nova_byte* path, Nova_Vec____nova_byte* img) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.lstat`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->lstat(_nv_h->ctx, path, img);
+    if (!_nv_h || !_nv_h->lstat) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.lstat`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->lstat(_nv_h->ctx, path, img);
 }
 
 static inline nova_int Nova_Fs_fstat(nova_int fd, Nova_Vec____nova_byte* img) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.fstat`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->fstat(_nv_h->ctx, fd, img);
+    if (!_nv_h || !_nv_h->fstat) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.fstat`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->fstat(_nv_h->ctx, fd, img);
 }
 
 static inline nova_int Nova_Fs_mkdir(Nova_Vec____nova_byte* path, nova_int mode) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.mkdir`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->mkdir(_nv_h->ctx, path, mode);
+    if (!_nv_h || !_nv_h->mkdir) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.mkdir`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->mkdir(_nv_h->ctx, path, mode);
 }
 
 static inline nova_int Nova_Fs_remove_file(Nova_Vec____nova_byte* path) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.remove_file`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->remove_file(_nv_h->ctx, path);
+    if (!_nv_h || !_nv_h->remove_file) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.remove_file`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->remove_file(_nv_h->ctx, path);
 }
 
 static inline nova_int Nova_Fs_remove_dir(Nova_Vec____nova_byte* path) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.remove_dir`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->remove_dir(_nv_h->ctx, path);
+    if (!_nv_h || !_nv_h->remove_dir) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.remove_dir`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->remove_dir(_nv_h->ctx, path);
 }
 
 static inline nova_int Nova_Fs_rename(Nova_Vec____nova_byte* src, Nova_Vec____nova_byte* dst) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.rename`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->rename(_nv_h->ctx, src, dst);
+    if (!_nv_h || !_nv_h->rename) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.rename`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->rename(_nv_h->ctx, src, dst);
 }
 
 static inline nova_int Nova_Fs_symlink(Nova_Vec____nova_byte* target, Nova_Vec____nova_byte* link) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.symlink`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->symlink(_nv_h->ctx, target, link);
+    if (!_nv_h || !_nv_h->symlink) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.symlink`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->symlink(_nv_h->ctx, target, link);
 }
 
 static inline nova_int Nova_Fs_chmod(Nova_Vec____nova_byte* path, nova_int mode) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.chmod`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->chmod(_nv_h->ctx, path, mode);
+    if (!_nv_h || !_nv_h->chmod) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.chmod`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->chmod(_nv_h->ctx, path, mode);
 }
 
 static inline nova_int Nova_Fs_copy_file(Nova_Vec____nova_byte* src, Nova_Vec____nova_byte* dst) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.copy_file`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->copy_file(_nv_h->ctx, src, dst);
+    if (!_nv_h || !_nv_h->copy_file) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.copy_file`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->copy_file(_nv_h->ctx, src, dst);
 }
 
 static inline nova_int Nova_Fs_fsync_dir(Nova_Vec____nova_byte* path) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.fsync_dir`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->fsync_dir(_nv_h->ctx, path);
+    if (!_nv_h || !_nv_h->fsync_dir) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.fsync_dir`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->fsync_dir(_nv_h->ctx, path);
 }
 
 static inline nova_int Nova_Fs_scandir_open(Nova_Vec____nova_byte* path) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_open`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->scandir_open(_nv_h->ctx, path);
+    if (!_nv_h || !_nv_h->scandir_open) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_open`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->scandir_open(_nv_h->ctx, path);
 }
 
 static inline nova_int Nova_Fs_scandir_next(nova_int h) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_next`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->scandir_next(_nv_h->ctx, h);
+    if (!_nv_h || !_nv_h->scandir_next) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_next`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->scandir_next(_nv_h->ctx, h);
 }
 
 static inline nova_str Nova_Fs_scandir_name(nova_int h) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_name`: no active handler (missing `with Fs = …` around this call)")); return (nova_str){0}; } return _nv_h->scandir_name(_nv_h->ctx, h);
+    if (!_nv_h || !_nv_h->scandir_name) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_name`: no active handler (missing `with Fs = …` around this call)")); return (nova_str){0}; } return _nv_h->scandir_name(_nv_h->ctx, h);
 }
 
 static inline nova_int Nova_Fs_scandir_kind(nova_int h) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_kind`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->scandir_kind(_nv_h->ctx, h);
+    if (!_nv_h || !_nv_h->scandir_kind) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_kind`: no active handler (missing `with Fs = …` around this call)")); return (nova_int){0}; } return _nv_h->scandir_kind(_nv_h->ctx, h);
 }
 
 static inline nova_unit Nova_Fs_scandir_close(nova_int h) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_close`: no active handler (missing `with Fs = …` around this call)")); return (nova_unit){0}; } return _nv_h->scandir_close(_nv_h->ctx, h);
+    if (!_nv_h || !_nv_h->scandir_close) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.scandir_close`: no active handler (missing `with Fs = …` around this call)")); return (nova_unit){0}; } return _nv_h->scandir_close(_nv_h->ctx, h);
 }
 
 static inline _NovaTuple_2_8_nova_int_8_nova_str Nova_Fs_realpath(Nova_Vec____nova_byte* path) {
     NOVA_FORBID_CHECK("Fs");
     if (!_nova_handler_Fs) { _nova_handler_Fs = (NovaVtable_Fs*)nova_gc_pin(nova_fn_3std2fs7real_fs()); }
     NovaVtable_Fs* _nv_h = _nova_handler_Fs;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.realpath`: no active handler (missing `with Fs = …` around this call)")); return (_NovaTuple_2_8_nova_int_8_nova_str){0}; } return _nv_h->realpath(_nv_h->ctx, path);
+    if (!_nv_h || !_nv_h->realpath) { nv_panic(nova_str_from_cstr("unhandled effect `Fs.realpath`: no active handler (missing `with Fs = …` around this call)")); return (_NovaTuple_2_8_nova_int_8_nova_str){0}; } return _nv_h->realpath(_nv_h->ctx, path);
 }
 
 typedef struct {
@@ -4156,119 +4156,119 @@ static inline nova_int Nova_Os_arg_count(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.arg_count`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->arg_count(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->arg_count) { nv_panic(nova_str_from_cstr("unhandled effect `Os.arg_count`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->arg_count(_nv_h->ctx);
 }
 
 static inline nova_str Nova_Os_arg_at(nova_int i) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.arg_at`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->arg_at(_nv_h->ctx, i);
+    if (!_nv_h || !_nv_h->arg_at) { nv_panic(nova_str_from_cstr("unhandled effect `Os.arg_at`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->arg_at(_nv_h->ctx, i);
 }
 
 static inline NovaOpt_nova_str Nova_Os_env_get(Nova_Vec____nova_byte* key) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_get`: no active handler (missing `with Os = …` around this call)")); return (NovaOpt_nova_str){0}; } return _nv_h->env_get(_nv_h->ctx, key);
+    if (!_nv_h || !_nv_h->env_get) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_get`: no active handler (missing `with Os = …` around this call)")); return (NovaOpt_nova_str){0}; } return _nv_h->env_get(_nv_h->ctx, key);
 }
 
 static inline nova_bool Nova_Os_env_has(Nova_Vec____nova_byte* key) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_has`: no active handler (missing `with Os = …` around this call)")); return (nova_bool){0}; } return _nv_h->env_has(_nv_h->ctx, key);
+    if (!_nv_h || !_nv_h->env_has) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_has`: no active handler (missing `with Os = …` around this call)")); return (nova_bool){0}; } return _nv_h->env_has(_nv_h->ctx, key);
 }
 
 static inline nova_int Nova_Os_env_set(Nova_Vec____nova_byte* key, Nova_Vec____nova_byte* val) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_set`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->env_set(_nv_h->ctx, key, val);
+    if (!_nv_h || !_nv_h->env_set) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_set`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->env_set(_nv_h->ctx, key, val);
 }
 
 static inline nova_int Nova_Os_env_remove(Nova_Vec____nova_byte* key) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_remove`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->env_remove(_nv_h->ctx, key);
+    if (!_nv_h || !_nv_h->env_remove) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_remove`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->env_remove(_nv_h->ctx, key);
 }
 
 static inline nova_int Nova_Os_env_len(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_len`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->env_len(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->env_len) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_len`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->env_len(_nv_h->ctx);
 }
 
 static inline nova_str Nova_Os_env_key_at(nova_int i) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_key_at`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->env_key_at(_nv_h->ctx, i);
+    if (!_nv_h || !_nv_h->env_key_at) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_key_at`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->env_key_at(_nv_h->ctx, i);
 }
 
 static inline nova_str Nova_Os_env_val_at(nova_int i) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_val_at`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->env_val_at(_nv_h->ctx, i);
+    if (!_nv_h || !_nv_h->env_val_at) { nv_panic(nova_str_from_cstr("unhandled effect `Os.env_val_at`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->env_val_at(_nv_h->ctx, i);
 }
 
 static inline nova_str Nova_Os_cwd(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.cwd`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->cwd(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->cwd) { nv_panic(nova_str_from_cstr("unhandled effect `Os.cwd`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->cwd(_nv_h->ctx);
 }
 
 static inline nova_int Nova_Os_set_cwd(Nova_Vec____nova_byte* path) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.set_cwd`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->set_cwd(_nv_h->ctx, path);
+    if (!_nv_h || !_nv_h->set_cwd) { nv_panic(nova_str_from_cstr("unhandled effect `Os.set_cwd`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->set_cwd(_nv_h->ctx, path);
 }
 
 static inline nova_str Nova_Os_temp_dir(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.temp_dir`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->temp_dir(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->temp_dir) { nv_panic(nova_str_from_cstr("unhandled effect `Os.temp_dir`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->temp_dir(_nv_h->ctx);
 }
 
 static inline nova_str Nova_Os_home_dir(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.home_dir`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->home_dir(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->home_dir) { nv_panic(nova_str_from_cstr("unhandled effect `Os.home_dir`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->home_dir(_nv_h->ctx);
 }
 
 static inline nova_int Nova_Os_exit(nova_int code) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.exit`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->exit(_nv_h->ctx, code);
+    if (!_nv_h || !_nv_h->exit) { nv_panic(nova_str_from_cstr("unhandled effect `Os.exit`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->exit(_nv_h->ctx, code);
 }
 
 static inline nova_int Nova_Os_pid(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.pid`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->pid(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->pid) { nv_panic(nova_str_from_cstr("unhandled effect `Os.pid`: no active handler (missing `with Os = …` around this call)")); return (nova_int){0}; } return _nv_h->pid(_nv_h->ctx);
 }
 
 static inline nova_str Nova_Os_hostname(void) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.hostname`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->hostname(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->hostname) { nv_panic(nova_str_from_cstr("unhandled effect `Os.hostname`: no active handler (missing `with Os = …` around this call)")); return (nova_str){0}; } return _nv_h->hostname(_nv_h->ctx);
 }
 
 static inline _NovaTuple_2_8_nova_int_8_nova_int Nova_Os_process_run(Nova_Vec____nova_byte* program, Nova_Vec____nova_byte* argv, nova_int argc, Nova_Vec____nova_byte* env, nova_int envc, nova_bool use_env, Nova_Vec____nova_byte* cwd) {
     NOVA_FORBID_CHECK("Os");
     if (!_nova_handler_Os) { _nova_handler_Os = (NovaVtable_Os*)nova_gc_pin(nova_fn_3std2os7real_os()); }
     NovaVtable_Os* _nv_h = _nova_handler_Os;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Os.process_run`: no active handler (missing `with Os = …` around this call)")); return (_NovaTuple_2_8_nova_int_8_nova_int){0}; } return _nv_h->process_run(_nv_h->ctx, program, argv, argc, env, envc, use_env, cwd);
+    if (!_nv_h || !_nv_h->process_run) { nv_panic(nova_str_from_cstr("unhandled effect `Os.process_run`: no active handler (missing `with Os = …` around this call)")); return (_NovaTuple_2_8_nova_int_8_nova_int){0}; } return _nv_h->process_run(_nv_h->ctx, program, argv, argc, env, envc, use_env, cwd);
 }
 
 typedef struct {
@@ -4313,175 +4313,175 @@ static inline NovaRes_NovaValue_Child_NovaValue_IoError* Nova_Proc_launch(NovaVa
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.launch`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_Child_NovaValue_IoError*){0}; } return _nv_h->launch(_nv_h->ctx, cmd);
+    if (!_nv_h || !_nv_h->launch) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.launch`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_Child_NovaValue_IoError*){0}; } return _nv_h->launch(_nv_h->ctx, cmd);
 }
 
 static inline nova_bool Nova_Proc_accepts_file_input(void) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.accepts_file_input`: no active handler (missing `with Proc = …` around this call)")); return (nova_bool){0}; } return _nv_h->accepts_file_input(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->accepts_file_input) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.accepts_file_input`: no active handler (missing `with Proc = …` around this call)")); return (nova_bool){0}; } return _nv_h->accepts_file_input(_nv_h->ctx);
 }
 
 static inline NovaRes_NovaValue_Child_NovaValue_IoError* Nova_Proc_launch_ports(NovaValue_Command cmd, NovaValue_Ports ports) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.launch_ports`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_Child_NovaValue_IoError*){0}; } return _nv_h->launch_ports(_nv_h->ctx, cmd, ports);
+    if (!_nv_h || !_nv_h->launch_ports) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.launch_ports`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_Child_NovaValue_IoError*){0}; } return _nv_h->launch_ports(_nv_h->ctx, cmd, ports);
 }
 
 static inline NovaOpt_NovaValue_ChildPipe Nova_Proc_take_stdin(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.take_stdin`: no active handler (missing `with Proc = …` around this call)")); return (NovaOpt_NovaValue_ChildPipe){0}; } return _nv_h->take_stdin(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->take_stdin) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.take_stdin`: no active handler (missing `with Proc = …` around this call)")); return (NovaOpt_NovaValue_ChildPipe){0}; } return _nv_h->take_stdin(_nv_h->ctx, child);
 }
 
 static inline NovaOpt_NovaValue_ChildPipe Nova_Proc_take_stdout(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.take_stdout`: no active handler (missing `with Proc = …` around this call)")); return (NovaOpt_NovaValue_ChildPipe){0}; } return _nv_h->take_stdout(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->take_stdout) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.take_stdout`: no active handler (missing `with Proc = …` around this call)")); return (NovaOpt_NovaValue_ChildPipe){0}; } return _nv_h->take_stdout(_nv_h->ctx, child);
 }
 
 static inline NovaOpt_NovaValue_ChildPipe Nova_Proc_take_stderr(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.take_stderr`: no active handler (missing `with Proc = …` around this call)")); return (NovaOpt_NovaValue_ChildPipe){0}; } return _nv_h->take_stderr(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->take_stderr) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.take_stderr`: no active handler (missing `with Proc = …` around this call)")); return (NovaOpt_NovaValue_ChildPipe){0}; } return _nv_h->take_stderr(_nv_h->ctx, child);
 }
 
 static inline nova_int Nova_Proc_child_pid(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_pid`: no active handler (missing `with Proc = …` around this call)")); return (nova_int){0}; } return _nv_h->child_pid(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->child_pid) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_pid`: no active handler (missing `with Proc = …` around this call)")); return (nova_int){0}; } return _nv_h->child_pid(_nv_h->ctx, child);
 }
 
 static inline NovaRes_NovaValue_ExitStatus_NovaValue_IoError* Nova_Proc_child_wait(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->child_wait(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->child_wait) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->child_wait(_nv_h->ctx, child);
 }
 
 static inline NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* Nova_Proc_child_try_wait(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_try_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->child_try_wait(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->child_try_wait) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_try_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->child_try_wait(_nv_h->ctx, child);
 }
 
 static inline nova_unit Nova_Proc_child_release(NovaValue_Child child) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_release`: no active handler (missing `with Proc = …` around this call)")); return (nova_unit){0}; } return _nv_h->child_release(_nv_h->ctx, child);
+    if (!_nv_h || !_nv_h->child_release) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_release`: no active handler (missing `with Proc = …` around this call)")); return (nova_unit){0}; } return _nv_h->child_release(_nv_h->ctx, child);
 }
 
 static inline NovaRes_nova_unit_NovaValue_IoError* Nova_Proc_child_kill(NovaValue_Child child, Nova_Signal* sig) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_kill`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->child_kill(_nv_h->ctx, child, sig);
+    if (!_nv_h || !_nv_h->child_kill) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_kill`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->child_kill(_nv_h->ctx, child, sig);
 }
 
 static inline NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* Nova_Proc_child_wait_timeout(NovaValue_Child child, NovaValue_Duration d) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_wait_timeout`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->child_wait_timeout(_nv_h->ctx, child, d);
+    if (!_nv_h || !_nv_h->child_wait_timeout) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.child_wait_timeout`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->child_wait_timeout(_nv_h->ctx, child, d);
 }
 
 static inline NovaRes_nova_unit_NovaValue_IoError* Nova_Proc_kill_pid(nova_int pid, Nova_Signal* sig, nova_bool tree) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.kill_pid`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->kill_pid(_nv_h->ctx, pid, sig, tree);
+    if (!_nv_h || !_nv_h->kill_pid) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.kill_pid`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->kill_pid(_nv_h->ctx, pid, sig, tree);
 }
 
 static inline NovaRes_nova_int_NovaValue_IoError* Nova_Proc_pipe_read(NovaValue_ChildPipe pipe, Nova_Vec____nova_byte* buf) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pipe_read`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pipe_read(_nv_h->ctx, pipe, buf);
+    if (!_nv_h || !_nv_h->pipe_read) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pipe_read`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pipe_read(_nv_h->ctx, pipe, buf);
 }
 
 static inline NovaRes_nova_int_NovaValue_IoError* Nova_Proc_pipe_write(NovaValue_ChildPipe pipe, Nova_Vec____nova_byte* data) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pipe_write`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pipe_write(_nv_h->ctx, pipe, data);
+    if (!_nv_h || !_nv_h->pipe_write) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pipe_write`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pipe_write(_nv_h->ctx, pipe, data);
 }
 
 static inline nova_unit Nova_Proc_pipe_close(NovaValue_ChildPipe pipe) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pipe_close`: no active handler (missing `with Proc = …` around this call)")); return (nova_unit){0}; } return _nv_h->pipe_close(_nv_h->ctx, pipe);
+    if (!_nv_h || !_nv_h->pipe_close) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pipe_close`: no active handler (missing `with Proc = …` around this call)")); return (nova_unit){0}; } return _nv_h->pipe_close(_nv_h->ctx, pipe);
 }
 
 static inline NovaRes_NovaValue_PtyChild_NovaValue_IoError* Nova_Proc_pty_launch(NovaValue_Command cmd, NovaValue_PtySize size) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_launch`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_PtyChild_NovaValue_IoError*){0}; } return _nv_h->pty_launch(_nv_h->ctx, cmd, size);
+    if (!_nv_h || !_nv_h->pty_launch) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_launch`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_PtyChild_NovaValue_IoError*){0}; } return _nv_h->pty_launch(_nv_h->ctx, cmd, size);
 }
 
 static inline NovaRes_nova_int_NovaValue_IoError* Nova_Proc_pty_read(NovaValue_PtyChild pty, Nova_Vec____nova_byte* buf) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_read`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pty_read(_nv_h->ctx, pty, buf);
+    if (!_nv_h || !_nv_h->pty_read) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_read`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pty_read(_nv_h->ctx, pty, buf);
 }
 
 static inline NovaRes_nova_int_NovaValue_IoError* Nova_Proc_pty_write(NovaValue_PtyChild pty, Nova_Vec____nova_byte* data) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_write`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pty_write(_nv_h->ctx, pty, data);
+    if (!_nv_h || !_nv_h->pty_write) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_write`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_int_NovaValue_IoError*){0}; } return _nv_h->pty_write(_nv_h->ctx, pty, data);
 }
 
 static inline NovaRes_nova_unit_NovaValue_IoError* Nova_Proc_pty_resize(NovaValue_PtyChild pty, NovaValue_PtySize size) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_resize`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->pty_resize(_nv_h->ctx, pty, size);
+    if (!_nv_h || !_nv_h->pty_resize) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_resize`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->pty_resize(_nv_h->ctx, pty, size);
 }
 
 static inline nova_int Nova_Proc_pty_pid(NovaValue_PtyChild pty) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_pid`: no active handler (missing `with Proc = …` around this call)")); return (nova_int){0}; } return _nv_h->pty_pid(_nv_h->ctx, pty);
+    if (!_nv_h || !_nv_h->pty_pid) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_pid`: no active handler (missing `with Proc = …` around this call)")); return (nova_int){0}; } return _nv_h->pty_pid(_nv_h->ctx, pty);
 }
 
 static inline NovaRes_NovaValue_ExitStatus_NovaValue_IoError* Nova_Proc_pty_wait(NovaValue_PtyChild pty) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->pty_wait(_nv_h->ctx, pty);
+    if (!_nv_h || !_nv_h->pty_wait) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->pty_wait(_nv_h->ctx, pty);
 }
 
 static inline NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError* Nova_Proc_pty_try_wait(NovaValue_PtyChild pty) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_try_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->pty_try_wait(_nv_h->ctx, pty);
+    if (!_nv_h || !_nv_h->pty_try_wait) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_try_wait`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_NovaOpt_NovaValue_ExitStatus_NovaValue_IoError*){0}; } return _nv_h->pty_try_wait(_nv_h->ctx, pty);
 }
 
 static inline NovaRes_nova_unit_NovaValue_IoError* Nova_Proc_pty_kill(NovaValue_PtyChild pty, Nova_Signal* sig) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_kill`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->pty_kill(_nv_h->ctx, pty, sig);
+    if (!_nv_h || !_nv_h->pty_kill) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_kill`: no active handler (missing `with Proc = …` around this call)")); return (NovaRes_nova_unit_NovaValue_IoError*){0}; } return _nv_h->pty_kill(_nv_h->ctx, pty, sig);
 }
 
 static inline nova_unit Nova_Proc_pty_close(NovaValue_PtyChild pty) {
     NOVA_FORBID_CHECK("Proc");
     if (!_nova_handler_Proc) { _nova_handler_Proc = (NovaVtable_Proc*)nova_gc_pin(nova_fn_3std2os9real_proc()); }
     NovaVtable_Proc* _nv_h = _nova_handler_Proc;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_close`: no active handler (missing `with Proc = …` around this call)")); return (nova_unit){0}; } return _nv_h->pty_close(_nv_h->ctx, pty);
+    if (!_nv_h || !_nv_h->pty_close) { nv_panic(nova_str_from_cstr("unhandled effect `Proc.pty_close`: no active handler (missing `with Proc = …` around this call)")); return (nova_unit){0}; } return _nv_h->pty_close(_nv_h->ctx, pty);
 }
 
 typedef struct {
@@ -4504,21 +4504,21 @@ static inline NovaRes_NovaCancelToken_p_NovaValue_IoError* Nova_AppEvents_shutdo
     NOVA_FORBID_CHECK("AppEvents");
     if (!_nova_handler_AppEvents) { _nova_handler_AppEvents = (NovaVtable_AppEvents*)nova_gc_pin(nova_fn_3std2os15real_app_events()); }
     NovaVtable_AppEvents* _nv_h = _nova_handler_AppEvents;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `AppEvents.shutdown_token`: no active handler (missing `with AppEvents = …` around this call)")); return (NovaRes_NovaCancelToken_p_NovaValue_IoError*){0}; } return _nv_h->shutdown_token(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->shutdown_token) { nv_panic(nova_str_from_cstr("unhandled effect `AppEvents.shutdown_token`: no active handler (missing `with AppEvents = …` around this call)")); return (NovaRes_NovaCancelToken_p_NovaValue_IoError*){0}; } return _nv_h->shutdown_token(_nv_h->ctx);
 }
 
 static inline NovaOpt_Nova_ShutdownReason_p Nova_AppEvents_shutdown_reason(void) {
     NOVA_FORBID_CHECK("AppEvents");
     if (!_nova_handler_AppEvents) { _nova_handler_AppEvents = (NovaVtable_AppEvents*)nova_gc_pin(nova_fn_3std2os15real_app_events()); }
     NovaVtable_AppEvents* _nv_h = _nova_handler_AppEvents;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `AppEvents.shutdown_reason`: no active handler (missing `with AppEvents = …` around this call)")); return (NovaOpt_Nova_ShutdownReason_p){0}; } return _nv_h->shutdown_reason(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->shutdown_reason) { nv_panic(nova_str_from_cstr("unhandled effect `AppEvents.shutdown_reason`: no active handler (missing `with AppEvents = …` around this call)")); return (NovaOpt_Nova_ShutdownReason_p){0}; } return _nv_h->shutdown_reason(_nv_h->ctx);
 }
 
 static inline NovaRes_Nova_ShutdownReason_p_NovaValue_IoError* Nova_AppEvents_wait_shutdown_request(void) {
     NOVA_FORBID_CHECK("AppEvents");
     if (!_nova_handler_AppEvents) { _nova_handler_AppEvents = (NovaVtable_AppEvents*)nova_gc_pin(nova_fn_3std2os15real_app_events()); }
     NovaVtable_AppEvents* _nv_h = _nova_handler_AppEvents;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `AppEvents.wait_shutdown_request`: no active handler (missing `with AppEvents = …` around this call)")); return (NovaRes_Nova_ShutdownReason_p_NovaValue_IoError*){0}; } return _nv_h->wait_shutdown_request(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->wait_shutdown_request) { nv_panic(nova_str_from_cstr("unhandled effect `AppEvents.wait_shutdown_request`: no active handler (missing `with AppEvents = …` around this call)")); return (NovaRes_Nova_ShutdownReason_p_NovaValue_IoError*){0}; } return _nv_h->wait_shutdown_request(_nv_h->ctx);
 }
 
 typedef struct {
@@ -4540,14 +4540,14 @@ static inline uint64_t Nova_Random_u64(void) {
     NOVA_FORBID_CHECK("Random");
     if (!_nova_handler_Random) { _nova_handler_Random = (NovaVtable_Random*)nova_gc_pin(nova_fn_7prelude7effects11real_random()); }
     NovaVtable_Random* _nv_h = _nova_handler_Random;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Random.u64`: no active handler (missing `with Random = …` around this call)")); return (uint64_t){0}; } return _nv_h->u64(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->u64) { nv_panic(nova_str_from_cstr("unhandled effect `Random.u64`: no active handler (missing `with Random = …` around this call)")); return (uint64_t){0}; } return _nv_h->u64(_nv_h->ctx);
 }
 
 static inline Nova_Vec____nova_byte* Nova_Random_bytes(nova_int n) {
     NOVA_FORBID_CHECK("Random");
     if (!_nova_handler_Random) { _nova_handler_Random = (NovaVtable_Random*)nova_gc_pin(nova_fn_7prelude7effects11real_random()); }
     NovaVtable_Random* _nv_h = _nova_handler_Random;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Random.bytes`: no active handler (missing `with Random = …` around this call)")); return (Nova_Vec____nova_byte*){0}; } return _nv_h->bytes(_nv_h->ctx, n);
+    if (!_nv_h || !_nv_h->bytes) { nv_panic(nova_str_from_cstr("unhandled effect `Random.bytes`: no active handler (missing `with Random = …` around this call)")); return (Nova_Vec____nova_byte*){0}; } return _nv_h->bytes(_nv_h->ctx, n);
 }
 
 typedef struct {
@@ -4567,13 +4567,13 @@ static inline NOVA_NOINLINE NovaVtable_ResourceTrace** _nova_handler_ResourceTra
 static inline nova_unit Nova_ResourceTrace_on_resource_enter(nova_str label) {
     NOVA_FORBID_CHECK("ResourceTrace");
     NovaVtable_ResourceTrace* _nv_h = _nova_handler_ResourceTrace;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `ResourceTrace.on_resource_enter`: no active handler (missing `with ResourceTrace = …` around this call)")); return (nova_unit){0}; } return _nv_h->on_resource_enter(_nv_h->ctx, label);
+    if (!_nv_h || !_nv_h->on_resource_enter) { nv_panic(nova_str_from_cstr("unhandled effect `ResourceTrace.on_resource_enter`: no active handler (missing `with ResourceTrace = …` around this call)")); return (nova_unit){0}; } return _nv_h->on_resource_enter(_nv_h->ctx, label);
 }
 
 static inline nova_unit Nova_ResourceTrace_on_resource_exit(nova_str label, Nova_ScopeOutcome* outcome, nova_int duration_ms, nova_bool overrun) {
     NOVA_FORBID_CHECK("ResourceTrace");
     NovaVtable_ResourceTrace* _nv_h = _nova_handler_ResourceTrace;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `ResourceTrace.on_resource_exit`: no active handler (missing `with ResourceTrace = …` around this call)")); return (nova_unit){0}; } return _nv_h->on_resource_exit(_nv_h->ctx, label, outcome, duration_ms, overrun);
+    if (!_nv_h || !_nv_h->on_resource_exit) { nv_panic(nova_str_from_cstr("unhandled effect `ResourceTrace.on_resource_exit`: no active handler (missing `with ResourceTrace = …` around this call)")); return (nova_unit){0}; } return _nv_h->on_resource_exit(_nv_h->ctx, label, outcome, duration_ms, overrun);
 }
 
 typedef struct {
@@ -4592,7 +4592,7 @@ static inline NOVA_NOINLINE NovaVtable_Supervisor** _nova_handler_Supervisor_slo
 static inline Nova_Decision* Nova_Supervisor_on_child_fail(nova_int idx, void* err) {
     NOVA_FORBID_CHECK("Supervisor");
     NovaVtable_Supervisor* _nv_h = _nova_handler_Supervisor;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Supervisor.on_child_fail`: no active handler (missing `with Supervisor = …` around this call)")); return (Nova_Decision*){0}; } return _nv_h->on_child_fail(_nv_h->ctx, idx, err);
+    if (!_nv_h || !_nv_h->on_child_fail) { nv_panic(nova_str_from_cstr("unhandled effect `Supervisor.on_child_fail`: no active handler (missing `with Supervisor = …` around this call)")); return (Nova_Decision*){0}; } return _nv_h->on_child_fail(_nv_h->ctx, idx, err);
 }
 
 typedef struct {
@@ -4620,7 +4620,7 @@ static inline nova_unit Nova_Application_register_finalizer(void* f) {
 static inline nova_int Nova_Application_default_exit_timeout_ms(void) {
     NOVA_FORBID_CHECK("Application");
     NovaVtable_Application* _nv_h = _nova_handler_Application;
-    if (!_nv_h) { nv_panic(nova_str_from_cstr("unhandled effect `Application.default_exit_timeout_ms`: no active handler (missing `with Application = …` around this call)")); return (nova_int){0}; } return _nv_h->default_exit_timeout_ms(_nv_h->ctx);
+    if (!_nv_h || !_nv_h->default_exit_timeout_ms) { nv_panic(nova_str_from_cstr("unhandled effect `Application.default_exit_timeout_ms`: no active handler (missing `with Application = …` around this call)")); return (nova_int){0}; } return _nv_h->default_exit_timeout_ms(_nv_h->ctx);
 }
 
 
