@@ -25,7 +25,7 @@
 
 module novac.check
 
-import ../sem.{inout_param}
+import ../sem.{inout_param, embed_is_fn}
 import ../sem.{is_arg_node, arg_expr_of}
 import ../sem.{c_free_symbol}
 // Which arguments have an observable order (F65) -- the same door the rule and
@@ -722,6 +722,12 @@ fn Checker mut @record_arg_types(kids []Node, from int) -> () {
 fn Checker mut @type_free_call(e Node) -> () {
     ro kids = branch_children(e)
     ro cname = call_callee_text(kids)
+    // D412 reserves the two bare names before lookup, never method names.
+    if embed_is_fn(cname) {
+        // SILENT-OK: the intrinsic records this call or diagnoses its argument.
+        @type_embed(e, kids, cname)
+        return
+    }
     // A BOUND LOCAL outranks EVERY global table -- variants and the
     // registry alike (door A, D43/D22; reg 2014: this step once stood after
     // the variant dispatch and lost to a constructor of the same name).
@@ -755,7 +761,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     } else {
         // Not a variant: a callable of the name table, below.
     }
-    // The language's INTRINSICS by bare name -- `embed`, `size_of`, `assert`:
+    // The other INTRINSICS by bare name -- `size_of`, `assert`, `panic`:
     // no row of anyone's, each its own door (check/embed_call.nv).
     // SILENT-OK: the intrinsic's own door recorded its type or refused it by name.
     if @typed_as_intrinsic(e, kids, cname) { return }
@@ -855,7 +861,7 @@ fn Checker mut @type_free_call(e Node) -> () {
     // exhaustive by construction, so a fourth arm of `DefTarget` cannot slip
     // past silently.
     ro def = found ?? ice_at(
-        "novac/src/check/calls.nv:857",
+        "novac/src/check/calls.nv:863",
         "check: the callee row vanished between two reads of one Option")
     match def.target {
         DefFn(_) => {

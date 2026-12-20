@@ -52,7 +52,8 @@
 //!
 //! Known boundaries of the shallow scan (all failures are loud at the seed,
 //! never silent): import paths split across lines are not seen; only plain
-//! literal byte `embed` assets are staged (not `embed_dir`/`embed_str`); a package-qualified
+//! literal `embed`/`embed_str` file assets are staged (not `embed_dir`); a
+//! package-qualified
 //! import of the package ROOT itself (`import mypkg.{x}`) has no last
 //! segment to name and keeps its text; spans in the seed's diagnostics name
 //! the staged copies, and a rewritten import line shifts the byte offsets
@@ -1255,6 +1256,57 @@ mod tests {
         assert!(!stage.join("helper/unreferenced.txt").exists());
         assert!(!stage.join("helper/target").exists());
         assert_eq!(std::fs::read_to_string(&helper).unwrap(), text);
+        remove_dir(&dir);
+    }
+
+    #[test]
+    fn staging_embed_str_shares_the_embed_door_and_skips_non_calls() {
+        let dir = test_dir();
+        let entry = dir.join("main.nv");
+        write(&entry, "module probe.main\nimport ./helper.{help}\n");
+        let helper = dir.join("helper/helper.nv");
+        let text = r#"module probe.helper
+// embed_str("unrelated.txt")
+/* embed_str("unrelated.txt") */
+ro s = "embed_str(\"unrelated.txt\")"
+ro t = thing.embed_str("unrelated.txt")
+ro a = embed_str("assets/text.txt")
+ro c = "ok ${if flag { embed_str("assets/slot.txt") } else { "}" }} after"
+ro d = "bytes ${embed("assets/slot.bin",).len()}"
+ro e = "escaped \${embed_str(\"unrelated.txt\")}"
+ro f = "${thing.embed_str("unrelated.txt")}"
+ro b = embed_str("assets/other.txt",)
+"#;
+        write(&helper, text);
+        write(&dir.join("helper/assets/text.txt"), "hello text\n");
+        write(&dir.join("helper/assets/other.txt"), "second file");
+        write(&dir.join("helper/assets/slot.txt"), "read in a slot");
+        write(&dir.join("helper/assets/slot.bin"), "binary");
+        write(&dir.join("helper/unrelated.txt"), "must not be staged");
+        let found = discover_program_files(&entry, &manifest(&dir), &no_deps()).unwrap();
+        let stage = dir.join("stage");
+        stage_program(&stage, &dir, &entry, &found).unwrap();
+        assert_eq!(
+            std::fs::read(stage.join("helper/assets/text.txt")).unwrap(),
+            b"hello text\n"
+        );
+        assert_eq!(
+            std::fs::read(stage.join("helper/assets/other.txt")).unwrap(),
+            b"second file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(stage.join("helper/helper.nv")).unwrap(),
+            text
+        );
+        assert_eq!(
+            std::fs::read(stage.join("helper/assets/slot.txt")).unwrap(),
+            b"read in a slot"
+        );
+        assert_eq!(
+            std::fs::read(stage.join("helper/assets/slot.bin")).unwrap(),
+            b"binary"
+        );
+        assert!(!stage.join("helper/unrelated.txt").exists());
         remove_dir(&dir);
     }
 

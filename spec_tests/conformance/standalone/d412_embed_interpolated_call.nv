@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT in hello after
+// EXPECT_STDOUT bytes 3
+
+module standalone.d412_embed_interpolated_call
+
+// The driver must stage resources used exclusively inside interpolations.
+// A brace in a nested string does not close the conditional slot.
+fn main() Io {
+    ro include = true
+    println("in ${if include { embed_str("spec_example_assets/hello.txt") } else { "}" }} after")
+    println("bytes ${embed("spec_example_assets/other.dat",).len()}")
+}

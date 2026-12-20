@@ -425,7 +425,7 @@ export fn FnTable @compiles_body(row FnRow) -> bool => raw_row(row) < @own_cnt
 /// free functions in `harvest_fn`. Asked of the file's rows only (`own_cnt` is
 /// fixed before any harvest), so a real overload handed from elsewhere stays.
 #realtime nogc
-export fn FnTable @file_declares_method(name str, params []ParamDef, owner TyId,
+fn FnTable @file_declares_method(name str, params []ParamDef, owner TyId,
                                         target_os str = "") -> bool {
     // ONE name lookup, then the same-name chain BY ROW (the variant table's
     // shape): no name is compared twice. `owner` tells a STATIC method
@@ -442,7 +442,7 @@ export fn FnTable @file_declares_method(name str, params []ParamDef, owner TyId,
 
 /// Seal the file's own rows: fix `own_cnt` and chain its METHOD rows by name for
 /// `file_declares_method`. Called once, where the collector fixes the boundary.
-export fn FnTable mut @seal_own() -> () {
+fn FnTable mut @seal_own() -> () {
     @own_cnt = @rows.len()
     for _ in 0..@own_cnt {
         @own_next.push(-1)
@@ -562,7 +562,7 @@ fn FnTable mut @mark_linear(linear []bool) -> () {
 /// Register one STATIC method of type `owner` (`fn Vec[T].new(cap int)`): no
 /// receiver, reached through its type only (274.11 E.10 step 4c-2). The row is
 /// `@add`'s, with its owner set -- one registration door, one shape of row.
-export fn FnTable mut @add_static(owner TyId, name str, ret_id TyId, param_ids []ParamDef,
+fn FnTable mut @add_static(owner TyId, name str, ret_id TyId, param_ids []ParamDef,
                                   tparam_names []str, tparam_bounds []str, handed_from str,
                                   ret_ro bool, target_mask int = 7,
                                   target_unknown_mask int = 0) -> () {

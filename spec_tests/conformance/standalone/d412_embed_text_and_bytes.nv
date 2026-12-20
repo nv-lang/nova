@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT hello
+// EXPECT_STDOUT true
+// EXPECT_STDOUT true
+
+module standalone.d412_embed_text_and_bytes
+
+// A trailing comma leaves both calls unary. A path is resolved from the
+// source file for either representation, even if the other one came first.
+fn main() Io {
+    ro text = embed_str("spec_example_assets/hello.txt",)
+    ro bytes = embed("spec_example_assets/hello.txt",)
+    println(text)
+    println(text.byte_len() == bytes.len())
+    println(bytes[0] == 0x68)
+}

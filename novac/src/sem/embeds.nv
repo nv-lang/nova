@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// novac/src/sem/embeds.nv -- what the door read for each `embed("path")` (D412):
-// the bytes of the file a literal path names, or why there are none.
+// novac/src/sem/embeds.nv -- what the door read for each `embed("path")` and
+// `embed_str("path")` (D412): the bytes of the file a literal path names, or
+// why there are none.
 //
 // Donor: rustc `include_bytes!` (`rustc_builtin_macros::source_util::expand_include_bytes`)
 // -- the path is resolved against the file the call stands in, before type
@@ -29,7 +30,7 @@
 module novac.sem
 
 import ../lex.{lex, TokenKind}
-import ../builtins.{EMBED_FN}
+import ../builtins.{embed_name}
 
 /// The file was read: its bytes are the row's.
 export const EMBED_READ = 0
@@ -83,6 +84,37 @@ export fn EmbedTable @path_at(i int) -> str => @paths[i]
 #realtime nogc
 export fn EmbedTable @len_at(i int) -> int => @len[i]
 
+/// The byte offset of the first ill-formed UTF-8 byte of row `i`'s content,
+/// or -1 when it is all valid -- `embed_str`'s one extra question (D412
+/// amendment: E_EMBED_NOT_UTF8 names this offset). Asked only of a READ row.
+/// The decode is std's (`[]u8.to_str()`); the str it builds is not kept.
+export fn EmbedTable @utf8_bad_at(i int) -> int {
+    ro stop = @off[i] + @len[i]
+    match @data[@off[i]..stop].to_str() {
+        Ok(_) => {
+            // Valid: the str is not kept, the question was yes or no.
+            0 - 1
+        }
+        Err(e) => {
+            e.byte_offset
+        }
+    }
+}
+
+/// Spell a validated row for the literal pool. Fixed-width octal preserves
+/// every byte including NUL, quotes, backslashes, dollar signs and newlines.
+/// An adjacent digit cannot change the length of the preceding escape.
+export fn EmbedTable @str_lit(i int) -> str {
+    consume out = StringBuilder.new()
+    out.append("\"")
+    for k in 0..@len[i] {
+        ro b = @byte_at(i, k) as int
+        append_octal_byte(out, b)
+    }
+    out.append("\"")
+    out
+}
+
 /// Byte `k` of row `i`.
 #realtime nogc
 export fn EmbedTable @byte_at(i int, k int) -> u8 => @data[@off[i] + k]
@@ -101,26 +133,25 @@ export fn EmbedTable mut @note(dir str, lit str, code int, path str, bytes []u8)
     @data.append(bytes)
 }
 
-/// The path literals of a text's `embed("...")` calls, by their tokens: the
-/// name `embed` (not after a `.`), `(`, one string literal, `)`. Any other
-/// spelling is no plain literal, and the checker judges it
-/// (E_EMBED_ARG_NOT_STR_LITERAL). Whether the name IS the intrinsic -- a
-/// program may declare its own `embed` -- is the checker's question too: a
-/// literal read for nobody is harmless. Asked by the door (main.nv), which
-/// reads the files; this half reads nothing.
+/// Is `name` one of the two byte-file intrinsics, `embed` and `embed_str`?
+/// One door, one table and one set of refusals serve both (D412 amendment).
+export fn embed_is_fn(name str) -> bool => name == embed_name(false) || name == embed_name(true)
+
+/// Find the single literal of either reserved free-call name, allowing
+/// the argument list's trailing comma. A method of the same name is a
+/// user call. The checker validates the actual argument at the call site.
 export fn embed_literals(text str) -> []str {
     mut out = []str.new()
     // Most texts name no `embed`: the tokens are not even made for them.
-    if !text.contains(EMBED_FN) { return out }
+    if !text.contains(embed_name(false)) { return out } // embed_str contains it
     ro toks = lex(text)
     for k in 0..toks.len() {
         if k + 3 >= toks.len() { break }
-        if toks[k].kind != TokenKind.Ident || toks[k].text != EMBED_FN { continue }
+        if toks[k].kind != TokenKind.Ident || !embed_is_fn(toks[k].text) { continue }
         if k > 0 && toks[k - 1].kind == TokenKind.Dot { continue }
-        if toks[k + 1].kind != TokenKind.LParen || toks[k + 2].kind != TokenKind.StrLit ||
-           toks[k + 3].kind != TokenKind.RParen {
-            continue
-        }
+        if toks[k + 1].kind != TokenKind.LParen || toks[k + 2].kind != TokenKind.StrLit { continue }
+        ro end = if toks[k + 3].kind == TokenKind.Comma { k + 4 } else { k + 3 }
+        if end >= toks.len() || toks[end].kind != TokenKind.RParen { continue }
         out.push(toks[k + 2].text)
     }
     out

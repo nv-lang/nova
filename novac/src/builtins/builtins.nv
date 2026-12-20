@@ -291,9 +291,8 @@ export fn bulk_ptr_is_bytes(name str) -> bool => name == PTR_FILL_BYTES || name 
 /// `size_of[T]()`: the byte size of `T`'s value, an `int` -- the language's intrinsic (D216).
 export const SIZE_OF_FN = "size_of"
 
-/// `embed("path")`: the bytes of a file, read at compile time, as `[]u8` -- the
-/// language's intrinsic (D412).
-export const EMBED_FN = "embed"
+/// D412 reserves both free-call spellings. Only the text form promises UTF-8.
+export fn embed_name(as_text bool) -> str => if as_text { "embed_str" } else { "embed" }
 /// The element type of the `[]u8` an `embed` call is (D412).
 export const BYTE_TYPE = "u8"
 

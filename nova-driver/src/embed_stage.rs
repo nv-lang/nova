@@ -1,6 +1,6 @@
 //! Addressed byte-embed resources for the compiler-free program stage.
 //! This is deliberately not a Nova parser: only the seed's plain literal
-//! `embed("path")` door is recognized. Other forms remain the seed's concern.
+//! `embed("path")` / `embed_str("path")` door is recognized. Other forms remain the seed's concern.
 
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
@@ -13,13 +13,15 @@ struct Token<'a> {
     end: usize,
 }
 
-// Skip strings and comments as units, so examples in documentation, ordinary
-// strings and member calls cannot cause filesystem reads. Keep literal spans
-// for the few assets that cannot keep their spelling after relocation.
+// Follow the seed lexer. Quoted fragments and comments cannot introduce
+// file reads. A string's interpolation slots contain real calls. Track
+// nested braces inside a slot and keep the original byte offsets so a
+// relocated literal can be rewritten without disturbing the surrounding text.
 fn tokens(text: &str) -> Vec<Token<'_>> {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    let mut slot_depth: Option<usize> = None;
     while i < b.len() {
         if b[i].is_ascii_whitespace() {
             i += 1;
@@ -48,12 +50,22 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             continue;
         }
         let start = i;
-        if b[i] == b'"' || b[i] == b'\'' {
-            let quote = b[i];
+        let resume = b[i] == b'}' && slot_depth == Some(0);
+        if resume || b[i] == b'"' || b[i] == b'\'' {
+            let quote = if resume {
+                slot_depth = None;
+                b'"'
+            } else {
+                b[i]
+            };
             i += 1;
             while i < b.len() {
                 if b[i] == b'\\' {
                     i = (i + 2).min(b.len());
+                } else if quote == b'"' && slot_depth.is_none() && b[i..].starts_with(b"${") {
+                    slot_depth = Some(0);
+                    i += 2;
+                    break;
                 } else if b[i] == quote {
                     i += 1;
                     break;
@@ -66,6 +78,13 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                 i += 1;
             }
         } else {
+            if let Some(depth) = slot_depth.as_mut() {
+                match b[i] {
+                    b'{' => *depth += 1,
+                    b'}' => *depth -= 1, // The outermost brace resumed the string above.
+                    _ => {}
+                }
+            }
             i += 1;
         }
         out.push(Token {
@@ -77,14 +96,21 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     out
 }
 
+/// The two byte-file intrinsics share one door (D412 amendment): the stage
+/// cannot know which the seed's checker will pick, so both are staged alike.
+fn is_embed_fn(name: &str) -> bool {
+    name == "embed" || name == "embed_str"
+}
+
 fn literals(text: &str) -> Vec<Token<'_>> {
     let ts = tokens(text);
     let mut out = Vec::new();
     for k in 0..ts.len().saturating_sub(3) {
-        if ts[k].text != "embed"
+        if !is_embed_fn(ts[k].text)
             || (k > 0 && ts[k - 1].text == ".")
             || ts[k + 1].text != "("
-            || ts[k + 3].text != ")"
+            || !(ts[k + 3].text == ")"
+                || (ts[k + 3].text == "," && ts.get(k + 4).is_some_and(|t| t.text == ")")))
         {
             continue;
         }

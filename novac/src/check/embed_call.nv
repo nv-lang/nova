@@ -4,9 +4,11 @@
 // error) and Zig `Sema.zirEmbedFile` (`@embedFile`: its own error per failure). NOT taken: reading
 // the file here -- the door read it (main.nv) and the answer arrives as
 // `Ctx.embeds` (sem/embeds.nv); this judge only reads that table.
-// Role: the compile-time intrinsic `embed("relative/path")` -> `[]u8` (D412):
-// the argument's form, the D412 refusals by their codes, the type, and the
-// note on the call node the emitter prints the blob from; and, at a `mut` or
+// Role: the compile-time intrinsics `embed("relative/path")` -> `[]u8` and
+// `embed_str("relative/path")` -> `str` (D412 and its amendment): the
+// argument's form, the D412 refusals by their codes, the type, and the note
+// on the call node the emitter prints the blob or the string literal from;
+// and, at a `mut` or
 // `consume` binding, the note that the blob is COPIED there (D412
 // "materialisation": a `ro` binding is a view of the static bytes).
 // Used by: check/calls.nv (`@type_free_call` asks `@typed_as_intrinsic`, the
@@ -20,30 +22,36 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../types.{no_ty, is_ty}
 import ../sem.{is_arg_node, arg_expr_of, branch_children, leaf_text, leaf_kind, interp_slices, slice_term_of}
-import ../sem.{EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE, embed_dir_of, raw_row}
-import ../builtins.{SIZE_OF_FN, ASSERT_FN, PANIC_FN, EMBED_FN, BYTE_TYPE}
+import ../sem.{EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE, embed_dir_of, embed_lit_path, raw_row}
+import ../builtins.{SIZE_OF_FN, ASSERT_FN, PANIC_FN, embed_name, BYTE_TYPE}
 
 const EMBED_ARG_MSG = "the argument of `embed` is one string LITERAL, by position -- the path is resolved at compile time: `embed(\"relative/path\")` (E_EMBED_ARG_NOT_STR_LITERAL, D412)"
 
 const EMBED_BACKSLASH_MSG = "the path argument of `embed` uses POSIX `/` separators, not `\\` -- a path is portable source, whatever the compiling OS (E_EMBED_PATH_BACKSLASH, D412 amendment)"
 
-/// The language's INTRINSICS called by bare name, each through its own door --
-/// true when the call was one (typed, or refused by that door). A program's own
-/// declaration of the name outranks every intrinsic (the rule `size_of` set).
-///
-/// `embed("path")` (D412): the door read the file it names, and its judge reads
-/// the door's finding (below). `size_of[T]()` (274.11 E.10 step 4c-2: std's
-/// `alloc_buf[T]`): its type argument is recorded, its value is an `int`.
+const EMBED_DIR_MSG = "`embed_path` is a directory, not a file -- use `embed_dir(...)` instead of `embed(...)` (E_EMBED_IS_A_DIR, D412 amendment)"
+
+/// `embed`'s refusal text with the intrinsic that was called: `embed`'s own as
+/// written, `embed_str`'s the same words under its own name -- one text, so
+/// the two doors cannot drift apart.
+fn embed_msg_for(msg str, name str) -> str {
+    if name == embed_name(false) { return msg }
+    msg.replace("`embed`", "`${name}`").replace("`embed(", "`${name}(")
+}
+
+/// The directory refusal (EMBED_DIR_MSG) for `name` and the path `path`.
+fn embed_dir_msg(name str, path str) -> str =>
+    embed_msg_for(EMBED_DIR_MSG, name).replace("`embed_path`", "`${path}`")
+
+/// Value intrinsics that may be shadowed. The reserved D412 free calls
+/// are resolved at the start of @type_free_call, before name lookup.
+/// `size_of[T]()` records its type argument and returns an int.
 /// `assert(cond[, msg])` (D81): the prelude declares it `extern "nova"`, so no
 /// row of anyone's has a body -- its door types it and notes the condition's
 /// text and line for the emitter. `panic(msg)` (D13), `extern "nova"` too: its
 /// door (check/assert_call.nv) types the call `never` and notes the line.
 fn Checker mut @typed_as_intrinsic(e Node, kids []Node, cname str) -> bool {
     if @ctx.defs.def_of(cname).is_some() { return false }
-    if cname == EMBED_FN {
-        @type_embed(e, kids)
-        return true
-    }
     if cname == SIZE_OF_FN {
         @type_size_of(e, kids)
         return true
@@ -59,9 +67,12 @@ fn Checker mut @typed_as_intrinsic(e Node, kids []Node, cname str) -> bool {
     false
 }
 
-/// `embed("path")`: the argument's form, the door's finding for it, and the
-/// type `[]u8` with the row noted on the call for the emitter.
-fn Checker mut @type_embed(e Node, kids []Node) -> () {
+/// `embed("path")` -> `[]u8` and `embed_str("path")` -> `str` (D412): ONE
+/// walk for both -- the argument's form, then the door's finding by its codes
+/// -- and then each name's own answer: the byte type with the row noted for
+/// the blob, or (the file being valid UTF-8) `str` with the row noted for the
+/// literal pool. Every refusal before the last two is the same for both.
+fn Checker mut @type_embed(e Node, kids []Node, name str) -> () {
     mut n = 0
     mut arg_at = 0 - 1
     mut at = 0
@@ -75,30 +86,39 @@ fn Checker mut @type_embed(e Node, kids []Node) -> () {
         at += 1
     }
     if n != 1 || has_named_arg(kids) {
-        @reject_first_leaf_of(kids, EMBED_ARG_MSG)
+        @reject_first_leaf_of(kids, embed_msg_for(EMBED_ARG_MSG, name))
         return
     }
     ro a = arg_expr_of(kids[arg_at])
     if a.kind_of() != NodeKind.Lit {
-        @reject_first_leaf_of(kids, EMBED_ARG_MSG)
+        @reject_first_leaf_of(kids, embed_msg_for(EMBED_ARG_MSG, name))
         return
     }
     ro lk = branch_children(a)
     ro t = lk[lk.len() - 1]
     if leaf_kind(t) != TokenKind.StrLit || interp_slices(leaf_text(t)).len() >= 2 {
-        @reject_first_leaf_of(kids, EMBED_ARG_MSG)
+        @reject_first_leaf_of(kids, embed_msg_for(EMBED_ARG_MSG, name))
         return
     }
     ro lit = leaf_text(t)
     if lit.contains("\\") {
-        @reject_first_leaf_of(kids, EMBED_BACKSLASH_MSG)
+        @reject_first_leaf_of(kids, embed_msg_for(EMBED_BACKSLASH_MSG, name))
         return
     }
     // THE DOOR NOTES EVERY PLAIN LITERAL it finds (main.nv `embeds_of`, over the
     // compiled texts and every declaration's), under the directory of the file
-    // it stands in: a plain literal with no row means the compile was handed no
-    // findings at all -- a broken door, not a program.
-    ro row = @embed_row(@embed_home(), lit)
+    // it stands in -- for either name, one row per literal. A plain literal
+    // with no row means the compile was handed no findings at all -- a broken
+    // door, not a program -- with ONE exception: the EMPTY literal. It names
+    // the calling file's directory itself (the oracle's `join` with nothing
+    // added), which the door leaves to the checker as it leaves every empty
+    // path: that is a directory, by the same code as `embed(".")`.
+    ro home = @embed_home()
+    ro row = @embed_row(home, lit)
+    if row < 0 && embed_lit_path(lit) == "" {
+        @reject_first_leaf_of(kids, embed_dir_msg(name, home))
+        return
+    }
     assert(row >= 0, "check: an `embed` path literal the door did not read (sem/embeds.nv)")
     ro code = @ctx.embeds.code_at(row)
     ro path = @ctx.embeds.path_at(row)
@@ -107,7 +127,7 @@ fn Checker mut @type_embed(e Node, kids []Node) -> () {
         return
     }
     if code == EMBED_IS_A_DIR {
-        @reject_first_leaf_of(kids, "`${path}` is a directory, not a file -- use `embed_dir(...)` instead of `embed(...)` (E_EMBED_IS_A_DIR, D412 amendment)")
+        @reject_first_leaf_of(kids, embed_dir_msg(name, path))
         return
     }
     if code == EMBED_OUTSIDE {
@@ -115,6 +135,10 @@ fn Checker mut @type_embed(e Node, kids []Node) -> () {
         return
     }
     assert(code == EMBED_READ, "check: an `embed` finding with no known code (sem/embeds.nv)")
+    if name == embed_name(true) {
+        @type_embed_str(e, kids, path, row)
+        return
+    }
     ro u8_t = @ctx.ty_of_name(BYTE_TYPE) ?? no_ty()
     ro vec_t = if is_ty(u8_t) { slice_term_of(u8_t, @ctx.types, @ctx.defs, @ctx.tys) } else { no_ty() }
     if !is_ty(vec_t) {
@@ -123,6 +147,22 @@ fn Checker mut @type_embed(e Node, kids []Node) -> () {
     }
     @chan.record_embed(e.id_of(), row)
     @record(e, vec_t)
+}
+
+/// `embed_str`'s own half (D412 amendment): the file it read must be a `str`,
+/// so its bytes must be valid UTF-8 -- else E_EMBED_NOT_UTF8 at the byte
+/// offset of the first ill-formed byte (std's decode, sem/embeds.nv). The
+/// same file under `embed` takes any bytes: the question is asked here, per
+/// CALL, not of the row. Then the type is `str` and the row is noted: the
+/// emitter prints the pooled string literal from it (emit_c/emit_embed.nv).
+fn Checker mut @type_embed_str(e Node, kids []Node, path str, row int) -> () {
+    ro bad = @ctx.embeds.utf8_bad_at(row)
+    if bad >= 0 {
+        @reject_first_leaf_of(kids, "embedded file `${path}` is not valid UTF-8 (first invalid byte at offset ${bad}) -- `embed_str` requires text content; use `embed(...)` for raw bytes (E_EMBED_NOT_UTF8, D412 amendment)")
+        return
+    }
+    @chan.record_embed(e.id_of(), row)
+    @record(e, @ctx.prims.str_id)
 }
 
 /// The row the door noted for `lit` in a file of directory `home`, or -1.

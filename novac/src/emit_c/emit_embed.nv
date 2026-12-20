@@ -6,8 +6,14 @@
 // nova_rt/array.h. NOT taken: `#embed` itself (not every toolchain novac drives
 // has it) and content-hash symbol names -- the row of the door's table is
 // already a stable, distinct name.
-// Role: print an `embed("path")` call the checker noted (`CheckOut.embed_row_at`)
-//   and the static arrays of the blobs the emission used.
+// Role: print an `embed("path")` or `embed_str("path")` call the checker
+//   noted (`CheckOut.embed_row_at`), and the static arrays of the blobs the
+//   emission used. `embed_str` (D412 amendment) is the sister that answers a
+//   `str`: its content goes through the ONE literal pool every handwritten
+//   `"..."` takes (emit_expr.nv, `_novac_strlit_<tag><idx>`) -- no new
+//   codegen primitive, and the oracle's own move (it rewrites the call to a
+//   string literal node). Which of the two a noted call is, the checker's
+//   recorded type says: `str` or the byte slice.
 // Used by: emit_c/emit_expr.nv (the call), emit_c/emit_c.nv (`emit`: the arrays
 //   go before the code that reads them).
 // Guarded by: check-novac-differential.sh over novac/fixtures/embed, and
@@ -20,8 +26,14 @@ import ../sem.{c_type, EmbedTable}
 
 /// `embed("path")` as a `[]u8` value: a view of the static blob, or a copy of it
 /// at a `mut`/`consume` binding. An empty file has no array to point at.
+/// `embed_str("path")` as a `str` value: the pooled literal of the file's text.
 fn Emitter mut @emit_embed(e Node) -> () {
     ro row = @out.embed_row_at(e.id_of())
+    if @out.type_of(e.id_of()) == @ctx.prims.str_id {
+        ro idx = @pool.slot(@ctx.embeds.str_lit(row))
+        @body.append("_novac_strlit_${@tag}${idx}")
+        return
+    }
     ro n = @ctx.embeds.len_at(row)
     ro ct = c_type(@ctx, @out.type_of(e.id_of()))
     ro make = if @out.embed_copies(e.id_of()) { "nova_blob_copy" } else { "nova_blob_view" }
