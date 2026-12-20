@@ -1,0 +1,5 @@
+// no-marker: Imported by the parent fixture, which asserts the output.
+module callsite.leaf
+export fn seven() -> int { return 7 }
+export fn loc(where CallerLoc = caller_loc(), body fn() -> int = seven) -> int { body() + where.line }
+export fn mid(where CallerLoc = caller_loc(), tag int = seven(), body fn() -> int = seven) -> int { body() + where.line + tag * 100 }

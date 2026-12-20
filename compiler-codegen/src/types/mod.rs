@@ -13361,7 +13361,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // Registry 221.1 №971: the name a constructor call builds.
                 self.check_ctor_callee_declared(e, gs, scope, errors);
                 self.f1_check_call(
-                    func, args, trailing.is_some(), gs, scope, errors, e.id, expected,
+                    func, args, trailing.as_ref(), gs, scope, errors, e.id, expected,
                 );
                 if let Some(trailing) = trailing {
                     self.resolve_lock_trailing_callback(e, func, args, trailing, gs, scope);
@@ -21385,18 +21385,15 @@ impl<'a> TypeCheckCtx<'a> {
         {
             return;
         }
-        let closure = match trailing {
-            Trailing::Block(block) => ExprKind::ClosureLight {
-                params: Vec::new(),
-                body: ClosureBody::Block((**block).clone()),
-            },
-            Trailing::Fn(sig) => ExprKind::ClosureFull(sig.clone()),
-            Trailing::LegacyBlockWithParams(_) => return,
-        };
+        // D43: a call `f1_check_call` could name the block for is judged there.
+        if self.resolved_callees.borrow().contains_key(&id) {
+            return;
+        }
+        let Some(closure) = Self::trailing_closure(trailing) else { return; };
         let mut normalized = args.to_vec();
-        normalized.push(CallArg::Item(Expr::new(closure, trailing.span())));
+        normalized.push(CallArg::Item(closure));
         let mut diagnostics = Vec::new();
-        self.f1_check_call(callee, &normalized, false, gs, scope, &mut diagnostics, id, None);
+        self.f1_check_call(callee, &normalized, None, gs, scope, &mut diagnostics, id, None);
         if !diagnostics.is_empty() {
             self.resolved_callees.borrow_mut().remove(&id);
             return;
@@ -21418,11 +21415,162 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// Of the same-named free functions, those declared in the module
+    /// `prefix` was imported from. A candidate of unknown origin is kept.
+    fn fns_of_imported_module(&self, prefix: &str, all: &[&'a FnDecl]) -> Vec<&'a FnDecl> {
+        match self.import_prefix_to_module_last.get(prefix) {
+            Some(tl) => {
+                let fm = self.file_modules.borrow();
+                all.iter()
+                    .filter(|c| {
+                        fm.get(&c.span.file_id)
+                            .and_then(|p| p.last())
+                            .map_or(true, |last| last == tl)
+                    })
+                    .copied()
+                    .collect()
+            }
+            None => all.to_vec(),
+        }
+    }
+
+    /// The free functions a bare-name call at `at` may reach: another
+    /// file's private candidates are dropped, the caller's own module
+    /// shadows the rest, and a function import or alias narrows to what
+    /// it names.
+    fn visible_free_fns(&self, at: Span, n: &str) -> Option<Vec<&'a FnDecl>> {
+        let caller_file_id = at.file_id;
+        // №534-фикс, ред. по замечанию координатора: единица
+        // "своего" — МОДУЛЬ (folder co-equal files), а не файл.
+        // `10-overloading.md` §«LLM-критерий»: «все перегрузки
+        // имени должны быть в одном модуле» — это УЖЕ спека, не
+        // новое правило; резолвер обязан её соблюдать, а не
+        // изобретать file-level shadow (та черновая версия этой
+        // правки ломала ЗАКОННУЮ перегрузку одного имени между
+        // co-equal файлами ОДНОГО folder-модуля: `f(int)` в
+        // `a.nv` + `f(str)` в `b.nv` того же `module foo` —
+        // вызов из `a.nv` перестал бы видеть `f(str)` из `b.nv`).
+        let is_own = |c: &&FnDecl| -> bool { self.same_physical_module(caller_file_id, c.span.file_id) };
+        let visible: Option<Vec<&FnDecl>> = self.sig.fn_decls.get(n).map(|v| {
+            let filtered: Vec<&FnDecl> = v.iter()
+                .filter(|c| !c.file_private || c.span.file_id == caller_file_id)
+                .copied()
+                .collect();
+            // №534 (class of №514 `types_get_for_file`, W2 specificity
+            // principle "собственный носитель > делегат"): `fn_decls` is
+            // a BARE-NAME, CU-wide table — an unqualified bare-Ident call
+            // must NOT let an unrelated candidate declared in a DIFFERENT
+            // MODULE dilute resolution of a same-named function the
+            // CALLER'S OWN MODULE declares. Before this, a same-arity
+            // same-named `fn` in a totally unrelated module (never
+            // imported, no lexical relationship to the caller) competed
+            // on equal footing via `overload_applicability` — landing on
+            // 0-or-≥2 "compatible" candidates (arity ties) more easily,
+            // which silently DROPS the call from `resolved_callees`
+            // (checker gives up, gap → codegen-resolved). Codegen's own
+            // call-emission mangles the SAME-MODULE callee correctly
+            // regardless (unaffected), but `resolved_callees`'
+            // ABSENCE was consumed downstream by
+            // `collect_resolved_call_target_names_expr` (emit_c.rs) to
+            // decide "is this bare Ident inside a `spawn` body a call
+            // target (skip) or a variable (maybe capture)?" — an
+            // unresolved call fell through to the flat, CU-wide
+            // `var_types` slot and could pick up a COMPLETELY UNRELATED
+            // same-named PARAMETER's type from yet another module,
+            // emitting a spurious ctx-capture field assigned from the
+            // (unmangled, nonexistent-as-a-value) bare call-target name
+            // — C `use of undeclared identifier` (repro:
+            // spec_tests/conformance/standalone/p534_routes_bare_name/).
+            // Fix: a same-MODULE declaration SHADOWS every other-module
+            // candidate outright — standard lexical-scoping "innermost
+            // wins", mirroring `file_private`'s own caller-file
+            // preference one level up (file → module, per D78/co-equal
+            // files). Cross-module genuine multi-overload resolution
+            // (imported free-fn) is untouched — this only narrows the
+            // set when the caller's OWN module is itself among the
+            // candidates. Within-module multi-file overloading
+            // (`f(int)` in `a.nv` + `f(str)` in `b.nv`, same `module
+            // foo`, per `10-overloading.md` §«LLM-критерий») stays
+            // fully visible — `is_own` is true for BOTH declaring
+            // files, so neither is filtered out.
+            if let Some(t) = self.alias_import_target(at, &filtered) {
+                t // #1419/#1234: an alias names the imported fn, not the own one
+            } else if filtered.iter().any(is_own) {
+                filtered.into_iter().filter(|c| is_own(c)).collect()
+            } else {
+                self.narrow_by_fn_imports(caller_file_id, n, filtered) // #1097
+            }
+        });
+        visible
+    }
+
+    /// The trailing block as the closure it stands for (D43). `None` for the
+    /// retired block-with-params form.
+    fn trailing_closure(trailing: &Trailing) -> Option<Expr> {
+        let closure = match trailing {
+            Trailing::Block(block) => ExprKind::ClosureLight {
+                params: Vec::new(),
+                body: ClosureBody::Block((**block).clone()),
+            },
+            Trailing::Fn(sig) => ExprKind::ClosureFull(sig.clone()),
+            Trailing::LegacyBlockWithParams(_) => return None,
+        };
+        Some(Expr::new(closure, trailing.span()))
+    }
+
+    /// D43, D102 «Взаимодействие»: the parenthesised arguments plus the
+    /// trailing block, bound BY NAME to the last parameter of the ONE
+    /// declaration the call reaches. The other parameters are then given
+    /// exactly as written — an omitted one is a default, a named one binds by
+    /// name — and the call is judged by the code its explicit twin goes
+    /// through. `None` when no single declaration answers, so that no name
+    /// exists for the block: a local function value, several candidates, a
+    /// value receiver, a variadic last slot.
+    fn trailing_named_args(
+        &self,
+        func: &Expr,
+        args: &[CallArg],
+        trailing: &Trailing,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Vec<CallArg>> {
+        let base = func.unwrap_turbofish();
+        let last: &Param = match &base.kind {
+            ExprKind::Ident(n) => match self.visible_free_fns(base.span, n)?.as_slice() {
+                [single] if !scope.contains_key(n) => single.params.last()?,
+                _ => return None,
+            },
+            ExprKind::Member { obj, name } => {
+                // The same module-call test as the `Member` arm of
+                // `f1_check_call`; a local value named like the module is a
+                // receiver, not a module.
+                let ExprKind::Ident(prefix) = &obj.kind else { return None };
+                if scope.contains_key(prefix)
+                    || !self.imported_modules.contains(prefix)
+                    || is_intrinsic_namespace(prefix)
+                {
+                    return None;
+                }
+                let all: &[&FnDecl] = self.sig.fn_decls.get(name)?.as_slice();
+                match self.fns_of_imported_module(prefix, all).as_slice() {
+                    [single] => single.params.last()?,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        if last.is_variadic {
+            return None;
+        }
+        let mut normalized = args.to_vec();
+        normalized.push(CallArg::Named { name: last.name.clone(), value: Self::trailing_closure(trailing)? });
+        Some(normalized)
+    }
+
     fn f1_check_call(
         &self,
         func: &Expr,
         args: &[CallArg],
-        trailing_present: bool,
+        trailing: Option<&Trailing>,
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
@@ -21430,11 +21578,17 @@ impl<'a> TypeCheckCtx<'a> {
         call_id: crate::ast::ExprId,
         expected: Option<&TypeRef>,
     ) {
-        // Trailing-форма перепривязывает последний param — пропускаем
-        // (редко, и codegen всё равно проверяет).
-        if trailing_present {
-            return;
-        }
+        // D43, D102 «Взаимодействие»: the trailing form fills the LAST
+        // functional parameter. With the block named for that slot the call
+        // resolves and records its callee like its explicit twin; without a
+        // name for it the form stays unresolved here, as before, and
+        // `check_call_argbind` keeps judging the original form.
+        let normalized;
+        let args: &[CallArg] = match trailing.and_then(|t| self.trailing_named_args(func, args, t, scope)) {
+            Some(a) => { normalized = a; &normalized }
+            None if trailing.is_some() => return,
+            None => args,
+        };
         // [M-196.5 producer-A width fix, D310] Capture the explicit turbofish
         // type-args ALONGSIDE `base` — `producer=A` below (the free-fn/static-
         // method generic-return arm) used to derive `subst` PURELY from
@@ -21481,68 +21635,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // из своего файла — фильтруем ПЕРЕД arity/type-compat, иначе чужой
                 // file-private overload участвует в резолве call-site другого файла
                 // (folder-CU bleed).
-                let caller_file_id = base.span.file_id;
-                // №534-фикс, ред. по замечанию координатора: единица
-                // "своего" — МОДУЛЬ (folder co-equal files), а не файл.
-                // `10-overloading.md` §«LLM-критерий»: «все перегрузки
-                // имени должны быть в одном модуле» — это УЖЕ спека, не
-                // новое правило; резолвер обязан её соблюдать, а не
-                // изобретать file-level shadow (та черновая версия этой
-                // правки ломала ЗАКОННУЮ перегрузку одного имени между
-                // co-equal файлами ОДНОГО folder-модуля: `f(int)` в
-                // `a.nv` + `f(str)` в `b.nv` того же `module foo` —
-                // вызов из `a.nv` перестал бы видеть `f(str)` из `b.nv`).
-                let is_own = |c: &&FnDecl| -> bool { self.same_physical_module(caller_file_id, c.span.file_id) };
-                let visible: Option<Vec<&FnDecl>> = self.sig.fn_decls.get(n).map(|v| {
-                    let filtered: Vec<&FnDecl> = v.iter()
-                        .filter(|c| !c.file_private || c.span.file_id == caller_file_id)
-                        .copied()
-                        .collect();
-                    // №534 (class of №514 `types_get_for_file`, W2 specificity
-                    // principle "собственный носитель > делегат"): `fn_decls` is
-                    // a BARE-NAME, CU-wide table — an unqualified bare-Ident call
-                    // must NOT let an unrelated candidate declared in a DIFFERENT
-                    // MODULE dilute resolution of a same-named function the
-                    // CALLER'S OWN MODULE declares. Before this, a same-arity
-                    // same-named `fn` in a totally unrelated module (never
-                    // imported, no lexical relationship to the caller) competed
-                    // on equal footing via `overload_applicability` — landing on
-                    // 0-or-≥2 "compatible" candidates (arity ties) more easily,
-                    // which silently DROPS the call from `resolved_callees`
-                    // (checker gives up, gap → codegen-resolved). Codegen's own
-                    // call-emission mangles the SAME-MODULE callee correctly
-                    // regardless (unaffected), but `resolved_callees`'
-                    // ABSENCE was consumed downstream by
-                    // `collect_resolved_call_target_names_expr` (emit_c.rs) to
-                    // decide "is this bare Ident inside a `spawn` body a call
-                    // target (skip) or a variable (maybe capture)?" — an
-                    // unresolved call fell through to the flat, CU-wide
-                    // `var_types` slot and could pick up a COMPLETELY UNRELATED
-                    // same-named PARAMETER's type from yet another module,
-                    // emitting a spurious ctx-capture field assigned from the
-                    // (unmangled, nonexistent-as-a-value) bare call-target name
-                    // — C `use of undeclared identifier` (repro:
-                    // spec_tests/conformance/standalone/p534_routes_bare_name/).
-                    // Fix: a same-MODULE declaration SHADOWS every other-module
-                    // candidate outright — standard lexical-scoping "innermost
-                    // wins", mirroring `file_private`'s own caller-file
-                    // preference one level up (file → module, per D78/co-equal
-                    // files). Cross-module genuine multi-overload resolution
-                    // (imported free-fn) is untouched — this only narrows the
-                    // set when the caller's OWN module is itself among the
-                    // candidates. Within-module multi-file overloading
-                    // (`f(int)` in `a.nv` + `f(str)` in `b.nv`, same `module
-                    // foo`, per `10-overloading.md` §«LLM-критерий») stays
-                    // fully visible — `is_own` is true for BOTH declaring
-                    // files, so neither is filtered out.
-                    if let Some(t) = self.alias_import_target(base.span, &filtered) {
-                        t // #1419/#1234: an alias names the imported fn, not the own one
-                    } else if filtered.iter().any(is_own) {
-                        filtered.into_iter().filter(|c| is_own(c)).collect()
-                    } else {
-                        self.narrow_by_fn_imports(caller_file_id, n, filtered) // #1097
-                    }
-                });
+                let visible = self.visible_free_fns(base.span, n);
                 match visible.as_deref() {
                     Some([single]) => single,
                     Some(multi) if !multi.is_empty() => {
@@ -22052,20 +22145,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // never over-prune, matching every neighboring policy
                         // in this fn.
                         let all: &[&FnDecl] = overloads.as_slice();
-                        let scoped: Vec<&FnDecl> = match self.import_prefix_to_module_last.get(prefix) {
-                            Some(tl) => {
-                                let fm = self.file_modules.borrow();
-                                all.iter()
-                                    .filter(|c| {
-                                        fm.get(&c.span.file_id)
-                                            .and_then(|p| p.last())
-                                            .map_or(true, |last| last == tl)
-                                    })
-                                    .copied()
-                                    .collect()
-                            }
-                            None => all.to_vec(),
-                        };
+                        let scoped = self.fns_of_imported_module(prefix, all);
                         // №TBD [носитель №536]: every candidate had a KNOWN
                         // declaring module (via `file_modules`) and NONE of
                         // them was `prefix`'s own module — a confident,
@@ -22652,6 +22732,11 @@ impl<'a> TypeCheckCtx<'a> {
                 continue;
             }
             let Some(arg) = args.get(ai) else { continue; };
+            // The trailing block stands for the callee's last parameter; its
+            // body was walked as the block it is, not typed as an argument.
+            if trailing.is_some() && ai + 1 == args.len() {
+                continue;
+            }
             // Plan 172.1 [literal-coercion channel] (§0/§1): DEFINITE site — the call
             // resolved to THIS callee (`resolved_callees`), so a context-typed literal arg
             // (`f(0x80)` with `f(x uint)`) carries `uint`, not the collapsed `nova_int`.

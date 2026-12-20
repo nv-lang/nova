@@ -1,0 +1,6 @@
+// no-marker: Imported by the parent fixture, which asserts the output.
+module fiber.leaf
+export fn clean() -> () {}
+export fn seven() -> int { return 7 }
+export fn box(tag int = seven(), body fn() -> int = seven) -> int { body() + tag * 100 }
+export fn invoke(first fn() -> int = seven, second fn() forbid SameThread -> int = seven) -> int { first() + second() }

@@ -1,0 +1,24 @@
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+// Registry 221.1 №2613 (m2500 case T12). D102 «Взаимодействие» + call rules 3, 5, 6:
+// the parenthesised arguments of a trailing-form call are bound by the rules its
+// explicit twin goes through. The checker used to return before judging them, so
+// each of these passed `nova check` and died later in C. The twin of every line
+// here is refused with the same code.
+module neg.d102_trailing_default
+
+import ./leaf
+
+fn main() Io -> () {
+    // nova:expect E_NO_MATCHING_OVERLOAD -- call rule 1/6: a defaulted parameter is not positional
+    leaf.box(1, 2, 3) { 5 }
+    // nova:expect E_NO_MATCHING_OVERLOAD -- call rule 6: two positional for one required slot
+    leaf.box2(1, 2, 3) { 5 }
+    // nova:expect E_NO_MATCHING_OVERLOAD -- call rule 7: `nope` is not a parameter of the callee
+    leaf.box(nope: 1) { 5 }
+    // nova:expect E_NO_MATCHING_OVERLOAD -- call rule 5: `body` bound by name AND by the block
+    leaf.box(body: fn() -> int { 5 }) { 6 }
+    // nova:expect E_NO_MATCHING_OVERLOAD -- call rule 5, trailing-fn form
+    leaf.box(body: fn() -> int { 5 }) fn() -> int { 5 }
+    // nova:expect E_NO_MATCHING_OVERLOAD -- call rule 6: `tag` is required and omitted
+    leaf.box2() { 5 }
+}

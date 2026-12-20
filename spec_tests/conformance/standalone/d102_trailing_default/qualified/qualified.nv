@@ -1,0 +1,19 @@
+// EXPECT_STDOUT twin=705 t12=705 named=305
+// Registry 221.1 №2613 (m2500 case T12). D102 «Взаимодействие»: the trailing form
+// binds the LAST functional parameter, so every other defaulted parameter is
+// still omitted and takes its default AT THE CALL SITE (D102, declaration rule 2).
+// `leaf.box() { 5 }` is `leaf.box(tag: leaf.seven(), body: fn() -> int { 5 })`.
+// The callee is written module-qualified: the checker records no callee for the
+// trailing form, and the call-args normalization used to find no signature, so
+// the default was never backfilled and C rejected the call with "too few
+// arguments". The unqualified and local callees were never affected.
+module d102_trailing_default.qualified
+
+import ./leaf
+
+fn main() Io -> () {
+    ro twin = leaf.box(tag: leaf.seven(), body: fn() -> int { 5 })
+    ro t12 = leaf.box() { 5 }
+    ro named = leaf.box(tag: 3) { 5 }
+    print("twin=${twin} t12=${t12} named=${named}")
+}

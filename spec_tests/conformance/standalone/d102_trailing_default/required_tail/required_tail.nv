@@ -1,0 +1,13 @@
+// EXPECT_STDOUT twin=305 t12=305
+// Registry 221.1 №2613 (m2500 case T12), the boundary of the class: a REQUIRED
+// functional tail leaves nothing to default, so the trailing form and its twin
+// agreed before the fix. A guard that the fix keeps it so.
+module d102_trailing_default.required_tail
+
+import ./leaf
+
+fn main() Io -> () {
+    ro twin = leaf.box(3, fn() -> int { 5 })
+    ro t12 = leaf.box(3) { 5 }
+    print("twin=${twin} t12=${t12}")
+}
