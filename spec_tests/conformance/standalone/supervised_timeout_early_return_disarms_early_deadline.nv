@@ -24,7 +24,7 @@ module standalone.supervised_timeout_early_return_disarms_early_deadline
 
 import std.time.duration
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int => Timestamp.now().unix_millis() as int
 
 fn sleeps_for_real(label str) -> () {
     ro t1 = now_ms()
