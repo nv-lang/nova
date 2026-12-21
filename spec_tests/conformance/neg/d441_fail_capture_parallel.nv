@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.d441_fail_capture_parallel
+
+type MyErr enum Boom
+
+fn main() {
+    mut n = 0
+    // nova:expect E_FIBER_UNSAFE_CALL -- an inherited handler holds an exclusive alias
+    ro hit = with Fail[MyErr] = |_e| {
+        n = 40
+        interrupt 5
+    } {
+        supervised {
+            parallel for i in 0..2 {
+                println("child")
+            }
+        }
+        if true {
+            throw Boom
+        }
+        0
+    }
+    println("${hit}/${n}")
+}

@@ -134,3 +134,48 @@ test "supervised: the scope is joined on EVERY exit -- the fall-through and a `r
     assert(c.matches("NovaSpawnCtxBase _nova_base;").len() == c0.matches("NovaSpawnCtxBase _nova_base;").len() + 1, c)
     assert(c.contains("->k = k;"), c)
 }
+
+/// Resolve captures before testing the handler, including the implicit spawn
+/// of a parallel loop. Only the protected body contributes a boundary.
+fn handler_scope_source(binding str, arm str, body str) -> str {
+    ro head = "import std.s.{mk_atomic}\ntype MyErr enum Boom\nfn main() {\n    ${binding}\n"
+    ro action = "    ro hit = with Fail[MyErr] = |_e| {\n        ${arm}\n        interrupt 5\n    } {\n"
+    "${head}${action}        ${body}\n        0\n    }\n    println(hit)\n}\n"
+}
+
+test "D441: a handler cannot carry a mutable reference into a child fiber" {
+    mut std = share_fx()
+    std.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro child = "supervised { spawn { println(1) } }"
+    for body in []str.of(child, "if true { ${child} }", "parallel for i in 0..2 { println(i) }") {
+        ro src = handler_scope_source("mut n = 0", "n = 40", body)
+        ro d = compile_with(src, parse_decls(std), share_shell())
+        assert(d.len() == 1, messages(d))
+        assert(d[0].code == "E_FIBER_UNSAFE_CALL", messages(d))
+        assert(d[0].message.contains("Exclusive"), messages(d))
+    }
+}
+
+test "D441: local handlers, shadowed names and shareable captures stay legal" {
+    mut std = share_fx()
+    std.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro child = "supervised { spawn { println(1) } }"
+    ro local = handler_scope_source("mut n = 0", "n = 40", "println(1)")
+    ro shadow = handler_scope_source("mut n = 0", "mut n = 1\n        n += 1", child)
+    ro shared = handler_scope_source("mut a = mk_atomic()", "ro b = a", child)
+    ro copied = handler_scope_source("ro n = 1", "ro k = n", child)
+    for src in []str.of(local, shadow, shared, copied) {
+        ro d = compile_with(src, parse_decls(std), share_shell())
+        assert(d.len() == 0, messages(d))
+    }
+}
+
+test "D441: a failed initializer leaves no capture type to query" {
+    mut std = share_fx()
+    std.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro child = "supervised { spawn { println(1) } }"
+    ro src = handler_scope_source("mut n = missing_maker()", "ro seen = n", child)
+    ro d = compile_with(src, parse_decls(std), share_shell())
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("missing_maker"), messages(d))
+}

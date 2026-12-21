@@ -60,6 +60,7 @@ fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
     // Bindings: name at bi, `=` at bi+1, handler expr at bi+2, optional
     // `,` at bi+3. The body is the LAST child; a missing body is an
     // error node the walk reported, and typing leaves it alone.
+    ro crosses = handler_crosses_fiber(kids[kids.len() - 1])
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -175,6 +176,7 @@ fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
             // The contextual door answered; no second typing pass is needed.
         }
         if @out.len() == hmark {
+            if crosses && @reject_handler_capture(kids[hexpr_at]) { return }
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
@@ -778,4 +780,32 @@ fn prelude_supervised_type(ctx Ctx, name str) -> TyId {
         None => no_ty()
         Some(d) => ctx.types[raw_decl(d)].ty_id
     }
+}
+
+/// D441 section 3: detach and parallel loops also contain a SpawnStmt.
+/// Search the protected body, excluding the handler installation itself.
+fn handler_crosses_fiber(n Node) -> bool {
+    if n.kind_of() == NodeKind.SpawnStmt { return true }
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    for child in branch_children(n) {
+        if handler_crosses_fiber(child) { return true }
+    }
+    false
+}
+
+/// Check resolved captures after typing the handler. A child can invoke it
+/// on its own stack even when the child body never mentions the binding.
+fn Checker mut @reject_handler_capture(handler Node) -> bool {
+    for c in @chan.captures_of(handler.id_of()) {
+        // A failed initializer already diagnosed this binding, just as at spawn.
+        if !is_ty(c.type_id) { continue }
+        if c.by_ref && !@is_mut_alias_safe(c.type_id) {
+            ro msg = "handler captures mutable binding `${c.name}` across fibers (Exclusive, D441, D493)"
+            @report_first_leaf_kind([]Node.of(handler), msg, DiagKind.UnsafeCall)
+            return true
+        } else {
+            // Copies and shareable references can cross the boundary.
+        }
+    }
+    false
 }
