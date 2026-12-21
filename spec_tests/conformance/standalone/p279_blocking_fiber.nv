@@ -3,7 +3,7 @@
 module standalone.p279_blocking_fiber
 
 fn inc(x int) -> int => x + 1
-#blocking fn offload(x int) -> int => inc(x)
+#thread(pool) fn offload(x int) -> int => inc(x)
 fn main() Io -> () {
     supervised {
         spawn {

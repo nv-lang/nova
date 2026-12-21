@@ -695,7 +695,7 @@ fn build_field_value_block(rf: &ResolvedField, cursor: &str, file_id: crate::dia
     if let Some(plan) = narrow_scalar_deser_plan(ty) {
         let mut stmts = Vec::new();
         emit_narrow_scalar_deser(&mut stmts, f_name, cursor, &plan);
-        Block { stmts, trailing: Some(Box::new(ident(f_name))), span: span_dummy(), is_unsafe: false }
+        Block { stmts, trailing: Some(Box::new(ident(f_name))), span: span_dummy(), placement: None, is_unsafe: false }
     } else {
         block_trailing(record_field_read(rf, cursor, file_id))
     }
@@ -719,7 +719,7 @@ fn build_field_with_fallback(rf: &ResolvedField, names: &[String], missing_block
         let value_block = build_field_value_block(rf, &cursor, file_id);
         then_stmts.extend(value_block.stmts);
         let then_block = Block {
-            stmts: then_stmts, trailing: value_block.trailing, span: span_dummy(), is_unsafe: false,
+            stmts: then_stmts, trailing: value_block.trailing, span: span_dummy(), placement: None, is_unsafe: false,
         };
         let if_expr = ex(ExprKind::If {
             cond: Box::new(try_(member_call(ident("d"), "has_field", vec![str_lit(name)]))),
@@ -772,10 +772,10 @@ fn build_unknown_field_check(known: &[String]) -> Vec<Stmt> {
     };
     let inner_if = ex(ExprKind::If {
         cond: Box::new(cond),
-        then: Block { stmts: vec![raise], trailing: None, span: span_dummy(), is_unsafe: false },
+        then: Block { stmts: vec![raise], trailing: None, span: span_dummy(), placement: None, is_unsafe: false },
         else_: None,
     });
-    let for_body = Block { stmts: vec![Stmt::Expr(inner_if)], trailing: None, span: span_dummy(), is_unsafe: false };
+    let for_body = Block { stmts: vec![Stmt::Expr(inner_if)], trailing: None, span: span_dummy(), placement: None, is_unsafe: false };
     let for_loop = ex(ExprKind::For {
         pattern: Pattern::Ident { name: "__nv_uk".to_string(), span: span_dummy(), is_mut: false, is_consume: false },
         iter: Box::new(ident("__nv_wire_keys")),
@@ -1269,7 +1269,7 @@ fn block_with_trailing(stmts: Vec<Stmt>, trailing: Expr) -> Block {
         stmts,
         trailing: Some(Box::new(trailing)),
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     }
 }
 
@@ -1618,6 +1618,7 @@ fn synth_compare_record_body(fields: &[DerivedField]) -> FnBody {
             ty: Some(type_ref_named("int")),
             value: cmp_call,
             span: span_dummy(),
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         };
@@ -1631,7 +1632,7 @@ fn synth_compare_record_body(fields: &[DerivedField]) -> FnBody {
             }],
             trailing: None,
             span: span_dummy(),
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         };
         stmts.push(Stmt::Expr(ex(ExprKind::If {
             cond: Box::new(cond),
@@ -1800,7 +1801,7 @@ fn synth_display_record_body(type_name: &str, fields: &[DerivedField]) -> FnBody
         stmts,
         trailing: None,
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     })
 }
 
@@ -1849,7 +1850,7 @@ fn synth_debug_record_body(type_name: &str, fields: &[DerivedField]) -> FnBody {
         stmts,
         trailing: None,
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     })
 }
 
@@ -2119,7 +2120,7 @@ fn synth_compare_sum_body(variants: &[SumVariant]) -> FnBody {
             stmts: vec![Stmt::Return { value: Some(tag_cmp), span: span_dummy() }],
             trailing: None,
             span: span_dummy(),
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         },
         else_: None,
     })));
@@ -2146,7 +2147,7 @@ fn synth_compare_sum_body(variants: &[SumVariant]) -> FnBody {
                             stmts: vec![Stmt::Return { value: Some(ident(&var)), span: span_dummy() }],
                             trailing: None,
                             span: span_dummy(),
-                            is_unsafe: false,
+                            placement: None, is_unsafe: false,
                         },
                         else_: None,
                     })));
@@ -2185,7 +2186,7 @@ fn synth_fmt_sum_body(variants: &[SumVariant], is_debug: bool) -> FnBody {
     if variants.is_empty() {
         // No variants — emit nothing writable; write empty type marker is odd,
         // fall back to a no-op block (unreachable at runtime).
-        return FnBody::Block(Block { stmts: vec![], trailing: None, span: span_dummy(), is_unsafe: false });
+        return FnBody::Block(Block { stmts: vec![], trailing: None, span: span_dummy(), placement: None, is_unsafe: false });
     }
     let write_lit = |s: String| -> Stmt {
         Stmt::Expr(member_call(ident("w"), "write", vec![to_bytes(ex(ExprKind::StrLit(s)))]))
@@ -2246,7 +2247,7 @@ fn synth_fmt_sum_body(variants: &[SumVariant], is_debug: bool) -> FnBody {
                     }
                 }
             }
-            match_arm_block(pat, Block { stmts, trailing: None, span: span_dummy(), is_unsafe: false })
+            match_arm_block(pat, Block { stmts, trailing: None, span: span_dummy(), placement: None, is_unsafe: false })
         })
         .collect();
     let body = ex_match(ex(ExprKind::SelfAccess), arms);
@@ -2254,7 +2255,7 @@ fn synth_fmt_sum_body(variants: &[SumVariant], is_debug: bool) -> FnBody {
         stmts: vec![Stmt::Expr(body)],
         trailing: None,
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     })
 }
 
@@ -2283,13 +2284,14 @@ fn let_stmt(name: &str, mutable: bool, ty: Option<TypeRef>, value: Expr) -> Stmt
         ty,
         value,
         span: span_dummy(),
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })
 }
 
 fn block_trailing(e: Expr) -> Block {
-    Block { stmts: vec![], trailing: Some(Box::new(e)), span: span_dummy(), is_unsafe: false }
+    Block { stmts: vec![], trailing: Some(Box::new(e)), span: span_dummy(), placement: None, is_unsafe: false }
 }
 
 /// `Result[ok, err]` type-ref.
@@ -2397,7 +2399,7 @@ fn emit_narrow_scalar_deser(stmts: &mut Vec<Stmt>, field: &str, sub: &str, plan:
         let ret = Stmt::Return { value: Some(deerror_out_of_range(&raw)), span: span_dummy() };
         stmts.push(Stmt::Expr(ex(ExprKind::If {
             cond: Box::new(c),
-            then: Block { stmts: vec![ret], trailing: None, span: span_dummy(), is_unsafe: false },
+            then: Block { stmts: vec![ret], trailing: None, span: span_dummy(), placement: None, is_unsafe: false },
             else_: None,
         })));
     }
@@ -2981,7 +2983,7 @@ pub fn synthesize_serialize<Q: DeriveQuery>(
                     let cond = not_expr(member_call(self_field(&rf.field.name), pred, vec![]));
                     stmts.push(Stmt::Expr(ex(ExprKind::If {
                         cond: Box::new(cond),
-                        then: Block { stmts: field_stmts, trailing: None, span: span_dummy(), is_unsafe: false },
+                        then: Block { stmts: field_stmts, trailing: None, span: span_dummy(), placement: None, is_unsafe: false },
                         else_: None,
                     })));
                 }
@@ -3059,7 +3061,7 @@ fn build_payload_arm(v: &SumVariant, sub_source: Expr, file_id: crate::diag::Fil
         stmts: astmts,
         trailing: Some(Box::new(call(ident("Ok"), vec![variant_ctor_expr(v)]))),
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     }
 }
 
@@ -3077,7 +3079,7 @@ fn build_internal_arm(v: &SumVariant, file_id: crate::diag::FileId) -> Block {
         stmts: astmts,
         trailing: Some(Box::new(call(ident("Ok"), vec![variant_ctor_expr(v)]))),
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     }
 }
 
@@ -3089,7 +3091,7 @@ fn fold_tag_dispatch(variants: &[SumVariant], tag_local: &str, build_arm: &dyn F
         stmts: vec![],
         trailing: Some(Box::new(deerror_unknown_variant(tag_local, &variant_names))),
         span: span_dummy(),
-        is_unsafe: false,
+        placement: None, is_unsafe: false,
     });
     for v in variants.iter().rev() {
         let cond = binop(BinOp::Eq, ident(tag_local), str_lit(&v.name));
@@ -3105,7 +3107,7 @@ fn fold_tag_dispatch(variants: &[SumVariant], tag_local: &str, build_arm: &dyn F
         // Sum with zero variants — unreachable in practice; emit UnknownVariant.
         crate::ast::ElseBranch::Block(b) => ex(ExprKind::If {
             cond: Box::new(ex(ExprKind::BoolLit(false))),
-            then: Block { stmts: vec![], trailing: None, span: span_dummy(), is_unsafe: false },
+            then: Block { stmts: vec![], trailing: None, span: span_dummy(), placement: None, is_unsafe: false },
             else_: Some(crate::ast::ElseBranch::Block(b)),
         }),
     }
@@ -3282,7 +3284,7 @@ fn synth_deserialize_sum_body(_type_name: &str, variants: &[SumVariant], mode: &
                     member_call(ident("__nv_keys"), "len", vec![]), int_lit(1))),
                 then: Block {
                     stmts: vec![Stmt::Return { value: Some(call(ident("Err"), vec![bad])), span: span_dummy() }],
-                    trailing: None, span: span_dummy(), is_unsafe: false,
+                    trailing: None, span: span_dummy(), placement: None, is_unsafe: false,
                 },
                 else_: None,
             })));
@@ -3294,7 +3296,7 @@ fn synth_deserialize_sum_body(_type_name: &str, variants: &[SumVariant], mode: &
                 stmts: else_stmts,
                 trailing: Some(Box::new(key_index)),
                 span: span_dummy(),
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             let tag_if = ex(ExprKind::If {
                 cond: Box::new(try_(member_call(ident("d"), "is_str", vec![]))),
@@ -3305,12 +3307,12 @@ fn synth_deserialize_sum_body(_type_name: &str, variants: &[SumVariant], mode: &
             let dispatch = fold_tag_dispatch(variants, "__nv_tag", &|v| {
                 build_payload_arm(v, try_(member_call(ident("d"), "enter_key", vec![str_lit(&v.name)])), file_id)
             });
-            FnBody::Block(Block { stmts, trailing: Some(Box::new(dispatch)), span: span_dummy(), is_unsafe: false })
+            FnBody::Block(Block { stmts, trailing: Some(Box::new(dispatch)), span: span_dummy(), placement: None, is_unsafe: false })
         }
         SerdeTagging::Internal { tag } => {
             let stmts = read_tag_field_stmts(tag);
             let dispatch = fold_tag_dispatch(variants, "__nv_tag", &|v| build_internal_arm(v, file_id));
-            FnBody::Block(Block { stmts, trailing: Some(Box::new(dispatch)), span: span_dummy(), is_unsafe: false })
+            FnBody::Block(Block { stmts, trailing: Some(Box::new(dispatch)), span: span_dummy(), placement: None, is_unsafe: false })
         }
         SerdeTagging::Adjacent { tag, content } => {
             let stmts = read_tag_field_stmts(tag);
@@ -3318,7 +3320,7 @@ fn synth_deserialize_sum_body(_type_name: &str, variants: &[SumVariant], mode: &
             let dispatch = fold_tag_dispatch(variants, "__nv_tag", &move |v| {
                 build_payload_arm(v, try_(member_call(ident("d"), "enter_field", vec![str_lit(&content)])), file_id)
             });
-            FnBody::Block(Block { stmts, trailing: Some(Box::new(dispatch)), span: span_dummy(), is_unsafe: false })
+            FnBody::Block(Block { stmts, trailing: Some(Box::new(dispatch)), span: span_dummy(), placement: None, is_unsafe: false })
         }
         SerdeTagging::Untagged => {
             // Try each variant in order; first Ok wins; else NoVariantMatched.
@@ -3341,7 +3343,7 @@ fn synth_deserialize_sum_body(_type_name: &str, variants: &[SumVariant], mode: &
                     match_arm_expr(err_wild, chain),
                 ]);
             }
-            FnBody::Block(Block { stmts: vec![], trailing: Some(Box::new(chain)), span: span_dummy(), is_unsafe: false })
+            FnBody::Block(Block { stmts: vec![], trailing: Some(Box::new(chain)), span: span_dummy(), placement: None, is_unsafe: false })
         }
     }
 }
@@ -3404,7 +3406,7 @@ pub fn synthesize_deserialize<Q: DeriveQuery>(
                     try_(member_call(ident("d"), "enter_field", vec![str_lit(&rf.wire)])))];
                 let vb = build_field_value_block(rf, &final_cursor, type_decl.span.file_id);
                 fstmts.extend(vb.stmts);
-                Block { stmts: fstmts, trailing: vb.trailing, span: span_dummy(), is_unsafe: false }
+                Block { stmts: fstmts, trailing: vb.trailing, span: span_dummy(), placement: None, is_unsafe: false }
             };
             let ty_ann = if is_opt { Some(f.ty.clone()) } else { None };
             let value_expr = build_field_with_fallback(rf, &names, missing_block, type_decl.span.file_id);

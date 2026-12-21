@@ -1,0 +1,25 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF]
+module p279_e6.ffi
+
+#thread(same)
+type E6Native value { ro id i32 }
+
+extern "C" fn new_native() SameThread -> E6Native
+extern "C" fn get_native(h E6Native) SameThread -> E6Native
+extern "C" fn compare_native(a E6Native, b E6Native) SameThread -> i32
+
+fn check_native() SameThread -> i32 {
+    ro local = E6Native { id: 42 }
+    ro object = new_native()
+    ro retrieved = get_native(local)
+    assert(compare_native(retrieved, local) == 0)
+    ro existing = get_native(object)
+    return compare_native(existing, object)
+}
+
+#thread(new)
+fn send_existing() -> E6Native {
+    ro object = new_native()
+    // nova:expect E_OWNER_PROOF -- lookup of the same resource must retain the owner
+    return get_native(object)
+}

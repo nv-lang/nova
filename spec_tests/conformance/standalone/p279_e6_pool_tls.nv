@@ -1,0 +1,22 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_pool_tls
+
+type E6PoolValue { ro id int }
+
+#thread(local)
+mut e6_pool_number int = 0
+
+fn E6PoolValue consume @cleanup(_outcome ScopeOutcome) Io -> () {
+    print("${@id + e6_pool_number}")
+}
+
+#thread(local)
+mut e6_pool E6PoolValue = { id: 40 }
+
+#thread(pool)
+fn local_work() -> () {
+    e6_pool_number = 2
+    assert(e6_pool.id == 40)
+}
+
+fn main() Io -> () { local_work() }

@@ -1,15 +1,15 @@
 // EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
 module p279_origin.p2547_receiver_return
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn make() SameThread -> i32
-#owner_use(h)
+#thread(use, h)
 extern "C" fn touch(h i32) SameThread -> ()
 extern "C" fn raw() -> i32
 type Boxed value { ro h i32 }
 
 fn Boxed @handle() -> i32 => @h
-#os_thread
+#thread(new)
 fn work(x i32) -> () => ()
 fn main() -> () {
     ro b = Boxed{ h: make() }

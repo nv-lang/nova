@@ -1,0 +1,27 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_storage_cleanup
+
+#thread(local)
+mut e6_serial int = 0
+
+#thread(same)
+type E6Slot { ro number int }
+
+fn E6Slot consume @cleanup(_outcome ScopeOutcome) SameThread Io -> () {
+    if e6_serial != 7 { panic("cleanup migrated") }
+    print("${@number + e6_serial}")
+}
+
+#thread(local)
+mut e6_owned E6Slot = { number: 35 }
+
+#thread(new)
+fn touch() -> () {
+    e6_serial = 7
+    assert(e6_owned.number == 35)
+}
+
+fn main() Io -> () {
+    touch()
+    assert(e6_serial == 0)
+}

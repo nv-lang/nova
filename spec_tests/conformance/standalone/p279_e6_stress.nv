@@ -1,0 +1,42 @@
+// EXPECT_STDOUT 64
+module standalone.p279_e6_stress
+import std.time.duration
+import std.concurrency.nvchan.{Chan, ChanTx}
+
+#thread(local)
+mut e6_tag int = 0
+
+#thread(main)
+mut e6_total int = 0
+
+#thread(new)
+fn service(done ChanTx[int]) Detach Time -> () {
+    if e6_tag != 0 { panic("reused TLS") }
+    e6_tag = 7
+    #thread(same)
+    detach {
+        1.to_millis().sleep()
+        assert(done.send(e6_tag))
+    }
+}
+
+fn main() Io Detach Time -> () {
+    e6_tag = 1
+    for _i in 0..32 {
+        ro done = Chan[int].new(1)
+        supervised {
+            spawn { service(done.tx) }
+            #thread(main)
+            spawn {
+                assert(done.rx.recv().unwrap() == 7)
+                e6_total += e6_tag
+            }
+            #thread(same)
+            spawn {
+                1.to_millis().sleep()
+                e6_total += e6_tag
+            }
+        }
+    }
+    print("${e6_total}")
+}

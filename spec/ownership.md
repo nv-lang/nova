@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+A `#thread(same)` type binds each new instance to its creating thread. Transferring ownership preserves that binding.
+
 [Specification contents](nova-spec.md)
 
 Choose how a function receives a value and whether it can change or keep it. See [Runtime semantics](runtime.md) for cleanup on scope exit.

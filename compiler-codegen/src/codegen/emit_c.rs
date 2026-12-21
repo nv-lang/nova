@@ -1196,6 +1196,7 @@ pub struct CEmitter {
     /// bug (`Option`'s inner-type check in `resolved_named_to_c`) passes
     /// `full=false`.
     being_defined_record_types: HashSet<String>,
+    same_thread_types: HashSet<String>,
     /// Concrete heap records are known before their field schemas are emitted.
     declared_heap_records: HashSet<String>,
     /// Maps effect name → method name → (param_types, return_type)
@@ -1751,6 +1752,7 @@ pub struct CEmitter {
     /// concurrent initializer can race. (name, init-body C statements, free
     /// identifiers referenced by the initializer — used for the dependency
     /// topo-sort, filtered down to other lazy-const names at finalize time).
+    thread_slot_impls: String,
     pending_const_inits: Vec<(String, String, Vec<String>)>,
     /// Plan 14 Ф.4: fn-typed поля record'ов — `(record_name, field_name)
     /// → (param_c_tys, ret_c_ty)`. Заполняется при `emit_type_decl`
@@ -3176,6 +3178,7 @@ impl CEmitter {
             file_priv_type_c_names: HashMap::new(),
             being_defined_sum_types: HashSet::new(),
             being_defined_record_types: HashSet::new(),
+            same_thread_types: HashSet::new(),
             declared_heap_records: HashSet::new(),
             effect_schemas: HashMap::new(),
             method_receivers: HashMap::new(),
@@ -3268,6 +3271,7 @@ impl CEmitter {
             emitted_fn_thunks: HashSet::new(),
             expected_fail_payload: None,
             lazy_consts: HashSet::new(), pending_assoc_consts: Vec::new(), local_frames: Vec::new(), capture_scope: Default::default(), returned_leaves: HashSet::new(), record_lit_transfers: Vec::new(), discard_id: None, lazy_const_syms: HashSet::new(), module_value_tys: HashMap::new(),
+            thread_slot_impls: String::new(),
             pending_const_inits: Vec::new(),
             record_field_fn_sigs: HashMap::new(),
             trailing_block_counter: 0,
@@ -6131,6 +6135,10 @@ impl CEmitter {
     }
 
     fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.same_thread_types = module.items.iter().filter_map(|item| match item {
+            Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadSame) => Some(td.name.clone()),
+            _ => None,
+        }).collect();
         // [M-consume-rebind-nested-block-shadow] (Plan 172.13): copy the
         // alpha_rename-computed span set so `Stmt::Let` can look up its own
         // span below.
@@ -10032,7 +10040,11 @@ impl CEmitter {
             if let Some(units) = &mut self.program_units {
                 units.mark_private(format!("_nova_const_{c_name}_value"));
             }
-            self.emit_lazy_const(key, &c_name, &ty_c, &l.value)?;
+            if let Some(mode) = &l.thread_storage {
+                self.emit_thread_storage(key, &c_name, &ty_c, &l.value, mode)?;
+            } else {
+                self.emit_lazy_const(key, &c_name, &ty_c, &l.value)?;
+            }
         }
 
         // Plan 172.14 Ф.1: классификация больших (>16Б C-ABI) read-only
@@ -10321,6 +10333,7 @@ impl CEmitter {
         // ONE topo-sorted `nova_consts_init()`, emitted textually right
         // before `main()` (which `emit_main_wrapper` emits next, and whose
         // body calls it via the `/*__CONSTS_INIT_CALL__*/` marker below).
+        self.out.push_str(&self.thread_slot_impls);
         let consts_init_fn = self.render_consts_init_fn();
         self.out.push_str(&consts_init_fn);
 
@@ -10961,6 +10974,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ty: None,
             value: int_lit,
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         })
@@ -11630,6 +11644,63 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let key = (file_id, r.to_owned());
         self.private_const_c_names.get(&key).or_else(|| self.const_owners.by_file.get(&key))
             .cloned().unwrap_or(key.1)
+    }
+
+    fn emit_thread_storage(&mut self, name: &str, symbol: &str, ty: &str,
+                           value: &Expr, mode: &ThreadStorage) -> Result<(), String> {
+        let storage = self.top_level_storage();
+        let slot = format!("_nova_const_{symbol}_value");
+        let record = self.auto_cleanup_type_name(ty);
+        let cleanup = if self.consume_cleanup_declared_types.contains(&record) {
+            let callback = format!("_nova_drop_{symbol}");
+            let receiver = if ty.starts_with("NovaValue_") {
+                format!("({ty}*)ptr")
+            } else {
+                format!("*({ty}*)ptr")
+            };
+            let _ = writeln!(self.thread_slot_impls,
+                "{storage}void {callback}(void *ptr) {{ Nova_{record}_consume_cleanup({receiver}, nova_make_ScopeOutcome_Success()); }}");
+            callback
+        } else {
+            "NULL".to_string()
+        };
+        if matches!(mode, ThreadStorage::Main | ThreadStorage::FromType) {
+            self.emit_lazy_const(name, symbol, ty, value)?;
+            if cleanup != "NULL" {
+                let (_, body, _) = self.pending_const_inits.last_mut().unwrap();
+                let _ = writeln!(body, "    nova_thread_slot_register(&{slot}, {cleanup});");
+            }
+            return Ok(());
+        }
+        self.lazy_consts.insert(name.to_owned());
+        self.lazy_const_syms.insert(symbol.to_owned());
+        self.note_module_value(name, ty);
+        if matches!(value.kind, ExprKind::IntLit(_) | ExprKind::BoolLit(_) |
+                                ExprKind::FloatLit(_) | ExprKind::CharLit(_)) {
+            let init = self.emit_expr(value)?;
+            self.line("#ifdef _MSC_VER");
+            self.line(&format!("{storage}__declspec(thread) {ty} {slot} = {init};"));
+            self.line("#else");
+            self.line(&format!("{storage}__thread {ty} {slot} = {init};"));
+            self.line("#endif");
+            return Ok(());
+        }
+
+        let get = format!("_nova_get_{symbol}");
+        let init = format!("_nova_init_{symbol}");
+        self.line(&format!("{storage}{ty} *{get}(void);"));
+        self.line(&format!("#define {slot} (*{get}())"));
+        let saved_out = std::mem::take(&mut self.out);
+        let saved_expected = self.expected_record_type.clone();
+        self.expected_record_type = Self::debt_struct_name_from_c_type(ty);
+        let expr = self.emit_expr_with_target_type(value, ty)?;
+        self.expected_record_type = saved_expected;
+        let body = std::mem::replace(&mut self.out, saved_out);
+        let _ = writeln!(self.thread_slot_impls,
+            "{storage}void {init}(void *ptr) {{\n{body}    *({ty}*)ptr = {expr};\n}}");
+        let _ = writeln!(self.thread_slot_impls,
+            "{storage}{ty} *{get}(void) {{ static char key; return ({ty}*)nova_thread_slot(&key, sizeof({ty}), {init}, {cleanup}); }}");
+        Ok(())
     }
 
     pub(crate) fn emit_lazy_const(&mut self, name: &str, c_name: &str, ty_c: &str, value: &Expr) -> Result<(), String> {
@@ -15571,6 +15642,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .unwrap_or_else(|| self.infer_lambda_return_type_with_params(&e, &[], &[])))
     }
 
+    /// Keep capture layout, lifetime, failure propagation and join accounting
+    /// in the generated task entry. Only its user body crosses the boundary.
+    fn place_task_body(&mut self, placement: Option<TaskPlacement>, name: &str,
+                       context: &str, offset: usize) -> Result<(), String> {
+        let dispatch = match placement {
+            None => return Ok(()),
+            Some(TaskPlacement::New) => "nova_os_thread_call(",
+            Some(TaskPlacement::Pool) => "nova_blocking_offload(_nova_active_scope, _nova_active_slot, ",
+            Some(TaskPlacement::Main | TaskPlacement::Same) => "nova_placed_call(_c->_nova_target_owner, ",
+        };
+        let body = self.out.split_off(offset);
+        let storage = self.top_level_storage();
+        let entry = format!("{name}_placed");
+        self.deferred_impls.push_str(&format!(
+            "{storage}void {entry}(void *arg) {{\n    {context} *_c = ({context}*)arg; (void)_c;\n{body}}}\n"));
+        self.line(&format!("{dispatch}{entry}, _c);"));
+        Ok(())
+    }
+
     fn emit_spawn(&mut self, body: &Expr) -> Result<String, String> {
         // D50/D71: spawn разрешён только внутри structured-scope.
         // В bootstrap-codegen — только supervised. Вне scope — compile error.
@@ -15700,6 +15790,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!(
             "{ty}* {var} = ({ty}*)(_nova_is_init_{ctr} ? nova_spawn_pool_acquire(sizeof({ty})) : nova_alloc(sizeof({ty})));",
             ty = ctx_ty, var = ctx_var, ctr = self.spawn_counter - 1));
+        let placement = match &body.kind { ExprKind::Block(b) => b.placement, _ => None };
+        if matches!(placement, Some(TaskPlacement::Main | TaskPlacement::Same)) {
+            self.line(&format!("{ctx_var}->_nova_target_owner = nova_owner_reserve({});",
+                               placement == Some(TaskPlacement::Main)));
+        }
 
         for (cap, _, by_value) in &captures {
             // If cap is itself a capture of the *enclosing* fiber, the outer ctx field
@@ -15945,6 +16040,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // _nova_select_pool (the LAST base field) — same FATAL-if-omitted
         // property as schedlink above.
         self.emit_spawn_ctx_anchor_field();
+        if matches!(match &body.kind { ExprKind::Block(b) => b.placement, _ => None }, Some(TaskPlacement::Main | TaskPlacement::Same)) {
+            self.lambda_forward_decls.push_str("    int _nova_target_owner;\n");
+        }
         // User capture fields follow base fields.
         for (cap, ty, by_value) in &captures {
             if *by_value {
@@ -16077,6 +16175,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Inside the spawn body, the parfor-send mode belongs to THIS spawn — but
         // any *nested* spawn must not inherit it. Temporarily disable while
         // emitting the body.
+        let placement_offset = self.out.len();
         let saved_parfor = self.current_parfor_send.take();
         // №1437: `return` in the body leaves THIS fiber through the epilogue below (fail-pop, slot free,
         // pending_remote--), never by a bare C `return` -- and never to the enclosing fn's ensures label.
@@ -16195,6 +16294,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // it after the for-loop body has run.
         self.current_parfor_send = saved_parfor;
         self.line(&format!("{}:;", spawn_ret_label));
+        if let ExprKind::Block(block) = &body.kind {
+            self.place_task_body(block.placement, &spawn_id, &ctx_ty, placement_offset)?;
+        }
         self.contracts_post_label = saved_spawn_post;
         self.current_fn_return_ty = saved_spawn_ret_ty;
 
@@ -17204,13 +17306,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let for_body = Block {
                         stmts: vec![Stmt::Expr(spawn_expr)],
                         trailing: None,
-                        span, is_unsafe: false
+                        span, placement: None, is_unsafe: false
                     };
                     let for_expr = Expr::new(
                         ExprKind::For { pattern: pattern.clone(), iter: Box::new(iter.clone()), body: for_body, elem_type: None, invariants: vec![], decreases: None, iter_consume: false },
                         span,
                     );
-                    let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
+                    let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, placement: None, is_unsafe: false };
                     self.emit_supervised(&supervised_block, None, None, None)?;
                     self.indent -= 1;
                     self.line("}");
@@ -17225,13 +17327,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let for_body = Block {
                 stmts: vec![Stmt::Expr(spawn_expr)],
                 trailing: None,
-                span, is_unsafe: false
+                span, placement: None, is_unsafe: false
             };
             let for_expr = Expr::new(
                 ExprKind::For { pattern: pattern.clone(), iter: Box::new(iter.clone()), body: for_body, elem_type: None, invariants: vec![], decreases: None, iter_consume: false },
                 span,
             );
-            let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
+            let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, placement: None, is_unsafe: false };
             return self.emit_supervised(&supervised_block, None, None, None);
         }
 
@@ -17394,7 +17496,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let for_body = Block {
             stmts: vec![Stmt::Expr(spawn_expr)],
             trailing: None,
-            span, is_unsafe: false,
+            span, placement: None, is_unsafe: false,
         };
         let for_expr = Expr::new(
             ExprKind::For {
@@ -17750,6 +17852,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         if has_result {
             let _ = writeln!(self.lambda_forward_decls, "    {} _nova_result;", result_ty);
+        } else if captures.is_empty() {
+            self.lambda_forward_decls.push_str("    unsigned char _nova_empty;\n");
         }
         let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
@@ -17880,9 +17984,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    /// Plan 113 (D172): emit a `#blocking fn` call-site offload.
+    /// Plan 113 (D172): emit a `#thread(pool) fn` call-site offload.
     ///
-    /// For `#blocking fn foo(a int, b str) -> int`, a call `foo(x, y)` becomes:
+    /// For `#thread(pool) fn foo(a int, b str) -> int`, a call `foo(x, y)` becomes:
     ///
     /// ```c
     /// typedef struct { nova_int a; nova_str b; nova_int _nova_result; } NovaBlkFnCtx_nova_blkfn_N;
@@ -17910,7 +18014,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         // Look up FnDecl to get param types and return type.
         let fn_decl = self.mono_fn_decls.get(fn_name)
-            .ok_or_else(|| format!("[E_BLOCKING_FN_DECL_MISSING] #blocking fn `{}` not in mono_fn_decls", fn_name))?
+            .ok_or_else(|| format!("[E_BLOCKING_FN_DECL_MISSING] #thread(pool) fn `{}` not in mono_fn_decls", fn_name))?
             .clone();
 
         // Collect param C types (parallel to args).
@@ -17923,7 +18027,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // callee receives the caller's storage address). Every OTHER call
         // path (ordinary free-fn calls via `synthesize_inout_refargs`,
         // `emit_fn_forward_decl`'s own signature emission) already applies
-        // this; `#blocking fn` calls have their OWN dedicated ctx-struct
+        // this; `#thread(pool) fn` calls have their OWN dedicated ctx-struct
         // codegen path (thread-offload machinery) that independently (and,
         // until now, incompletely) recomputes param types — never learned
         // about Р10. Invisible before Plan 248 wave 3: for the old pointer-
@@ -17936,7 +18040,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // from incompatible type 'NovaValue_AtomicI64 *'" (field decl) /
         // "passing 'NovaValue_AtomicI64' to parameter of incompatible type
         // 'NovaValue_AtomicI64 *'" (the `_c->d172_a` call-through) — found
-        // via `d172_realtime_blocking_attrs.nv`'s `#blocking fn
+        // via `d172_realtime_blocking_attrs.nv`'s `#thread(pool) fn
         // d172_blk_fetch_add(mut d172_a AtomicI64, delta int)`.
         // `bool` alongside each type: is this param's ctx field an inout-ptr
         // (Р10) — needed again below when filling the field (address-of the
@@ -17945,7 +18049,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // further change needed there).
         let param_c_types: Vec<(String, bool)> = fn_decl.params.iter()
             .map(|p| {
-                let base = self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback("#blocking fn parameter type", &e))?;
+                let base = self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback("#thread(pool) fn parameter type", &e))?;
                 Ok(if Self::param_is_inout_ptr(p, &base) {
                     (format!("{}*", base), true)
                 } else {
@@ -17970,6 +18074,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         if has_result {
             let _ = writeln!(self.lambda_forward_decls, "    {} _nova_result;", result_ty);
+        } else if param_c_types.is_empty() {
+            self.lambda_forward_decls.push_str("    unsigned char _nova_empty;\n");
         }
         let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
@@ -17977,7 +18083,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         // ─── ctx instance on stack + fill args ───
         // Note: `args` has already passed through `emit_call`'s
-        // `synthesize_inout_refargs` (Р10, upstream of the `#blocking fn`
+        // `synthesize_inout_refargs` (Р10, upstream of the `#thread(pool) fn`
         // dispatch that routes here) — a `mut x T` positional arg arrives
         // pre-wrapped as `RefArg(place)`, and `self.emit_expr` on that node
         // already emits the address (`&(place)`). No further address-of
@@ -19095,7 +19201,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return Ok(());
         }
         // Plan 103.6 / Plan 113: Non-generic free functions annotated with #parks/#wakes/#realtime
-        // or #blocking are stored in mono_fn_decls so emit_call can check sync_class / blocking_attr
+        // or #thread(pool) are stored in mono_fn_decls so emit_call can check sync_class / blocking_attr
         // at call sites (E_REALTIME_NESTED_SYNC_VIA_FN / E_BLOCKING_SYNC_PARK / blocking offload).
         if (f.sync_class.is_some() || f.blocking_attr) && f.generics.is_empty() && f.receiver.is_none() && !f.is_external {
             self.mono_fn_decls.entry(f.name.clone()).or_insert_with(|| f.clone());
@@ -31609,7 +31715,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         // Plan 113 (D172): set in_realtime / in_blocking for fn bodies so enforcement
-        // checks fire correctly inside #realtime fn / #blocking fn bodies.
+        // checks fire correctly inside #realtime fn / #thread(pool) fn bodies.
         let prev_in_realtime = self.in_realtime;
         let prev_in_blocking = self.in_blocking;
         if !matches!(f.realtime_attr, crate::ast::RealtimeAttr::None) {
@@ -32444,7 +32550,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("nova_owner_enter(_nova_main_ctx, true);");
         self.line("nova_fiber_spawn_into(&_nova_main_scope, _nova_main_fiber_entry, _nova_main_ctx);");
         self.line("nova_supervised_run(&_nova_main_scope);");
-        self.line("nova_owner_leave();");
         self.indent -= 1;
         self.line("}");
         // D92: drain implicit main-scope до quiescence перед exit.
@@ -32492,6 +32597,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`nova_runtime_drain_orphans` returns immediately when `!_nova_
         // orphan_scope_inited`).
         self.line("nova_runtime_drain_orphans();");
+        self.line("nova_thread_slots_close();");
+        self.line("nova_owner_leave();");
         // Plan 83.4.5.7 Ф.4 (2026-05-23): explicit runtime.shutdown ДО
         // evloop.close. Под armed M:N worker'ы могут быть ещё активны после
         // drain (e.g. pending uv_async_send в полёте). evloop.close → close
@@ -32507,6 +32614,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Закрывает active handles, drain pending callbacks. Под stub'ом —
         // no-op.
         self.line("nova_evloop_close();");
+        self.line("nova_pool_slots_shutdown();");
         self.line("nova_gc_shutdown();");
         self.line("return 0;");
         self.indent -= 1;
@@ -34395,6 +34503,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "if (_nova_handler_ResourceTrace) {{ Nova_ResourceTrace_on_resource_exit(nova_str_from_cstr(\"{}\"), {}, (nova_int){}, (nova_bool)({} > 0 && {} > (int64_t){})); }}",
                 policy.type_name, o_local, dur_ms, policy.threshold_var, dur_ms, policy.threshold_var));
         }
+        if self.same_thread_types.contains(&policy.type_name) {
+            self.line("nova_pin_cleaned();");
+        }
         self.line(&format!("nv_consume_leave_shield({});", policy.prev_deadline_var));
         self.indent -= 1;
         self.line("} else {");
@@ -34403,6 +34514,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // R4b: watchdog-disarm + leave-shield UNCONDITIONAL even when the
         // cleanup threw/panicked.
         self.line(&format!("nv_cleanup_watchdog_disarm({});", wd_prev));
+        if self.same_thread_types.contains(&policy.type_name) {
+            self.line("nova_pin_cleaned();");
+        }
         self.line(&format!("nv_consume_leave_shield({});", policy.prev_deadline_var));
         match tail {
             ConsumeTail::FailChain { failframe, chain } => {
@@ -38168,6 +38282,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // 221.1 №2595: a binding chosen as a consume field's value by one
         // branch of an `if` / `match` moves on that path only, when the
         // literal being built completes.
+        // Operand ordering can replace this expression and re-enter
+        // emit_expr. Acquire only for the final constructor, exactly once.
+        let mut constructor_guard = None;
+        if !self.same_thread_types.is_empty() {
+            let needs_pin = match (&expr.kind, self.resolved_types.get(&expr.id)) {
+                (ExprKind::RecordLit { type_name: Some(path), .. }, _) =>
+                    path.last().is_some_and(|n| self.same_thread_types.contains(n)),
+                (_, Some(crate::types::ResolvedType::Named { name, .. })) =>
+                    self.same_thread_types.contains(name),
+                _ => false,
+            };
+            if needs_pin {
+                if matches!(expr.kind, ExprKind::RecordLit { .. }) {
+                    let guard = self.fresh_tmp_named("pin_guard");
+                    self.line(&format!("NovaFailFrame *{guard} = nova_pin_begin();"));
+                    constructor_guard = Some(guard);
+                } else {
+                    self.line("nova_pin_current(false);");
+                }
+            }
+        }
         if self.record_lit_binding_leaf(expr) {
             if let ExprKind::Ident(name) = &expr.kind {
                 self.record_lit_leaf_moved(expr.id, vec![name.clone()])?; // №2595
@@ -38185,6 +38320,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Some(rewritten) => self.emit_expr_inner(&rewritten),
             None => self.emit_expr_inner(expr),
         }?;
+        if let Some(guard) = constructor_guard {
+            self.line(&format!("nova_pin_commit({guard});"));
+        }
         if transferred { self.disarm_returned_value(expr, false); }
         // D500: both compound literals live in the enclosing C block.
         // Keep the producer inline so conditional execution is preserved.
@@ -42855,7 +42993,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 stmts: vec![],
                                 trailing: Some(Box::new(inner.clone())),
                                 span,
-                                is_unsafe: false,
+                                placement: None, is_unsafe: false,
                             }),
                             span,
                         )
@@ -43937,7 +44075,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         return Err(format!(
                             "[E_BLOCKING_SYNC_PARK] \
                              function `{}` is annotated `#parks` (may park fiber) and \
-                             cannot be called inside `#blocking` context. \
+                             cannot be called inside `#thread(pool)` context. \
                              Move the call outside the blocking context.",
                             fn_name
                         ));
@@ -43946,8 +44084,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
 
-        // Plan 113 (D172): #blocking fn — wrap call in nova_blocking_offload.
-        // When a fn is annotated #blocking, any call to it is offloaded to
+        // Plan 113 (D172): #thread(pool) fn — wrap call in nova_blocking_offload.
+        // When a fn is annotated #thread(pool), any call to it is offloaded to
         // libuv threadpool (fiber parks until work completes).
         if let ExprKind::Ident(fn_name) = &func.kind {
             let is_blocking_fn = self.mono_fn_decls.get(fn_name.as_str())
@@ -44162,7 +44300,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let (code, context) = if self.in_realtime {
                                 ("E_REALTIME_SYNC_PARK", "#realtime")
                             } else {
-                                ("E_BLOCKING_SYNC_PARK", "#blocking")
+                                ("E_BLOCKING_SYNC_PARK", "#thread(pool)")
                             };
                             let (name, line, col) = self.loc_line_col_for_span_raw(func.span);
                             let path = self.peer_paths_by_id.get(&func.span.file_id)
@@ -45782,7 +45920,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         {
                                             self.warnings.borrow_mut().push(format!(
                                                 "[W_BLOCKING_NOTIFY_RISK] \
-                                                 `Condvar.{}()` in `#blocking` context may wake a fiber \
+                                                 `Condvar.{}()` in `#thread(pool)` context may wake a fiber \
                                                  on the blocking thread (M:N safety risk). \
                                                  Suggestion: use an AtomicBool flag + fence() pattern \
                                                  and notify outside the blocking context.",
@@ -45849,7 +45987,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             if is_sync_type {
                                                 return Err(format!(
                                                     "[E_BLOCKING_SYNC_PARK] \
-                                                     `{}.{}()` may park the fiber inside `#blocking` context \
+                                                     `{}.{}()` may park the fiber inside `#thread(pool)` context \
                                                      (leaf-execution only). Move the call outside the blocking context.",
                                                     recv_ty, method
                                                 ));
@@ -48937,7 +49075,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     if self.in_blocking && sync_class == Some(SyncClass::Parks) {
                                         return Err(format!(
                                             "[E_BLOCKING_SYNC_PARK] \
-                                             `{}.{}()` may park the fiber inside `#blocking` context \
+                                             `{}.{}()` may park the fiber inside `#thread(pool)` context \
                                              (leaf-execution only). Move the call outside the blocking context.",
                                             base_name, method_stripped
                                         ));
@@ -54978,7 +55116,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.var_types.insert(which.clone(), "nova_int".into());
         self.line(&format!("volatile nova_int {which} = -1;"));
         let block = |stmts| crate::ast::Block {
-            stmts, trailing: None, span, is_unsafe: false,
+            stmts, trailing: None, span, placement: None, is_unsafe: false,
         };
         let mut leave = Vec::new();
         for (i, input) in inputs.iter().enumerate() {
@@ -58594,6 +58732,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ty: None,
             value,
             span: sp,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         });
@@ -58695,7 +58834,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         };
         Some(Expr::new(
-            ExprKind::Block(Block { stmts, trailing: Some(Box::new(trailing)), span: sp, is_unsafe: false }),
+            ExprKind::Block(Block { stmts, trailing: Some(Box::new(trailing)), span: sp, placement: None, is_unsafe: false }),
             sp,
         ))
     }
@@ -63038,7 +63177,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 stmts: vec![],
                                 trailing: Some(Box::new(inner.clone())),
                                 span,
-                                is_unsafe: false,
+                                placement: None, is_unsafe: false,
                             }),
                             span,
                         )

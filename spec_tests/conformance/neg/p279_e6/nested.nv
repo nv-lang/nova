@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF]
+module p279_e6.nested
+
+#thread(same)
+type E6Handle { ro number int }
+
+fn main() Io -> () {
+    ro handle = E6Handle { number: 42 }
+    supervised {
+        spawn {
+            supervised {
+                #thread(same)
+                // nova:expect E_OWNER_PROOF -- outer launch has no owner
+                spawn { print("${handle.number}") }
+            }
+        }
+    }
+}

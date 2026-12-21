@@ -1,11 +1,11 @@
 // EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
 module p279_origin.mutable
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
-#owner_create(main)
+#thread(create, main)
 extern "C" fn toupper(x i32) SameThread -> i32
-#owner_use(handle)
+#thread(use, handle)
 extern "C" fn tolower(handle i32) SameThread -> i32
 extern "C" fn raw(x i32) -> i32
 extern "C" fn getchar() SameThread -> i32

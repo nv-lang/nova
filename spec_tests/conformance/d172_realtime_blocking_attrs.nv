@@ -1,9 +1,9 @@
-// D172 — `#realtime` / `#blocking` attribute-only model + sync-class annotations
+// D172 — `#realtime` / `#thread(pool)` attribute-only model + sync-class annotations
 // (Plan 103.6, amended Plan 113; final). Норма (spec/decisions/06-concurrency.md §D172):
 // `#realtime fn` — callee guarantee (в теле только #realtime-операции: атомики,
-// try_lock/try_acquire, fence, OnceCell.get/set, Lazy.is_forced); `#blocking fn` —
+// try_lock/try_acquire, fence, OnceCell.get/set, Lazy.is_forced); `#thread(pool) fn` —
 // вся fn выполняется на libuv-threadpool (fiber паркуется); #wakes-операции
-// (unlock/release) разрешены в #blocking, запрещены в #realtime. Sync-class берётся
+// (unlock/release) разрешены в #thread(pool), запрещены в #realtime. Sync-class берётся
 // из annotation-driven реестра (`#realtime/#parks/#wakes` на `external fn` в .nv),
 // НЕ из hardcode. Негативы (E_REALTIME_SYNC_PARK / E_BLOCKING_SYNC_PARK /
 // E_REALTIME_NESTED_SYNC_VIA_FN) — neg/d172_*.nv. Шаблоны сверены с
@@ -55,24 +55,24 @@ test "#realtime: OnceCell.get разрешён (D172)" {
     assert(d172_rt_oncecell_get(d172_lc) == Some(7))
 }
 
-// ── #blocking: threadpool-offload; #realtime и #wakes операции разрешены ──
+// ── #thread(pool): threadpool-offload; #realtime и #wakes операции разрешены ──
 
-#blocking fn d172_blk_fetch_add(mut d172_a AtomicI64, delta int) -> int {
+#thread(pool) fn d172_blk_fetch_add(mut d172_a AtomicI64, delta int) -> int {
     d172_a.fetch_add(delta as i64) as int
 }
 
-#blocking fn d172_blk_unlock(consume d172_g MutexGuard) {
+#thread(pool) fn d172_blk_unlock(consume d172_g MutexGuard) {
     d172_g.unlock()
 }
 
-test "#blocking: атомики (leaf #realtime) разрешены; offload исполняется (D172)" {
+test "#thread(pool): атомики (leaf #realtime) разрешены; offload исполняется (D172)" {
     mut d172_la = AtomicI64.new(1)
     ro d172_prev = d172_blk_fetch_add(d172_la, 2)
     assert(d172_prev == 1)
     assert(d172_la.load() == 3)
 }
 
-test "#blocking: MutexGuard.unlock (#wakes) разрешён (D172)" {
+test "#thread(pool): MutexGuard.unlock (#wakes) разрешён (D172)" {
     mut d172_lm = Mutex.new()
     consume d172_guard = d172_lm.lock()
     d172_blk_unlock(d172_guard)

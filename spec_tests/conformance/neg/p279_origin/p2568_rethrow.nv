@@ -2,10 +2,10 @@
 // EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
 module p279_origin.p2568_rethrow
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
 
-#os_thread
+#thread(new)
 fn visit() Fail[i32] -> int {
     with Fail[i32] = |err| {
         // nova:expect E_OWNER_PROOF -- the handler rethrows to the caller

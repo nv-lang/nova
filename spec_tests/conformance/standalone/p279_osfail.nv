@@ -2,7 +2,7 @@
 // EXPECT_STDOUT dedicated failure
 module standalone.p279_osfail
 
-#os_thread
+#thread(new)
 fn fail_here() Fail[str] -> int {
     throw "dedicated failure"
 }

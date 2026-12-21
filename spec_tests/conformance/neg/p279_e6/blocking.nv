@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_REPLACED] removed `#blocking`
+module p279_e6.blocking_removed
+
+// nova:expect E_THREAD_REPLACED -- obsolete placement
+#blocking
+fn f(h int) -> int => h

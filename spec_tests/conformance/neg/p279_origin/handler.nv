@@ -4,12 +4,12 @@ type Counter effect {
     fn read() -> int
 }
 
-#os_thread
+#thread(new)
 fn work() Counter -> int => Counter.read()
 
 fn relay() Counter -> int => work()
 
-#owner_create(main)
+#thread(create, main)
 extern "C" fn abs(x i32) SameThread -> i32
 
 fn main() -> () {

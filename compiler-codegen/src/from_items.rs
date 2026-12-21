@@ -457,6 +457,7 @@ impl<'a> Mark<'a> {
         let bspan = Span { start: block.span.start, end: block.span.start, file_id: block.span.file_id };
         let _ = &bspan;
         block.stmts.insert(0, Stmt::Let(LetDecl {
+            thread_storage: None,
             mutable: !consume,
             pattern: Pattern::Ident { name, span: block.span, is_mut: !consume, is_consume: consume },
             ty: Some(ty.clone()),

@@ -6,7 +6,7 @@ module standalone.p279_oscancel
 
 import std.time.duration
 
-#os_thread
+#thread(new)
 fn wait_here() Io Time -> () {
     defer {
         println("cleanup")

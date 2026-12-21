@@ -96,7 +96,7 @@ fn lower_fn_body(body: &mut FnBody) {
                 stmts: vec![Stmt::Expr(taken)],
                 trailing: Some(Box::new(self_access(span))),
                 span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             });
         }
         FnBody::Block(b) => lower_outer_block(b),

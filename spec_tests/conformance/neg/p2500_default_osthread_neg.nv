@@ -5,7 +5,7 @@ module neg.p2500_default_osthread_neg
 
 fn pinned2500() SameThread -> () {}
 
-#os_thread
+#thread(new)
 fn job2500(task fn() -> () = pinned2500) -> () { task() }
 
 fn main() Io -> () {

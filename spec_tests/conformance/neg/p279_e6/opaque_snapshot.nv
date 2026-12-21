@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF]
+module p279_e6.opaque_snapshot
+import std.concurrency.nvchan.{Chan}
+
+#thread(create, same)
+extern "C" fn abs(x i32) SameThread -> i32
+
+#thread(same)
+type HandleRecord { ro number i32 }
+
+fn main() -> () {
+    ro channel = Chan[i32].new(1)
+    ro item = HandleRecord { number: abs(-42) }
+    // nova:expect E_OWNER_PROOF -- an opaque handle is not a free snapshot
+    assert(channel.tx.send(item.number))
+}

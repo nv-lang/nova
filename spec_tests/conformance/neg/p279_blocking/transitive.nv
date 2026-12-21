@@ -2,8 +2,9 @@
 module p279_blocking.transitive
 
 fn bound() SameThread -> () {}
+// nova:expect E_OWNER_PROOF -- the wrapper must also declare the direct thread requirement
 fn relay() -> () { bound() }
-#blocking fn offload() -> () {
+#thread(pool) fn offload() -> () {
     // nova:expect E_FIBER_UNSAFE_CALL -- resolved wrapper requires the owner
     relay()
 }

@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_slots
+
+#thread(main)
+mut counter int = 39
+
+#thread(local)
+mut slot int = 1
+
+#thread(new)
+fn worker() -> int {
+    slot = slot + 1
+    return slot
+}
+
+fn main() Io -> () {
+    counter = counter + worker()
+    print("${counter + slot}")
+}

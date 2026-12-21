@@ -6434,7 +6434,7 @@ mod tests {
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
         let text = result.as_ref().expect("the fixture compiles");
-        let c = generated_c_text(text, &out_dir);
+        let c = generated_c_text(&text.3, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_Mutex_method_lock__sret(");
         let heap = |body: &str| body.contains("= Nova_Mutex_method_lock(");
@@ -6517,7 +6517,7 @@ mod tests {
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
         let text = result.as_ref().expect("the fixture compiles");
-        let c = generated_c_text(text, &out_dir);
+        let c = generated_c_text(&text.3, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
         // The producer takes no argument: the argument rewrite lends it a slot,
@@ -6566,7 +6566,7 @@ mod tests {
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
         let text = result.as_ref().expect("the fixture compiles");
-        let c = generated_c_text(text, &out_dir);
+        let c = generated_c_text(&text.3, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_str_method_bytes__sret(s, (&");
         let heap = |body: &str| body.contains("Nova_str_method_bytes(s)");
@@ -7074,10 +7074,10 @@ mod plan156_slow_lane_tests {
 /// default a CU over the threshold is split and no single file is written.
 #[cfg(test)]
 fn generated_c_text(
-    result: &TestCodegenOutput,
+    artifact: &CodegenArtifact,
     out_dir: &Path,
 ) -> String {
-    match &result.3 {
+    match artifact {
         CodegenArtifact::Single => {
             let c_path = std::fs::read_dir(out_dir)
                 .expect("the output directory")

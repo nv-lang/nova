@@ -1,0 +1,33 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_two
+import std.time.duration
+import std.concurrency.nvchan.{Chan}
+
+#thread(same)
+type E6Object { ro id int }
+
+#thread(local)
+mut e6_owner_id int = 0
+
+fn snapshot(id int) SameThread Time -> int {
+    if e6_owner_id != 0 { panic("reused slot") }
+    ro object = E6Object { id }
+    e6_owner_id = id
+    5.to_millis().sleep()
+    if object.id != e6_owner_id { panic("wrong owner") }
+    return e6_owner_id
+}
+
+fn main() Io Time -> () {
+    ro answers = Chan[int].new(2)
+    supervised {
+        #thread(new)
+        spawn { assert(answers.tx.send(snapshot(17))) }
+        #thread(new)
+        spawn { assert(answers.tx.send(snapshot(25))) }
+    }
+    if e6_owner_id != 0 { panic("main was used as a dedicated thread") }
+    ro a = answers.rx.recv().unwrap()
+    ro b = answers.rx.recv().unwrap()
+    print("${a + b}")
+}

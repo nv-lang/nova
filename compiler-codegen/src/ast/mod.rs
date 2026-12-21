@@ -582,7 +582,7 @@ pub struct FnDecl {
     /// Plan 16 (D64 sugar §3697) / Plan 113: `#realtime` / `#realtime nogc` атрибут перед `fn`.
     /// Fn-level callee guarantee — body can only call other `#realtime` fns/primitives.
     pub realtime_attr: RealtimeAttr,
-    /// Plan 113 (D172): `#blocking` attribute перед `fn`.
+    /// Plan 113 (D172): `#thread(pool)` attribute перед `fn`.
     /// Runtime threadpool offload — callers wrap fn in uv_queue_work, fiber parks.
     pub blocking_attr: bool,
     pub owner_contract: Option<OwnerContract>,
@@ -1119,6 +1119,10 @@ impl Default for FnBody {
 /// правило. Точка расширения (`OrderedMap`, `BTreeMap`) — позже.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAttr {
+    /// D517: every instance belongs to the process main thread.
+    ThreadMain,
+    /// D517: each instance belongs to its own creating thread.
+    ThreadSame,
     /// D496: allow exact, unique unary payloads to construct this sum.
     Coerce,
     /// `#from_fields` — str-keyed map-тип для D55 map-coercion (D108 / Plan 52).
@@ -1842,7 +1846,16 @@ pub struct EffectAxiom {
 }
 
 #[derive(Debug, Clone)]
+pub enum ThreadStorage {
+    FromType,
+    Main,
+    Local,
+}
+
+#[derive(Debug, Clone)]
 pub struct LetDecl {
+    /// D518: present only on mutable module slots.
+    pub thread_storage: Option<ThreadStorage>,
     pub mutable: bool,
     pub pattern: Pattern,
     pub ty: Option<TypeRef>,
@@ -2371,6 +2384,8 @@ impl TypeRef {
 /// Блок: список statement'ов + опциональное финальное выражение.
 #[derive(Debug, Clone)]
 pub struct Block {
+    /// D517: set only on the outer block of a placed spawn or detach.
+    pub placement: Option<TaskPlacement>,
     pub stmts: Vec<Stmt>,
     pub trailing: Option<Box<Expr>>,
     pub span: Span,
@@ -2381,6 +2396,15 @@ pub struct Block {
     /// set true by parser для KwUnsafe-prefixed blocks (parse_primary
     /// KwUnsafe arm).
     pub is_unsafe: bool,
+}
+
+/// D517: scheduler target for the body of a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPlacement {
+    Main,
+    Same,
+    New,
+    Pool,
 }
 
 /// Plan 201 (D188-амендмент 2026-07-13): приёмник значения

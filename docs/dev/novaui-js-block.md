@@ -69,7 +69,7 @@ fn main() Io -> () {
 
 ## 3. Замеры действующего поведения
 
-Оба компилятора собраны из коммита `848533089` этой ветки (Oracle:
+Оба компилятора собраны из коммита 2026-12-17 «Keep Oracle on the alpha 0.1 line and reserve Carina milestones until stable SemVer» этой ветки (Oracle:
 `cd nova-cli && cargo build --release`, 1 мин 37 с; Carina:
 `nova build novac/src/main.nv`, 30,5 с). `nova` сообщает версию `0.1.18`.
 
@@ -209,7 +209,7 @@ backtick, ни доллар, ни скобки. Прямое следствие 
 
 ## 11. Что сделано и где
 
-Коммит `848533089` — база; все артефакты прогона — в session scratchpad
+Коммит 2026-12-17 «Keep Oracle on the alpha 0.1 line and reserve Carina milestones until stable SemVer» — база; все артефакты прогона — в session scratchpad
 (вне репозитория, по условию; при принятии прототип переезжает под именованный
 путь в репозиторий, тесты — в `spec_tests/conformance/`):
 

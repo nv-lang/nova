@@ -2,5 +2,5 @@
 module p279_contract.main_entry
 
 // nova:expect E_OWNER_CONTRACT -- main is already the process entry
-#os_thread
+#thread(new)
 fn main() -> () {}

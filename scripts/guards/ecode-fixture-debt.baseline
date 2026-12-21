@@ -39,7 +39,8 @@
 #   exact_negative_pins_require_one_entry_error_each), read as live codes. The names were
 #   added by the previous commit; its debt= stayed at 172 and the guard refused the
 #   self-contradictory baseline.
-debt=167
+# План 279 Э6. 167 -> 166. E_MUT_AT_MODULE_LEVEL проверяется в neg/p279_e6/global.nv.
+debt=166
 debt_code=E_ADDR_OF_NON_LVALUE
 debt_code=E_ADDR_OF_REMOVED
 debt_code=E_AMBIGUOUS_IDENT_PATTERN
@@ -132,7 +133,6 @@ debt_code=E_LINT_EXPECT_NO_REASON
 debt_code=E_METHOD_AMBIGUOUS
 debt_code=E_MONO_METHOD_KEY_COLLISION
 debt_code=E_MUTABILITY_CONFLICT_VALUE_TYPE
-debt_code=E_MUT_AT_MODULE_LEVEL
 debt_code=E_NAMED_TUPLE_EMPTY
 debt_code=E_PARAM_MOD_CONFLICT
 debt_code=E_PATTERN_CONSUME_MUT_CONFLICT

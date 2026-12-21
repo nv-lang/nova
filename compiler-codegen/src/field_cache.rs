@@ -5137,7 +5137,7 @@ fn rewrite_fn_body_split_with_ipa(
                 stmts: Vec::new(),
                 trailing: Some(Box::new(body_expr)),
                 span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             f.body = FnBody::Block(new_block);
         }
@@ -5245,6 +5245,7 @@ fn build_at_field_let(fname: &str, local_name: &str,
         ty: None,
         value: access,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })
@@ -6107,7 +6108,7 @@ fn licm_fn_impl(
                     stmts: Vec::new(),
                     trailing: Some(Box::new(body_expr)),
                     span,
-                    is_unsafe: false,
+                    placement: None, is_unsafe: false,
                 };
                 f.body = FnBody::Block(block);
                 if let FnBody::Block(b) = &mut f.body {
@@ -6224,6 +6225,7 @@ fn make_hoist_let(local_name: &str, fname: &str, span: crate::diag::Span) -> Stm
         ty: None,
         value: access,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })
@@ -7303,7 +7305,7 @@ fn pure_cache_fn_impl(
                 stmts: Vec::new(),
                 trailing: Some(Box::new(body_expr)),
                 span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             f.body = FnBody::Block(new_block);
         }
@@ -7358,6 +7360,7 @@ fn pure_cache_fn_impl(
                 ty: None,
                 value: call_expr,
                 span: *span,
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             }));
@@ -8648,7 +8651,7 @@ fn chain_cache_fn_impl(
                 stmts: Vec::new(),
                 trailing: Some(Box::new(body_expr)),
                 span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             f.body = FnBody::Block(new_block);
         }
@@ -8692,6 +8695,7 @@ fn chain_cache_fn_impl(
                 ty: None,
                 value: access,
                 span: info.span,
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             }));
@@ -8719,6 +8723,7 @@ fn chain_cache_fn_impl(
                 ty: None,
                 value: access,
                 span: *span,
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             }));

@@ -4,7 +4,7 @@ type Counter effect {
     fn read() -> int
 }
 
-#os_thread
+#thread(new)
 fn work() Counter -> int => Counter.read()
 
 fn relay() Counter -> int => work()

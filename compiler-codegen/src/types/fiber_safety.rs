@@ -3934,6 +3934,7 @@ fn markers() -> &'static [&'static str] {
 struct Marks {
     exclusive: bool,
     same_thread: bool,
+    main_thread: bool,
 }
 
 impl Marks {
@@ -3941,16 +3942,22 @@ impl Marks {
         Self {
             exclusive: self.exclusive || other.exclusive,
             same_thread: self.same_thread || other.same_thread,
+            main_thread: self.main_thread || other.main_thread,
         }
     }
 
     fn from_names(names: &[&str]) -> Self {
-        Self { exclusive: names.contains(&"Exclusive"), same_thread: names.contains(&"SameThread") }
+        Self {
+            exclusive: names.contains(&"Exclusive"),
+            same_thread: names.contains(&"SameThread") || names.contains(&"MainThread"),
+            main_thread: names.contains(&"MainThread"),
+        }
     }
 
     fn violates(self, allowed: &[&str]) -> bool {
         (self.exclusive && !allowed.contains(&"Exclusive"))
             || (self.same_thread && !allowed.contains(&"SameThread"))
+            || (self.main_thread && !allowed.contains(&"MainThread"))
     }
 }
 
@@ -4078,6 +4085,8 @@ enum ValueKind {
 /// closure literal written in it, every use of a name. Lookups are positional
 /// — a use resolves to the latest declaration of that name before it.
 struct Frame<'a> {
+    same_owner_edges: HashSet<Span>,
+    thread_sites: Vec<(&'a Expr, Option<&'static str>)>,
     decls: Vec<Decl<'a>>,
     closures: Vec<ClosureInfo>,
     boundaries: Vec<Span>,
@@ -4346,6 +4355,10 @@ fn render_fn_row(ty: &TypeRef) -> String {
 /// The marker effects that no entry of `names` forbids — neither as the
 /// marker's own name, nor through the bound of the row variable it names.
 /// Empty: every marker is forbidden.
+fn forbids_marker(name: &str, marker: &str) -> bool {
+    name == marker || (name == "SameThread" && marker == "MainThread")
+}
+
 fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'static str]) -> Vec<&'static str> {
     markers
         .iter()
@@ -4353,11 +4366,11 @@ fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[
             let m = **m;
             !names.iter().any(|f| {
                 let Some(n) = effect_name(f) else { return false };
-                n == m
+                forbids_marker(n, m)
                     || generics
                         .iter()
                         .find(|g| g.name == n)
-                        .map(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                        .map(|g| g.forbid.iter().any(|x| effect_name(x).is_some_and(|name| forbids_marker(name, m))))
                         .unwrap_or(false)
             })
         })
@@ -4378,7 +4391,7 @@ fn unbound_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'st
             !generics
                 .iter()
                 .filter(|g| names.iter().any(|f| effect_name(f).as_deref() == Some(g.name.as_str())))
-                .any(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                .any(|g| g.forbid.iter().any(|x| effect_name(x).is_some_and(|name| forbids_marker(name, m))))
         })
         .copied()
         .collect()
@@ -4492,7 +4505,7 @@ fn carrier_unforbidden(
     markers: &[&'static str],
 ) -> Vec<&'static str> {
     let forbidden = carrier_forbidden_names(ty, type_decls, depth);
-    markers.iter().filter(|m| !forbidden.contains(**m)).copied().collect()
+    markers.iter().filter(|m| !forbidden.iter().any(|n| forbids_marker(n, m))).copied().collect()
 }
 
 fn carrier_forbidden_names(
@@ -4769,6 +4782,8 @@ impl<'a> Collector<'a> {
         };
         Collector {
             frame: Frame {
+                same_owner_edges: HashSet::new(),
+                thread_sites: Vec::new(),
                 decls,
                 closures: Vec::new(),
                 boundaries: Vec::new(),
@@ -4787,7 +4802,7 @@ impl<'a> Collector<'a> {
             },
             sites: Vec::new(),
             // D172 offloads the entire function body to the blocking pool.
-            bd: fd.filter(|f| f.blocking_attr).map(|_| "#blocking"),
+            bd: fd.filter(|f| f.blocking_attr).map(|_| "#thread(pool)"),
             withs_stack: Vec::new(),
             forbids,
             fd,
@@ -4944,10 +4959,12 @@ impl<'a> Collector<'a> {
             }
             Stmt::Throw { value, .. } => self.throw_value(value, ic),
             Stmt::Defer { body, .. } => self.expr(body, Role::Read, ic + 1),
-            Stmt::ConsumeScope { binding, init, body, span, .. } => {
+            Stmt::ConsumeScope { binding, init, body, .. } => {
+                // The binding becomes visible at the opening brace, not
+                // after the full statement. Keep its extent in this block.
                 self.frame.decls.push(Decl {
                     name: binding.clone(),
-                    span: *span,
+                    span: Span { end: body.span.start, ..body.span },
                     mutable: true,
                     is_param: false,
                     ty: None,
@@ -5008,12 +5025,42 @@ impl<'a> Collector<'a> {
 
     /// A fiber boundary is entered: the handlers of every `with` block open
     /// around it are judged, once each.
+    fn task_boundary(&self, mode: Option<crate::ast::TaskPlacement>, plain: &'static str) -> &'static str {
+        use crate::ast::TaskPlacement::*;
+        match mode {
+            None => plain,
+            Some(Main) => "#thread(main)",
+            Some(Same) if self.bd == Some("#thread(main)") || (self.bd.is_none()
+                && self.fd.is_some_and(|fd| owner::main_thread(fd)
+                    || (fd.name == "main" && fd.receiver.is_none()))) => "#thread(main)",
+            Some(Same) => "#thread(same)",
+            Some(New) => "#thread(new)",
+            Some(Pool) => "#thread(pool)",
+        }
+    }
+
+    fn placed_boundary(&mut self, span: Span, mode: Option<crate::ast::TaskPlacement>,
+                       plain: &'static str) -> &'static str {
+        use crate::ast::TaskPlacement::*;
+        let target = self.task_boundary(mode, plain);
+        if mode == Some(Same) || (mode == Some(Main)
+            && self.task_boundary(Some(Same), plain) == "#thread(main)") {
+            self.frame.same_owner_edges.insert(span);
+        }
+        target
+    }
+
     fn enter_boundary(&mut self, span: Span) {
         self.frame.boundaries.push(span);
         self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
     }
 
     fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        if matches!(e.kind, ExprKind::RecordLit { .. } | ExprKind::Call { .. } | ExprKind::Ident(_)
+            | ExprKind::Unary { op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf, .. }
+            | ExprKind::RefArg(_)) {
+            self.frame.thread_sites.push((e, self.bd));
+        }
         match &e.kind {
             ExprKind::For { .. } | ExprKind::Loop { .. } | ExprKind::While { .. }
             | ExprKind::WhileLet { .. } => self.frame.loops.push(e.span),
@@ -5252,14 +5299,18 @@ impl<'a> Collector<'a> {
             ExprKind::Spawn(inner) => {
                 self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some("spawn");
+                let mode = match &inner.kind {
+                    ExprKind::Block(b) => b.placement,
+                    _ => None,
+                };
+                self.bd = Some(self.placed_boundary(e.span, mode, "spawn"));
                 self.expr(inner, Role::Read, ic + 1);
                 self.bd = saved;
             }
             ExprKind::Detach(b) => {
                 self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some("detach");
+                self.bd = Some(self.placed_boundary(e.span, b.placement, "detach"));
                 self.block(b, ic + 1);
                 self.bd = saved;
             }
@@ -6091,6 +6142,7 @@ impl<'a> Judge<'a> {
     fn decl_marked(&self, fd: &FnDecl) -> Marks {
         Marks {
             exclusive: fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("Exclusive")),
+            main_thread: owner::main_thread(fd),
             same_thread: !owner::dedicated(fd)
                 && (self.cx.affine.contains(&fd.span)
                     || self.cx.same_thread_decls.contains(&fd.span)),
@@ -6120,6 +6172,11 @@ impl<'a> Judge<'a> {
     fn infer_closure(&self, idx: usize) -> Marks {
         let c = &self.f.closures[idx];
         let mut marks = Marks::default();
+        marks.main_thread = self.cx.all[self.instance.frame].sites.iter().any(|site| {
+            let Site::Call { func, .. } = site else { return false };
+            c.span.start <= func.span.start && func.span.end <= c.span.end
+                && self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd))
+        });
         marks.same_thread = !self.cx.affine.is_empty()
             && self.cx.all[self.instance.frame].sites.iter().any(|site| {
                 let Site::Call { id, func, .. } = site else { return false };
@@ -6416,7 +6473,9 @@ fn returned_row(&self) -> RetVerdict {
         // even when a value comes from another partially bounded slot.
         let (msg, advice) = match row {
             Some(Row::Exact { marked }) if marked.violates(allowed) => {
-                let (name, advice) = if marked.same_thread && !allowed.contains(&"SameThread") {
+                let (name, advice) = if marked.main_thread && !allowed.contains(&"MainThread") {
+                    ("MainThread", "keep the value on the main thread")
+                } else if marked.same_thread && !allowed.contains(&"SameThread") {
                     ("SameThread", "keep the value on its owner thread")
                 } else {
                     ("Exclusive", CURE)
@@ -6734,7 +6793,7 @@ fn returned_row(&self) -> RetVerdict {
                 .or_else(|| self.callee_decl(value, None));
             if target.is_some_and(owner::dedicated) {
                 self.errors.push(crate::diag::Diagnostic::new(
-                    "[E_OWNER_PROOF] direct calls only for an `#os_thread` entry (D441)", value.span));
+                    "[E_OWNER_PROOF] direct calls only for a `#thread(new)` entry (D441)", value.span));
             }
         }
         for decl in &frame.decls {
@@ -6744,9 +6803,9 @@ fn returned_row(&self) -> RetVerdict {
         }
         if let Some(fd) = self.cx.all[self.instance.frame].fd {
             self.check_default_contracts(fd);
-            if fd.blocking_attr && fd.effects.iter().any(|e| effect_name(e) == Some("SameThread")) {
+            if fd.blocking_attr && owner::marked(fd) {
                 self.errors.push(crate::diag::Diagnostic::new(
-                    "[E_FIBER_UNSAFE_CALL] a `#blocking` function cannot require `SameThread` (D441). The blocking pool does not guarantee its owner thread.",
+                    "[E_FIBER_UNSAFE_CALL] a `#thread(pool)` function cannot require `SameThread` (D441). The blocking pool does not guarantee its owner thread.",
                     fd.span,
                 ));
             }
@@ -6812,14 +6871,24 @@ fn returned_row(&self) -> RetVerdict {
                                     marked.exclusive = false;
                                 }
                             }
+                            if let Row::Exact { marked } = &mut row {
+                                if !marked.main_thread && (matches!(*bd, "#thread(new)" | "#thread(same)")
+                                    || self.cx.same_thread_calls.pinned(*id, &self.instance)) {
+                                    marked.same_thread = false;
+                                }
+                                if *bd == "#thread(main)" {
+                                    marked.same_thread = false;
+                                    marked.main_thread = false;
+                                }
+                            }
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
                     }
                     // Arguments cross into the pool even when the caller
                     // itself runs on main. The body is judged at definition.
                     let offload = self.cx.targets.get(&func.id).and_then(|fd| {
-                        if owner::dedicated(fd) { Some("#os_thread") }
-                        else { fd.blocking_attr.then_some("#blocking") }
+                        if owner::dedicated(fd) { Some("#thread(new)") }
+                        else { fd.blocking_attr.then_some("#thread(pool)") }
                     });
                     if let Some(bd) = bd.or(offload) {
                         // Plan 279 П29 (the old S1a field-sink check is gone,
@@ -6909,6 +6978,78 @@ fn check_forbid_names(
     }
 }
 
+fn thread_type(td: &TypeDecl) -> Option<bool> {
+    use crate::ast::TypeAttr;
+    if td.attrs.contains(&TypeAttr::ThreadMain) { Some(true) }
+    else if td.attrs.contains(&TypeAttr::ThreadSame) { Some(false) }
+    else { None }
+}
+
+fn thread_policy(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> Option<bool> {
+    thread_type(types.get(named_base(ty)?)?)
+}
+
+// A D326 in-out argument implicitly takes the address of its place.
+// Follow resolved callees rather than spellings (overloads and imports).
+fn slot_borrow_conflicts(cx: &JudgeCtx<'_>, fd: &FnDecl, slot: &str,
+                         visiting: &mut HashSet<Span>) -> bool {
+    if !visiting.insert(fd.span) { return false; }
+    if fd.is_external || owner::dedicated(fd) || fd.blocking_attr
+        || super::direct_suspend_call_in_fn(fd).is_some() { return true; }
+    let Some(&index) = cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) else {
+        return true;
+    };
+    let body = &cx.all[index];
+    let frame = &body.frame;
+    if !frame.boundaries.is_empty() || frame.uses.iter().any(|u|
+        u.name == slot && owner::binding(frame, slot, u.span.start).is_none()) {
+        return true;
+    }
+    for &(expr, _) in &frame.thread_sites {
+        if let ExprKind::Unary { op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf, operand } = &expr.kind {
+            if let ExprKind::Ident(name) = &operand.kind {
+                if fd.params.iter().any(|p| p.is_mut && p.name == *name) { return true; }
+            }
+        }
+    }
+    body.sites.iter().any(|site| {
+        let Site::Call { func, .. } = site else { return false };
+        cx.targets.get(&func.id).is_none_or(|callee|
+            slot_borrow_conflicts(cx, callee, slot, visiting))
+    })
+}
+
+fn check_slot_arguments(cx: &JudgeCtx<'_>, slots: &HashSet<&str>,
+                        errors: &mut Vec<crate::diag::Diagnostic>) {
+    if slots.is_empty() { return; }
+    for body in cx.all {
+        for site in &body.sites {
+            let Site::Call { func, call, .. } = site else { continue };
+            let Some(fd) = cx.targets.get(&func.id) else { continue };
+            let ExprKind::Call { args, .. } = &call.kind else { continue };
+            let mut borrowed = HashSet::new();
+            for (i, arg) in args.iter().enumerate() {
+                let Some(param) = Judge::parameter_index(fd, i, arg).and_then(|i| fd.params.get(i))
+                    else { continue };
+                if !param.is_mut { continue; }
+                let mut root = arg.expr();
+                while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &root.kind {
+                    root = obj;
+                }
+                let ExprKind::Ident(name) = &root.kind else { continue };
+                if !slots.contains(name.as_str()) ||
+                    owner::binding(&body.frame, name, root.span.start).is_some() { continue; }
+                if !borrowed.insert(name) ||
+                    slot_borrow_conflicts(cx, fd, name, &mut HashSet::new()) {
+                    errors.push(crate::diag::Diagnostic::new(
+                        "[E_THREAD_STORAGE] mutable thread slot borrow may overlap re-entry, escape or suspension (D518)",
+                        arg.expr().span));
+                }
+            }
+        }
+    }
+}
+
 /// Plan 279: the independent D493 markers of one module. Unconditional
 /// (plan 279 П29: the rollout switch is gone).
 pub fn check_exclusive(
@@ -6925,6 +7066,47 @@ pub fn check_exclusive(
 
     let mut collected: Vec<Collected<'_>> = Vec::new();
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
+    let has_thread_types = type_decls.values().any(|td| thread_type(td).is_some());
+    let mut main_slots = HashSet::new();
+    let mut thread_slots = HashSet::new();
+    for item in &module.items {
+        let Item::Let(binding) = item else { continue };
+        let Some(storage) = &binding.thread_storage else { continue };
+        let inferred = resolved_type_named_ref(resolved_types.get(&binding.value.id));
+        let policy = binding.ty.as_ref().or(inferred.as_ref())
+            .and_then(|ty| thread_policy(ty, &type_decls))
+            .or_else(|| match &binding.value.kind {
+                ExprKind::RecordLit { type_name: Some(path), .. } =>
+                    thread_type(type_decls.get(path.last()?)?),
+                _ => None,
+            });
+        if !matches!(binding.pattern, Pattern::Ident { .. }) ||
+            (matches!(storage, crate::ast::ThreadStorage::FromType) && policy != Some(true)) {
+            errors.push(crate::diag::Diagnostic::new(
+                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
+                     module level — module-level mutable globals are an \
+                     anti-pattern. Use `ro X = …` for runtime constants, \
+                     `const X = …` for compile-time, or wrap mutable state in \
+                     a record type (Plan 114 D184).".to_string(),
+                    binding.span,
+            ));
+            continue;
+        }
+        let Pattern::Ident { name, .. } = &binding.pattern else { unreachable!() };
+        thread_slots.insert(name.as_str());
+        match storage {
+            crate::ast::ThreadStorage::Main | crate::ast::ThreadStorage::FromType => {
+                main_slots.insert(name.as_str());
+            }
+            crate::ast::ThreadStorage::Local => {
+                if policy == Some(true) {
+                    errors.push(crate::diag::Diagnostic::new(
+                        "[E_THREAD_STORAGE] a main-thread resource cannot be replicated in thread-local storage (D518)",
+                        binding.span));
+                }
+            }
+        }
+    }
     // The values the row refused in this module, by the site of the refusal.
     let mut refused_sites: HashSet<Span> = HashSet::new();
     let mut row_exclusive_sites: HashSet<Span> = HashSet::new();
@@ -6964,6 +7146,79 @@ pub fn check_exclusive(
             }
             _ => continue,
         };
+        if has_thread_types {
+            let fd = col.fd;
+            let main = fd.is_some_and(|f| !owner::dedicated(f) && !f.blocking_attr &&
+                (owner::main_thread(f) || (f.name == "main" && f.receiver.is_none())));
+            let stable = main || fd.is_some_and(|f| owner::dedicated(f) || owner::marked(f));
+            let check = |requires_main: bool, bd: Option<&str>, span, errors: &mut Vec<crate::diag::Diagnostic>| {
+                let valid = match bd {
+                    Some("#thread(main)") => true,
+                    Some("#thread(same)" | "#thread(new)" | "spawn" | "detach") => !requires_main,
+                    Some(_) => false,
+                    None => if requires_main { main } else { stable },
+                };
+                if !valid {
+                    errors.push(crate::diag::Diagnostic::new(if requires_main {
+                        "[E_MAIN_THREAD_REQUIRED] this resource type requires MainThread (D517)"
+                    } else {
+                        "[E_OWNER_PROOF] this resource type requires SameThread or a stable placement (D517)"
+                    }, span));
+                }
+            };
+            if let Some(fd) = fd {
+                for ty in fd.params.iter().map(|p| &p.ty).chain(fd.return_type.iter()) {
+                    if let Some(policy) = thread_policy(ty, &type_decls) {
+                        check(policy, None, fd.span, errors);
+                    }
+                }
+            }
+            for &(e, bd) in &col.frame.thread_sites {
+                let ty = resolved_type_named_ref(resolved_types.get(&e.id));
+                let policy = ty.as_ref().and_then(|ty| thread_policy(ty, &type_decls))
+                    .or_else(|| match &e.kind {
+                        ExprKind::RecordLit { type_name: Some(path), .. } =>
+                            thread_type(type_decls.get(path.last()?)?),
+                        _ => None,
+                    });
+                if let Some(policy) = policy {
+                    check(policy, bd, e.span, errors);
+                }
+            }
+        }
+        if !thread_slots.is_empty() {
+            for &(e, _) in &col.frame.thread_sites {
+                let mut place = match &e.kind {
+                    ExprKind::Unary { operand, .. } | ExprKind::RefArg(operand) => operand.as_ref(),
+                    _ => continue,
+                };
+                while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &place.kind {
+                    place = obj;
+                }
+                if let ExprKind::Ident(name) = &place.kind {
+                    if thread_slots.contains(name.as_str())
+                        && owner::binding(&col.frame, name, place.span.start).is_none() {
+                        errors.push(crate::diag::Diagnostic::new(
+                            "[E_THREAD_STORAGE] cannot export the address of a thread slot (D518)", e.span));
+                    }
+                }
+            }
+        }
+        if !main_slots.is_empty() {
+            let main = col.fd.is_some_and(|fd| !owner::dedicated(fd) &&
+                (owner::main_thread(fd) || (fd.name == "main" && fd.receiver.is_none())));
+            for u in &col.frame.uses {
+                if !main_slots.contains(u.name.as_str()) { continue; }
+                if owner::binding(&col.frame, &u.name, u.span.start).is_some() { continue; }
+                if (u.boundary == Some("#thread(main)") || (main && u.boundary.is_none())) && !col.frame.closures.iter().any(|c|
+                    c.span.start <= u.span.start && u.span.end <= c.span.end) {
+                    continue;
+                }
+                errors.push(crate::diag::Diagnostic::new(
+                    format!("[E_MAIN_THREAD_REQUIRED] module slot `{}` requires MainThread (D518)", u.name),
+                    u.span));
+            }
+        }
         forbids_of.push((col.fd, std::mem::take(&mut col.forbids)));
         collected.push(Collected { fd: col.fd, frame: col.frame, sites: col.sites });
     }
@@ -6988,7 +7243,7 @@ pub fn check_exclusive(
         }
     }
     let mut affine: HashSet<_> = by_span.values()
-        .filter(|fd| fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("SameThread")))
+        .filter(|fd| owner::marked(fd))
         .map(|fd| fd.span).collect();
     if !affine.is_empty() {
         let mut callers = HashMap::<Span, Vec<Span>>::new();
@@ -7025,6 +7280,7 @@ pub fn check_exclusive(
         verdicts: std::cell::RefCell::new(HashMap::new()),
         judging: std::cell::RefCell::new(Vec::new()),
     };
+    check_slot_arguments(&cx, &thread_slots, errors);
     (cx.launches, cx.same_thread_calls, cx.same_thread_decls) = owner::check(&cx, errors);
     let mut contexts = HashMap::new();
     let inherited = callbacks::inherited(&cx, &mut contexts);
@@ -7310,7 +7566,7 @@ mod exclusive_tests {
         let clean = RetVerdict::Known(Marks::default());
         let exclusive = RetVerdict::Known(Marks::from_names(&["Exclusive"]));
         let owner = RetVerdict::Known(Marks::from_names(&["SameThread"]));
-        let both = RetVerdict::Known(Marks::from_names(markers()));
+        let both = RetVerdict::Known(Marks::from_names(&["Exclusive", "SameThread"]));
         assert_eq!(worst_of([]), clean);
         assert_eq!(worst_of([clean, clean]), clean);
         assert_eq!(worst_of([clean, exclusive]), exclusive);
@@ -7323,7 +7579,9 @@ mod exclusive_tests {
 
     #[test]
     fn partial_contracts_check_only_the_prohibited_markers() {
-        let cases: &[&[&str]] = &[&[], &["Exclusive"], &["SameThread"], markers()];
+        assert!(Marks::from_names(&["MainThread"]).violates(&["SameThread"]));
+        assert!(!Marks::from_names(&["SameThread"]).violates(&["SameThread"]));
+        let cases: &[&[&str]] = &[&[], &["Exclusive"], &["SameThread"], &["Exclusive", "SameThread"]];
         for (value, names) in cases.iter().enumerate() {
             for (allowed, open) in cases.iter().enumerate() {
                 assert_eq!(Marks::from_names(names).violates(open), value & !allowed != 0,

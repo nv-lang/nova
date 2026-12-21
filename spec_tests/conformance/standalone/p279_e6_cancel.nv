@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_cancel
+import std.time.duration
+
+#thread(local)
+mut e6_cleanup int = 0
+
+fn main() Io Time -> () {
+    e6_cleanup = 41
+    ro status = supervised(timeout: 250.to_millis(), on_timeout: |_e| 42) {
+        #thread(main)
+        spawn {
+            defer { e6_cleanup = e6_cleanup + 1 }
+            5000.to_millis().sleep()
+        }
+        0
+    }
+    if status != 42 { panic("missed deadline") }
+    print("${e6_cleanup}")
+}

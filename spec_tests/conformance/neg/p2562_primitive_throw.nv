@@ -6,7 +6,7 @@ fn bad_literal() Fail[str] -> int {
     // nova:expect E_THROW_TYPE_MISMATCH
     throw 17
 }
-#os_thread
+#thread(new)
 fn reverse() Fail[int] -> int =>
     // nova:expect E_THROW_TYPE_MISMATCH
     throw "wrong"

@@ -4,13 +4,13 @@ module standalone.p279_os_thread
 
 import std.time.duration
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
 
-#owner_use(handle)
+#thread(use, handle)
 extern "C" fn tolower(handle i32) SameThread -> i32
 
-#os_thread
+#thread(new)
 fn leaf(x int) Time -> int {
     ro handle = abs(-65)
     2.to_millis().sleep()
@@ -18,7 +18,7 @@ fn leaf(x int) Time -> int {
     return x + 1
 }
 
-#os_thread
+#thread(new)
 fn nested(x int) Time -> int => leaf(x)
 
 fn main() Io Time -> () {

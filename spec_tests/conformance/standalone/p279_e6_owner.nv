@@ -1,0 +1,26 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_owner
+import std.time.duration
+
+#thread(main)
+mut count int = 40
+
+fn bump() MainThread -> () {
+    count = count + 1
+}
+
+fn main() Io Time -> () {
+    supervised {
+        #thread(main)
+        spawn {
+            2.to_millis().sleep()
+            bump()
+        }
+        #thread(same)
+        spawn {
+            2.to_millis().sleep()
+            bump()
+        }
+    }
+    print("${count}")
+}

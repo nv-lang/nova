@@ -8209,7 +8209,7 @@ fn process_order(data Data) Fail[OrderErr] Db -> Receipt {
 
 ## D184. Keyword refresh: `ro`/`mut`/`consume` bindings, `const` narrowed + generalized, no `let`, `readonly` → `ro` {#d184}
 <a name="current-d184"></a>
-<!-- feature: modules; revised-by: -; revises: - -->
+<!-- feature: modules; revised-by: D518; revises: - -->
 
 > 📌 **Полная модель мутабельности — [D246](02-types.md#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee)** (3 оси: L1 binding / L2 content-view / L3 pointee). Этот D-блок описывает только **синтаксис binding-ключевых слов (`ro`/`mut`/`consume`) и переименование `readonly` → `ro`**. Для семантики, дефолтов и error-кодов читай D246.
 
@@ -8256,7 +8256,7 @@ ro { name, age } = user             // destructuring record
   имя может перекрыть его: `ro (mut a, b) = pair` законно. Слова `ro` у
   отдельного имени нет (`ro` — дефолт), поэтому `(ro a, mut b)` пишется как
   `ro (a, mut b)`.
-- `mut X = expr` на module-level → `E_MUT_AT_MODULE_LEVEL`.
+- `mut X = expr` на module-level → `E_MUT_AT_MODULE_LEVEL`. По D518 исключение составляют привязки с доказанным размещением `main` или `local`. Инициализатор обязателен.
 - `consume X = expr` на module-level → `E_CONSUME_AT_MODULE_LEVEL`.
 - `ro X = expr` валиден на module-level (заменяет старый `let X = …` host
   для non-constexpr lazy-init).

@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_pin
+import std.time.duration
+
+#thread(same)
+type E6Context { ro number int }
+
+#thread(local)
+mut e6_index int = 0
+
+fn main() Time Io -> () {
+    supervised {
+        spawn {
+            ro context = E6Context { number: 42 }
+            e6_index = context.number
+            1.to_millis().sleep()
+            if e6_index != context.number { panic("migration") }
+            print("${e6_index}")
+        }
+    }
+}

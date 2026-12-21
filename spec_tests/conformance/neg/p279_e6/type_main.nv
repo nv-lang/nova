@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR [E_MAIN_THREAD_REQUIRED]
+module p279_e6.type_main
+
+#thread(main)
+type E6View { ro size int }
+
+// nova:expect E_MAIN_THREAD_REQUIRED -- wrong owner
+fn wrong() -> E6View => { size: 1 }

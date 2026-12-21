@@ -1366,7 +1366,7 @@ mod tests {
             stmts,
             trailing: trailing.map(Box::new),
             span: sp(),
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         });
         f
     }
@@ -1594,6 +1594,7 @@ mod tests {
                     body: ClosureBody::Expr(Box::new(ident("x"))),
                 }),
                 span: sp(),
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             })],
@@ -1617,6 +1618,7 @@ mod tests {
                 ty: None,
                 value: int_lit(3),
                 span: sp(),
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             })],

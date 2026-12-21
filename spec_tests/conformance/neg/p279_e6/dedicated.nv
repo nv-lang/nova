@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF]
+module p279_e6.dedicated
+
+fn paint() MainThread -> () {}
+#thread(new)
+// nova:expect E_OWNER_PROOF -- owner must be proven
+fn worker() -> () { paint() }

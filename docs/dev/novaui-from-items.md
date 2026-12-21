@@ -307,11 +307,11 @@ LSP разделяет парсер с компилятором и получи�
 ## 11. Что проверено и на чём
 
 **Инструменты.** Своей сборки в ветке нет. Использован чужой бинарь Oracle `nova 0.1.19`
-(собран 2026-12-18 00:38 из коммита `473453492` соседнего worktree) **вместе со std того же
-worktree** — с std этой ветки (`848533089`) бинарь не согласован: методы прелюдии `is_none`/`map` на
+(собран 2026-12-18 00:38 из коммита 2026-12-18 «Keep same-named methods apart by the declaration of their receiver type» соседнего worktree) **вместе со std того же
+worktree** — с std этой ветки (2026-12-17 «Keep Oracle on the alpha 0.1 line and reserve Carina milestones until stable SemVer») бинарь не согласован: методы прелюдии `is_none`/`map` на
 `Option`/`Result` становятся «no visible method». Carina собрана тем же Oracle из копии того
 же дерева (`novac/src/main.nv` → `novac`, 32 с). Из источников этой ветки Carina бинарем
-`473453492` не собирается: `E_DOC_BOTH_FORMS` на `novac/src/emit_c/shell.nv:225` — то есть
+2026-12-18 «Keep same-named methods apart by the declaration of their receiver type» не собирается: `E_DOC_BOTH_FORMS` на `novac/src/emit_c/shell.nv:225` — то есть
 HEAD новее бинаря.
 
 **Что не проверялось:** полный гейт, `nova test` целиком, LSP, `nova doc`, `--strict-effects`,
@@ -428,3 +428,7 @@ fn Empty() -> View => Slot() { }
 ```
 
 </details>
+
+## Диагностика построителя
+
+Для разбора вывода типов задайте `NOVA_FROM_ITEMS_DEBUG=1` при запуске Oracle. Компилятор выводит в stderr диагностики пробной проверки и типы кандидатов по узлу и позиции. После проверки удалите переменную из окружения. Любое её значение включает вывод.

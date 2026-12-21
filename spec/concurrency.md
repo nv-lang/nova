@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+Under [D517](decisions/06-concurrency.md#current-d517), plain `spawn` and `detach` may migrate even inside `main`. Select the main or current thread with `#thread(main)` or `#thread(same)`. Select a dedicated thread or the blocking pool with `#thread(new)` or `#thread(pool)`. The owner services bound tasks through cleanup. Process exit retains its bounded wait.
+
 ## Structured scopes and tokens
 
 Use `spawn` to start a child fiber in the enclosing `supervised` scope.
@@ -166,7 +168,7 @@ Immutable views can cross a fiber boundary for reading. A mutable capture
 requires a type that permits safe mutation through aliases. A mutable
 scalar alone does not meet that requirement. The compiler must verify
 that every mutating operation of a shared mutable type is atomic or
-protected. The safety requirement also applies at a `#blocking` boundary.
+protected. The safety requirement also applies at a `#thread(pool)` boundary.
 For a function value read from a parameter, field, local, pattern or
 factory result, the slot must explicitly forbid every marker effect,
 including `Exclusive` and `SameThread`. An indirect call has the same
@@ -191,11 +193,11 @@ Capture checks, slot prohibitions, D503 and `SameThread` still apply.
 
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
-In 0.1.19 `#os_thread fn work(x int) -> int { return x }` declares an
+In E6 `#thread(new) fn work(x int) -> int { return x }` declares an
 entry with a Nova body. Each direct call `work(42)` starts a fresh OS
 thread with a distinct owner. A resolved import or alias is valid.
 Taking the function as a value, calling it indirectly or combining it
-with `extern`, `#blocking` or `#realtime` is invalid. D493 checks arguments,
+with `extern`, `#thread(pool)` or `#realtime` is invalid. D493 checks arguments,
 captures and the result. The entry does not inherit the caller's owner.
 The caller suspends without blocking a worker while the dedicated thread
 runs and cleans up. Cancellation reaches the child. The caller observes
@@ -552,11 +554,11 @@ D171.
 ### Calling context and atomics
 
 Operations marked `#parks` are forbidden in both `#realtime` and
-`#blocking` functions. A `#wakes` operation such as `MutexGuard.unlock`
-is forbidden in `#realtime` but allowed in `#blocking`. Both contexts
+`#thread(pool)` functions. A `#wakes` operation such as `MutexGuard.unlock`
+is forbidden in `#realtime` but allowed in `#thread(pool)`. Both contexts
 allow `Mutex.try_lock` and `OnceCell.get`.
 
-| Operation | `#realtime` | `#blocking` |
+| Operation | `#realtime` | `#thread(pool)` |
 | --- | --- | --- |
 | `Mutex.lock`, `RwLock.read` and `write`, `Semaphore.acquire`, `Condvar.wait`, `Barrier.wait`, `CountDownLatch.await`, `Once.call_once`, `OnceCell.get_or_init`, `Lazy.force` | `E_REALTIME_SYNC_PARK` | `E_BLOCKING_SYNC_PARK` |
 | `Condvar.notify_one`, `notify_all` | `E_REALTIME_SYNC_WAKE` | `W_BLOCKING_NOTIFY_RISK` |

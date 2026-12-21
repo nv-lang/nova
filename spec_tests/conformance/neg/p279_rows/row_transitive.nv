@@ -2,6 +2,7 @@
 module p279_rows.row_transitive
 
 fn bound() SameThread -> () {}
+// nova:expect E_OWNER_PROOF -- declare the direct SameThread dependency
 fn relay() -> () { bound() }
 fn check_value() -> () {
     // nova:expect E_FIBER_UNSAFE_CALL -- D493 requires proof for every prohibited marker

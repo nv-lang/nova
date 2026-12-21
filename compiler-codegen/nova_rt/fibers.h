@@ -2496,13 +2496,31 @@ typedef struct {
 
 void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
 void nova_owner_leave(void);
+int nova_owner_reserve(bool main_thread);
+void nova_pin_current(bool constructing);
+void nova_pin_cleaned(void);
+NovaFailFrame *nova_pin_begin(void);
+static inline void nova_pin_commit(NovaFailFrame *frame) {
+    if (frame) --frame->pending_pins;
+}
+typedef void (*NovaSlotFn)(void *);
+void *nova_thread_slot(const void *key, size_t size, NovaSlotFn init, NovaSlotFn cleanup);
+void nova_thread_slot_register(void *value, NovaSlotFn cleanup);
+void nova_thread_slots_close(void);
+void nova_pool_slot_enter(void);
+void nova_pool_slots_shutdown(void);
+void nova_owner_ready(int generation, mco_coro *co);
+void nova_owner_pump(void);
+bool nova_owner_in_step(void);
+void nova_placed_call(int target, void (*body)(void *), void *args);
 void nova_os_thread_call(void (*body)(void *), void *args);
+bool nova_owner_is_current(int generation);
 void nova_owner_assert_current(int generation);
 NovaOwnerTicket nova_owner_arm(int generation);
 void nova_owner_disarm(NovaOwnerTicket ticket);
 bool nova_owner_notify(NovaOwnerTicket ticket);
 
-/* Publish the immutable generation before the root is made runnable.
+/* Publish before the root is runnable or from the running fiber before construction.
  * Its acquire reader also sees the initialized context. The independent
  * park word continues to carry the resumer CAS and wake token. */
 static inline void nova_owner_publish_generation(NovaSpawnCtxBase *base, int generation) {
@@ -3571,6 +3589,7 @@ static void _nova_resume_save_step_tls(void* vctx) {
  * never cross fiber boundaries.
  */
 static inline int nova_supervised_step(NovaFiberQueue* q) {
+    nova_owner_pump();
     int alive = 0;
     /* Plan 22 Ф.3/Ф.4: lookup sched-state (если есть parked fiber'ы).
      * NULL значит никто не park'ился — старая логика unchanged. */
@@ -4903,7 +4922,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * pump_scope polls with UV_RUN_NOWAIT + uv_sleep(1) (1ms); no
              * broadcast needed — outer loop re-checks pending_remote. */
             /* Let the inline resumer progress before waiting on children. */
-            if (nova_fiber_has_resumer()) {
+            if (nova_fiber_has_resumer() || nova_owner_in_step()) {
                 nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
@@ -4919,7 +4938,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
         int parked = nova_sched_count_parked(q);
         if (parked > 0 && parked == alive) {
             /* The local-parked wait must also let an inline resumer progress. */
-            if (nova_fiber_has_resumer()) {
+            if (nova_fiber_has_resumer() || nova_owner_in_step()) {
                 nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
@@ -5885,6 +5904,7 @@ typedef struct NovaBlockingState {
 /* Выполняется на потоке libuv threadpool. НЕ Boehm-registered, НЕ fiber.
  * V1: `fn` обязан быть leaf (см. контракт выше). */
 static void _nova_blocking_work_cb(uv_work_t* req) {
+    nova_pool_slot_enter();
     NovaBlockingState* st = (NovaBlockingState*)req->data;
     st->fn(st->arg);
 }

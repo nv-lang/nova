@@ -1,14 +1,14 @@
 // EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
 module p279_origin.p2547_unsafe_escape
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn make(p *mut int) SameThread -> i32
-#owner_use(h)
+#thread(use, h)
 extern "C" fn touch(h i32) SameThread -> ()
 extern "C" fn raw() -> i32
 type Boxed value { ro h i32 }
 
-#os_thread
+#thread(new)
 fn work() -> i32 {
     mut n = 0
     ro h = unsafe { make(&n) }

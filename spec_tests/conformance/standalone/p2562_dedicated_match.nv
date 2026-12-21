@@ -2,7 +2,7 @@
 // EXPECT_EXIT 0
 module standalone.p2562_dedicated_match
 
-#os_thread
+#thread(new)
 fn fail_here() Fail[int] -> int {
     ro code int = 17
     throw code
@@ -10,8 +10,8 @@ fn fail_here() Fail[int] -> int {
 
 fn main() -> () {}
 
-#os_thread
+#thread(new)
 fn message() Fail[str] -> int => throw "message"
 
-#os_thread
+#thread(new)
 fn catch_all() Fail -> int => throw "anything"

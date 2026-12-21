@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+Function placement admits `#thread(pool)` and `#thread(new)`. Use `MainThread` or `SameThread` to constrain the caller.
+
 [Specification contents](nova-spec.md)
 
 Read the first program, then follow how expressions, names and control flow fit together.
@@ -1466,6 +1468,8 @@ The program prints one line.
 
 See [Modules](modules.md) for declaration visibility, `priv` scopes,
 and initialization of module values. [D184](decisions/03-syntax.md#current-d184)
+
+Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage.
 
 A property's read and write methods can share a name.
 A reader `@name()` takes no arguments. A writer

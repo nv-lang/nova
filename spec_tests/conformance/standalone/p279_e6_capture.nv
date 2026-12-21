@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_capture
+
+#thread(same)
+type E6Handle { ro number int }
+
+fn main() Io -> () {
+    ro handle = E6Handle { number: 42 }
+    supervised {
+        #thread(same)
+        spawn { print("${handle.number}") }
+    }
+}

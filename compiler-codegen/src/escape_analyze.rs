@@ -1813,6 +1813,7 @@ fn local(n int) -> int {
             ).unwrap_or_else(|err| match err {
                 crate::check_pipeline::PrepareError::Import(e) => panic!("import: {e}"),
                 crate::check_pipeline::PrepareError::Embed(e) => panic!("embed: {e:?}"),
+                crate::check_pipeline::PrepareError::FromItems(e) => panic!("from_items: {e:?}"),
             });
             let env = crate::types::check_module(&module).expect("check");
             analyze_module_with_types(&module, &env.resolved_types, &env.resolved_callees)

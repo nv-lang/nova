@@ -2,9 +2,9 @@
 // EXPECT_STDOUT 97
 module standalone.p2568_caught
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
-#owner_use(h)
+#thread(use, h)
 extern "C" fn tolower(h i32) SameThread -> i32
 
 fn raise(h i32) Fail[i32] -> int => throw h

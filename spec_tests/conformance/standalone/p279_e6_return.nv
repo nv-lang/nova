@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_return
+import std.time.duration
+
+#thread(local)
+mut e6_marker int = 0
+
+fn main() Detach Time Io -> () {
+    e6_marker = 42
+    detach {
+        #thread(main)
+        detach {
+            1.to_millis().sleep()
+            print("${e6_marker}")
+        }
+    }
+}

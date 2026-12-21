@@ -598,12 +598,12 @@ fn extract_block_assignments(block: &crate::ast::Block) -> Vec<(String, crate::a
                                     then: crate::ast::Block {
                                         stmts: Vec::new(),
                                         trailing: Some(Box::new(then_val.clone())),
-                                        span: then_val.span, is_unsafe: false
+                                        span: then_val.span, placement: None, is_unsafe: false
                                     },
                                     else_: Some(crate::ast::ElseBranch::Block(crate::ast::Block {
                                         stmts: Vec::new(),
                                         trailing: Some(Box::new(else_val.clone())),
-                                        span: else_val.span, is_unsafe: false
+                                        span: else_val.span, placement: None, is_unsafe: false
                                     })),
                                 },
                                 span: e.span, id: crate::ast::ExprId::UNSET, debug_only: false,
@@ -707,12 +707,12 @@ fn extract_match_assignments(
                     then: crate::ast::Block {
                         stmts: Vec::new(),
                         trailing: Some(Box::new(val.clone())),
-                        span: val.span, is_unsafe: false
+                        span: val.span, placement: None, is_unsafe: false
                     },
                     else_: Some(crate::ast::ElseBranch::Block(crate::ast::Block {
                         stmts: Vec::new(),
                         trailing: Some(Box::new(acc.clone())),
-                        span: acc.span, is_unsafe: false
+                        span: acc.span, placement: None, is_unsafe: false
                     })),
                 },
                 span: match_span, id: crate::ast::ExprId::UNSET, debug_only: false,
