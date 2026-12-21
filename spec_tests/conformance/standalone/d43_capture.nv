@@ -11,7 +11,8 @@ fn selectKids(phase str, items []str) -> []str {
         mut kids = ["heading"]
         for i in 0..items.len() {
             if items[i] == phase {
-                kids.push(names[i])
+                ro name = names[i]
+                kids.push(name)
             }
         }
         kids
@@ -24,7 +25,8 @@ fn explicitKids(phase str, items []str) -> []str {
         mut kids = ["heading"]
         for i in 0..items.len() {
             if items[i] == phase {
-                kids.push(names[i])
+                ro name = names[i]
+                kids.push(name)
             }
         }
         kids

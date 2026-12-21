@@ -11,6 +11,7 @@ type Sized { box Box; w int; h int }
 fn Text(s str) -> Text => { label: s }
 fn Btn(body fn() -> Text) -> Box => { kids: [body()] }
 fn Box @width(n int) -> Sized => { box: @, w: n, h: 0 }
+// nova:allow W_IMMUTABLE_REBUILD_SETTER -- D512 exercises chaining on returned values
 fn Sized @height(n int) -> Sized => { @box, @w, h: n }
 
 fn main() Io -> () {

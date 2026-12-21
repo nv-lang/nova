@@ -504,6 +504,7 @@ fn ListB.new(cap int = 0) -> Self => { items: Vec[str].new(cap: cap) }
 
 fn ListB mut @push(elem str) -> @ { @items.push(elem) }
 
+// nova:allow W_CONSUME_NAKED_NAME -- D511 requires the builder method named finish
 fn ListB consume @finish() -> List {
     ro items = @items
     consume @

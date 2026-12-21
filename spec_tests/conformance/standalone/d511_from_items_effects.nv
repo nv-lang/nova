@@ -19,7 +19,7 @@ type Tag consume { s str }
 
 fn Tag.new(s str) -> Self => { s }
 
-fn Tag consume @text() -> str {
+fn Tag consume @into_text() -> str {
     ro value = @s
     consume @
     value
@@ -33,7 +33,7 @@ fn Plain(s str) -> View => { label: s, kids: [] }
 
 fn App() -> View {
     consume t = Tag.new("x")
-    Plain(t.text())
+    Plain(t.into_text())
     Plain("z")
 }
 

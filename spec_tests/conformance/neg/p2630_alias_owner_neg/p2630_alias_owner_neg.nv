@@ -8,12 +8,12 @@ type Entry2630 alias int
 type Mark2630 { code int }
 
 fn main() {
-    // nova:expect E7301
+    // nova:expect E7301 -- a peer alias and its local namesake have different types
     ro local_number Entry2630 = source.entry()
-    // nova:expect E7301
+    // nova:expect E7301 -- a peer alias and its local namesake have different types
     ro local_record Mark2630 = source.mark()
-    // nova:expect E7301
+    // nova:expect E7301 -- a peer alias and its local namesake have different types
     ro peer_record source.Entry2630 = source.mark()
-    // nova:expect E7301
+    // nova:expect E7301 -- a peer alias and its local namesake have different types
     ro peer_number source.Mark2630 = source.entry()
 }

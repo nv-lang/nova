@@ -12,7 +12,7 @@ fn main() Io -> () {
     d43Unit() { for i in 0..1 { () } }
     ro view = d43GoodSlot() {
         mut n = 0
-        for i in 0..3 { n = n + i }
+        for i in 0..3 { n += i }
         if n == 3 { D43GoodView { n: 40 } } else { D43GoodView { n: 0 } }
     }
     ro f fn() -> int = fn() -> int { return 2 }

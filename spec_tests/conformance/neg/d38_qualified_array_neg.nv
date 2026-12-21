@@ -7,6 +7,6 @@ import std.encoding.json as widgets
 type JsonObject { children []widgets.JsonObject }
 
 fn JsonObject.new(cap int = 0) -> Self => {
-    // nova:expect E_ARRAY_ELEMENT_PATH
+    // nova:expect E_ARRAY_ELEMENT_PATH -- D38 requires a bare element name
     children: []widgets.JsonObject.new(cap)
 }

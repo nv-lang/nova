@@ -29,6 +29,7 @@ fn NodeB.new(cap int = 0) -> Self => { kids: Vec[View].new(cap: cap) }
 
 fn NodeB mut @push(elem View) -> @ { @kids.push(elem) }
 
+// nova:allow W_CONSUME_NAKED_NAME -- D511 requires the builder method named finish
 fn NodeB consume @finish() -> View {
     println("finish ${@kids.len()}")
     ro kids = @kids
