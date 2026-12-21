@@ -19,7 +19,8 @@ import ../builtins.{BLOCKING_ATTR}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
-import ../sem.{branch_children, attr_kids_name, dedicated_entry_attr, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
+import ../sem.{branch_children, attr_kids_name, dedicated_entry_attr, attr_args_among, attr_has_args}
+import ../sem.{leaf_text, cfg_attr_state, decl_fn_row}
 import ../sem.{FnRow, no_row}
 
 /// An `import` declaration, judged by the subset walk.
