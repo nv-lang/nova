@@ -5,7 +5,7 @@ extern "C" fn abs(x i32) SameThread -> i32
 
 extern "C" fn floor(x f64) -> f64
 
-fn wraps_leaf_synchronously() -> i32 {
+fn wraps_leaf_synchronously() SameThread -> i32 {
     abs(-7)
 }
 

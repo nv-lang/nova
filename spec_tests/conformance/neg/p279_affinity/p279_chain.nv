@@ -3,7 +3,7 @@ module p279_affinity.p279_chain
 
 import ./leaf
 
-fn relay(x i32) -> i32 => leaf.wrapped(x)
+fn relay(x i32) SameThread -> i32 => leaf.wrapped(x)
 
 fn probe() {
     parallel for _i in 0..2 {
