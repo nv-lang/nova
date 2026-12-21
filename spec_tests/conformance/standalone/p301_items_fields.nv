@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 2 hi
+module standalone.p301_items_fields
+
+#from_items
+type Bag[T] { data []T }
+fn Bag[T].new(cap int = 0) -> Self => { data: []T.new(cap: cap) }
+fn Bag[T] mut @push(x T) -> () { @data.push(x) }
+fn pair[T](x T) -> Bag[T] { x; x }
+fn main() Io -> () {
+    ro words = pair("hi")
+    println("${pair(2).data[1]} ${words.data[0]}")
+}
+// SPDX-License-Identifier: MIT OR Apache-2.0

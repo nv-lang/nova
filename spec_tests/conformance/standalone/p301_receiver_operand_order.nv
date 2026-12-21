@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 10 5
+// EXPECT_STDOUT 12 6
+// EXPECT_STDOUT 16 8
+// EXPECT_STDOUT 11 11
+// EXPECT_STDOUT generic=15 source=15
+// EXPECT_STDOUT snapshot=33 source=17
+module standalone.p301_receiver_operand_order
+
+type Reading value { n int }
+type Counter protocol { mut @step() -> () }
+fn Reading mut @step() -> () { @n += 1 }
+fn gen[Counter] mut @advance() -> @ { @step() }
+fn Reading mut @bump() -> @ { @n += 1 }
+fn Reading @plus(other int) -> int => @n + other
+fn Reading @read_count() -> int => @n
+fn Reading mut @write(value int) -> @ { @n = value }
+fn combine(r Reading, other int) -> int => r.n + other
+
+fn main() Io -> () {
+    mut counter = Reading { n: 4 }
+    ro first = counter.bump().plus(counter.n)
+    println("${first} ${counter.n}")
+    ro second = combine(counter.bump(), counter.n)
+    println("${second} ${counter.n}")
+    ro third = counter.bump().bump().plus(counter.n)
+    println("${third} ${counter.n}")
+    ro final_value = counter.bump().write(counter.n + 2)
+    println("${final_value.n} ${counter.n}")
+    ro last = counter.advance().write(counter.n + 3)
+    println("generic=${last.n} source=${counter.n}")
+    ro stored = combine(counter.bump(), counter.bump().read_count())
+    println("snapshot=${stored} source=${counter.n}")
+}

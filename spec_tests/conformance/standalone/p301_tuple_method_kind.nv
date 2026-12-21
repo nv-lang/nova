@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT type value
+module standalone.p301_tuple_method_kind
+
+fn (gen[T], gen[U]).kind(k int) -> str => "type"
+fn (gen[T], gen[U]) @kind() -> str => "value"
+fn main() Io -> () {
+    ro p = (1, "x")
+    println("${(int, str).kind(1)} ${p.kind()}")
+}

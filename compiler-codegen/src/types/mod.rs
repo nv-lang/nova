@@ -38,6 +38,7 @@ pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
 mod generic_sum; // #1337/#1338: a user generic sum's ctor, payload and expected type
+pub(crate) mod gen_result;
 mod raw_ptr_ops; // #1473: raw-pointer address arithmetic outside unsafe (D216 part 1)
 mod as_cast_rules; // #1547: the `as` rules of D54 in the checker, not the emitter
 mod pattern_literal_rules; // #1535: a literal pattern has the scrutinee's type
@@ -53,6 +54,7 @@ mod light_first_use;
 mod light_returns; // #2612: return sites of the current light closure
 mod assign_value; // #1611: `target = value` judged by `assignable`, as a declaration
 pub(crate) mod loop_exit_const; // №2593: a `loop` value is its exits; a constant integer expression is its value
+pub(crate) mod tuple_receiver; // D514: a tuple receiver is matched structurally, never by entry order
 #[cfg(test)]
 mod handler_scope_tests;
 
@@ -975,8 +977,23 @@ pub struct CheckedSelectEndpoint {
     pub element: ResolvedType,
 }
 
+/// D514: what the checker decided for a call on a tuple: the declaration it
+/// chose, that declaration's receiver parameter bindings, and — for a static
+/// method called on written types, `(int, str).make(..)` — the receiver
+/// expression, the only tuple literal that is a type rather than a value.
+#[derive(Debug, Clone)]
+pub struct TupleCallChoice {
+    pub declaration: Span,
+    pub bindings: HashMap<String, TypeRef>,
+    pub static_receiver: Option<crate::ast::ExprId>,
+}
+
 #[derive(Debug, Default)]
 pub struct ModuleEnv {
+    /// D515. Representation templates keyed by declaration, never by name.
+    gen_results: HashMap<Span, TypeRef>,
+    /// D515. Only uses checked against the public bound can call its witnesses.
+    gen_witness_sites: HashSet<(Span, Span)>,
     /// D500: proven direct argument sites and their storage and view types.
     pub fixed_views: HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     pub types: HashMap<String, TypeDecl>,
@@ -1005,6 +1022,8 @@ pub struct ModuleEnv {
     /// checker annotates the rest in U.4.2+.
     pub resolved_types: HashMap<crate::ast::ExprId, ResolvedType>,
     pub select_endpoints: HashMap<crate::ast::ExprId, CheckedSelectEndpoint>,
+    /// D43 blocks have no expression ID. Keep their result by enclosing call.
+    pub trailing_results: HashMap<crate::ast::ExprId, TypeRef>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
     /// resolved-SUM-NAME channel (bare `Pattern::Variant`'s own `span` → the
     /// Nova sum type's simple name resolved structurally against the
@@ -1085,6 +1104,9 @@ pub struct ModuleEnv {
     /// re-deriving the subst from C-types (§0 — the "three hand-duplicated inference
     /// engines"). See `docs/plans/196.5-node-substs-channel.md`.
     pub node_substs: HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>,
+    /// D514: the tuple receiver declaration the checker chose per call, with
+    /// its receiver parameter bindings (lifted from `TypeCheckCtx`).
+    pub tuple_call_choices: HashMap<crate::ast::ExprId, TupleCallChoice>,
     /// Plan 104.10 Ф.2 (D379): OPT-IN per-expression type map for the IDE — expression
     /// source `Span` → its inferred `TypeRef` (the checker's real expression type, e.g.
     /// `int`, `str`, `Named{Rec}`, `Range`, `(int, str)`). Populated ONLY by
@@ -1141,6 +1163,20 @@ pub fn check_module_with_expr_types_ide(module: &Module) -> ModuleEnv {
     check_module_impl(module, None, true).0
 }
 
+/// D511 needs D84's call targets before the items bodies have a result.
+/// Run only the type walk and retain only declaration identities. Diagnostics
+/// belong to the normal check after expansion.
+pub(crate) fn resolve_items_callees(module: &Module) -> HashMap<ExprId, Span> {
+    let mut sig = crate::sig_registry::SigRegistry::build_base(module);
+    for builtin in crate::codegen::external_registry::builtin_sig_modules() {
+        sig.merge_module_fns(builtin);
+    }
+    let arena = FnDeclArena::new();
+    let ctx = TypeCheckCtx::build(module, &arena, &sig);
+    ctx.check_module(module, &mut Vec::new());
+    ctx.resolved_callees.take()
+}
+
 /// Internal implementation shared by [`check_module`] and
 /// [`check_module_with_sig_table`].  `sig_table` is `None` in the
 /// default (no-I/O) path and `Some(table)` when the caller has
@@ -1183,6 +1219,12 @@ fn check_module_impl(
 ) -> (ModuleEnv, Vec<Diagnostic>) {
     let mut env = ModuleEnv::default();
     let mut errors = Vec::new();
+    let lowered = gen_result::prepare(module, sig_table, record_expr_types, &mut env, &mut errors);
+    if !errors.is_empty() {
+        return (env, errors);
+    }
+    let source = module;
+    let module = lowered.as_ref().unwrap_or(module);
     let mut names: HashSet<String> = HashSet::new();
     let mut perf = PerfPhase::new();
 
@@ -1780,7 +1822,7 @@ fn check_module_impl(
     // signature collision при flatten'е. Запускается ДО BoundCtx::build
     // чтобы errors на cycle не превращались в infinite recursion внутри
     // flatten_dfs (хотя у flatten_dfs есть `seen`-guard — safety belt).
-    check_protocol_embeds(module, sig_table, &mut errors);
+    let unknown_embeds = check_protocol_embeds(module, sig_table, &mut errors);
 
     // Plan 101.3 (D145 Ред. 5): generic-bound declaration validation —
     // каждое имя bound'а в `[T A + B]` должно быть объявленным protocol'ом
@@ -1796,12 +1838,18 @@ fn check_module_impl(
     // ONLY: synthesized auto-derive methods are a TypeCheckCtx-private overlay (F2),
     // so this shared registry is byte-identical to what Bound/Cap built themselves.
     let mut sig = crate::sig_registry::SigRegistry::build_base(module);
+    if lowered.is_some() {
+        gen_result::remember_declarations(&mut sig, source);
+        sig.gen_access = gen_result::MethodAccess::Concrete(std::mem::take(&mut env.gen_witness_sites));
+    }
 
     let bound_ctx = BoundCtx::build(module, &sig);
     bound_ctx.check_module(module, &mut errors);
+    let gen_method_results = bound_ctx.gen_method_results.into_inner();
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
+    let trailing_results = bound_ctx.trailing_results;
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
-    let pending_bounds = bound_ctx.pending_bounds.into_inner();
+    let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
 
     // Plan 16 (D63 forbid + D64 realtime): capability enforcement.
     //
@@ -1986,28 +2034,24 @@ fn check_module_impl(
     perf.mark("TypeCheckCtx::build");
     // Plan 104.10 Ф.2: opt-in per-expression type recording (IDE). Default path leaves this
     // false → the f1_expr walk never records → zero overhead for nova check/build/test.
-    type_check_ctx.record_expr_types = record_expr_types;
+    type_check_ctx.record_expr_types = record_expr_types && lowered.is_none();
+    type_check_ctx.gen_method_results = gen_method_results;
     type_check_ctx.method_arity_errors = method_arity_errors;
+    type_check_ctx.trailing_results = trailing_results;
+    type_check_ctx.unknown_embeds = unknown_embeds;
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
-    type_check_ctx.check_module(module, &mut errors);
-    // Only unresolved dependent bounds need the inner call's full type.
-    if !pending_bounds.is_empty() {
+    let peer_bounds = type_check_ctx.check_module(module, &mut errors);
+    // Dependent operands and structural overloads need the full call type.
+    pending_bounds.extend(type_check_ctx.tuple_bounds.take());
+    if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
         let bound_ctx = BoundCtx::build(module, &sig);
-        for mut pending in pending_bounds {
-            let types = type_check_ctx.resolved_types_buf.borrow();
-            for (name, id) in pending.operands {
-                if let Some(ty) = types.get(&id)
-                    .and_then(|rt| TypeCheckCtx::resolved_to_typeref_tp(rt, pending.span))
-                {
-                    pending.bindings.insert(name, ty);
-                }
-            }
-            bound_ctx.current_fn_gs.replace(pending.scope);
-            bound_ctx.finish_call_bounds(
-                pending.callee, &pending.callee.name, pending.id, pending.span, pending.bindings, &mut errors,
-            );
-        }
+        let types = type_check_ctx.resolved_types_buf.borrow();
+        bound_ctx.finish_pending(pending_bounds, &types, &mut errors);
+        // Peer copies carry independent IDs for lowering. As for f1_check_fn,
+        // report each source obligation from module.items only (172.1, P67).
+        bound_ctx.finish_pending(peer_bounds, &types, &mut Vec::new());
+        type_check_ctx.gen_method_results.extend(bound_ctx.gen_method_results.into_inner());
         method_witnesses.extend(bound_ctx.method_witnesses.into_inner());
     }
     check_consume(
@@ -2345,6 +2389,7 @@ fn check_module_impl(
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
     env.node_substs = type_check_ctx.node_substs.take();
+    env.tuple_call_choices = type_check_ctx.tuple_call_choices.take();
     // D119: complete the call substitution with the bound checker's
     // witnesses. Preserve explicit and contextually resolved arguments.
     for (id, witnesses) in method_witnesses {
@@ -2358,7 +2403,9 @@ fn check_module_impl(
     // Plan 172.1 U.4.4(b): lift the checker-side resolved-type channel; the pipeline merges
     // it OVER the number_exprs seed (main.rs / test_runner).
     env.resolved_types = type_check_ctx.resolved_types_buf.take();
+    env.resolved_types.extend(type_check_ctx.gen_method_results.drain());
     env.select_endpoints = type_check_ctx.select_endpoints_buf.take();
+    env.trailing_results = type_check_ctx.trailing_results.take();
     // №279: lift the pattern-variant resolved-sum-name channel (mirrors resolved_types).
     env.pattern_variant_types = type_check_ctx.pattern_variant_types_buf.take();
     // №658: lift the bare-variant-ctor channel (mirrors pattern_variant_types).
@@ -2377,9 +2424,17 @@ fn check_module_impl(
     // Plan 104.10 Ф.2 (D379): lift the opt-in IDE per-expression type map. Empty unless
     // `record_expr_types` was set (i.e. via check_module_with_expr_types) — zero-overhead
     // guarantee for the normal compile path.
-    env.expr_types = type_check_ctx.expr_types_buf.take();
-    // D511: the unfiltered by-id companion of the map above (same flag).
-    env.all_expr_types = type_check_ctx.all_expr_types_buf.take();
+    if lowered.is_none() {
+        env.expr_types = type_check_ctx.expr_types_buf.take();
+        env.all_expr_types = type_check_ctx.all_expr_types_buf.take();
+    } else {
+        // IDE and signature consumers see the declared result, never its ABI.
+        for f in env.fns.values_mut().flatten() {
+            if let Some(decl) = sig.gen_declarations.get(&f.span) {
+                f.return_type = decl.return_type.clone();
+            }
+        }
+    }
 
     perf.mark("tail passes (after fiber-safety .. end of check_module_impl)");
 
@@ -4346,6 +4401,10 @@ struct UnitBlockReturns {
 }
 
 struct TypeCheckCtx<'a> {
+    /// Active only while inferring the implementation of a D515 declaration.
+    gen_exits: std::cell::RefCell<Option<gen_result::Exits>>,
+    gen_method_results: HashMap<ExprId, ResolvedType>,
+    has_gen_requirements: bool,
     /// Ф.2: имя типа → объявленная арность.
     arity: HashMap<String, ArityInfo>,
     /// Registry 221.1 №1030 (W6): files whose `type` decls are the compiled
@@ -4766,6 +4825,9 @@ struct TypeCheckCtx<'a> {
     lock_slots_requiring_body: std::cell::RefCell<HashSet<Span>>,
     /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
     method_arity_errors: HashMap<crate::ast::ExprId, usize>,
+    trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
+    /// Heads diagnosed by protocol composition. Arguments still need checking.
+    unknown_embeds: HashSet<Span>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
     /// `ExprId` → ordered `(generic-param name → concrete ResolvedType)`), mirrors
     /// `resolved_callees`'s plumbing exactly. `f1_check_call` (free-fn/static generic) and
@@ -4780,6 +4842,16 @@ struct TypeCheckCtx<'a> {
     /// unwritten for that call-site, exactly like `resolved_types_buf`'s materialize-only-
     /// when-fully-resolved contract. [M-196.5-node-substs]
     node_substs: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
+    /// D514: for a call resolved to a method declared on a tuple receiver, the
+    /// declaration the checker chose and its receiver parameter bindings. The
+    /// emitter lowers this choice; it does not rank the declarations again.
+    tuple_call_choices: std::cell::RefCell<HashMap<crate::ast::ExprId, TupleCallChoice>>,
+    /// Bounds of the tuple declarations chosen after argument inference.
+    tuple_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
+    /// D514: the tuple type a resolved tuple call results in, by call. The
+    /// receiver type of a call chained on it, inside a generic body too, where
+    /// the result names parameters rather than concrete types.
+    tuple_call_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     /// D196. Only ordinary binding scopes require a Cleanup implementation.
     cleanup_sources: std::cell::RefCell<HashMap<Span, TypeRef>>,
     /// D503. Source types in the lexical scope preceding each launch.
@@ -5117,8 +5189,8 @@ fn arity_exempt(name: &str) -> bool {
 /// queries по API contract auto_derive::DeriveQuery. Без этой обёртки
 /// auto_derive вынужден был бы знать про полный TypeCheckCtx (cycle через
 /// `types` модуль).
-pub(crate) struct AutoDeriveQueryBridge<'a> {
-    ctx: &'a TypeCheckCtx<'a>,
+pub(crate) struct AutoDeriveQueryBridge<'ctx, 'module> {
+    ctx: &'ctx TypeCheckCtx<'module>,
 }
 
 /// Plan 126.2 Ф.1: build-time `DeriveQuery` над уже-построенными `types` +
@@ -5142,7 +5214,7 @@ impl<'a, 'b> crate::protocols::auto_derive::DeriveQuery for BuildTimeDeriveQuery
     }
 }
 
-impl<'a> crate::protocols::auto_derive::DeriveQuery for AutoDeriveQueryBridge<'a> {
+impl crate::protocols::auto_derive::DeriveQuery for AutoDeriveQueryBridge<'_, '_> {
     fn lookup_type(&self, name: &str) -> Option<&TypeDecl> {
         // TypeCheckCtx.types: HashMap<String, &'a TypeDecl>. Dereferences
         // outer reference twice (Option<&&'a TypeDecl> → Option<&TypeDecl>).
@@ -5873,6 +5945,9 @@ impl<'a> TypeCheckCtx<'a> {
         for pf in &module.peer_files {
             if imports_channel_name(&pf.imports) { channel_name_imports.insert(pf.file_id); }
         }
+        let has_gen_requirements = module.items.iter().any(|item| matches!(item,
+            Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
+                if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
         TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, channel_name_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
@@ -5909,6 +5984,9 @@ impl<'a> TypeCheckCtx<'a> {
             sig_table: crate::imports::ModuleSigTable::new(),
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
+            tuple_call_choices: std::cell::RefCell::new(HashMap::new()),
+            tuple_bounds: Default::default(),
+            tuple_call_results: std::cell::RefCell::new(HashMap::new()),
             lock_associations: HashMap::new(),
             stdlib_files: &module.stdlib_files,
             lock_projections: std::cell::RefCell::new(HashMap::new()),
@@ -5921,6 +5999,8 @@ impl<'a> TypeCheckCtx<'a> {
             lock_slot_implementations: std::cell::RefCell::new(HashMap::new()),
             lock_slots_requiring_body: std::cell::RefCell::new(HashSet::new()),
             method_arity_errors: HashMap::new(),
+            trailing_results: Default::default(),
+            unknown_embeds: HashSet::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
             // Plan 172.1 U.4.4(b): empty checker-side resolved-type channel.
@@ -5967,6 +6047,9 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 104.10 Ф.2: OFF by default (zero-overhead). check_module_with_expr_types
             // flips it AFTER build; the empty buffer stays empty on the normal compile path.
             record_expr_types: false,
+            gen_exits: Default::default(),
+            gen_method_results: Default::default(),
+            has_gen_requirements,
             expr_types_buf: std::cell::RefCell::new(HashMap::new()),
             all_expr_types_buf: std::cell::RefCell::new(HashMap::new()),
         }
@@ -6615,7 +6698,8 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    fn check_module(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
+    /// Return the deferred obligations from the annotation-only peer traversal.
+    fn check_module(&self, module: &Module, errors: &mut Vec<Diagnostic>) -> Vec<PendingBounds<'a>> {
         // Plan 160 (D281) Ф.2: set current_module for module-boundary checks.
         // Restored to empty Vec on scope exit via CurrentModuleGuard RAII.
         let _module_guard = CurrentModuleGuard::set(self, module.name.clone());
@@ -6913,7 +6997,8 @@ impl<'a> TypeCheckCtx<'a> {
         // that f1_check_fn above annotated. Without this pass, infer_expr_c_type
         // channel 2 misses these ids → falls to legacy (panics). Errors suppressed
         // (same functions already checked via module.items — no duplicate diagnostics).
-        {
+        let peer_bounds = {
+            let start = self.tuple_bounds.borrow().len();
             let mut peer_errors: Vec<crate::diag::Diagnostic> = Vec::new();
             for pf in &module.peer_files {
                 for item in &pf.items_here {
@@ -6936,7 +7021,8 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // peer_errors intentionally discarded (duplicate of module.items check).
             self.pending_returns.borrow_mut().clear();
-        }
+            self.tuple_bounds.borrow_mut().split_off(start)
+        };
 
         // Plan 110.1.2 (D188 / D196): Cleanup[E] protocol satisfaction check.
         // Для каждого `Stmt::ConsumeScope { init, body, .. }` проверяем что
@@ -6975,6 +7061,7 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => {}
             }
         }
+        peer_bounds
     }
 
     /// Plan 110.1.2 (D188): recursive walk через Block для ConsumeScope check.
@@ -7904,6 +7991,13 @@ impl<'a> TypeCheckCtx<'a> {
             for tr in &r.generics {
                 if let TypeRef::Named { path, span, .. } = tr {
                     if path.len() == 1 {
+                        // A direct primitive slot is a concrete specialization
+                        // (e.g. HashMap[str, V]), not a parameter declaration.
+                        if !Self::is_primitive_type_name(&path[0]) {
+                            if let Err(d) = crate::parser::check_generic_name(&path[0], *span) {
+                                errors.push(d);
+                            }
+                        }
                         // Plan 196 gs-bounds: see `fn_generic_scope`'s twin doc — a
                         // receiver carrier-bracket bound (`fn Option[T Debug] @debug`)
                         // lives in `r.carrier_bounds`, NOT `r.generics` (bare names);
@@ -7917,59 +8011,67 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
-            // Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: a NESTED
-            // CARRIER receiver (`Vec[Vec[T]]`) declares its typevars in the
-            // carrier brackets; they land in `r.generics` (as `Named{T}`) and so
-            // are already in scope via the loop above. A NESTED SLICE receiver
-            // (`fn[T] [][]T`) declares `T` via the `fn[T]` prefix (already in
-            // `fd.generics` → `gs`). The structured `r.receiver_ty` is therefore
-            // NOT used to seed `gs`: doing so would mask the
-            // `E_UNDECLARED_TYPEVAR_IN_RECEIVER` diagnostic for an UNdeclared
-            // slice typevar (`fn []T @m` without a `fn[T]` prefix), which is the
-            // whole point of that check.
+            // The receiver's structure is a use, not a declaration. Only
+            // binders from its carrier brackets or `gen` contribute to gs.
         }
-        // Plan 101.1 B1 (Ф.2 E_UNDECLARED_TYPEVAR_IN_RECEIVER):
-        // Detect `fn []T @method` где T — single-uppercase letter без
-        // `fn[T]` префикса (не в gs). Это silent miscompile в old codegen
-        // (defaults T=nova_int). Loud error suggests `fn[T]` prefix fix.
         if let Some(r) = &fd.receiver {
-            if r.type_name.starts_with("[]") {
-                let elem = &r.type_name[2..];
-                let is_single_upper = elem.len() <= 2
-                    && elem.chars().all(|c| c.is_ascii_uppercase());
-                if is_single_upper && !gs.contains_key(elem) {
+            if let Some(TypeRef::Array(..)) = r.receiver_ty.as_ref() {
+                let elem = r.type_name.trim_start_matches("[]");
+                if elem.len() == 1 && elem.as_bytes()[0].is_ascii_uppercase()
+                    && !gs.contains_key(elem) && !self.types_get_here_contains(elem)
+                {
+                    let dims = &r.type_name[..r.type_name.len() - elem.len()];
                     errors.push(Diagnostic::new(
                         format!(
-                            "[E_UNDECLARED_TYPEVAR_IN_RECEIVER] `fn []{elem} @{m}` — \
-                             typevar `{elem}` не объявлен. Добавьте `fn[{elem}]` префикс \
-                             (Plan 101.1 / D145):\n  \
-                             fn[{elem}] []{elem} @{m}(...) -> ...",
-                            elem = elem, m = fd.name
+                            "[E_UNDECLARED_TYPEVAR_IN_RECEIVER] undeclared element parameter `{elem}`. \
+                             Declare it in the receiver type with `fn {dims}gen[{elem}]` (D514)"
                         ),
                         r.span,
                     ));
+                    // Recover the missing binder locally so uses of it in
+                    // this signature do not produce unrelated type errors.
+                    gs.insert(elem.to_owned(), GenericParam::unbounded(elem.to_owned(), r.span));
                 }
             }
-            // Plan 101.1 B2 (Ф.2 E_BARE_TYPEVAR_NEEDS_PREFIX):
-            // Detect `fn T @method` где T — bare single-uppercase letter
-            // (not array, not other shape) без `fn[T]` prefix. Allowed only
-            // если T in gs (declared via prefix) OR T — named type (но
-            // type-check error elsewhere). Distinct from B1 (which targets `[]T`).
-            let tn = r.type_name.as_str();
-            if tn.len() <= 2 && tn.chars().all(|c| c.is_ascii_uppercase()) {
-                if !gs.contains_key(tn) && !self.types_get_here_contains(tn) {
+            // D514: every parameter of a tuple receiver is declared in it.
+            // `fn (T, U) @m` names two types; without a declaration there is
+            // no parameter to bind at a call.
+            if let Some(rty) = r.receiver_ty.as_ref().filter(|_| r.tuple_arity().is_some()) {
+                let mut leaves: Vec<(String, Span)> = Vec::new();
+                Self::collect_receiver_carrier_slot_leaves(rty, 1, &mut leaves);
+                let mut undeclared: Vec<String> = Vec::new();
+                for (leaf, _) in leaves {
+                    let declared = fd.generics.iter().any(|g| g.name == leaf);
+                    if declared || undeclared.contains(&leaf)
+                        || self.types_get_here_contains(&leaf)
+                        || !(leaf.len() == 1 && leaf.as_bytes()[0].is_ascii_uppercase())
+                    { continue; }
+                    undeclared.push(leaf);
+                }
+                if !undeclared.is_empty() {
+                    let declared = undeclared.iter().map(|n| format!("`gen[{n}]`")).collect::<Vec<_>>().join(", ");
                     errors.push(Diagnostic::new(
-                        format!(
-                            "[E_BARE_TYPEVAR_NEEDS_PREFIX] `fn {tn} @{m}` — \
-                             bare typevar `{tn}` receiver требует `fn[{tn}]` префикс \
-                             (Plan 101.1 / D145):\n  \
-                             fn[{tn}] {tn} @{m}(...) -> ...\n  \
-                             OR declare `type {tn} {{ ... }}` если intended named type.",
-                            tn = tn, m = fd.name
-                        ),
+                        format!("[E_UNDECLARED_TYPEVAR_IN_RECEIVER] the tuple receiver of `@{m}` uses \
+                                 undeclared parameters. Write {declared} at their respective first \
+                                 occurrences, then use the names alone (D514)", m = fd.name),
                         r.span,
                     ));
+                    for name in undeclared {
+                        gs.insert(name.clone(), GenericParam::unbounded(name, r.span));
+                    }
                 }
+            }
+            let tn = r.type_name.as_str();
+            if tn.len() == 1 && tn.as_bytes()[0].is_ascii_uppercase()
+                && !gs.contains_key(tn) && !self.types_get_here_contains(tn)
+            {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_BARE_TYPEVAR_NEEDS_PREFIX] undeclared receiver parameter `{tn}`. \
+                         Declare it in the receiver type with `fn gen[{tn}]` (D514)"
+                    ),
+                    r.span,
+                ));
             }
             // Plan 101.1 C8 (Ф.2 E_UNUSED_PREFIX_TYPEVAR):
             // Каждый prefix-generic должен использоваться в receiver/params/return.
@@ -8047,12 +8149,9 @@ impl<'a> TypeCheckCtx<'a> {
                 if self.types_get_here_contains(&g.name) {
                     errors.push(Diagnostic::new(
                         format!(
-                            "[E_PREFIX_SHADOWS_NAMED_TYPE] `fn[{tn}] ...` — \
-                             generic `{tn}` shadows named type `{tn}` in scope \
-                             (Plan 101.1 / D145). Rename one:\n  \
-                             - rename prefix generic: `fn[T2] {tn} @{m}(...)` (use named T)\n  \
-                             - rename named type: `type {tn}_New {{ ... }}` (free up T)",
-                            tn = g.name, m = fd.name
+                            "[E_PREFIX_SHADOWS_NAMED_TYPE] generic `{tn}` shadows a named type. \
+                             Rename the type to `{tn}Value` and update its uses (D30)",
+                            tn = g.name
                         ),
                         r.span,
                     ));
@@ -8106,6 +8205,11 @@ impl<'a> TypeCheckCtx<'a> {
                 for (leaf_name, leaf_span) in leaves {
                     if fd_generic_names.contains(leaf_name.as_str()) { continue; }
                     if !reported.insert(leaf_name.clone()) { continue; }
+                    if !Self::is_primitive_type_name(&leaf_name) {
+                        if let Err(d) = crate::parser::check_generic_name(&leaf_name, leaf_span) {
+                            errors.push(d);
+                        }
+                    }
                     let is_shadow = self.types_get_here_contains(&leaf_name)
                         || Self::is_primitive_type_name(&leaf_name);
                     if is_shadow {
@@ -8242,7 +8346,9 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(rt) = &fd.return_type {
             // Plan 184 (Р1): возврат — легальная top-level ref-позиция
             // (`-> ref Self` де-сахар `-> @` для value-типов).
-            self.walk_ref_return(rt, &gs, errors);
+            if gen_result::projected_bound(rt).is_none() {
+                self.walk_ref_return(rt, &gs, errors);
+            }
         }
         for e in &fd.effects {
             self.walk_effect_ref(e, &gs, errors);
@@ -8346,7 +8452,11 @@ impl<'a> TypeCheckCtx<'a> {
                         self.walk_typeref(&p.ty, &ms, errors);
                     }
                     if let Some(rt) = &m.return_type {
-                        self.walk_ref_return(rt, &ms, errors);
+                        if let Some(bound) = rt.gen_result_bound() {
+                            self.check_gen_result_bound(bound, &ms, errors);
+                        } else {
+                            self.walk_ref_return(rt, &ms, errors);
+                        }
                     }
                     for e in &m.effects {
                         self.walk_effect_ref(e, &ms, errors);
@@ -8354,6 +8464,14 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 // Plan 101.4: validate embedded protocol type references.
                 for e in embeds {
+                    if let TypeRef::Named { generics, span, .. } = e {
+                        if self.unknown_embeds.contains(span) {
+                            for arg in generics {
+                                self.walk_typeref(arg, &gs, errors);
+                            }
+                            continue;
+                        }
+                    }
                     self.walk_typeref(e, &gs, errors);
                 }
             }
@@ -10325,7 +10443,8 @@ impl<'a> TypeCheckCtx<'a> {
         // `ExprKind::Try` arm can diagnose carrier-mismatched `?`. Restored on
         // exit via `FnReturnTyGuard` (RAII — covers early returns).
         let prev_ret_ty = self.current_fn_return_ty.borrow_mut().take();
-        *self.current_fn_return_ty.borrow_mut() = fd.return_type.clone();
+        let infer_result = self.gen_exits.borrow().is_some();
+        *self.current_fn_return_ty.borrow_mut() = if infer_result { None } else { fd.return_type.clone() };
         let _ret_ty_guard = FnReturnTyGuard { ctx: self, prev: prev_ret_ty };
         // Plan 214.1 (D429 amend, R13'): publish `fd`'s OWN span while its
         // body is being checked, so a GENERIC `#coerce` pattern's own
@@ -10518,7 +10637,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // `fd.return_type`, и потому `-> u8 => n` при `n int = 300` молча
                 // печатал 44. Теперь вызов стоит строкой ниже; «elsewhere» — это
                 // здесь.
-                if let Some(ret) = &fd.return_type {
+                if infer_result {
+                    self.note_gen_exit(e, &scope);
+                } else if let Some(ret) = &fd.return_type {
                     // [M-closure-trailing-scalar-coercion-no-typecheck] fix: reject a
                     // closure literal against a scalar return type BEFORE the literal
                     // coercion (which only widens INT literals — it does not reject).
@@ -10568,7 +10689,11 @@ impl<'a> TypeCheckCtx<'a> {
                 let prev = self.unit_block_returns.replace(unit.then(UnitBlockReturns::default));
                 self.f1_block(b, &gs, &mut scope, errors);
                 let mut returns = self.unit_block_returns.replace(prev).unwrap_or_default().diagnostics;
-                if let Some(ret) = &fd.return_type {
+                if infer_result {
+                    if let Some(t) = &b.trailing {
+                        self.note_gen_exit(t, &scope);
+                    }
+                } else if let Some(ret) = &fd.return_type {
                     // implicit tail return (block trailing) coerces to the return type …
                     if let Some(trailing) = &b.trailing {
                         // [M-closure-trailing-scalar-coercion-no-typecheck] fix (see the
@@ -11350,6 +11475,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // №2483: `ro c = Color.Blue` — см. `qualified_unit_variant_typeref`.
                         .or_else(|| self.qualified_unit_variant_typeref(&d.value, scope))
                         .or_else(|| self.closure_literal_fn_typeref(&d.value, scope))
+                        .or_else(|| self.tuple_literal_receiver(&d.value, scope))
                         .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
                         Some(t) => {
@@ -11659,6 +11785,7 @@ impl<'a> TypeCheckCtx<'a> {
             Stmt::Return { value, span } => {
                 if let Some(v) = value {
                     self.f1_expr(v, gs, scope, errors);
+                    self.note_gen_exit(v, scope);
                     self.f4_check_value(v, scope, errors);
                     self.check_unit_block_return(v, scope);
                     // №375 (window p375-ptr2): `return &ro_x` from a fn
@@ -12323,6 +12450,20 @@ impl<'a> TypeCheckCtx<'a> {
         self.f1_expr_expected(e, gs, scope, errors, None);
     }
 
+    /// Nested functions, tasks and D43 callbacks own their exits. Trailing
+    /// arguments have no closure expression node to start a scope for them.
+    fn f1_nested_body(&self, walk: impl FnOnce()) {
+        let loops = self.f1_loop_breaks.take();
+        let returns = self.unit_block_returns.take();
+        let light = self.light_returns.take();
+        let exits = self.gen_exits.take();
+        walk();
+        self.f1_loop_breaks.replace(loops);
+        self.unit_block_returns.replace(returns);
+        self.light_returns.replace(light);
+        self.gen_exits.replace(exits);
+    }
+
     fn f1_expr_expected(
         &self,
         e: &Expr,
@@ -12335,14 +12476,14 @@ impl<'a> TypeCheckCtx<'a> {
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
             | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
             | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
-        let outer = boundary.then(|| (
-            self.f1_loop_breaks.take(), self.unit_block_returns.take(), self.light_returns.take(),
-        ));
-        self.f1_expr_inner(e, gs, scope, errors, expected);
-        if let Some((loops, returns, light)) = outer {
-            self.light_returns.replace(light);
-            self.f1_loop_breaks.replace(loops);
-            self.unit_block_returns.replace(returns);
+        let mut walk = || self.f1_expr_inner(e, gs, scope, errors, expected);
+        if boundary {
+            self.f1_nested_body(walk);
+        } else {
+            walk();
+        }
+        if !self.sig.gen_declarations.is_empty() && matches!(e.kind, ExprKind::Call { .. }) {
+            self.check_gen_call(e, errors);
         }
         // Plan 104.10 Ф.2 (D379): opt-in IDE per-expression type recording. ZERO overhead
         // when off (single predictable branch, no per-node inference). POST-ORDER — the inner
@@ -13396,17 +13537,11 @@ impl<'a> TypeCheckCtx<'a> {
                     self.f4_check_value(a.expr(), scope, errors);
                 }
                 if let Some(t) = trailing {
-                    let prev = self.unit_block_returns.take();
-                    match t {
-                        Trailing::Block(b) => self.f1_block(b, gs, scope, errors),
-                        Trailing::LegacyBlockWithParams(tb) => {
-                            self.f1_block(&tb.body, gs, scope, errors)
-                        }
-                        Trailing::Fn(sb) => {
-                            self.f1_fn_sig_body(sb, gs, scope, errors)
-                        }
-                    }
-                    self.unit_block_returns.replace(prev);
+                    self.f1_nested_body(|| match t {
+                        Trailing::Block(b) => self.f1_trailing_block(e.id, b, gs, scope, errors),
+                        Trailing::LegacyBlockWithParams(tb) => self.f1_block(&tb.body, gs, scope, errors),
+                        Trailing::Fn(sb) => self.f1_fn_sig_body(sb, gs, scope, errors),
+                    });
                 }
                 // #1645: its payload against the fields every instance shares -- AFTER
                 // the arguments are walked (#1692: a call's type is known only then).
@@ -16357,7 +16492,14 @@ impl<'a> TypeCheckCtx<'a> {
             // silently and the emitter emitted an undeclared `nova_self`
             // (CC-FAIL `use of undeclared identifier`). Honest diagnostic.
             ExprKind::SelfAccess => {
-                if self.current_recv_type.borrow().is_none() {
+                // D35: a static method has a type for visibility checks
+                // but no value on which to project a field or tuple element.
+                if self.current_recv_type.borrow().is_some() && !scope.contains_key("@") {
+                    errors.push(Diagnostic::new(
+                        "[E_SELF_OUTSIDE_METHOD] a static method has no receiver value. Pass a value explicitly or declare an instance method".to_string(),
+                        e.span,
+                    ));
+                } else if self.current_recv_type.borrow().is_none() {
                     errors.push(Diagnostic::new(
                         "[E_SELF_OUTSIDE_METHOD] `@` вне метода: шортхенд receiver'а                          (`@`/`@поле`) легален только внутри `fn T @метод` — в свободной                          функции receiver'а нет. Подсказка: объявите метод (`fn T @имя`),                          либо передайте значение параметром."
                             .to_string(),
@@ -17673,6 +17815,7 @@ impl<'a> TypeCheckCtx<'a> {
                 Ty::Tuple(items.iter().map(|i| Self::ty_from_resolved_vars(i, vars)).collect())
             }
             R::Array(inner) => Ty::Array(Box::new(Self::ty_from_resolved_vars(inner, vars))),
+            R::Readonly(inner) => Ty::Readonly(Box::new(Self::ty_from_resolved_vars(inner, vars))),
             R::Func { params, ret, effects, param_isolation, return_isolated, .. }
                 if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
                     && !return_isolated => Ty::Func {
@@ -17864,10 +18007,20 @@ impl<'a> TypeCheckCtx<'a> {
             generics: recv.generics.clone(),
             span: recv.span,
         });
-        let recv_pattern =
-            Self::ty_from_resolved_vars(&ResolvedType::from_type_ref(&recv_pattern_tr), &vars);
-        let concrete_recv =
-            Self::ty_from_resolved_vars(&ResolvedType::from_type_ref(peeled), &vars);
+        // A structural receiver may spell the same slice as []T or Vec[T].
+        // Unify the two spellings without changing Self or the declared return.
+        let lift_receiver = |ty: &TypeRef| {
+            let canonical;
+            let ty = if matches!(recv_pattern_tr, TypeRef::Array(..)) {
+                canonical = crate::const_fn_trampoline::canonicalize_array_to_vec(ty);
+                &canonical
+            } else {
+                ty
+            };
+            Self::ty_from_resolved_vars(&ResolvedType::from_type_ref(ty), &vars)
+        };
+        let recv_pattern = lift_receiver(&recv_pattern_tr);
+        let concrete_recv = lift_receiver(peeled);
         // Return template: pre-bind `Self` to the concrete receiver in TypeRef-land
         // (byte-parity with legacy), then lift carriers (+ method generics) to vars.
         let mut self_subst: HashMap<String, TypeRef> = HashMap::new();
@@ -18139,9 +18292,9 @@ impl<'a> TypeCheckCtx<'a> {
                     .map(|g| g.name.clone())
                     .zip(bargs.iter().cloned())
                     .collect();
-                return Some(crate::const_fn_trampoline::subst_type_ref_pub(&ret, &subst));
+                return Some(gen_result::project(&obj_ty, method, crate::const_fn_trampoline::subst_type_ref_pub(&ret, &subst)));
             }
-            return Some(ret);
+            return Some(gen_result::project(&obj_ty, method, ret));
         }
         None
     }
@@ -19563,6 +19716,7 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         compat: &[&&FnDecl],
         args: &[CallArg],
+        trailing: bool,
     ) -> Option<usize> {
         // Two-pass: collect (index, defaults_used) for every candidate that
         // still binds, THEN pick the minimum — a single pass that bails on
@@ -19571,7 +19725,7 @@ impl<'a> TypeCheckCtx<'a> {
         // better (fewer-defaults) one.
         let scored: Vec<(usize, usize)> = compat.iter().enumerate()
             .filter_map(|(i, c)| {
-                let bindings = crate::argbind::bind_call_args(&c.params, args).ok()?;
+                let bindings = crate::argbind::bind_call_args(Self::explicit_params(c, trailing), args).ok()?;
                 let defaults_used = bindings.iter()
                     .filter(|b| matches!(b, crate::argbind::ArgBinding::Default))
                     .count();
@@ -19610,7 +19764,7 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<bool> {
-        self.overload_applicability_with_subst(callee, args, gs, scope, None)
+        self.overload_applicability_with_subst(callee, args, gs, scope, None, false)
     }
 
     fn overload_applicability_with_subst(
@@ -19620,8 +19774,9 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         subst: Option<&HashMap<String, TypeRef>>,
+        trailing: bool,
     ) -> Option<bool> {
-        let bindings = crate::argbind::bind_call_args(&callee.params, args).ok()?;
+        let bindings = crate::argbind::bind_call_args(Self::explicit_params(callee, trailing), args).ok()?;
         let callee_gs = fn_generic_scope(callee);
         // #1451: a candidate is only being asked -- its `#coerce` verdicts must not
         // reach the channel (the chosen callee is checked again, definitely).
@@ -19713,11 +19868,11 @@ impl<'a> TypeCheckCtx<'a> {
         }))
     }
 
-    fn overload_set_match(&self, f: &FnDecl, args: &[CallArg], scope: &HashMap<String, TypeRef>)
+    fn overload_set_match(&self, f: &FnDecl, args: &[CallArg], scope: &HashMap<String, TypeRef>, trailing: bool)
         -> Option<bool>
     {
         if f.generics.is_empty() { return None; }
-        let bindings = crate::argbind::bind_call_args(&f.params, args).ok()?;
+        let bindings = crate::argbind::bind_call_args(Self::explicit_params(f, trailing), args).ok()?;
         let mut verdict = None;
         for (param, binding) in f.params.iter().zip(bindings) {
             let ai = match binding {
@@ -20072,7 +20227,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if !matches!(recv.kind, ReceiverKind::Instance) {
                     continue;
                 }
-                // Bare typevar receiver (`fn[T] T @m` / blanket `fn[I Bound] I @m`):
+                // Bare type parameter (`fn gen[T] @m` or `fn gen[Bound] @m`):
                 // recv_key IS a method-level generic param name → matches any receiver.
                 if f.generics.iter().any(|g| &g.name == recv_key) {
                     // №254 (221.1): mirror `resolve_prefix_generic_method_return`'s
@@ -20108,11 +20263,8 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     return true;
                 }
-                // Single-level slice typevar (`fn[T] []T @m`): matches only an array
-                // receiver (element binds T).
-                if recv_key.starts_with("[]")
-                    && f.generics.iter().any(|g| g.name == recv_key[2..])
-                    && matches!(peeled, TypeRef::Array(..) | TypeRef::FixedArray(..))
+                // Match all slice layers before binding the element parameter.
+                if f.slice_binding(peeled).is_some()
                 {
                     return true;
                 }
@@ -20442,78 +20594,75 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        // [M-samename-extension-method-recv-type-collision] (№92, channel-first
-        // fix per Plan 196 doctrine — owner/integrator correction 2026-07-25):
-        // `BoundCtx::infer_arg_ty` is a deliberately LIGHTWEIGHT, free-standing
-        // (no `&self`) receiver-type probe — its own doc calls it "best-effort"
-        // and it has NO arm for `ExprKind::Member` (field access), so a receiver
-        // written `holder.buf.method()` returned `None` here and this whole
-        // function (and the `resolved_callees` write below it feeds) never ran
-        // for that call site. `emit_c.rs`'s Plan 196.7 checker-span dispatch
-        // (`resolved_callees` → `fn_ret_by_span`) then had nothing to read and
-        // fell through to the codegen-side single-key `method_receivers`
-        // registry — LAST-WINS when ≥2 concrete receiver types register the
-        // same method name (`[]u8 consume @into_body()` + `BodyReader consume
-        // @into_body()`; confirmed live repro, not hypothetical — see the
-        // window brief / `docs/plans/wip/196.5-facet-c-map.md`). Fall back to
-        // the FULL `self.infer_expr_type` (this `TypeCheckCtx`'s own general
-        // expression-type inference, `&self` — it already resolves `Member`
-        // through the record-field schema, `self.types_get_for_file`/
-        // `subst_receiver_generics`, exactly what a field-access receiver
-        // needs) ONLY when the lightweight probe misses AND `obj` is
-        // SPECIFICALLY a field access (`ExprKind::Member`) — the narrow gap
-        // this fix targets. Deliberately NOT a blanket fallback for every
-        // shape `infer_arg_ty` returns `None` for: a first attempt (any-shape
-        // `.or_else`) additionally started resolving `ExprKind::Call`
-        // receivers (a chained mutable-`-> @`-return call,
-        // `inc(inc(&p,10),20)`-shape) — `self.infer_expr_type`'s `Call` arm
-        // and codegen's OWN (frozen, Plan 196.7-adjacent) chain-return
-        // inference for that exact shape disagree on value-vs-pointer for a
-        // `value` record's `Self`-return chain, producing a live regression
-        // (`d326_value_record_fluent.nv`'s fluent-mut chain: codegen emitted
-        // `(p2).x` — `.` on a `NovaValue_P1724Point*` POINTER local — CC-FAIL
-        // "did you mean to use '->'"). `ExprKind::Member` has no such frozen
-        // competing inference path (record-field access is a pure declared-
-        // type lookup, not a call-return channel), so this narrower gate
-        // fixes #92 with zero observed blast radius (mega-CU gate: 565→566
-        // PASS, 0 FAIL — see fix report) instead of the wider `.or_else` (1
-        // FAIL). Every call site `infer_arg_ty` already resolves — including
-        // EVERY other shape it returns `None` for that ISN'T `Member` — stays
-        // byte-identical (this fn `return`s early, same as before).
+        // D514: a static method of a tuple type is written on the types themselves.
+        if self.check_tuple_static_call(obj, method_name, args, explicit, gs, scope, span, call_id, errors) {
+            return;
+        }
+        // A field needs its declared type to disambiguate same-name
+        // extensions (#92). A method on a call result also needs overload
+        // checks (D84), even when the result only promises a protocol
+        // (D515). The emitter accounts for a fluent value record's pointer
+        // ABI when the checker has selected the next method (D326).
         let Some(recv_ty) = BoundCtx::infer_arg_ty(obj, scope).or_else(|| {
             if matches!(obj.kind, ExprKind::Member { .. }) {
                 self.infer_expr_type(obj, scope)
             } else {
-                // Registry 221.1 #1334: a receiver-mode pair (`fn T @m()` /
-                // `fn T consume @m()`) is resolved by the RECEIVER's shape (rule 3:
-                // a temporary takes the consuming form), and the commonest
-                // temporary -- a call result (`mk().take()`, `x.id().take()`) --
-                // is exactly what the lightweight probe misses. Without a verdict
-                // here codegen fell back to the first (copying) declaration.
-                // Gated to a type whose method HAS such a pair, a shape refused as
-                // a duplicate before #1334, so every other call site stays
-                // byte-identical (see the `Member`-only rationale above).
+                // #1334: resolve receiver-mode pairs on temporaries,
+                // including a consuming overload chosen for a call result.
                 self.infer_expr_type(obj, scope)
                     .or_else(|| self.generic_sum_ctor_owner(obj, scope))
                     .or_else(|| explicit.and_then(|_| self.infer_method_call_channel_type(obj, scope, gs)))
                     .or_else(|| self.chain_call_result(obj, scope, gs))
                     .filter(|t| {
-                        // A chained instance call also needs the D119 checks.
-                        // Preserve the existing dispatch for unrelated methods.
-                        let needs_check = Self::typeref_named_base(t)
+                        // D84/D515: validate a method on a call result just
+                        // as on a named local, including protocol projections.
+                        // D239: a free function may spell its result as
+                        // []T while the equivalent method returns Vec[T].
+                        let owner = match t.strip_modifiers() {
+                            TypeRef::Array(..) => Some("Vec"),
+                            _ => Self::typeref_named_base(t),
+                        };
+                        let needs_check = owner
                             .and_then(|n| self.method_overloads(n, method_name))
                             .is_some_and(|fs| fs.iter().any(|f| {
-                                !f.generics.is_empty() || !self.sig.method_visible_from(f, span.file_id)
+                                matches!(obj.kind, ExprKind::Call { .. })
+                                    || !f.generics.is_empty()
+                                    || !self.sig.method_visible_from(f, span.file_id)
                             }));
                         // #2479: call results must reach the fixed-array method gate.
-                        matches!(self.spell_through_aliases(t), TypeRef::FixedArray(..) | TypeRef::Pointer(..))
+                        // D514 and #2610 also dispatch on tuple and pointer results.
+                        matches!(
+                            self.spell_through_aliases(t),
+                            TypeRef::FixedArray(..) | TypeRef::Pointer(..) | TypeRef::Tuple(..)
+                        )
                             || self.blanket_method_names.contains_key(method_name)
                             || needs_check
                             || matches!(t, TypeRef::Named { path, .. } if path.len() == 1 && self.unknown_primitive_method(t, &path[0], method_name)) || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
             }
-        }) else { return; };
+        })
+            // D514: a call chained on a resolved tuple call has that call's result.
+            .or_else(|| match &obj.kind {
+                ExprKind::Call { .. } if obj.id.is_set() => self.tuple_call_results.borrow().get(&obj.id).cloned(),
+                _ => None,
+            })
+            .or_else(|| match &obj.kind {
+                ExprKind::TupleLit(elements) if elements.len() >= 2 => {
+                    if obj.id.is_set() {
+                        if let Some(rt) = self.resolved_types_buf.borrow().get(&obj.id).cloned() {
+                            if let Some(t) = Self::resolved_to_typeref(&rt, obj.span)
+                                .filter(|t| matches!(t, TypeRef::Tuple(..)))
+                            {
+                                return Some(t);
+                            }
+                        }
+                    }
+                    self.tuple_literal_receiver(obj, scope)
+                }
+                _ => None,
+            })
+        else { return; };
         // Plan 279 P31 (registry 221.1, D52): the receiver through its aliases.
         // A value of an alias type used to be looked up under the alias's own
         // name, which owns no method: the call took the "no such type" way out
@@ -20568,6 +20717,9 @@ impl<'a> TypeCheckCtx<'a> {
         let type_name: String = match rt {
             TypeRef::Named { path, .. } if path.len() == 1 => path[0].clone(),
             TypeRef::Array(_, _) | TypeRef::FixedArray(_, _, _) => "Vec".to_string(),
+            // D514: a tuple receiver is indexed by arity; the element types
+            // are matched structurally below.
+            TypeRef::Tuple(..) => tuple_receiver::tuple_receiver_key_of(rt).unwrap_or_default(),
             // [M-172.1-instance-complex-recv]: multi-segment path / generic / pointer receiver —
             // type_name extraction not implemented; overload/callee check skipped for these.
             // Covers: `a.b.method()` (path recv), `Vec[T]`-receiver in generic body (unnamed),
@@ -20634,7 +20786,7 @@ impl<'a> TypeCheckCtx<'a> {
                     format!(
                         "[E_TYPE_NOT_IN_SET] type `{}` is not a member of type-set `{}` — \
                          the method `{}` is a blanket bounded to that set \
-                         (`fn[T {}] T @{}`), so it exists but does not apply to this \
+                         (`fn gen[{}] @{}`), so it exists but does not apply to this \
                          receiver.\n  \
                          fix: convert first (`{} as <a member of {}>`), or use a method \
                          defined for `{}`.",
@@ -20678,7 +20830,7 @@ impl<'a> TypeCheckCtx<'a> {
                 format!(
                     "[E_UNKNOWN_METHOD] no method `{}` on primitive type `{}` — the \
                      receiver has no such instance method (checked: built-in primitive \
-                     methods, prelude/protocol methods, and any generic `fn[T] T @{}` \
+                     methods, prelude/protocol methods, and any generic `fn gen[T] @{}` \
                      blanket).\n  \
                      fix: check the method name for a typo, or `import` the stdlib module \
                      that provides it (e.g. `std.unicode` for char methods).",
@@ -20765,7 +20917,31 @@ impl<'a> TypeCheckCtx<'a> {
             .filter(|(n, _)| n == type_name)
             .map(|(_, m)| m);
         let direct = methods_of_recv.or_else(|| self.sig.method_table.get(type_name))
-            .and_then(|methods| methods.get(method_name));
+            .and_then(|methods| methods.get(method_name))
+            // D84 and D263: only a missing concrete method consults a
+            // structural family. The deepest pattern has precedence. Even
+            // a single method needs the result bindings from its arguments.
+            .or_else(|| {
+                (1..=rt.slice_depth()).rev().find_map(|depth| {
+                    let group = self.sig.method_table.get(&slice_receiver_key(depth))?.get(method_name)?;
+                    group.iter().any(|f| f.receiver.as_ref().is_some_and(|r|
+                        r.kind == ReceiverKind::Instance)).then_some(group)
+                })
+            });
+        // D514: of one arity's declarations only those whose element types
+        // match this receiver stay candidates. A declaration fixed by the
+        // entry's order would answer a call it does not fit.
+        let mut tuple_matched: Vec<&'a FnDecl> = Vec::new();
+        let mut tuple_refused: Option<&Vec<&'a FnDecl>> = None;
+        let direct = if let (TypeRef::Tuple(..), Some(overloads)) = (rt, direct) {
+            tuple_matched.extend(overloads.iter().copied()
+                .filter(|f| f.receiver.as_ref().is_some_and(|r| r.kind == ReceiverKind::Instance))
+                .filter(|f| self.sig.method_visible_from(f, span.file_id))
+                .filter(|f| tuple_receiver::tuple_receiver_subst(f, rt).is_some()));
+            if tuple_matched.is_empty() { tuple_refused = Some(overloads); None } else { Some(&tuple_matched) }
+        } else {
+            direct
+        };
         // #2550: bare receiver parameters are indexed under their own names.
         // Keep concrete methods and intrinsics ahead of the blanket fallback.
         let mut blankets = Vec::new();
@@ -20788,8 +20964,52 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
+        // Filter sibling blankets by required protocol methods before the
+        // receiver-mode tie-break. An iterable and its iterator can expose
+        // the same operation with different modes. Keep the original set
+        // if no witness can be proved here; the bound checker diagnoses it.
+        if blankets.len() > 1 {
+            let viable: Vec<_> = blankets.iter().copied().filter(|f| {
+                let Some(r) = &f.receiver else { return false; };
+                let Some(g) = f.generics.iter().find(|g| g.name == r.type_name) else { return false; };
+                g.bounds.iter().all(|bound| {
+                    let TypeRef::Named { path, .. } = bound else { return true; };
+                    let Some(td) = path.last().and_then(|n| self.types_get_for_file(n, f.span.file_id))
+                        else { return true; };
+                    let Some(required) = self.protocol_method_set(td, true, &mut HashSet::new())
+                        else { return true; };
+                    required.keys().all(|(name, arity)| {
+                        self.method_overloads(type_name, name).is_some_and(|group|
+                            group.iter().any(|m| m.params.len() == *arity))
+                    })
+                })
+            }).collect();
+            if !viable.is_empty() { blankets = viable; }
+        }
         let Some(overloads) = direct.or_else(|| (!blankets.is_empty()).then_some(&blankets)) else {
             if methods_of_recv.is_none() && !self.sig.method_table.contains_key(type_name) {
+                return;
+            }
+            // D514: the arity has the method, no declaration fits these elements.
+            if let Some(refused) = tuple_refused {
+                if refused.iter().all(|f| f.receiver.as_ref().is_some_and(|r| r.kind == ReceiverKind::Static)) {
+                    errors.push(Diagnostic::new(
+                        format!("[E_NO_MATCHING_OVERLOAD] `{method_name}` is a static tuple method. \
+                                 Call it on a tuple of types instead of a value"),
+                        span,
+                    ));
+                    return;
+                }
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_TUPLE_RECEIVER_MISMATCH] no method `{method_name}` accepts a receiver of \
+                         type `{received}`; declared for {}",
+                        refused.iter().map(|f| tuple_receiver::spell_receiver(f))
+                            .collect::<Vec<_>>().join(", "),
+                        received = render_type_ref(&recv_ty),
+                    ),
+                    span,
+                ));
                 return;
             }
             // #2506: sync methods still form a complete set for E7320.
@@ -20859,6 +21079,8 @@ impl<'a> TypeCheckCtx<'a> {
         };
         let visible = self.visible_call_methods(overloads, span);
         let overloads = visible.as_ref();
+        let rt_tuple = matches!(rt, TypeRef::Tuple(..)) && !overloads.is_empty()
+            && overloads.iter().all(|f| f.receiver.as_ref().and_then(|r| r.tuple_arity()).is_some());
         if overloads.is_empty() {
             errors.push(Diagnostic::new(
                 format!("[E_UNKNOWN_METHOD] no visible method `{method_name}` on type `{type_name}`"),
@@ -20900,14 +21122,26 @@ impl<'a> TypeCheckCtx<'a> {
         let mut compat_fns: Vec<&FnDecl> = Vec::new();
         // D66: bind both spellings before probing each overload and reuse the
         // same binding for the selected signature's argument diagnostics.
+        let tuple_substs: HashMap<crate::diag::Span, HashMap<String, TypeRef>> = if rt_tuple {
+            overloads.iter().filter_map(|f| {
+                Some((f.span, tuple_receiver::tuple_receiver_subst(f, rt)?))
+            })
+            .collect()
+        } else {
+            HashMap::new()
+        };
         let blanket_subst = |f: &FnDecl| {
+            if let Some(subst) = tuple_substs.get(&f.span) { return Some(subst.clone()); }
+            if let Some((element, ty)) = f.slice_binding(rt) {
+                return Some(HashMap::from([(element.name.clone(), ty.clone()), ("Self".into(), rt.clone())]));
+            }
             if blankets.is_empty() { return None; }
             let r = f.receiver.as_ref()?;
             Some(HashMap::from([(r.type_name.clone(), rt.clone()), ("Self".into(), rt.clone())]))
         };
         for f in overloads {
             let subst = blanket_subst(f);
-            match self.overload_applicability_with_subst(f, args, gs, scope, subst.as_ref()) {
+            match self.overload_applicability_with_subst(f, args, gs, scope, subst.as_ref(), false) {
                 Some(true) => {
                     any_arity = true;
                     compat_spans.push(f.span);
@@ -21015,7 +21249,32 @@ impl<'a> TypeCheckCtx<'a> {
         // Single-overload → codegen picks it regardless (c1). Multi-overload → record only
         // when EXACTLY ONE overload is type-compatible (the unambiguous choice); 0 or ≥2
         // compatible = error / genuine ambiguity → leave to codegen (no record).
-        let chosen_span = if overloads.len() == 1 {
+        // A direct implementation already supplies the operation that a
+        // delegate would first obtain from another receiver (D355, #254).
+        // Decide this before the mode axis, including for a temporary.
+        let own = (!blankets.is_empty() && compat_fns.len() > 1)
+            .then(|| direct_blanket_candidate(&compat_fns)).flatten();
+        let chosen_span = if let Some(own) = own {
+            Some(own)
+        } else if rt_tuple && !compat_fns.is_empty() {
+            // D355 for a tuple receiver: the declaration with the most fixed
+            // elements answers; a tie is refused, never settled by order.
+            match tuple_receiver::most_specific(&compat_fns) {
+                Some(f) => Some(f.span),
+                None => {
+                    errors.push(Diagnostic::new(
+                        format!("[E_TUPLE_RECEIVER_AMBIGUOUS] method `{method_name}` on a tuple receiver \
+                                 matches {} declarations equally well: {}. Fix an element type or \
+                                 remove one declaration",
+                            compat_fns.len(),
+                            compat_fns.iter().map(|f| tuple_receiver::spell_receiver(f)).collect::<Vec<_>>().join(", "),
+                        ),
+                        span,
+                    ));
+                    None
+                }
+            }
+        } else if overloads.len() == 1 {
             Some(overloads[0].span)
         } else if concrete_compat.len() == 1 {
             Some(concrete_compat[0])
@@ -21055,6 +21314,15 @@ impl<'a> TypeCheckCtx<'a> {
         };
         if let Some(sp) = chosen_span {
             self.resolved_callees.borrow_mut().insert(call_id, sp);
+            if let Some(subst) = tuple_substs.get(&sp) {
+                if let Some(f) = overloads.iter().find(|o| o.span == sp) {
+                    if let Some(error) = tuple_receiver::argument_error(f, subst, explicit) {
+                        errors.push(error);
+                        return;
+                    }
+                    self.record_tuple_call(call_id, obj, f, subst, args, explicit, gs, scope, span);
+                }
+            }
         }
         if any_arity && !any_compat {
             errors.push(Diagnostic::new(
@@ -21106,19 +21374,30 @@ impl<'a> TypeCheckCtx<'a> {
                 let mut subst = blanket_subst(f).or_else(|| {
                     f.receiver.as_ref().map(|r| build_recv_subst(r, recv_ty))
                 }).unwrap_or_default();
-                // D119: brackets bind method parameters independently of the receiver.
-                for (g, ty) in f.generics.iter().zip(explicit.unwrap_or_default()) {
+                // D119 and D514: an explicit list can bind a name used by a
+                // dependent tuple element. Do not silently override that element.
+                for (g, ty) in f.explicit_generics().iter().zip(explicit.unwrap_or_default()) {
                     subst.insert(g.name.clone(), ty.clone());
                 }
                 let callee_gs: GenericScope =
                     f.generics.iter().map(|g| (g.name.clone(), g.clone())).collect();
+                if f.has_gen_inputs() {
+                    if let Some(extra) = explicit.and_then(|ts| ts.get(f.explicit_generics().len())) {
+                        errors.push(extra_gen_argument(f, extra.span()));
+                        return;
+                    }
+                }
                 // #2556: a blanket receiver alone cannot determine a result
                 // such as U in T @select_value[U](value U) -> U. Publish the
                 // selected call's argument bindings even without a D88 seed.
-                let blanket_result = !blankets.is_empty() && any_compat && call_id.is_set()
-                    && f.generics.iter().any(|g| !subst.contains_key(&g.name))
-                    && f.return_type.as_ref().is_some_and(|ret| typeref_mentions_any(ret, &callee_gs));
-                if blanket_result {
+                // D514: a tuple receiver's result is published even when it names
+                // no parameter; codegen has no other source for it.
+                let blanket_result = any_compat && call_id.is_set()
+                    && f.return_type.as_ref().is_some_and(|ret| {
+                        !tuple_substs.is_empty() || ((!blankets.is_empty() || f.slice_element().is_some())
+                            && typeref_mentions_any(ret, &callee_gs))
+                    });
+                if f.has_gen_inputs() || blanket_result {
                     if let Ok(mapping) = crate::argbind::bind_call_args(&f.params, args) {
                         for (p, slot) in f.params.iter().zip(&mapping) {
                             let Some(arg) = slot.supplied(args) else { continue };
@@ -21658,6 +21937,19 @@ impl<'a> TypeCheckCtx<'a> {
         Some(normalized)
     }
 
+    fn explicit_params(f: &FnDecl, trailing: bool) -> &[Param] {
+        if trailing { f.params.split_last().map_or(&[], |(_, prefix)| prefix) } else { &f.params }
+    }
+
+    // BoundCtx checks unique declarations. For overloads the D102
+    // diagnostic belongs to the winner, never to a discarded candidate.
+    fn check_trailing_labels(f: &FnDecl, args: &[CallArg], errors: &mut Vec<Diagnostic>) {
+        let params = Self::explicit_params(f, true);
+        if let Ok(bindings) = crate::argbind::bind_call_args(params, args) {
+            BoundCtx::check_keyword_only(params, args, &bindings, &f.name, errors);
+        }
+    }
+
     fn f1_check_call(
         &self,
         func: &Expr,
@@ -21670,16 +21962,24 @@ impl<'a> TypeCheckCtx<'a> {
         call_id: crate::ast::ExprId,
         expected: Option<&TypeRef>,
     ) {
-        // D43, D102 «Взаимодействие»: the trailing form fills the LAST
-        // functional parameter. With the block named for that slot the call
-        // resolves and records its callee like its explicit twin; without a
-        // name for it the form stays unresolved here, as before, and
-        // `check_call_argbind` keeps judging the original form.
-        let normalized;
-        let args: &[CallArg] = match trailing.and_then(|t| self.trailing_named_args(func, args, t, scope)) {
-            Some(a) => { normalized = a; &normalized }
-            None if trailing.is_some() => return,
-            None => args,
+        // D43/D102: a unique function gives the final callback a name.
+        // Consume the trailing form exactly once, including in qualified
+        // calls with omitted defaults. In an overload family the winner
+        // determines that name, so bind only the explicit prefix for now.
+        let normalized = trailing.and_then(|t| self.trailing_named_args(func, args, t, scope));
+        let (args, trailing) = match (normalized.as_deref(), trailing) {
+            (Some(full), _) => (full, None),
+            (None, Some(t @ Trailing::Block(_))) => {
+                let ExprKind::Ident(name) = &func.unwrap_turbofish().kind else { return };
+                if scope.contains_key(name)
+                    || !self.sig.fn_decls.get(name).is_some_and(|fs| fs.len() > 1)
+                {
+                    return;
+                }
+                (args, Some(t))
+            }
+            (None, Some(_)) => return,
+            (None, None) => (args, None),
         };
         // [M-196.5 producer-A width fix, D310] Capture the explicit turbofish
         // type-args ALONGSIDE `base` — `producer=A` below (the free-fn/static-
@@ -21729,6 +22029,11 @@ impl<'a> TypeCheckCtx<'a> {
                 // (folder-CU bleed).
                 let visible = self.visible_free_fns(base.span, n);
                 match visible.as_deref() {
+                    Some([single]) if trailing.is_some() => {
+                        Self::check_trailing_labels(single, args, errors);
+                        self.resolved_callees.borrow_mut().insert(call_id, single.span);
+                        return;
+                    }
                     Some([single]) => single,
                     Some(multi) if !multi.is_empty() => {
                         // Plan 172.1 U.3.1: resolve free-fn overloads in the
@@ -21745,7 +22050,13 @@ impl<'a> TypeCheckCtx<'a> {
                         let mut compat: Vec<&&FnDecl> = Vec::new();
                         let mut any_arity = false;
                         for c in multi.iter() {
-                            match self.overload_applicability(c, args, gs, scope) {
+                            if trailing.is_some() && !c.params.last().is_some_and(|p|
+                                matches!(self.peel_func_shape_depth(&p.ty, 0),
+                                    Some(TypeRef::Func { params, .. }) if params.is_empty()))
+                            {
+                                continue;
+                            }
+                            match self.overload_applicability_with_subst(c, args, gs, scope, None, trailing.is_some()) {
                                 Some(true) => { any_arity = true; compat.push(c); }
                                 Some(false) => any_arity = true,
                                 None => {}
@@ -21753,7 +22064,7 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                         let mut set_matches = 0;
                         let before_sets = compat.len();
-                        compat.retain(|f| match self.overload_set_match(f, args, scope) {
+                        compat.retain(|f| match self.overload_set_match(f, args, scope, trailing.is_some()) {
                             Some(false) => false,
                             Some(true) => { set_matches += 1; true }
                             None => true,
@@ -21812,10 +22123,11 @@ impl<'a> TypeCheckCtx<'a> {
                         // candidate among the ≥2 (see [M-196-freefn-arity-overload-default-
                         // ret-mismatch] fix above) — a genuine same-arity/-category tie
                         // (D84 axis 2) still defers, unchanged.
+                        let before_choice = errors.len();
                         let chosen_opt: Option<&&FnDecl> = match compat.len() {
                             0 => None,
                             1 => Some(compat[0]),
-                            _ => self.pick_no_default_overload(&compat, args).map(|i| compat[i])
+                            _ => self.pick_no_default_overload(&compat, args, trailing.is_some()).map(|i| compat[i])
                                 .or_else(|| {
                                     // №309/№317: free-fn mode-axis tiebreak (no
                                     // receiver — `narrow_by_param_mode`'s mode-only
@@ -21868,7 +22180,19 @@ impl<'a> TypeCheckCtx<'a> {
                                     }
                                 }),
                         };
+                        if trailing.is_some() && chosen_opt.is_none() && compat.len() > 1
+                            && errors.len() == before_choice
+                        {
+                            let candidates = compat.iter().map(|f| mode_axis_candidate_desc(f))
+                                .collect::<Vec<_>>().join("; ");
+                            errors.push(Diagnostic::new(format!(
+                                "[E_OVERLOAD_AMBIGUOUS] ambiguous trailing block call to `{n}`. Candidates: {candidates}. Use a cast or explicit type arguments."),
+                                func.span));
+                        }
                         if let Some(chosen) = chosen_opt {
+                            if trailing.is_some() {
+                                Self::check_trailing_labels(chosen, args, errors);
+                            }
                             self.resolved_callees.borrow_mut().insert(call_id, chosen.span);
                             if call_id.is_set() {
                                 if let Some(ret_ty) = &chosen.return_type {
@@ -22385,6 +22709,12 @@ impl<'a> TypeCheckCtx<'a> {
         // emitted the lambda body with a `Nova_T*` C return (CC-FAIL,
         // d30_closure_return_generic.nv). Capture the producer-A unify subst here so
         // the arg-loop can substitute the CONCRETE instance types instead.
+        if let Some(extra) = explicit_type_args.and_then(|ts| ts.get(callee.explicit_generics().len())) {
+            if callee.has_gen_inputs() {
+                errors.push(extra_gen_argument(callee, extra.span()));
+                return;
+            }
+        }
         let mapping = crate::argbind::bind_call_args(&callee.params, args);
         let mut arg_subst: Option<HashMap<String, TypeRef>> = None;
         // Plan 172.1 §0 (call-return type channel): annotate the CALL expr's type from
@@ -22399,7 +22729,10 @@ impl<'a> TypeCheckCtx<'a> {
                 inferred = self.expression_body_result(callee, None);
                 inferred.as_ref()
             };
-            if let Some(ret_ty) = result {
+            // Inference comes first (#2614). D514 still ties repeated
+            // input types when the unit result is implicit.
+            let unit = TypeRef::Unit(callee.span);
+            if let Some(ret_ty) = result.or_else(|| callee.has_gen_inputs().then_some(&unit)) {
                 let callee_gs_inner = fn_generic_scope(callee);
                 // Plan 196.5 producers-widen (Class-2): split out as a named bool —
                 // reused below so the generic-subst arm (formerly `else if`, now an
@@ -22567,7 +22900,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // contract). `fp_seeded` substitutes what's ALREADY bound from the
                     // pass above so a multi-param closure whose OTHER params depend on
                     // an already-resolved generic still seeds correctly.
-                    for (p, binding) in callee.params.iter().zip(mapping.iter().flatten()) {
+                    for (i, (p, binding)) in callee.params.iter().zip(mapping.iter().flatten()).enumerate() {
                         let Some(a) = binding.supplied(args) else { continue };
                         let TypeRef::Func { params: fpp, return_type: Some(fr), .. } = &p.ty else {
                             continue;
@@ -22579,9 +22912,16 @@ impl<'a> TypeCheckCtx<'a> {
                             .iter()
                             .map(|t| crate::const_fn_trampoline::subst_type_ref_pub(t, &subst))
                             .collect();
-                        if let Some(body_ty) = self.closure_arg_return_peek(
+                        // The synthetic closure has no ExprId. Its checked
+                        // exits belong to the final parameter of this call.
+                        let checked = if normalized.is_some() && i + 1 == callee.params.len() {
+                            self.trailing_results.borrow().get(&call_id).cloned()
+                        } else {
+                            None
+                        };
+                        if let Some(body_ty) = checked.or_else(|| self.closure_arg_return_peek(
                             &fp_seeded, a.expr(), scope, &callee_gs_inner,
-                        ) {
+                        )) {
                             let _ = crate::const_fn_trampoline::unify_type(
                                 fr, &body_ty, &callee_gs_inner, &mut subst,
                             );
@@ -22597,8 +22937,8 @@ impl<'a> TypeCheckCtx<'a> {
                     // call, e.g. `d310_twice(a)`) leaves the unify result
                     // untouched — unchanged legacy behavior for that path.
                     if let Some(tas) = explicit_type_args {
-                        if tas.len() == callee.generics.len() {
-                            for (g, ta) in callee.generics.iter().zip(tas.iter()) {
+                        if tas.len() == callee.explicit_generics().len() || callee.has_gen_inputs() {
+                            for (g, ta) in callee.explicit_generics().iter().zip(tas.iter()) {
                                 subst.insert(g.name.clone(), ta.clone());
                             }
                         }
@@ -22623,6 +22963,14 @@ impl<'a> TypeCheckCtx<'a> {
                                 && !typeref_mentions_any(&concrete, gs)
                             {
                                 let rt = ResolvedType::from_type_ref(&concrete);
+                                self.resolved_types_buf.borrow_mut().insert(call_id, rt);
+                            } else if self.gen_exits.borrow().is_some()
+                                && callee_gs_inner.keys().all(|n| subst.contains_key(n))
+                            {
+                                // D515: the producer can forward a call specialized
+                                // with its own parameters. Keep those parameters
+                                // symbolic in the public checker's exit type.
+                                let rt = Self::mark_type_params(ResolvedType::from_type_ref(&concrete), gs);
                                 self.resolved_types_buf.borrow_mut().insert(call_id, rt);
                             }
                         }
@@ -22709,7 +23057,7 @@ impl<'a> TypeCheckCtx<'a> {
         // complete turbofish. Type parameters are left to the ordinary
         // substitution above — a row is not a type.
         let row_subst: Option<HashMap<String, TypeRef>> = match explicit_type_args {
-            Some(tas) if tas.len() == callee.generics.len() => {
+            Some(tas) if tas.len() == callee.explicit_generics().len() => {
                 let m: HashMap<String, TypeRef> = callee
                     .generics
                     .iter()
@@ -23167,6 +23515,11 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         let inferred = self.infer_expr_type(obj, scope);
+        if self.has_gen_requirements && inferred.as_ref().is_some_and(|ty|
+            self.check_gen_member(ty, name, span, is_call_func, errors))
+        {
+            return;
+        }
         // #2535: a sum has no fields of its payload. As in #1456, use
         // the checker channel for receivers not typed by local inference.
         if !is_call_func {
@@ -23224,6 +23577,24 @@ impl<'a> TypeCheckCtx<'a> {
         // Plan 172.1 U.4.4 generic-Member: capture the receiver's type-args (`recv_type_args`)
         // so a generic field's type can be substituted before the channel gate (see the hook
         // at the field-found site below). `[]` for a non-generic receiver → no substitution.
+        // D514: a tuple has no fields. Its methods are the tuple-receiver
+        // declarations of its arity and any blanket; which declaration answers
+        // is matched by element types in `check_instance_overload`.
+        if let TypeRef::Tuple(..) = &obj_tr {
+            if is_call_func {
+                let key = tuple_receiver::tuple_receiver_key_of(&obj_tr).unwrap_or_default();
+                let known = self.sig.method_table.get(&key).is_some_and(|m| m.contains_key(name))
+                    || self.blanket_method_names.contains_key(name);
+                if !known {
+                    errors.push(Diagnostic::new(
+                        format!("[E7320] no field or method `{name}` on a tuple value. A tuple has no \
+                                 fields; its elements are read by position with `.0`, `.1`, …"),
+                        span,
+                    ));
+                }
+            }
+            return;
+        }
         let TypeRef::Named { path, generics: recv_type_args, span: obj_tr_span } = &obj_tr else { return; };
         let Some(tname) = path.last() else { return; };
         // Plan 152.1 Ф.4 (D249): str's bare length / codepoint-access / byte-access
@@ -23539,29 +23910,11 @@ impl<'a> TypeCheckCtx<'a> {
                 } else {
                     false
                 };
-                // [M-vec-ext-method-untyped-let-breaks-chain-dispatch]: a THIRD slice
-                // method-registration convention, sibling to the two above — a
-                // PREFIX-GENERIC slice-extension method (`fn[T] []T @method(...)`, the
-                // pervasive std/user idiom, e.g. `vec_seq.nv`'s own `@map[U]`/`@filter`/
-                // `@fold[Acc]`) registers in `method_table` under the LITERAL key
-                // "[]T" — the DECLARATION's own generic param name, not a concrete
-                // element name — so neither the bare `t_provides_method(tname, name)`
-                // ("Vec" key) NOR `slice_elem_has_method` ("[]<concrete-elem>" key,
-                // built for `fn []str @join`-style CONCRETE receivers) above finds it.
-                // A receiver that reaches THIS branch as `Named{"Vec", [elem]}` is
-                // reconstructed from the CHANNEL — an unannotated `ro x = v.map(f)`
-                // binding materializes its type via `ResolvedType::from_type_ref`'s
-                // D239 canonicalization (`[]T` → `Named{Vec,[T]}`, see `f1_stmt`'s
-                // `chain_ty`) — a genuine `TypeRef::Array` receiver (e.g. a DIRECT
-                // annotation `ro x []int = ...`) never reaches here at all (bails at
-                // the `TypeRef::Named` destructure above), so this gap fired ONLY for
-                // the channel-sourced shape: any subsequent extension-method call on
-                // such an unannotated binding (`x.filter(...)`) fell straight through
-                // to the false [E7320] below. Reuse `prefix_generic_method_exists`
-                // (the existing tested existence-check for exactly this receiver
-                // class, Plan 177 Ф.3 — 0 false-positives across a 707K-call corpus)
-                // by reconstructing the `TypeRef::Array` shape it expects from the
-                // single concrete element carried in `recv_type_args`.
+                // [M-vec-ext-method-untyped-let-breaks-chain-dispatch]
+                // D239 normalizes an inferred result such as v.map(f) to Vec[U].
+                // D514 registers extensions such as fn []gen[T] @fold[A] under
+                // the key for their slice depth. Rebuild the array shape before
+                // matching the declaration and binding its element parameter.
                 let prefix_generic_slice_method = tname == "Vec"
                     && recv_type_args.len() == 1
                     && self.prefix_generic_method_exists(
@@ -24011,7 +24364,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// Plan 126 (D230) Ф.4: bridge TypeCheckCtx → auto_derive::DeriveQuery.
     /// Allows synthesize_method to query type registry and method coverage
     /// without coupling auto_derive module к full type-checker structure.
-    fn as_derive_query(&'a self) -> AutoDeriveQueryBridge<'a> {
+    fn as_derive_query(&self) -> AutoDeriveQueryBridge<'_, 'a> {
         AutoDeriveQueryBridge { ctx: self }
     }
 
@@ -24227,34 +24580,7 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 164 Ф.1: build a generic substitution map from the impl-spec
             // args, e.g. "Next[U]" → {"T": "U"} (proto param → impl arg).
             // Used in check_signature_match_with_subst below.
-            let proto_arg_subst: Vec<(String, String)> = {
-                let args_text = impl_spec_args_text(proto_name);
-                if args_text.is_empty() || proto_decl.generics.is_empty() {
-                    vec![]
-                } else {
-                    // Strip outer `[` and `]` and split by `,` at depth 0.
-                    let inner = &args_text[1..args_text.len().saturating_sub(1)];
-                    let mut parts: Vec<String> = Vec::new();
-                    let mut depth = 0usize;
-                    let mut cur = String::new();
-                    for ch in inner.chars() {
-                        match ch {
-                            '[' | '(' => { depth += 1; cur.push(ch); }
-                            ']' | ')' => { depth -= 1; cur.push(ch); }
-                            ',' if depth == 0 => {
-                                parts.push(cur.trim().to_string());
-                                cur = String::new();
-                            }
-                            _ => { cur.push(ch); }
-                        }
-                    }
-                    if !cur.trim().is_empty() { parts.push(cur.trim().to_string()); }
-                    proto_decl.generics.iter()
-                        .zip(parts.iter())
-                        .map(|(gp, arg)| (gp.name.clone(), arg.clone()))
-                        .collect()
-                }
-            };
+            let proto_arg_subst = impl_substitution(proto_name, proto_decl);
             let is_auto_derivable =
                 crate::protocols::auto_derive::is_builtin_protocol(proto_base);
             let mut auto_derive_errors: Vec<crate::protocols::auto_derive::DeriveError> = Vec::new();
@@ -24269,7 +24595,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // Compare signature. Find T's fn for method name.
                     if let Some(t_method) = self.find_method_decl(&td.name, &m.name) {
                         self.note_lock_slot_implementation(m, t_method.span);
-                        if let Some(reason) = check_signature_match_with_subst(t_method, m, &proto_arg_subst) {
+                        if let Some(reason) = check_signature_match_with_subst(self.sig.declared_method(t_method), m, &proto_arg_subst) {
                             wrong_sig.push((
                                 m.name.clone(),
                                 render_method_sig(&m.name, &m.params, &m.return_type),
@@ -24446,33 +24772,7 @@ impl<'a> TypeCheckCtx<'a> {
             };
             // Plan 164 Ф.1: build a generic substitution map from the impl-spec args,
             // e.g. "Next[U]" → {"T": "U"} (proto generic param → impl type arg name).
-            let proto_arg_subst: Vec<(String, String)> = {
-                let args_text = impl_spec_args_text(proto_name);
-                if args_text.is_empty() || proto_decl.generics.is_empty() {
-                    vec![]
-                } else {
-                    let inner = &args_text[1..args_text.len().saturating_sub(1)];
-                    let mut parts: Vec<String> = Vec::new();
-                    let mut depth = 0usize;
-                    let mut cur = String::new();
-                    for ch in inner.chars() {
-                        match ch {
-                            '[' | '(' => { depth += 1; cur.push(ch); }
-                            ']' | ')' => { depth -= 1; cur.push(ch); }
-                            ',' if depth == 0 => {
-                                parts.push(cur.trim().to_string());
-                                cur = String::new();
-                            }
-                            _ => { cur.push(ch); }
-                        }
-                    }
-                    if !cur.trim().is_empty() { parts.push(cur.trim().to_string()); }
-                    proto_decl.generics.iter()
-                        .zip(parts.iter())
-                        .map(|(gp, arg)| (gp.name.clone(), arg.clone()))
-                        .collect()
-                }
-            };
+            let proto_arg_subst = impl_substitution(proto_name, proto_decl);
             // `@m` must be one of P's declared methods.
             let proto_method = match proto_methods.iter().find(|m| m.name == fd.name) {
                 Some(m) => m,
@@ -24495,7 +24795,7 @@ impl<'a> TypeCheckCtx<'a> {
             };
             // Signature: params + return type, modulo `Self` ↔ T and generic subst.
             self.note_lock_slot_implementation(proto_method, fd.span);
-            if let Some(reason) = check_signature_match_with_subst(fd, proto_method, &proto_arg_subst) {
+            if let Some(reason) = check_signature_match_with_subst(self.sig.declared_method(fd), proto_method, &proto_arg_subst) {
                 errors.push(Diagnostic::new(
                     format!(
                         "[E_IMPL_SIGNATURE_MISMATCH] method `{} @{}` has `#impl({})` but its \
@@ -29410,7 +29710,7 @@ impl<'a> TypeCheckCtx<'a> {
             let found = self
                 .method_overloads(type_name, &req.name)
                 .map(|fns| fns.iter().any(|f| {
-                    let matched = structural_method_matches(f, req, concrete, protocol_args);
+                    let matched = structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args);
                     if matched {
                         self.note_lock_slot_implementation(req, f.span);
                     }
@@ -29865,6 +30165,11 @@ impl<'a> TypeCheckCtx<'a> {
         expr: &Expr,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<TypeRef> {
+        if !self.gen_method_results.is_empty() {
+            if let Some(rt) = self.gen_method_results.get(&expr.id) {
+                return Self::resolved_to_typeref_tp(rt, expr.span);
+            }
+        }
         match &expr.kind {
             ExprKind::Select { .. } => Some(TypeRef::Unit(expr.span)),
             ExprKind::Loop { .. } => {
@@ -30483,7 +30788,7 @@ impl<'a> TypeCheckCtx<'a> {
                             && (self.is_known_type(tn) || Self::is_primitive_type_name(tn))
                         {
                             if let Some(f) = self.method_overloads(tn, method_bare)
-                                .and_then(|fs| fs.iter().find(|f| self.sig.method_visible_from(f, expr.span.file_id)))
+                                .and_then(|fs| fs.iter().find(|f| self.sig.method_visible_at(f, expr.span)))
                             {
                                 if let Some(recv) = &f.receiver {
                                     let recv_ty = recv.receiver_ty.clone().unwrap_or_else(|| {
@@ -31441,7 +31746,7 @@ impl<'a> TypeCheckCtx<'a> {
             // byte-compat), so a record-element literal (`[D373Score{…}]`) has NO buf entry —
             // yet the SCOPE needs the binding type (`mut scores = [Rec{…}]` → `[]Rec`), or the
             // checker cannot resolve prefix-generic methods on it (`scores.sort_of()`,
-            // `fn[T Compare] []T @sort_of`) and codegen panics [P67-LEGACY]. Infer the element
+            // `fn []gen[T Compare] @sort_of`) and codegen panics [P67-LEGACY]. Infer the element
             // from the FIRST Item when it resolves to a CONCRETE single-segment non-generic
             // Named type declared in `self.types` (record/sum/newtype — same conservatism as
             // `resolve_prefix_generic_method_return`'s receiver guard). Scope-only knowledge:
@@ -31458,6 +31763,12 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => None,
                 })?;
                 let elem_tr = self.infer_expr_type(first_item, scope)?;
+                // D514: retain the type of an inferred nested slice. Losing
+                // this layer also loses the local receiver and silently skips
+                // checking explicit method arguments against their inputs.
+                if elem_tr.slice_inner().is_some() && !matches!(elem_tr, TypeRef::FixedArray(..)) {
+                    return Some(TypeRef::Array(Box::new(elem_tr), expr.span));
+                }
                 if let TypeRef::Named { path, generics, .. } = &elem_tr {
                     if path.len() == 1
                         && generics.is_empty()
@@ -32680,7 +32991,7 @@ impl<'a> TypeCheckCtx<'a> {
                 other if typeref_mentions_any(other, &Self::self_only_gs()) => continue,
                 other => other.clone(),
             };
-            return Some(ret);
+            return Some(gen_result::project(peeled, method, ret));
         }
         None
     }
@@ -32696,17 +33007,14 @@ impl<'a> TypeCheckCtx<'a> {
         )).collect()
     }
 
-    /// Plan 172.1 D145/D282: prefix-generic receiver fallback for
-    /// [`resolve_instance_method_return`].  Called when no concrete-type overload
-    /// is registered under the caller's `type_name`.  Scans `method_table` for a
-    /// **prefix-generic receiver** declaration:
+    /// D145, D282 and D514 fallback for [`resolve_instance_method_return`]
+    /// when there is no overload on the concrete type.
     ///
-    /// - Bare typevar: `fn[T] T @method` — recv_key IS the typevar name. Any
-    ///   concrete receiver type matches; T binds to `peeled`.
-    /// - Single-level slice typevar: `fn[T] []T @method` — recv_key == "[]T".
-    ///   Concrete receiver must be `TypeRef::Array`; T binds to the element type.
-    /// - Blanket-protocol: `fn[I Proto[T]] I mut @method` — also matched by the
-    ///   bare-typevar arm (bound checking is deferred to the full type-checker).
+    /// - `fn gen[T] @method` binds T to the receiver.
+    /// - `fn []gen[T] @method` binds T to the element of an array or Vec.
+    ///   Each additional slice layer peels one more element type.
+    /// - `fn gen[Proto[T]] mut @method` binds an anonymous receiver.
+    ///   The full checker verifies its protocol constraint.
     ///
     /// Returns `None` if no matching declaration is found or the return type still
     /// mentions an unbound method-level generic after substitution.
@@ -32806,25 +33114,8 @@ impl<'a> TypeCheckCtx<'a> {
                 if f.generics.iter().any(|g| &g.name == recv_key) {
                     // Bare typevar receiver (`fn[T] T @m` or `fn[I Bound] I @m`).
                     (recv_key.clone(), peeled.clone())
-                } else if recv_key.starts_with("[]")
-                    && f.generics.iter().any(|g| g.name == &recv_key[2..])
-                {
-                    // Single-level slice typevar: `fn[T] []T @m`. Plan 221.1
-                    // №111: `Vec[X]` (explicit generic spelling, `peeled_ok`
-                    // above already restricted it to a single CONCRETE
-                    // type-arg) binds the SAME typevar from its sole generic
-                    // arg — `[]X` and `Vec[X]` are one receiver shape (D239).
-                    match peeled {
-                        TypeRef::Array(inner, _) => {
-                            (recv_key[2..].to_string(), (**inner).clone())
-                        }
-                        TypeRef::Named { path, generics, .. }
-                            if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 =>
-                        {
-                            (recv_key[2..].to_string(), generics[0].clone())
-                        }
-                        _ => continue,
-                    }
+                } else if let Some((g, element)) = f.slice_binding(peeled) {
+                    (g.name.clone(), element.clone())
                 } else {
                     continue;
                 };
@@ -33723,22 +34014,12 @@ impl<'a> TypeCheckCtx<'a> {
             // shape this fix targets (`[]T @map[U]`-style, vec_seq.nv):
             // `peeled` must be a genuine `Array`/`FixedArray`, and the
             // candidate's recv_key must be the LITERAL "[]<typevar>" form.
-            None if matches!(peeled, TypeRef::Array(_, _) | TypeRef::FixedArray(_, _, _)) => {
-                self.sig.method_table.iter().find_map(|(recv_key, methods)| {
-                    let overloads = methods.get(method)?;
-                    let [cand] = overloads.as_slice() else { return None };
-                    let crecv = cand.receiver.as_ref()?;
-                    if !matches!(crecv.kind, ReceiverKind::Instance) {
-                        return None;
-                    }
-                    if recv_key.starts_with("[]")
-                        && cand.generics.iter().any(|g| g.name == recv_key[2..])
-                    {
-                        Some(*cand)
-                    } else {
-                        None
-                    }
-                })?
+            None if peeled.slice_inner().is_some() => {
+                let overloads = (1..=peeled.slice_depth()).rev().find_map(|depth| {
+                    self.sig.method_table.get(&slice_receiver_key(depth))?.get(method)
+                })?;
+                let [cand] = overloads.as_slice() else { return None };
+                *cand
             }
             None => return None,
         };
@@ -36565,8 +36846,9 @@ fn check_protocol_embeds(
     module: &Module,
     sig_table: Option<&crate::imports::ModuleSigTable>,
     errors: &mut Vec<Diagnostic>,
-) {
+) -> HashSet<Span> {
     use std::collections::{HashMap, HashSet};
+    let mut unknown_embeds = HashSet::new();
     // Collect protocol declarations + map of all type names → kind hint.
     let mut proto_map: HashMap<String, (&Vec<EffectMethod>, &Vec<TypeRef>, Span)> = HashMap::new();
     let mut type_kinds: HashMap<String, &'static str> = HashMap::new();
@@ -36628,6 +36910,7 @@ fn check_protocol_embeds(
                         .map(|st| !st.find_type_modules(emb_name).is_empty())
                         .unwrap_or(false);
                     if !known_via_sig_table {
+                        unknown_embeds.insert(*emb_span);
                         errors.push(Diagnostic::new(
                             format!(
                                 "[E_PROTOCOL_EMBED_UNKNOWN] unknown type `{}` in \
@@ -36691,7 +36974,8 @@ fn check_protocol_embeds(
             for emb in embeds.iter() {
                 if let TypeRef::Named { path: p, .. } = emb {
                     if let Some(n) = p.last() {
-                        if proto_map.contains_key(n) {
+                        // Direct self-edges already have an error at the use site.
+                        if n != node && proto_map.contains_key(n) {
                             dfs_cycle(n, proto_map, color, path, errors);
                         }
                     }
@@ -36774,6 +37058,40 @@ fn check_protocol_embeds(
                 ));
             }
         }
+    }
+    unknown_embeds
+}
+
+#[cfg(test)]
+mod signature_diagnostic_tests {
+    // Two independent diagnostics can share a source line. A Nova line
+    // marker can name just one, so check both source spans here.
+    fn errors(src: &str) -> Vec<(String, String)> {
+        let mut module = crate::parser::parse(src).expect("valid declaration syntax");
+        crate::number_exprs::number_exprs(&mut module);
+        let errors = super::check_module(&module).err().expect("invalid signature");
+        errors.into_iter().map(|d| {
+            let code = d.message.split_whitespace().next().unwrap_or_default();
+            (code.to_owned(), src[d.span.start..d.span.end].to_owned())
+        }).collect()
+    }
+
+    #[test]
+    fn keep_unknown_arguments_of_a_missing_embedded_protocol() {
+        let got = errors("type Derived protocol { use UnknownParent[Missing] }\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].0, "[E_PROTOCOL_EMBED_UNKNOWN]");
+        assert!(got[0].1.starts_with("UnknownParent"));
+        assert_eq!(got[1], ("[E_UNKNOWN_TYPE]".into(), "Missing".into()));
+    }
+
+    #[test]
+    fn only_recover_the_missing_receiver_name() {
+        let got = errors("fn []T @convert(other NoRecord) -> []T => @\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].0, "[E_UNDECLARED_TYPEVAR_IN_RECEIVER]");
+        assert!(got[0].1.contains("[]T"));
+        assert_eq!(got[1], ("[E_UNKNOWN_TYPE]".into(), "NoRecord".into()));
     }
 }
 
@@ -37054,6 +37372,13 @@ fn check_generic_bound_declarations(
                 }
             }
             Item::Type(t) => {
+                if let TypeDeclKind::Protocol { methods, .. } = &t.kind {
+                    for method in methods.iter().filter(|m| m.items_builder.is_some()) {
+                        if let Some(bound) = method.return_type.as_ref().and_then(TypeRef::gen_result_bound) {
+                            check_bound(bound, errors);
+                        }
+                    }
+                }
                 for g in &t.generics {
                     for b in &g.bounds {
                         check_bound(b, errors);
@@ -37309,7 +37634,7 @@ struct PendingBounds<'a> {
     id: crate::ast::ExprId,
     span: Span,
     bindings: HashMap<String, TypeRef>,
-    operands: Vec<(String, crate::ast::ExprId)>,
+    operands: Vec<(&'a TypeRef, crate::ast::ExprId)>,
     scope: GenericScope,
 }
 
@@ -37394,8 +37719,11 @@ fn missing_fn_result(body: &FnBody, unit_ok: bool) -> Option<Span> {
 /// проверки "type T satisfies protocol P".
 struct BoundCtx<'a, 'sig> {
     module: &'a Module,
+    gen_method_results: std::cell::RefCell<HashMap<ExprId, ResolvedType>>,
+    gen_blankets: HashMap<String, Vec<&'a FnDecl>>,
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
+    trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
@@ -37793,7 +38121,17 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
         }
 
-        BoundCtx { module, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        let mut gen_blankets: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+        for (receiver, methods) in sig.iter_types() {
+            for (method, overloads) in methods {
+                for &f in overloads {
+                    if f.has_gen_inputs() && f.generics.iter().any(|g| &g.name == receiver) {
+                        gen_blankets.entry(method.clone()).or_default().push(f);
+                    }
+                }
+            }
+        }
+        BoundCtx { module, gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -37909,8 +38247,28 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                         TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) => {
                             self.check_typeref_bounds(inner, errors);
                         }
-                        TypeDeclKind::Protocol { .. }
-                        | TypeDeclKind::Effect(_)
+                        TypeDeclKind::Protocol { methods, .. } => {
+                            // D516: the builder contract has already selected one finish.
+                            // Validate its result through D72 without replacing the opaque
+                            // signature or synthesizing a protocol box.
+                            for m in methods {
+                                let Some(attr) = &m.items_builder else { continue };
+                                let Some(bound) = m.return_type.as_ref().and_then(TypeRef::gen_result_bound)
+                                    else { continue };
+                                let Some(ret) = self.sig.method_table.get(&attr.name)
+                                    .and_then(|methods| methods.get("finish"))
+                                    .and_then(|fs| fs.first()).and_then(|f| f.return_type.as_ref())
+                                    else { continue };
+                                let concrete = match ret {
+                                    TypeRef::Named { path, span, .. } if path.as_slice() == ["Self"] =>
+                                        TypeRef::Named { path: vec![attr.name.clone()], generics: vec![], span: *span },
+                                    _ => ret.clone(),
+                                };
+                                self.check_satisfaction(&concrete, bound, "R",
+                                    &format!("{}.{}", t.name, m.name), attr.span, errors);
+                            }
+                        }
+                        TypeDeclKind::Effect(_)
                         | TypeDeclKind::TypeSet(_)
                         | TypeDeclKind::Opaque => {}
                     }
@@ -38011,7 +38369,18 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     // эта форма оставалась дырой после того, как инлайн-форму закрыли.
                     let inferred = d.ty.clone()
                         .or_else(|| Self::infer_arg_ty(&d.value, scope))
-                        .or_else(|| self.call_return_ty(&d.value));
+                        .or_else(|| self.call_return_ty(&d.value))
+                        // D514: a tuple binding, element by element, so a
+                        // method on it can be checked against its bounds.
+                        .or_else(|| match &d.value.kind {
+                            ExprKind::TupleLit(elements) if elements.len() >= 2 => {
+                                let types = elements.iter().map(|e|
+                                    Self::infer_arg_ty(e, scope).or_else(|| self.call_return_ty(e)))
+                                    .collect::<Option<Vec<_>>>()?;
+                                Some(TypeRef::Tuple(types, d.value.span))
+                            }
+                            _ => None,
+                        });
                     match inferred {
                         Some(t) => { scope.insert(name, t); }
                         // #1657: still a local -- it hides an outer binding of the
@@ -38573,6 +38942,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
             return;
         };
+        if spec_methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some()) {
+            errors.push(gen_result::invalid(span,
+                "a protocol literal cannot supply a statically specialized result. Implement the method on a concrete receiver"));
+            return;
+        }
         // Plan 279 P31: a literal of a GENERIC protocol is the one value this
         // compiler cannot lower (see `generic_protocol_value_diag`): the box of
         // `protocol Src[int] { ... }` is named without its arguments and a member
@@ -39025,6 +39399,37 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// #2487: D102 binding determines both applicability and the operand
     /// for each D72 constraint. Keep a unique best candidate only, as in
     /// pick_no_default_overload. The full resolver owns ambiguous calls.
+    /// Trailing blocks supply the last callback separately from the
+    /// positional and named arguments checked by bind_call_args.
+    fn bindable_params<'f>(f: &'f FnDecl, call: &Expr) -> &'f [Param] {
+        let trailing = matches!(call.kind, ExprKind::Call { trailing: Some(_), .. });
+        match f.params.split_last() {
+            Some((last, rest)) if trailing && matches!(last.ty, TypeRef::Func { .. }) => rest,
+            _ => &f.params,
+        }
+    }
+
+    /// Without a unique resolution, only reject an explicit argument
+    /// beyond every visible, bindable overload. A non-slice alternative
+    /// has its own rules, so defer to the regular checker in that case.
+    fn widest_slice_overload(
+        &self, overloads: &[&'a FnDecl], args: &[CallArg], call: &Expr,
+    ) -> Option<&'a FnDecl> {
+        let mut widest: Option<&FnDecl> = None;
+        for &f in overloads {
+            if !self.sig.method_visible_at(f, call.span)
+                || crate::argbind::bind_call_args(Self::bindable_params(f, call), args).is_err()
+            {
+                continue;
+            }
+            f.slice_element()?;
+            if widest.is_none_or(|w| f.explicit_generics().len() > w.explicit_generics().len()) {
+                widest = Some(f);
+            }
+        }
+        widest
+    }
+
     fn bound_candidate(
         &self, overloads: &[&'a FnDecl], args: &[CallArg], call: &Expr,
         scope: &HashMap<String, TypeRef>,
@@ -39033,17 +39438,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         if !overloads.iter().any(|f| f.generics.iter().any(|g| !g.bounds.is_empty())) {
             return None;
         }
-        let trailing = matches!(call.kind, ExprKind::Call { trailing: Some(_), .. });
         let mut best = None;
         let mut fewest = usize::MAX;
         for &f in overloads {
-            if f.receiver.is_some() && !self.sig.method_visible_from(f, call.span.file_id) {
+            if f.receiver.is_some() && !self.sig.method_visible_at(f, call.span) {
                 continue;
             }
-            let params = match f.params.split_last() {
-                Some((last, rest)) if trailing && matches!(last.ty, TypeRef::Func { .. }) => rest,
-                _ => &f.params[..],
-            };
+            let params = Self::bindable_params(f, call);
             let Ok(mapping) = bind_call_args(params, args) else { continue };
             // D84 filter 2 (#381): a concrete sibling of the wrong type
             // must not hide a generic overload that accepts the call.
@@ -39071,6 +39472,37 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         best
     }
 
+    /// Include type parameters introduced by a receiver bound (D355 §1).
+    /// They have no explicit argument slot and need a witness at the call
+    /// just like an unbound parameter from the method's list.
+    fn missing_bound_arguments(
+        callee: &FnDecl,
+        bindings: &HashMap<String, TypeRef>,
+    ) -> Vec<String> {
+        let mut missing: Vec<_> = callee.generics.iter()
+            .filter(|g| !bindings.contains_key(&g.name))
+            .map(|g| g.name.clone()).collect();
+        if callee.generics.iter().any(|g| g.origin == GenericOrigin::Receiver) {
+            let mut names = HashSet::new();
+            for bound in callee.generics.iter().flat_map(|g| &g.bounds) {
+                if let TypeRef::Named { generics, .. } = bound {
+                    for arg in generics {
+                        TypeCheckCtx::collect_named_idents(arg, &mut names);
+                    }
+                }
+            }
+            // D30 reserves single uppercase letters for parameters. A
+            // concrete type mentioned in a bound is never inferred here.
+            let mut introduced: Vec<_> = names.into_iter()
+                .filter(|n| n.as_bytes().len() == 1 && n.as_bytes()[0].is_ascii_uppercase())
+                .filter(|n| !bindings.contains_key(n) && !missing.contains(n))
+                .collect();
+            introduced.sort_unstable();
+            missing.extend(introduced);
+        }
+        missing
+    }
+
     /// Infer sibling parameters from concrete protocol witnesses. For
     /// S Iter[I], I Next[T], the declaration of S.iter determines I. Its
     /// next method can then determine T unless the receiver already did.
@@ -39079,10 +39511,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         &self,
         callee: &FnDecl,
         bindings: &mut HashMap<String, TypeRef>,
+        missing: &[String],
     ) {
-        let mut unknown: HashSet<_> = callee.generics.iter()
-            .filter(|g| !bindings.contains_key(&g.name))
-            .map(|g| g.name.clone()).collect();
+        let mut unknown: HashSet<_> = missing.iter().cloned().collect();
         while !unknown.is_empty() {
             let before = unknown.len();
             for gp in &callee.generics {
@@ -39100,6 +39531,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                         let Some(overloads) = methods.get(&req.name) else { continue };
                         let args = protocol_arguments(td, &subst_typeref(bound, bindings));
                         let mut candidates = overloads.iter().filter_map(|f| {
+                            let f = self.sig.declared_method(f);
                             let recv = f.receiver.as_ref()?;
                             let carrier_args = build_recv_subst(recv, &concrete);
                             let mut inferred = HashMap::new();
@@ -39148,7 +39580,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // Bounds присутствуют?
         if !callee.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
         if !type_args.is_empty() {
-            for (i, gp) in callee.generics.iter().enumerate() {
+            for (i, gp) in callee.explicit_generics().iter().enumerate() {
                 if let Some(t) = type_args.get(i) {
                     bindings.entry(gp.name.clone()).or_insert_with(|| t.clone());
                 }
@@ -39188,12 +39620,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                         && callee.generics.iter().any(|g| g.name == t_name && g.bounds.iter().any(|b|
                             matches!(b, TypeRef::Named { generics, .. } if !generics.is_empty())))
                     {
-                        operands.push((t_name, arg_expr.id));
+                        operands.push((&param.ty, arg_expr.id));
                     }
                 }
             }
         }
-        operands.retain(|(name, _)| !bindings.contains_key(name));
+        operands.retain(|(pattern, _)| Self::param_generic_name(pattern, &callee.generics)
+            .is_none_or(|name| !bindings.contains_key(&name)));
         if !operands.is_empty() {
             self.pending_bounds.borrow_mut().push(PendingBounds {
                 callee, id: call.id, span: call.span, bindings, operands,
@@ -39204,6 +39637,47 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         self.finish_call_bounds(callee, callee_name, call.id, call.span, bindings, errors);
     }
 
+    /// D72 checks a method parameter even if it is only mentioned
+    /// inside the type of an operand, e.g. Vec[V]. Wait for the typed
+    /// operand, then match the complete formal type, not its first leaf.
+    fn bind_bound_operand(
+        formal: &TypeRef, generics: &[GenericParam], actual: TypeRef,
+        bindings: &mut HashMap<String, TypeRef>,
+    ) {
+        if let Some(name) = Self::param_generic_name(formal, generics) {
+            bindings.entry(name).or_insert(actual);
+            return;
+        }
+        let names: HashSet<_> = generics.iter().map(|g| g.name.clone()).collect();
+        if !typeref_mentions_any(formal, &names) { return; }
+        use crate::const_fn_trampoline::{canonicalize_array_to_vec, unify_type};
+        let formal = canonicalize_array_to_vec(formal.strip_modifiers());
+        let actual = canonicalize_array_to_vec(actual.strip_modifiers());
+        let mut inferred = HashMap::new();
+        if unify_type(&formal, &actual, &names, &mut inferred).is_ok() {
+            for (name, ty) in inferred { bindings.entry(name).or_insert(ty); }
+        }
+    }
+
+    fn finish_pending(
+        &self, pending_bounds: Vec<PendingBounds<'a>>,
+        types: &HashMap<crate::ast::ExprId, ResolvedType>, errors: &mut Vec<Diagnostic>,
+    ) {
+        for mut pending in pending_bounds {
+            for (pattern, id) in pending.operands {
+                if let Some(ty) = types.get(&id)
+                    .and_then(|rt| TypeCheckCtx::resolved_to_typeref_tp(rt, pending.span))
+                {
+                    Self::bind_bound_operand(pattern, &pending.callee.generics, ty, &mut pending.bindings);
+                }
+            }
+            self.current_fn_gs.replace(pending.scope);
+            self.finish_call_bounds(
+                pending.callee, &pending.callee.name, pending.id, pending.span, pending.bindings, errors,
+            );
+        }
+    }
+
     fn finish_call_bounds(
         &self, callee: &FnDecl, callee_name: &str, id: crate::ast::ExprId, span: Span,
         mut bindings: HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
@@ -39212,22 +39686,36 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // Plan 101.3: multi-bound `[T A + B]` — ALL bounds должны быть
         // satisfied (conjunction). check_satisfaction вызывается на
         // каждом bound отдельно — каждый missing-метод выдаст diagnostic.
-        let missing: Vec<_> = callee.generics.iter()
-            .filter(|g| callee.receiver.is_some() && id.is_set() && !bindings.contains_key(&g.name))
-            .collect();
+        let missing = Self::missing_bound_arguments(callee, &bindings);
         let before = errors.len();
-        self.infer_bound_arguments(callee, &mut bindings);
+        self.infer_bound_arguments(callee, &mut bindings, &missing);
+        self.check_gen_specialization(callee, &bindings, id, span, errors);
         for gp in &callee.generics {
             self.check_parameter_bounds(gp, &bindings, callee_name, span, errors);
         }
         // Only previously unbound parameters can have been solved by a
         // witness. Keep the actual type (e.g. VecIter[int]), including
         // enclosing generic parameters for later monomorphization.
-        if errors.len() == before && !missing.is_empty() {
+        if errors.len() == before && callee.receiver.is_some() && id.is_set() && !missing.is_empty() {
             let gs = self.current_fn_gs.borrow();
-            let witnesses: Vec<_> = missing.into_iter().filter_map(|g| {
-                let ty = ResolvedType::from_type_ref(bindings.get(&g.name)?);
-                Some((g.name.clone(), TypeCheckCtx::mark_type_params(ty, &*gs)))
+            // The initial expression pass cannot know the result of a
+            // structural witness. Publish the checked return for emitters
+            // that materialize the result before lowering the call.
+            let introduced: HashSet<_> = missing.iter()
+                .filter(|n| !callee.generics.iter().any(|g| &g.name == *n))
+                .cloned().collect();
+            if let Some(ret) = callee.return_type.as_ref().filter(|ret| {
+                typeref_mentions_any(ret, &introduced)
+                    && missing.iter().all(|n| bindings.contains_key(n))
+            }) {
+                let ret = ResolvedType::from_type_ref(&subst_typeref(ret, &bindings));
+                self.gen_method_results.borrow_mut().insert(
+                    id, TypeCheckCtx::mark_type_params(ret, &*gs),
+                );
+            }
+            let witnesses: Vec<_> = missing.into_iter().filter_map(|name| {
+                let ty = ResolvedType::from_type_ref(bindings.get(&name)?);
+                Some((name, TypeCheckCtx::mark_type_params(ty, &*gs)))
             }).collect();
             if !witnesses.is_empty() {
                 self.method_witnesses.borrow_mut().insert(id, witnesses);
@@ -39335,10 +39823,12 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // other checker paths use: nominal "Vec" first, then the facade
         // spelling, then the sentinel — first HIT (method name present under
         // that key) wins.
-        let candidate_keys: Vec<String> = match peeled {
+        let mut candidate_keys: Vec<String> = match peeled {
             TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => {
-                vec!["Vec".to_string(), format!("[]{}", render_type_ref(inner)), "[]T".to_string()]
+                vec!["Vec".to_string(), format!("[]{}", render_type_ref(inner))]
             }
+            // D514: a tuple receiver has an entry per arity.
+            TypeRef::Tuple(..) => tuple_receiver::tuple_receiver_key_of(peeled).into_iter().collect(),
             TypeRef::Named { path, .. } if path.last().map(|s| s.len()).unwrap_or(0) == 1 => {
                 vec!["T".to_string()]
             }
@@ -39348,27 +39838,57 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             },
             _ => return, // Non-array, non-named — skip.
         };
+        // The most deeply matching receiver takes priority (D263).
+        candidate_keys.extend((1..=peeled.slice_depth()).rev().map(slice_receiver_key));
         let Some((recv_key, overloads)) = candidate_keys.iter().find_map(|key| {
             let methods = self.sig.method_table.get(key.as_str())?;
             Some((key.as_str(), methods.get(method_name)?))
-        }) else { return };
-        let Some((callee, supplied)) = self.bound_candidate(overloads, args, call, scope) else { return };
+        }).or_else(|| self.gen_blankets.get(method_name).map(|methods| ("", methods))) else { return };
+        // D514: only the declarations whose elements fit this receiver.
+        let tuple_only: Vec<&'a FnDecl>;
+        let overloads: &[&'a FnDecl] = if matches!(peeled, TypeRef::Tuple(..)) && !recv_key.is_empty() {
+            // The early pass cannot choose between tuple overloads until
+            // argument types and element bindings are known. The selected
+            // declaration is checked by the pending-bounds pass.
+            if call.id.is_set() { return; }
+            tuple_only = overloads.iter().copied()
+                .filter(|f| tuple_receiver::tuple_receiver_subst(f, peeled).is_some()).collect();
+            &tuple_only
+        } else {
+            overloads
+        };
+        let chosen = self.bound_candidate(overloads, args, call, scope);
+        if !type_args.is_empty() && overloads.iter().any(|f| f.slice_element().is_some()) {
+            let selected = match &chosen {
+                Some((callee, _)) => Some(*callee),
+                None => self.widest_slice_overload(overloads, args, call),
+            };
+            if let Some(callee) = selected.filter(|f| f.slice_element().is_some()) {
+                if let Some(extra) = type_args.get(callee.explicit_generics().len()) {
+                    errors.push(extra_gen_argument(callee, extra.span()));
+                    return;
+                }
+            }
+        }
+        let Some((callee, supplied)) = chosen else { return };
         // A nominal carrier can constrain a method bound even when its
         // parameters are absent from the method's own generic list.
         let mut bindings = callee.receiver.as_ref()
             .map(|recv| build_recv_subst(recv, peeled)).unwrap_or_default();
-        // Prefix-generic sentinels bind the first declared parameter.
-        let recv_binding: Option<(String, TypeRef)> = match recv_key {
-            "[]T" => match peeled {
-                TypeRef::Array(inner, _) => {
-                    callee.generics.first().map(|g| (g.name.clone(), (**inner).clone()))
-                }
-                _ => None,
-            },
-            "T" => callee.generics.first().map(|g| (g.name.clone(), peeled.clone())),
-            _ => None,
-        };
-        bindings.extend(recv_binding);
+        // D514: the receiver's elements fix its own parameters.
+        if let Some(subst) = tuple_receiver::tuple_receiver_subst(callee, peeled) {
+            bindings.extend(subst);
+        }
+        if let Some(receiver) = &callee.receiver {
+            if callee.generics.iter().any(|g| g.name == receiver.type_name) {
+                bindings.insert(receiver.type_name.clone(), peeled.clone());
+                bindings.insert("Self".into(), peeled.clone());
+            }
+        }
+        if let Some((param, elem)) = callee.slice_binding(peeled) {
+            bindings.insert(param.name.clone(), elem.clone());
+            bindings.insert("Self".into(), peeled.clone());
+        }
         self.check_generic_bounds_for_call(
             callee, method_name, type_args, args, &supplied, bindings, call, scope, errors,
         );
@@ -39580,7 +40100,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // nothing for this check to enforce.
         let candidates: Vec<&FnDecl> = overloads.iter()
             .copied()
-            .filter(|f| self.sig.method_visible_from(f, span.file_id))
+            .filter(|f| self.sig.method_visible_at(f, span))
             .filter(|f| f.receiver.as_ref().map_or(false, |r| {
                 matches!(r.kind, ReceiverKind::Instance) && !r.carrier_bounds.is_empty()
             }))
@@ -39821,6 +40341,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
 
     fn check_trailing_slot(
         &self,
+        call: &Expr,
+        callee: Option<(&FnDecl, &[crate::argbind::ArgBinding])>,
+        scope: &HashMap<String, TypeRef>,
         slot: Option<(&TypeRef, &str)>,
         trailing: &crate::ast::Trailing,
         errors: &mut Vec<Diagnostic>,
@@ -39843,13 +40366,25 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 return false;
             }
         }
-        let unit_ok = accepts_unit_ok(return_type.as_deref());
+        // A missing value is still an error for a known carrier such as
+        // Vec[T], even if the body must supply T before C can be generated.
+        let result = if matches!(trailing, Trailing::Block(_)) && call.id.is_set() {
+            let ret = return_type.as_deref().cloned().unwrap_or(TypeRef::Unit(trailing.span()));
+            self.trailing_result(call, callee, scope, ret)
+        } else {
+            None
+        };
+        let required = result.as_ref().or(return_type.as_deref());
+        let unit_ok = accepts_unit_ok(required);
         let missing = match trailing {
             crate::ast::Trailing::Block(b) => missing_block_result(b, unit_ok),
             crate::ast::Trailing::Fn(sb) => missing_fn_result(&sb.body, unit_ok),
             crate::ast::Trailing::LegacyBlockWithParams(tb) => missing_block_result(&tb.body, unit_ok),
         };
-        self.check_body_result("callback", return_type.as_deref(), missing, errors);
+        self.check_body_result("callback", required, missing, errors);
+        if let Some(ret) = result {
+            self.trailing_results.borrow_mut().insert(call.id, ret);
+        }
         true
     }
 
@@ -39904,7 +40439,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     if trailing.is_some() || args.iter().any(|a| is_closure_literal_expr(a.expr())) {
                         if let Some(TypeRef::Func { params, .. }) = self.callback_signature(local) {
                             if let Some(t) = trailing {
-                                self.check_trailing_slot(params.last().map(|ty| (ty, "callback")), t, errors);
+                                self.check_trailing_slot(e, None, scope, params.last().map(|ty| (ty, "callback")), t, errors);
                             }
                             for (ty, arg) in params.iter().zip(args) {
                                 self.check_callback_argument(ty, arg.expr(), errors);
@@ -39943,7 +40478,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 if let Some(t) = trailing {
                     if let Some(target) = self.imported_trailing_target(obj, method_name, scope) {
                         if let Some(f) = target {
-                            self.check_trailing_slot(f.params.last().map(|p| (&p.ty, p.name.as_str())), t, errors);
+                            self.check_trailing_slot(e, Some((f, &[])), scope, f.params.last().map(|p| (&p.ty, p.name.as_str())), t, errors);
                         }
                         // F1 binds the parenthesised arguments against the
                         // same declaration, including defaults and duplicates.
@@ -39956,9 +40491,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     && matches!(Self::infer_arg_ty(obj, scope), Some(TypeRef::Array(..)))
                 {
                     let mut candidates = self.sig.method_table.iter()
-                        .filter_map(|(key, methods)| Some((key.strip_prefix("[]")?, methods.get(method_name)?)))
-                        .flat_map(|(var, methods)| methods.iter().copied().filter(move |f|
-                            f.generics.iter().any(|g| g.name == var)
+                        .filter_map(|(key, methods)| key.starts_with("[]").then(|| methods.get(method_name))?)
+                        .flat_map(|methods| methods.iter().copied().filter(move |f|
+                            f.slice_element().is_some()
                             && f.params.len() == args.len() + 1));
                     let first = candidates.next();
                     if candidates.next().is_none() { first } else { None }
@@ -39977,15 +40512,18 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // функциональный параметр. Bind'аем против params без него.
         // Также: если named-arg назван как trailing-bound param — это
         // double-bind (ловится ниже отдельно).
+        let callee_params = callee.params.as_slice();
+        let trailing_present = trailing.is_some();
+        let count = callee_params.len().saturating_sub(usize::from(trailing_present));
+        let effective_params = &callee_params[..count];
+        let binding = crate::argbind::bind_call_args(effective_params, args);
         if let Some(t) = trailing {
-            if !self.check_trailing_slot(callee_params.last().map(|p| (&p.ty, p.name.as_str())), t, errors) {
+            let supplied = binding.as_deref().unwrap_or_default();
+            let slot = callee_params.last().map(|p| (&p.ty, p.name.as_str()));
+            if !self.check_trailing_slot(e, Some((callee, supplied)), scope, slot, t, errors) {
                 return;
             }
-        }
-        let trailing_present = trailing.is_some();
-        let effective_params: &[Param] = if trailing_present && !callee_params.is_empty() {
-            // Проверка: named-arg для trailing-bound параметра — error.
-            let last = &callee_params[callee_params.len() - 1];
+            let Some(last) = callee_params.last() else { return };
             for a in args.iter() {
                 if a.arg_name() == Some(last.name.as_str()) {
                     errors.push(Diagnostic::new(
@@ -39999,10 +40537,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     return;
                 }
             }
-            &callee_params[..callee_params.len() - 1]
-        } else {
-            callee_params
-        };
+        }
         // Запускаем binding. Ошибка → diagnostic.
         //
         // Precedence (Plan 50): структурные ошибки argbind — арность,
@@ -40011,7 +40546,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // keyword-only (Plan 50, D102 №1) проверяется ТОЛЬКО когда
         // структура валидна (`Ok(bindings)`) — оно последнее в порядке
         // диагностик.
-        match crate::argbind::bind_call_args(effective_params, args) {
+        match binding {
             Err(err) => {
                 if e.id.is_set()
                     && matches!(base.kind, ExprKind::Member { .. })
@@ -40048,7 +40583,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                         self.check_callback_argument(&p.ty, args[*i].expr(), errors);
                     }
                 }
-                self.check_keyword_only(effective_params, args, &bindings, callee_name, errors);
+                Self::check_keyword_only(effective_params, args, &bindings, callee_name, errors);
                 // Plan 172.5 (D326): validate `ref` passing-mode — call-site
                 // marker ⟺ `mut ref` param, arg addressability + mutability,
                 // and same-call alias exclusivity (E_REF_ALIAS_OVERLAP).
@@ -40270,7 +40805,6 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// параметр называется буквально `cap`) — НЕ открывает позиционку для
     /// произвольных default-параметров других функций/методов.
     fn check_keyword_only(
-        &self,
         effective_params: &[Param],
         args: &[CallArg],
         bindings: &[crate::argbind::ArgBinding],
@@ -40578,7 +41112,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for (type_name, methods) in &self.sig.method_table {
             if let Some(overloads) = methods.get(method_name) {
                 for f in overloads {
-                    if !self.sig.method_visible_from(f, obj.span.file_id) { continue; }
+                    if !self.sig.method_visible_at(f, obj.span) { continue; }
                     if f.params.len() != arg_count_hint { continue; }
                     let inherent = self.is_inherent_method(type_name, &f.name);
                     if inherent {
@@ -41115,12 +41649,17 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                         .collect::<Vec<_>>()
                         .join(", ");
                     let cn = concrete_nm.unwrap_or_else(|| "<complex type>".to_string());
+                    let bound = if type_param_name.starts_with("__gen") {
+                        format!("gen[{bound_name}]")
+                    } else {
+                        format!("[{type_param_name} {bound_name}]")
+                    };
                     errors.push(Diagnostic::new(
                         format!(
                             "[E_TYPE_NOT_IN_SET] type `{}` is not a member of type-set \
-                             `{}` (bound `[{} {}]` on `{}`). Allowed members: {{{}}}. \
+                             `{}` (bound `{}` on `{}`). Allowed members: {{{}}}. \
                              Type-set bounds (D310) admit only the listed concrete types.",
-                            cn, bound_name, type_param_name, bound_name, fn_name, member_list
+                            cn, bound_name, bound, fn_name, member_list
                         ),
                         span,
                     ));
@@ -41302,12 +41841,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 if let Some(bn) = bound_name {
                     let blanket_for_all = required.iter().all(|req| {
                         self.sig.method_table.iter().any(|(recv_key, methods)| {
-                            let Some(bare) = recv_key.strip_prefix("[]") else { return false };
+                            if recv_key != "[]T" { return false; }
                             methods.get(&req.name).map_or(false, |fns| {
                                 fns.iter().any(|f| {
-                                    f.generics.iter().any(|g| {
-                                        g.name == bare
-                                            && g.bounds.iter().any(|b| {
+                                    f.slice_element().is_some_and(|g| {
+                                        g.bounds.iter().any(|b| {
                                                 matches!(b, TypeRef::Named { path, .. }
                                                     if path.last().map(|s| s.as_str()) == Some(bn))
                                             })
@@ -41334,8 +41872,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for req in required {
             let found = concrete_methods.get(&req.name).map(|fns| {
                 fns.iter().any(|f| {
-                    self.sig.method_visible_from(f, span.file_id)
-                        && structural_method_matches(f, req, concrete, protocol_args)
+                    self.sig.method_visible_at(f, span)
+                        && structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
                 })
             }).unwrap_or(false);
             if !found {
@@ -41390,7 +41928,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 let coerced_methods = self.sig.method_table.get(&coerced_name).unwrap_or(&empty);
                 let all_found = required.iter().all(|req| {
                     coerced_methods.get(&req.name).map_or(false, |fns| {
-                        fns.iter().any(|f| structural_method_matches(f, req, coerced, protocol_args))
+                        fns.iter().any(|f| structural_method_matches(self.sig.declared_method(f), req, coerced, protocol_args))
                     })
                 });
                 if all_found {
@@ -41401,9 +41939,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         let bound_display = bound_name
             .map(|n| n.to_string())
             .unwrap_or_else(|| "<anonymous protocol>".to_string());
+        let call = if type_param_name.starts_with("__gen") {
+            format!("`{fn_name}` with `gen[{bound_display}]`")
+        } else {
+            format!("`{fn_name}[{type_param_name} {bound_display}]`")
+        };
         let mut msg = format!(
-            "[E_BOUND_NOT_SATISFIED] type `{}` does not satisfy `{}` bound (in call to `{}[{} {}]`).\n\n  `{}` requires:\n",
-            concrete_name, bound_display, fn_name, type_param_name, bound_display, bound_display);
+            "[E_BOUND_NOT_SATISFIED] type `{}` does not satisfy `{}` bound (in call to {}).\n\n  `{}` requires:\n",
+            concrete_name, bound_display, call, bound_display);
         for req in required {
             let prefix = if req.is_static { "." } else { "" };
             msg.push_str(&format!(
@@ -41426,13 +41969,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
 /// else (bare `Vec` with no/multiple type-args, a non-Vec Named type, tuple,
 /// nested container, …) — those are out of scope for this narrow carve-out.
 fn elem_of_vec_like(ty: &TypeRef) -> Option<TypeRef> {
-    match ty {
-        TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => Some((**inner).clone()),
-        TypeRef::Named { path, generics, .. } if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 => {
-            Some(generics[0].clone())
-        }
-        _ => None,
-    }
+    ty.slice_inner().cloned()
 }
 
 /// Plan 15: extract simple identifier-name из Pattern. Рспользуется
@@ -42819,7 +43356,7 @@ impl<'a> CapabilityCtx<'a> {
             if let Some(methods) = self.sig.method_table.get(&path[0]) {
                 if let Some(fns) = methods.get(&path[1]) {
                     for callee in fns {
-                        if !self.sig.method_visible_from(callee, e.span.file_id) { continue; }
+                        if !self.sig.method_visible_at(callee, e.span) { continue; }
                         if !cap_call_arity_matches(callee, args) {
                             continue;
                         }
@@ -45934,6 +46471,36 @@ fn check_method_contract(
     None
 }
 
+/// D186, D268 and D516 must bind each requirement with the same type arguments.
+pub(crate) fn impl_substitution(proto_name: &str, proto_decl: &TypeDecl) -> Vec<(String, String)> {
+    let args_text = impl_spec_args_text(proto_name);
+    if args_text.is_empty() || proto_decl.generics.is_empty() {
+        vec![]
+    } else {
+        // Strip outer `[` and `]` and split by `,` at depth 0.
+        let inner = &args_text[1..args_text.len().saturating_sub(1)];
+        let mut parts: Vec<String> = Vec::new();
+        let mut depth = 0usize;
+        let mut cur = String::new();
+        for ch in inner.chars() {
+            match ch {
+                '[' | '(' => { depth += 1; cur.push(ch); }
+                ']' | ')' => { depth -= 1; cur.push(ch); }
+                ',' if depth == 0 => {
+                    parts.push(cur.trim().to_string());
+                    cur = String::new();
+                }
+                _ => { cur.push(ch); }
+            }
+        }
+        if !cur.trim().is_empty() { parts.push(cur.trim().to_string()); }
+        proto_decl.generics.iter()
+            .zip(parts.iter())
+            .map(|(gp, arg)| (gp.name.clone(), arg.clone()))
+            .collect()
+    }
+}
+
 /// Plan 164 Ф.1: apply a generic substitution map to a TypeRef string.
 ///
 /// `subst` maps protocol generic param names to their impl counterparts,
@@ -46133,7 +46700,7 @@ fn find_whole_word_occurrences(haystack: &str, word: &str) -> Vec<(usize, usize)
     out
 }
 
-fn check_signature_match_with_subst(
+pub(crate) fn check_signature_match_with_subst(
     t_method: &FnDecl,
     proto_method: &crate::ast::EffectMethod,
     subst: &[(String, String)],
@@ -46309,6 +46876,12 @@ fn check_receiver_mut_match(
                  tname, t_method.name, tname, t_method.name))
     };
     Some((t_method.name.clone(), code, proto_qual, fix))
+}
+
+fn extra_gen_argument(f: &FnDecl, span: Span) -> Diagnostic {
+    Diagnostic::new(format!(
+        "[E_GEN_ARGUMENT_COUNT] `{}` accepts at most {} explicit type arguments. The receiver and anonymous inputs are inferred",
+        f.name, f.explicit_generics().len()), span)
 }
 
 /// Two TypeRefs are equivalent if textually equal, OR one is `Self`
@@ -46491,7 +47064,7 @@ fn peel_fn_wrappers(mut t: &TypeRef) -> &TypeRef {
 /// from `provided` (last-path-segment convention, mirrors `CapabilityCtx`).
 /// Empty result ⇒ required ⊆ provided. Sorted
 /// for deterministic diagnostics.
-fn effect_row_missing(required: &[TypeRef], provided: &[TypeRef]) -> Vec<String> {
+pub(crate) fn effect_row_missing(required: &[TypeRef], provided: &[TypeRef]) -> Vec<String> {
     let names = |es: &[TypeRef]| -> HashSet<String> {
         es.iter()
             .filter_map(|e| match e {
@@ -47536,6 +48109,35 @@ fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) -> Vec<Type
     out
 }
 
+/// Among applicable blanket methods, prefer a unique receiver bound
+/// that every alternative imposes on its intermediate type. For example,
+/// the direct Next[T] implementation beats Iter[I] with I Next[T].
+fn direct_blanket_candidate(choices: &[&FnDecl]) -> Option<Span> {
+    fn receiver(f: &FnDecl) -> Option<&GenericParam> {
+        let name = &f.receiver.as_ref()?.type_name;
+        f.generics.iter().find(|g| &g.name == name)
+    }
+    fn delegates(f: &FnDecl, direct: &FnDecl) -> bool {
+        let (Some(through), Some(own)) = (receiver(f), receiver(direct)) else { return false };
+        through.bounds.iter().any(|bound| {
+            let TypeRef::Named { generics, .. } = bound else { return false };
+            generics.iter().any(|arg| {
+                let TypeRef::Named { path, generics, .. } = arg else { return false };
+                if path.len() != 1 || !generics.is_empty() { return false; }
+                let Some(slot) = f.generics.iter().find(|g| g.name == path[0]) else { return false };
+                slot.bounds.iter().any(|need| own.bounds.iter().any(|have|
+                    matches!((need, have),
+                        (TypeRef::Named { path: a, generics: x, .. },
+                         TypeRef::Named { path: b, generics: y, .. }) if a == b && x.len() == y.len())))
+            })
+        })
+    }
+    let mut owners = choices.iter().filter(|owner| choices.iter()
+        .all(|other| other.span == owner.span || delegates(other, owner)));
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner.span)
+}
+
 /// Plan 172.2: map a generic method's RECEIVER type-params to the concrete
 /// type-args of the call-site receiver. `recv` is the method's declared receiver
 /// (`Vec[T]` → `generics = [Named{T}]`); `recv_ty` is the inferred call-site type
@@ -47543,7 +48145,7 @@ fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) -> Vec<Type
 /// `{T: u32}`. Empty when arity mismatches / names aren't bare params (→ permissive:
 /// the param stays generic → `assignable` is `Any` → narrowing skipped, no false
 /// positive). Peels `ro`/`mut` wrappers on the receiver type (mirror `generic_args`).
-fn build_recv_subst(recv: &Receiver, recv_ty: &TypeRef) -> HashMap<String, TypeRef> {
+pub(crate) fn build_recv_subst(recv: &Receiver, recv_ty: &TypeRef) -> HashMap<String, TypeRef> {
     let mut subst = HashMap::new();
     // Declared receiver generic-param names — bare `Named{T}` (single seg, no args).
     let names: Vec<String> = recv.generics.iter().filter_map(|g| match g {
@@ -49364,6 +49966,8 @@ impl EffectConsumeModes {
 }
 
 struct ConsumeRegistry {
+    /// Receiver mode of the actual structural overload, by checked call.
+    structural_modes: HashMap<crate::ast::ExprId, bool>,
     effect_modes: EffectConsumeModes,
     /// `(receiver_type, method_name)` — consume-методы.
     methods: HashSet<(String, String)>,
@@ -49829,6 +50433,40 @@ fn accepts_receiver_args(ranges: &[std::ops::RangeInclusive<usize>], args: &[Cal
 }
 
 impl ConsumeRegistry {
+    /// D36/D176: a method declared on a type parameter or a slice is not
+    /// registered under the caller's concrete type. Use the same declaration
+    /// as overload resolution. Unselected calls retain the builtin and
+    /// nominal checks below, including their arity and mode exemptions.
+    fn record_structural_modes(&mut self, types: &TypeCheckCtx<'_>) {
+        let declarations: HashMap<Span, bool> = types.sig.method_table.values()
+            .flat_map(|methods| methods.values().flatten())
+            .filter_map(|f| {
+                let r = f.receiver.as_ref()?;
+                if r.kind != ReceiverKind::Instance { return None; }
+                let structural = f.slice_element().is_some()
+                    || f.generics.iter().any(|g| g.name == r.type_name)
+                    || matches!(r.receiver_ty.as_ref(), Some(TypeRef::Tuple(..)));
+                structural.then_some((f.span, r.mutable))
+            })
+            .collect();
+        if declarations.is_empty() { return; }
+        for (&id, span) in types.resolved_callees.borrow().iter() {
+            if let Some(&mutable) = declarations.get(span) {
+                self.structural_modes.insert(id, mutable);
+            }
+        }
+    }
+
+    fn named_receiver_is_mut(&self, call: &Expr, ty: Option<&str>, method: &str,
+                              args: &[CallArg], builtin: bool) -> bool {
+        if let Some(&mode) = self.structural_modes.get(&call.id) { return mode; }
+        if builtin && is_builtin_mut_method_arity(method, args.len()) { return true; }
+        let Some(ty) = ty else { return false };
+        let key = (ty.to_owned(), method.to_owned());
+        self.mut_methods.contains(&key)
+            && !self.ro_methods.get(&key).is_some_and(|ranges| accepts_receiver_args(ranges, args))
+    }
+
     fn build(module: &Module, collisions: &HashSet<String>) -> Self {
         let mut methods: HashSet<(String, String)> = HashSet::new();
         let mut fn_params: HashMap<String, Vec<usize>> = HashMap::new();
@@ -50338,6 +50976,7 @@ impl ConsumeRegistry {
         let mut effect_modes = EffectConsumeModes::default();
         effect_modes.collect(module);
         ConsumeRegistry {
+            structural_modes: HashMap::new(),
             effect_modes,
             method_param_output_keys,
             methods, fn_params, method_params, fn_return_types, recv_returning,
@@ -51200,6 +51839,14 @@ impl<'a> ConsumeCtx<'a> {
             variant_ctor_names,
             module,
         }
+    }
+
+    /// Avoid a collection-specific fallback when reporting an unknown
+    /// method on a tuple. A resolved declaration has its own receiver mode.
+    fn tuple_value(&self, obj: &Expr) -> bool {
+        obj.id.is_set() && self.resolved_types.get(&obj.id)
+            .and_then(|rt| ResolvedType::resolved_to_typeref(rt, obj.span))
+            .is_some_and(|t| matches!(t, TypeRef::Tuple(..)))
     }
 
     /// Каноническое имя alias-класса переменной (следует по цепочке
@@ -53755,6 +54402,7 @@ fn check_consume(
 ) {
     let resolved_types = types.resolved_types_buf.borrow();
     let mut reg = ConsumeRegistry::build(module, &types.colliding_type_names);
+    reg.record_structural_modes(types);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
     let mut lin_reg = LinearityRegistry::build(module);
     // Plan 172.1 [M-172.1-d174-sync-consume-registry]: consume-метаданные
@@ -56460,7 +57108,9 @@ fn chain_link(module: &Module, root_ty: Option<&str>, e: &Expr) -> ChainLink {
 /// `ro` overload on some OTHER type is no pair: `AtomicIntCell @fetch_add`
 /// (a handle, its word is the synchronized state) must not un-mut
 /// `AtomicInt mut @fetch_add`, or a call through a `ro` field compiled again.
-fn chain_method_is_mut(reg: &ConsumeRegistry, method: &str, recv_ty: Option<&str>, args: &[CallArg]) -> bool {
+fn chain_method_is_mut(reg: &ConsumeRegistry, call: &Expr, method: &str,
+                        recv_ty: Option<&str>, args: &[CallArg]) -> bool {
+    if let Some(&mode) = reg.structural_modes.get(&call.id) { return mode; }
     let is_registered_mut_any = reg.mut_methods.iter().any(|(_, m)| m == method);
     match recv_ty.map(str::trim) {
         Some(t) if is_registered_mut_any => {
@@ -57238,7 +57888,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             // THROUGH a `*mut` field mutates the pointee, not the
                             // binding -- the ro-view stops at every `*`.
                             let link_ty = chain_link_type(ctx.module, recv_ty.as_deref(), obj);
-                            let is_mut_method = chain_method_is_mut(ctx.reg, method, link_ty.as_deref(), args)
+                            let is_mut_method = chain_method_is_mut(ctx.reg, e, method, link_ty.as_deref(), args)
                                 && !(method.as_str() == "copy_from" && args.len() == 2)
                                 && !chain_pointer_access(ctx.module, recv_ty.as_deref(), obj, method);
                             if is_mut_method {
@@ -57315,7 +57965,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         } else if !matches!(obj.kind, ExprKind::SelfAccess)
                             && lvalue_root_is_self(obj)
                             && chain_method_is_mut(
-                                ctx.reg,
+                                ctx.reg, e,
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
                                 args,
@@ -57338,7 +57988,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             && ctx.self_recv.is_some()
                             && !ctx.self_recv_is_mut
                             && chain_method_is_mut(
-                                ctx.reg,
+                                ctx.reg, e,
                                 method,
                                 chain_link_type(ctx.module, ctx.self_type.as_deref(), obj).as_deref(),
                                 args,
@@ -57393,11 +58043,12 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 // `.new().cap(n)...` idiom is pervasive in std).
                                 let outer_arity = args.len();
                                 let inner_arity = inner_args.len();
-                                let outer_is_mut_method = (ctx.reg.mut_methods_arity.iter()
+                                let outer_is_mut_method = ctx.reg.structural_modes.get(&e.id).copied().unwrap_or_else(||
+                                    (ctx.reg.mut_methods_arity.iter()
                                         .any(|(_, m, a)| m == method.as_str() && *a == outer_arity)
                                         && !ctx.reg.ro_methods_arity.iter()
                                             .any(|(_, m, a)| m == method.as_str() && *a == outer_arity))
-                                    || is_builtin_mut_method_arity(method.as_str(), outer_arity);
+                                    || is_builtin_mut_method_arity(method.as_str(), outer_arity));
                                 if outer_is_mut_method {
                                     // Scope gate (D132/Plan 77): the aliasing concern (Plan 184
                                     // Р7 «-> @ = ref Self») applies ONLY to methods that are
@@ -57496,27 +58147,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 let recv_ty = ctx.var_types.get(&ctx.canonical(&recv))
                                     .or_else(|| ctx.var_types.get(&recv))
                                     .cloned();
-                                let registered = recv_ty.as_ref()
-                                    .map(|rty| ctx.reg.mut_methods.contains(&(rty.clone(), method.clone())))
-                                    .unwrap_or(false);
-                                // Plan 135: ro-binding may call ro-overload of a
-                                // recv-mut pair — not a param-not-mut error.
-                                let has_ro_overload = recv_ty.as_ref()
-                                    .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
-                                    .map(|ranges| accepts_receiver_args(ranges, args))
-                                    .unwrap_or(false);
-                                let builtin_mut_method = matches!(
-                                    method.as_str(),
-                                    "push" | "pop" | "append" | "append_zero" | "insert" | "remove"
-                                    | "clear" | "truncate" | "reserve" | "swap"
-                                    | "sort" | "sort_by" | "set" | "extend" | "extend_from"
-                                    | "copy_from" | "copy_within" | "shrink_to_fit" | "fill"
-                                    | "drain" | "dedup" | "reverse" | "shuffle"
-                                    // Plan 118.2: as_mut_ptr exposes mutable
-                                    // internal pointer — requires mut binding.
-                                    | "as_mut_ptr"
-                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
-                                if (registered && !has_ro_overload) || builtin_mut_method {
+                                if ctx.reg.named_receiver_is_mut(e, recv_ty.as_deref(), method, args, !ctx.tuple_value(obj)) {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
                                         format!(
@@ -57545,28 +58176,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 let recv_ty = ctx.var_types.get(&ctx.canonical(&recv))
                                     .or_else(|| ctx.var_types.get(&recv))
                                     .cloned();
-                                let registered = recv_ty.as_ref()
-                                    .map(|rty| ctx.reg.mut_methods.contains(&(rty.clone(), method.clone())))
-                                    .unwrap_or(false);
-                                // Plan 135: if there is also a ro-overload for this
-                                // (type, method) pair, a ro-binding call dispatches
-                                // to the ro-overload — NOT an error.
-                                let has_ro_overload = recv_ty.as_ref()
-                                    .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
-                                    .map(|ranges| accepts_receiver_args(ranges, args))
-                                    .unwrap_or(false);
-                                let builtin_mut_method = matches!(
-                                    method.as_str(),
-                                    "push" | "pop" | "append" | "append_zero" | "insert" | "remove"
-                                    | "clear" | "truncate" | "reserve" | "swap"
-                                    | "sort" | "sort_by" | "set" | "extend" | "extend_from"
-                                    | "copy_from" | "copy_within" | "shrink_to_fit" | "fill"
-                                    | "drain" | "dedup" | "reverse" | "shuffle"
-                                    // Plan 118.2: as_mut_ptr exposes mutable
-                                    // internal pointer — requires mut binding.
-                                    | "as_mut_ptr"
-                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
-                                if (registered && !has_ro_overload) || builtin_mut_method {
+                                if ctx.reg.named_receiver_is_mut(e, recv_ty.as_deref(), method, args, !ctx.tuple_value(obj)) {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
                                         format!(
@@ -57615,23 +58225,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                                 _ => None,
                             }) {
                                 let recv_ty = const_primitive_type_name(c);
-                                let registered = recv_ty.as_ref()
-                                    .map(|rty| ctx.reg.mut_methods.contains(&(rty.clone(), method.clone())))
-                                    .unwrap_or(false);
-                                let has_ro_overload = recv_ty.as_ref()
-                                    .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
-                                    .map(|ranges| accepts_receiver_args(ranges, args))
-                                    .unwrap_or(false);
-                                let builtin_mut_method = matches!(
-                                    method.as_str(),
-                                    "push" | "pop" | "append" | "append_zero" | "insert" | "remove"
-                                    | "clear" | "truncate" | "reserve" | "swap"
-                                    | "sort" | "sort_by" | "set" | "extend" | "extend_from"
-                                    | "copy_from" | "copy_within" | "shrink_to_fit" | "fill"
-                                    | "drain" | "dedup" | "reverse" | "shuffle"
-                                    | "as_mut_ptr"
-                                ) && is_builtin_mut_method_arity(method.as_str(), args.len());
-                                if (registered && !has_ro_overload) || builtin_mut_method {
+                                if ctx.reg.named_receiver_is_mut(e, recv_ty.as_deref(), method, args, !ctx.tuple_value(obj)) {
                                     let ty_str = recv_ty.as_deref().unwrap_or("?");
                                     errors.push(Diagnostic::new(
                                         format!(
@@ -58007,14 +58601,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                         }) {
                             let recv_ty = const_primitive_type_name(c);
                             let method = &parts[1];
-                            let registered = recv_ty.as_ref()
-                                .map(|rty| ctx.reg.mut_methods.contains(&(rty.clone(), method.clone())))
-                                .unwrap_or(false);
-                            let has_ro_overload = recv_ty.as_ref()
-                                .and_then(|rty| ctx.reg.ro_methods.get(&(rty.clone(), method.clone())))
-                                .map(|ranges| accepts_receiver_args(ranges, args))
-                                .unwrap_or(false);
-                            if registered && !has_ro_overload {
+                            if ctx.reg.named_receiver_is_mut(e, recv_ty.as_deref(), method, args, false) {
                                 let ty_str = recv_ty.as_deref().unwrap_or("?");
                                 errors.push(Diagnostic::new(
                                     format!(
@@ -61692,6 +62279,7 @@ fn simple_types_compatible(a: &TypeRef, b: &TypeRef) -> bool {
 /// `env` is the checker's verdict on this module: the single-wrapper sum rewrite
 /// materializes exactly what `assignable` accepted (#1260, `ModuleEnv.sum_wrap_kinds`).
 pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
+    gen_result::lower(module, &env.gen_results);
     let ctx = MapLitCtx::build(module);
     let mut ann = MapLitAnnotator {
         ctx,

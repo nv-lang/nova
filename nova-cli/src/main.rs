@@ -1745,8 +1745,7 @@ fn cmd_check_explain_cache(
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
         nova_codegen::callnorm::normalize_module(&mut module, &check_env.resolved_callees);
-        nova_codegen::chain_norm::normalize_chains_module(
-            &mut module, &check_env.resolved_types);
+        nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &check_env);
         let report = nova_codegen::field_cache::analyze_module(&module, &cfg);
         if !report.per_fn.is_empty() {
             println!("=== {} ===", file.display());
@@ -1857,8 +1856,7 @@ fn cmd_check_telemetry_cache(
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
         nova_codegen::callnorm::normalize_module(&mut module, &check_env.resolved_callees);
-        nova_codegen::chain_norm::normalize_chains_module(
-            &mut module, &check_env.resolved_types);
+        nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &check_env);
         let report = nova_codegen::field_cache::analyze_module(&module, &cfg);
         // Count total instance methods in module for ratio.
         let module_methods_count: usize = count_instance_methods(&module);
@@ -2949,6 +2947,9 @@ fn cmd_lint(
                 if enabled.is_none() {
                     for warning in warnings {
                         let (line, col) = nova_codegen::diag::byte_to_line_col(&src, warning.span.start);
+                        if nova_codegen::lints::parser_style_allowed(&src, line, &warning.message) {
+                            continue;
+                        }
                         let denied = matches!(deny_mode, DenyMode::All);
                         if denied { deny_hits += 1; }
                         findings += 1;
@@ -5529,8 +5530,7 @@ fn cmd_build_oracle(
                 nova_codegen::callnorm::normalize_module(&mut module, &build_env.resolved_callees);
                 // Plan 184 (Р7): REAL resolved_types — the value-root guard must
                 // be live on `nova build` (defect-B fix), not just `nova test`.
-                nova_codegen::chain_norm::normalize_chains_module(
-                    &mut module, &build_env.resolved_types);
+                nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &build_env);
             }
             // Plan 123.1 (D217) / 221.1 №304: method-local receiver field
             // caching. `cmd_build` (`nova build`) NEVER called this —
@@ -5652,7 +5652,9 @@ fn cmd_build_oracle(
                 emitter.set_proven_index_sites_contract(&build_env.proven_index_sites_contract);
                 emitter.set_resolved_types(&build_env.resolved_types);
                 emitter.set_select_endpoints(&build_env.select_endpoints);
+                emitter.set_trailing_results(&build_env.trailing_results);
                 emitter.set_resolved_callees(&build_env.resolved_callees);
+                emitter.set_tuple_call_choices(&build_env.tuple_call_choices);
                 emitter.fixed_views.clone_from(&build_env.fixed_views);
                 emitter.set_lock_codegen_facts(&build_env.lock_transfer_calls, &build_env.lock_synchronous_callbacks);
                 // #669 (2026-08-15, third occurrence of the F.4c class): the two

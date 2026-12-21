@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+module neg.p301_receiver_prefix_dependent_tuple
+
+type Source[K] protocol { @read() -> K }
+
+// The correction must keep K in the method list instead of introducing a forward reference.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- write fn (gen[T Source[K]], K) @left[K]()
+fn[T Source[K], K] (T, K) @left() -> K => @0.read()

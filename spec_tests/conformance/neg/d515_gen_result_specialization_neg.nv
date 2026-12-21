@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_GEN_RESULT
+module neg.d515_gen_result_specialization_neg
+
+type View protocol { @read() -> int }
+fn hide[T View](mut x T) -> gen[View] => x
+
+fn main() -> () {
+    mut v any = 3
+    // nova:expect E_GEN_RESULT -- T would erase the result to any
+    ro result = hide(v)
+}

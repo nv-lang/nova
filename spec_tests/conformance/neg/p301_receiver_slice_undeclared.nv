@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_UNDECLARED_TYPEVAR_IN_RECEIVER
+// Required hint: fn [][]gen[U]
+module neg.p301_receiver_slice_undeclared
+
+// nova:expect E_UNDECLARED_TYPEVAR_IN_RECEIVER -- declare the parameter of the nested slice
+fn [][]U @answer() -> int => 42

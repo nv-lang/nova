@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 17 42
+module standalone.p301_witness_params
+
+type Sink[T] protocol { @accept(item T) -> int }
+type Count { value int }
+type Label { id int }
+fn Count @accept(item int) -> int => @value + item
+fn Label @accept(item str) -> int => @id + 4
+fn gen[Sink[T]] @probe() -> int => 17
+fn gen[Sink[T]] @answer[U](n U) -> ro U => n
+fn main() Io -> () {
+    ro c = Count { value: 9 }
+    ro p = Label { id: 2 }
+    println("${c.probe()} ${p.answer[int](42)}")
+}

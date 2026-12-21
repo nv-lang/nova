@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.trailing_exit_result
+
+fn text(task fn() -> str) -> str => task()
+fn work(task fn() -> ()) -> () { task() }
+
+fn pick[T](body fn() -> T) -> T => body()
+fn prefer[T](seed T, body fn() -> T) -> T => body()
+
+fn mismatches(flag bool) -> () {
+    ro a = text() {
+        // nova:expect E7301 -- the callback requires str on every explicit exit
+        return 7
+    }
+    ro b = text() {
+        // nova:expect E7301 -- the callback's implicit exit has the same obligation
+        7
+    }
+    ro c = text() {
+        if flag {
+            // nova:expect E7301 -- a correct tail cannot hide a bad return in a branch
+            return 7
+        }
+        "valid"
+    }
+    work() {
+        // nova:expect E7301 -- a unit callback cannot return a value
+        return "unexpected"
+    }
+    ro d = pick[str]() {
+        // nova:expect E7301 -- the explicit specialization fixes the callback result
+        return 7
+    }
+    ro e = pick[str]() {
+        // nova:expect E7301 -- implicit exits have the same specialization
+        7
+    }
+    ro f = prefer("x") {
+        // nova:expect E7301 -- the ordinary argument already fixes T as str
+        return 7
+    }
+}

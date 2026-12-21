@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_BUILDER
+module neg.carina_d511_no_builder_neg
+
+#from_items(UnknownBuilder)
+// nova:expect E_FROM_ITEMS_NO_BUILDER -- the selected builder type must be declared
+type Digits { n int }
+fn main() -> () {}

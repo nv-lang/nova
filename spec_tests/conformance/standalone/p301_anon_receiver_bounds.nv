@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT first=1
+// EXPECT_STDOUT second=2
+module standalone.p301_anon_receiver_bounds
+type FirstView protocol { @one() -> int }
+type SecondView protocol { @two() -> int }
+#impl(FirstView)
+type First { val int }
+#impl(SecondView)
+type Second { val int }
+fn First @one() -> int => @val
+fn Second @two() -> int => @val
+fn gen[FirstView] @value() -> int => @one()
+fn gen[SecondView] @value() -> int => @two()
+fn main() Io -> () {
+    ro a = First { val: 1 }
+    ro b = Second { val: 2 }
+    println("first=${a.value()}")
+    println("second=${b.value()}")
+}

@@ -9,7 +9,7 @@ mut e6_clean int = 0
 type E6Owned { ro id int }
 
 fn E6Owned consume @cleanup(_outcome ScopeOutcome) SameThread Io -> () {
-    e6_clean = e6_clean + @id
+    e6_clean += @id
     if @id == 40 { print("${e6_clean}") }
 }
 

@@ -6,7 +6,7 @@ import std.time.duration
 mut count int = 40
 
 fn bump() MainThread -> () {
-    count = count + 1
+    count += 1
 }
 
 fn main() Io Time -> () {

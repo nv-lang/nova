@@ -69,6 +69,7 @@ pub enum Ty {
     Tuple(Vec<Ty>),
     Named { name: String, args: Vec<Ty> },
     Array(Box<Ty>),
+    Readonly(Box<Ty>),
     Func { params: Vec<Ty>, ret: Box<Ty> },
 }
 
@@ -86,6 +87,7 @@ impl Ty {
                 args: args.iter().map(Ty::from_resolved).collect(),
             },
             ResolvedType::Array(inner) => Ty::Array(Box::new(Ty::from_resolved(inner))),
+            ResolvedType::Readonly(inner) => Ty::Readonly(Box::new(Ty::from_resolved(inner))),
             ResolvedType::Func { params, ret, effects, param_isolation, return_isolated, .. } if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
                 && !return_isolated => Ty::Func {
                 params: params.iter().map(Ty::from_resolved).collect(),
@@ -358,7 +360,7 @@ impl Solver {
                 }
                 Ok(())
             }
-            (Ty::Array(i1), Ty::Array(i2)) => self.unify(i1, i2),
+            (Ty::Array(i1), Ty::Array(i2)) | (Ty::Readonly(i1), Ty::Readonly(i2)) => self.unify(i1, i2),
             (
                 Ty::Func { params: p1, ret: r1 },
                 Ty::Func { params: p2, ret: r2 },
@@ -381,7 +383,7 @@ impl Solver {
             Ty::Concrete(_) => false,
             Ty::Tuple(items) => items.iter().any(|t| Self::occurs(v, t)),
             Ty::Named { args, .. } => args.iter().any(|t| Self::occurs(v, t)),
-            Ty::Array(inner) => Self::occurs(v, inner),
+            Ty::Array(inner) | Ty::Readonly(inner) => Self::occurs(v, inner),
             Ty::Func { params, ret } => {
                 params.iter().any(|t| Self::occurs(v, t)) || Self::occurs(v, ret)
             }
@@ -415,6 +417,7 @@ impl Solver {
                 args: args.iter().map(|t| self.resolve_depth(t, depth)).collect(),
             },
             Ty::Array(inner) => Ty::Array(Box::new(self.resolve_depth(inner, depth))),
+            Ty::Readonly(inner) => Ty::Readonly(Box::new(self.resolve_depth(inner, depth))),
             Ty::Func { params, ret } => Ty::Func {
                 params: params.iter().map(|t| self.resolve_depth(t, depth)).collect(),
                 ret: Box::new(self.resolve_depth(ret, depth)),
@@ -443,6 +446,9 @@ impl Solver {
             Ty::Array(inner) => self
                 .as_concrete_leaf(inner)
                 .map(|i| ResolvedType::Array(Box::new(i))),
+            Ty::Readonly(inner) => self
+                .as_concrete_leaf(inner)
+                .map(|i| ResolvedType::Readonly(Box::new(i))),
             Ty::Func { params, ret } => {
                 let params: Option<Vec<ResolvedType>> =
                     params.iter().map(|t| self.as_concrete_leaf(t)).collect();
@@ -666,6 +672,20 @@ mod tests {
             ])
             .unwrap();
         assert_eq!(sol.type_of(a), Some(bool_ty));
+    }
+
+    #[test]
+    fn readonly_terms_bind_their_payload_and_preserve_the_qualifier() {
+        let a = VarGen::new().fresh();
+        let mut solver = Solver::new();
+        let term = Ty::Readonly(Box::new(Ty::Var(a)));
+        let concrete = ResolvedType::Readonly(Box::new(ResolvedType::Str));
+        assert!(solver.as_concrete_leaf(&term).is_none());
+        assert!(solver.unify(&Ty::Var(a), &term).is_err());
+        assert!(solver.unify(&term, &Ty::from_resolved(&ResolvedType::Str)).is_err());
+        solver.unify(&term, &Ty::from_resolved(&concrete)).unwrap();
+        assert_eq!(solver.as_concrete_leaf(&solver.resolve(&term)), Some(concrete));
+        assert_eq!(solver.resolve(&Ty::Var(a)), Ty::Concrete(ResolvedType::Str));
     }
 
     #[test]

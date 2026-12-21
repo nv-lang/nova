@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.trailing_exit_join
+
+fn run(task fn() -> int) -> int => task()
+
+fn bad(flag bool) -> () {
+    ro outer = || {
+        if flag { return 1 }
+        ro n = run() { return 3 }
+        assert(n == 3)
+        // nova:expect E7301 -- the earlier outer exit still constrains the result after the callback
+        return "wrong"
+    }
+}

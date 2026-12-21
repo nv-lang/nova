@@ -16,7 +16,7 @@ import ../lex.{TokenKind}
 import ../sem.{leaf_kind, arg_expr_of}
 import ../builtins.{IO_EFFECT, FAIL_EFFECT}
 import ../sem.{is_int_prim, ParamMode}
-import ../sem.{attr_arg_names, attr_kids_name, branch_children, decl_fn_row, raw_row}
+import ../sem.{attr_arg_names, attr_kids_name, dedicated_entry_attr, branch_children, decl_fn_row, raw_row}
 import ../sem.{leaf_text, expr_leaf_name, call_callee_text, is_arg_node, param_name_at}
 
 // Only a creation contract produces a proven resource. A join may retain
@@ -371,7 +371,7 @@ fn Checker mut @owner_proof(decls []Node) -> bool {
     for d in decls {
         if d.kind_of() != NodeKind.AttrDecl { continue }
         ro a = branch_children(d)
-        if attr_kids_name(a, "owner_create") || attr_kids_name(a, "owner_use") || attr_kids_name(a, "os_thread") {
+        if attr_kids_name(a, "owner_create") || attr_kids_name(a, "owner_use") || dedicated_entry_attr(a) {
             enabled = true
             break
         }
@@ -401,7 +401,7 @@ fn Checker mut @owner_proof(decls []Node) -> bool {
         if d.kind_of() == NodeKind.AttrDecl {
             ro a = branch_children(d)
             ro args = attr_arg_names(a)
-            entry = entry || attr_kids_name(a, "os_thread")
+            entry = entry || dedicated_entry_attr(a)
             if args.len() != 1 { continue }
             if attr_kids_name(a, "owner_create") {
                 create = args[0]

@@ -1,0 +1,34 @@
+// EXPECT_STDOUT none|none|some 1 some 7|s 1|two
+module standalone.p301_receiver_tuple_values
+
+// A tuple of names and constructors is a value; a tuple of types is the
+// receiver of a static method. What tells them apart is the declaration the
+// call resolves to, never the spelling of the elements.
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+fn (gen[T], gen[U]).kind() -> str => "two"
+
+fn show(o Option[int]) -> str => match o {
+    Some(n) => "some ${n}"
+    None => "none"
+}
+
+fn pairs(o Option[int]) -> (Option[int], Option[int]) {
+    ro inner = Some(1)
+    match o {
+        None => (None, None)
+        Some(n) => (inner, Some(n))
+    }
+}
+
+fn main() Io -> () {
+    ro a = pairs(None)
+    print("${show(a.0)}|${show(a.1)}")
+    ro b = pairs(7)
+    print("|${show(b.0)} ${show(b.1)}")
+    ro x = 1
+    ro y = "s"
+    ro c = (x, y).swap()
+    print("|${c.0} ${c.1}")
+    print("|${(int, str).kind()}")
+    println("")
+}

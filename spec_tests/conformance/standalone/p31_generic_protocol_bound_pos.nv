@@ -6,7 +6,7 @@ module standalone.p31_generic_protocol_bound_pos
 // LITERAL (`neg/p31_generic_protocol_value_neg.nv`). They must refuse nothing
 // else, so every legal neighbour is pinned here:
 //   * a generic protocol as a BOUND of a type parameter, with its arguments
-//     (`fn[I Next[T]]`, D72; `Next` is `std`'s generic protocol);
+//     (`fn gen[Next[T]]`, D72 / D514; `Next` is `std`'s generic protocol);
 //   * the INSTANTIATED generic protocol as a value type -- a call argument and
 //     a return value -- filled with a CONCRETE type that implements it;
 //   * a NON-generic protocol as a value type -- a parameter, a local with an
@@ -26,7 +26,7 @@ fn Counter mut @next() -> Option[int] {
     Some(@left)
 }
 
-fn[I Next[T]] I mut @p31_sum_with(f fn(T) -> int) -> int {
+fn gen[Next[T]] mut @p31_sum_with(f fn(T) -> int) -> int {
     mut total = 0
     while true {
         match @next() {

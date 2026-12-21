@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_GEN_REDECLARED
+module neg.p301_receiver_oracle_redeclared
+
+// A parameter declared in the receiver type is declared for the method.
+// nova:expect E_GEN_REDECLARED -- an input cannot redeclare the receiver parameter
+fn []gen[T] @same(other gen[T]) -> bool => true

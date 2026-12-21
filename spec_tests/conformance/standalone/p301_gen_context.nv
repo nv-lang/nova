@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 73
+module standalone.p301_gen_context
+
+fn gen[T](x T) -> ro T => x
+fn call[T](x T) -> ro T => gen[T](x)
+fn index(gen []int, i int) -> int => gen[i]
+fn main() Io -> () {
+    ro gen = call(73)
+    println("${index([gen], 0)}")
+}

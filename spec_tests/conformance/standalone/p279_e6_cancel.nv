@@ -10,7 +10,7 @@ fn main() Io Time -> () {
     ro status = supervised(timeout: 250.to_millis(), on_timeout: |_e| 42) {
         #thread(main)
         spawn {
-            defer { e6_cleanup = e6_cleanup + 1 }
+            defer { e6_cleanup += 1 }
             5000.to_millis().sleep()
         }
         0

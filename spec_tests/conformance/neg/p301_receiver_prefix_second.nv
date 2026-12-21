@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+// Required hint: fn gen[T From[K]]
+// Required hint: Keep the other parameters
+module neg.p301_receiver_prefix_second
+
+type From[K] protocol { @read() -> K }
+
+// The receiver is T even though the old list starts with K.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- declare the receiver parameters in the receiver type
+fn[K, T From[K]] T @read_one() -> K => @read()

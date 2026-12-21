@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LOCAL_NOT_MUT
+module neg.p301_value_receiver_delegate_neg
+
+import std.prelude.collections.{Next, Iter}
+import std.collections.vec_iter
+
+type Cursor value { mut n int }
+
+#impl(Next[int])
+fn Cursor mut @next() -> Option[int] {
+    if @n == 0 { return None }
+    @n -= 1
+    Some(@n)
+}
+
+#impl(Iter[Cursor])
+fn Cursor @iter() -> Cursor => @
+
+fn main() -> () {
+    ro cursor = Cursor { n: 1 }
+    // nova:expect E_LOCAL_NOT_MUT -- direct Next mutates the cursor even when it also implements Iter
+    ro values = cursor.collect()
+}

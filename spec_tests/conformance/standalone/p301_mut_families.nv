@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2 17 17 3 3
+module standalone.p301_mut_families
+
+// Both witnesses are structural. Snapshot never declares the mutating slot.
+type Counter protocol { mut @step() -> int }
+type Reader protocol { @peek() -> int }
+type State { mut n int }
+type Snapshot { n int }
+fn State mut @step() -> int {
+    @n += 1
+    @n
+}
+fn Snapshot @peek() -> int => @n
+
+fn gen[Counter] mut @advance() -> int => @step()
+fn gen[Reader] @advance() -> int => @peek()
+fn gen[Reader] @again() -> int => @peek()
+fn gen[Counter] mut @again() -> int => @step()
+
+fn main() Io -> () {
+    mut s = State { n: 1 }
+    ro snap = Snapshot { n: 17 }
+    ro a = s.advance()
+    ro b = snap.advance()
+    ro c = snap.again()
+    ro d = s.again()
+    println("${a} ${b} ${c} ${d} ${s.n}")
+}

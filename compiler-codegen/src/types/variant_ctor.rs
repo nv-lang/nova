@@ -316,7 +316,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// Registry 221.1 №2599: the module path of the file DECLARING `td` (the
     /// identity codegen keys a colliding template by). Empty for a declaration
     /// of no file of this unit (the prelude's sums).
-    fn type_decl_module(&self, td: &'a TypeDecl) -> Vec<String> {
+    fn type_decl_module(&self, td: &TypeDecl) -> Vec<String> {
         let modules = self.file_modules.borrow();
         modules.get(&td.span.file_id).cloned().unwrap_or_default()
     }

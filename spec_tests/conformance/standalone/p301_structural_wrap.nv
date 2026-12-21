@@ -1,0 +1,21 @@
+// EXPECT_STDOUT ok
+module standalone.p301_structural_wrap
+
+type View protocol { @read() -> int }
+type Label { n int }
+type Panel { n int, offset int }
+fn Label @read() -> int => @n
+fn Panel @read() -> int => @n + @offset
+
+fn gen[T View] @wrap(other T, mut x gen[U View]) -> U => x
+
+fn main() Io -> () {
+    ro r = Label { n: 1 }
+    mut a = Label { n: 7 }
+    mut b = Panel { n: 9, offset: 10 }
+    ro u = r.wrap(r, a)
+    ro v = r.wrap(r, b)
+    assert(u.read() == 7)
+    assert(v.read() == 19)
+    print("ok")
+}

@@ -154,7 +154,7 @@ export fn str.reflect() -> TypeShape => Str
 /// `Vec[T]`/`[]T` — a homogeneous container.
 #unstable
 #impl(Reflect)
-export fn[T Reflect] []T.reflect() -> TypeShape => Arr(T.reflect())
+export fn []gen[T Reflect].reflect() -> TypeShape => Arr(T.reflect())
 
 /// `Option[T]`.
 #unstable

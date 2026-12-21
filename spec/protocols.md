@@ -109,9 +109,9 @@ not reject the substitution.
 
 Write type parameters in square brackets after the function or type
 name, as in `fn identity[T](x T)`. The call `identity[int](7)` supplies
-the type argument explicitly. In `fn[T] []T @map[U]` the first list
-declares the receiver's type parameter and the second declares the
-method's. D27 covers the array forms `[]T` and `[N]T`.
+the type argument explicitly. In `fn []gen[T] @map[U]` the receiver
+determines the element type `T`. The explicit argument in `xs.map[int](f)`
+sets `U`. D27 covers the array forms `[]T` and `[N]T`.
 
 The bound `[T Measured]` requires the concrete type to satisfy the
 protocol. Combine bounds with `+` to require all of them. An effect
@@ -208,6 +208,66 @@ A protocol with an ordinary `[T]` parameter excludes must-consume types.
 > consumption. With `[T consume]` the compiler can demand consumption even for a
 > borrowed parameter.
 
+### Declaring a type parameter at first use
+
+To take two values that can each be measured, write a bound on each
+input. The word `gen` is short for *generic*. The call determines
+the concrete types.
+
+| Parameters | Accepted arguments |
+| --- | --- |
+| `x gen[Measured], y gen[Measured]` | Any two types satisfying `Measured`. |
+| `x gen[T Measured], y T` | Two values of the same type satisfying `Measured`. |
+| `x gen[T], y T` | Two values of the same type with no declared bound. |
+
+Declare `T` at first use, then write just `T`, including in the result.
+Redeclaring it or referring to it before that declaration is an error.
+If the name in `gen[T Measured]` is unnecessary, the compiler warns
+and suggests `gen[Measured]`. It counts references throughout the
+signature, body and contracts. There is no such replacement for `gen[T]`.
+
+A bound in an explicit list can refer to any parameter in that list
+under D72. Both `[K, T From[K]]` and `[T From[K], K]` are valid.
+The receiver `(gen[T From[K]], gen[K])` refers to `K` before its
+inline declaration and produces `E_GEN_FORWARD`.
+
+At a call, supply types from the function or method's explicit list first,
+then types for named `gen` inputs in declaration order. The receiver
+type and anonymous parameters are inferred. For example, given
+`fn pick[U](x gen[Measured], y gen[T], z U) -> ro T`, the call
+`pick[int, str](item, "x", 1)` sets `U = int` and `T = str`.
+The type of `item` must satisfy `Measured`.
+In a tuple receiver, `(gen[T View], T)` requires the same type for both elements. Each occurrence of `gen[View]` introduces an independent parameter.
+[D514](decisions/02-types.md#current-d514)
+
+> **Nova Oracle limitation.** If the compiler lacks support for `gen`,
+> declare independent parameters as `[T Measured, U Measured]` and
+> write `x T, y U`. For a shared type, use `[T Measured]` and `x T, y T`.
+
+### Hidden result type
+
+For `fn make() -> gen[Measured]`, the implementation selects one concrete
+type satisfying `Measured` per specialization. All paths that return a
+value must yield that type. Returning `Panel` on one branch and `Label`
+on another is an error even if both satisfy `Measured`. The type must
+be known at compile time.
+
+Repeated calls to the same specialization yield the same hidden type.
+Callers can rely on the guarantees of `Measured`. The result keeps its
+concrete representation without dynamic boxing. Callers cannot specify
+the hidden type. Matching bounds on an input and the result do not link them.
+
+Introducing a name in the result, as in `-> gen[T Measured]` or
+`-> gen[T]`, is an error. For a caller-selected type, write
+`fn make[T Measured]() -> T`. To tie the result to an input, write
+`fn copy(x gen[T Measured]) -> T`. An ordinary protocol value still
+uses `-> Measured`.
+[D515](decisions/02-types.md#current-d515)
+
+> **Nova Oracle limitation.** If the compiler lacks support for hidden
+> results, you can name the concrete type explicitly. That makes it
+> visible to callers.
+
 ### Type sets
 
 `type Numeric set int | f64` defines a set by type identity.
@@ -226,6 +286,12 @@ To combine a set with a protocol, write `[T Numeric + Measured]`.
 A bound can combine one set with several protocols.
 A second set gives `E_MULTIPLE_TYPE_SETS`.
 [D310](decisions/02-types.md#current-d310).
+
+Such a method takes the set as the bound of its receiver. In
+`fn gen[T Ints] @checked_add(rhs T) -> Option[T]` the bound `Ints` makes
+the method available on every member. Lookup follows the concrete
+receiver, so for `a i32` the call `a.checked_add(b)` accepts only a `b`
+of type `i32`.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_protocol_bound_example.nv -->
 

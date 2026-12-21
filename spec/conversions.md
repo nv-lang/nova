@@ -108,6 +108,11 @@ operation truncates toward zero before checking the range. Positive
 infinity gives `AboveMax`. Negative infinity and NaN give `BelowMin`.
 [D430](decisions/04-effects.md#current-d430).
 
+Each method is declared once for all integer types with the set on the
+receiver. `fn gen[Ints] @to_u8() -> Result[u8, RangeError]` has no
+parameter name because the receiver is its only occurrence. The call
+`n.to_u8()` binds the parameter to the type of `n`.
+
 > **Nova Oracle limitation.** Calls to `to_i16()` and `to_u8()` on `f32` and `f64`
 > can fail with `E_TYPE_NOT_IN_SET`.
 
@@ -185,6 +190,11 @@ Use `to_str()` to produce the string representation of a value. For
 floating-point values, the shortest format produces a decimal value
 that parses back to the same floating-point value.
 [D410](decisions/03-syntax.md#current-d410) · [D475](decisions/02-types.md#current-d475).
+
+For an integer `n`, `n.to_str()` returns a `str`. The general method
+`fn gen[T] @to_str() -> str` applies when the receiver has no matching
+concrete method. For `[]u8`, the concrete method checks UTF-8 and
+returns `Result[str, Utf8Error]`.
 
 For custom formatting, call `f64_shortest_decimal` from
 `std.runtime.fmt_buf`. A finite input gives `Some(ShortestDecimal64)`.

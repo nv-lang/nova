@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_GEN_ARGUMENT_COUNT
+module neg.p301_receiver_oracle_hidden_extra_slice
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+
+fn []gen[T] @pick[V](f fn(T) -> V) -> gen[View] => Left { n: 1 }
+fn main() Io -> () {
+    ro xs = [1]
+    // nova:expect E_GEN_ARGUMENT_COUNT -- the element parameter takes no slot before a hidden result
+    ro r = xs.pick[int, str](fn(x int) -> int => x)
+    println("${r.size()}")
+}

@@ -157,6 +157,11 @@ impl CEmitter {
                 self.current_emit_file_id = Some(fid);
             }
         }
+        // D515: keep the complete registry for static method lookup. Only
+        // the object-safe slots enter the box and its companion thunks.
+        let methods: Vec<_> = methods.iter().filter(|m|
+            m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_none()
+        ).collect();
         let method_param_c: Vec<(String, Vec<String>)> = methods.iter().map(|m| {
             let pts: Vec<String> = m.params.iter()
                 .filter_map(|p| {
@@ -175,6 +180,10 @@ impl CEmitter {
             .map(|(n, p)| (n.as_str(), p.as_slice()))
             .collect();
         let mut fields = String::new();
+        // D515 can leave no dynamic slots. Standard C requires a member.
+        if methods.is_empty() {
+            fields.push_str("    char _dummy;\n");
+        }
         // [M-176-generic-wrapper-mono-inference] / [M-180-valuerecord-err-protocol-method-mono]:
         // a protocol method returning `Result[T, <value-record E>]` lowers its
         // return C-type to the CONCRETE `NovaRes_<ok>_NovaValue_<E>*` (unlike a heap

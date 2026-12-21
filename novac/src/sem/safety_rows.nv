@@ -59,7 +59,7 @@ export type SafetyContract {
 /// A declaration fact, known before any body is checked.
 fn declared_entry(attrs []Node) -> bool {
     for a in attrs {
-        if a.kind_of() == NodeKind.AttrDecl && attr_kids_name(branch_children(a), "os_thread") { return true }
+        if a.kind_of() == NodeKind.AttrDecl && dedicated_entry_attr(branch_children(a)) { return true }
     }
     false
 }

@@ -9,7 +9,7 @@ import ../builtins.{ENTRY_FN, REALTIME_ATTR}
 import ../sem.{shape_of, RecordShape}
 import ../builtins.{BLOCKING_ATTR}
 import ../tree.{Node, NodeKind}
-import ../sem.{attr_arg_names, attr_kids_name, branch_children, decl_fn_row, raw_row}
+import ../sem.{attr_arg_names, attr_kids_name, dedicated_entry_attr, branch_children, decl_fn_row, raw_row}
 import ../types.{is_ty}
 import ../builtins.{TypeKind}
 
@@ -25,7 +25,7 @@ fn Checker mut @check_owner_headers(decls []Node) -> () {
             if @is_inactive_fn_node(d.id_of()) { continue }
             ro a = branch_children(d)
             clash = clash || attr_kids_name(a, BLOCKING_ATTR) || attr_kids_name(a, REALTIME_ATTR)
-            if attr_kids_name(a, "os_thread") || attr_kids_name(a, "owner_create") || attr_kids_name(a, "owner_use") {
+            if dedicated_entry_attr(a) || attr_kids_name(a, "owner_create") || attr_kids_name(a, "owner_use") {
                 if owner >= 0 {
                     @report_first_leaf_kind(a, "only one owner contract may be declared", DiagKind.OwnerContract)
                     return
@@ -56,9 +56,9 @@ fn Checker @bad_owner_header(d Node, attr []Node, clash bool) -> Option[str] {
         ro r = raw_row(row)
         ro fd = @ctx.fns.rows[r]
         ro args = attr_arg_names(attr)
-        if attr_kids_name(attr, "os_thread") {
+        if dedicated_entry_attr(attr) {
             if fd.name == ENTRY_FN && !fd.has_recv { return Some("main cannot be an `#os_thread` entry") }
-            if fd.extern_c || clash || args.len() != 0 {
+            if fd.extern_c || clash || (attr_kids_name(attr, "os_thread") && args.len() != 0) {
                 return Some("`#os_thread` requires a Nova body without `#blocking` or `#realtime`")
             }
             return None

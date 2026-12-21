@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PROTOCOL_EMBED_DUPLICATE
+
+module neg.d516_requirement_dup
+
+type Count { n int }
+fn Count.new(cap int = 0) -> Self => { n: 0 }
+fn Count mut @push(x int) -> () { @n += x }
+fn Count consume @finish() -> int => @n + 10
+type Content protocol {
+    #from_items(Count)
+    @content() -> int
+}
+// nova:expect E_PROTOCOL_EMBED_DUPLICATE -- the same protocol cannot be embedded twice
+type Extended protocol {
+    use Content
+    use Second
+}
+type Second protocol { @content() -> int }
+fn main() -> () {}

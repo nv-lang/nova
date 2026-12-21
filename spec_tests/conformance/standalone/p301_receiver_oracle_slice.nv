@@ -1,0 +1,52 @@
+// EXPECT_STDOUT 20 13 7
+// EXPECT_STDOUT Some(1) 5
+// EXPECT_STDOUT 4 9 9
+module standalone.p301_receiver_oracle_slice
+
+type View protocol { @size() -> int }
+type Left { n int }
+type Right { m int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+
+// D514: the element parameter is declared in the receiver type, with and
+// without a bound, at any slice depth. The method's own list follows the name,
+// and one method serves two different concrete element types.
+fn []gen[T] @pmin() -> Option[T] => {
+    ro n = @len()
+    mut m = @[0]
+    for i in 1..n {
+        ro v = @[i]
+        // nova:allow W_MANUAL_MIN_MAX -- the unconstrained element type exercises the comparison operator without a min method
+        if v < m { m = v }
+    }
+    Some(m)
+}
+fn []gen[T] @pmap[U](f fn(T) -> U) -> []U => {
+    mut out []U = []U.new(cap: @len())
+    for x in @ { out.push(f(x)) }
+    out
+}
+fn []gen[View] @ptotal() -> int => {
+    mut s = 0
+    for x in @ { s += x.size() }
+    s
+}
+fn [][]gen[View] @pgrid_total() -> int => {
+    mut s = 0
+    for row in @ { for x in row { s += x.size() } }
+    s
+}
+fn gen[T] @pid() -> T => @
+fn main() Io -> () {
+    ro xs = [1, 2, 3]
+    ro ys = xs.pmap(fn(x int) -> int => x * 10)
+    ro explicit = xs.pmap[int](fn(x int) -> int => x * 10)
+    ro a = [[Left { n: 4 }, Left { n: 9 }]]
+    ro b = [[Right { m: 7 }]]
+    println("${explicit[1]} ${a.pgrid_total()} ${b.pgrid_total()}")
+    println("${xs.pmin()} ${5.pid()}")
+    println("${[Left { n: 4 }].ptotal()} ${[Right { m: 9 }].ptotal()} ${[Left { n: 4 }, Left { n: 9 }].pmap(fn(x Left) -> int => x.n)[1]}")
+}

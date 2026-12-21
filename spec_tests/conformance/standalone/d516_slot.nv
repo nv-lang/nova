@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 123
+// EXPECT_STDOUT 3
+
+module standalone.d516_slot
+
+#from_items
+type Count { value int }
+fn Count.new(cap int = 0) -> Self => { value: 0 }
+fn Count mut @push(x int) -> () { @value += x }
+
+type Collector { value int }
+fn Collector.new(cap int = 0) -> Self => { value: 100 }
+fn Collector mut @push(x Count) -> () { @value += x.value }
+// nova:allow W_CONSUME_NAKED_NAME -- D511 and D516 call the builder method by its required name finish
+fn Collector consume @finish() -> Count { Count { value: @value + 20 } }
+
+type Page protocol {
+    #from_items(Collector)
+    @content() -> Count
+}
+
+fn Column(children fn() -> Count) -> Count => children()
+type Sheet { n int }
+#impl(Page)
+fn Sheet @content() -> Count {
+    Column() { 1; 2 }
+}
+
+fn main() Io -> () {
+    ro page = Sheet { n: 0 }
+    println(page.content().value)
+    println(Column() { 1; 2 }.value)
+}

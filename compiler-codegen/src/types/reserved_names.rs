@@ -129,6 +129,12 @@ fn written_at(name: &str, decl: Span, tokens: &[Token], src: &str, src_base: usi
     None
 }
 
+/// D487 for a name the parser rejects before `check_parsed_module` can
+/// see the module: the same diagnostic, on the name token.
+pub(crate) fn reserved_name_diagnostic(name: &str, kind: &str, at: Span) -> Diagnostic {
+    diagnostic(name, kind, at)
+}
+
 fn diagnostic(name: &str, kind: &str, at: Span) -> Diagnostic {
     let prefix = reserved_prefix(name).unwrap_or("__");
     let stripped = name.trim_start_matches('_');
@@ -776,14 +782,19 @@ mod tests {
         assert!(misses.is_empty(), "cells not refused:\n{}", misses.join("\n"));
     }
 
-    /// The same cells with ordinary names parse: the refusal is the
-    /// namespace, not the construct (the control that keeps the grid honest).
+    /// Check ordinary names against the namespace rule and D30 independently.
     #[test]
     fn same_cells_with_lawful_names_are_not_refused() {
         for (kind, t) in CELLS {
             for p in ["", "_", "nv_", "nova_", "at_", "x__"] {
                 let (src, _) = fill(t, p);
                 let src = format!("module m\n{}", src);
+                if *kind == "generic parameter" && !p.is_empty() {
+                    let m = parse_err(&src).expect("D30 requires one uppercase letter");
+                    assert!(m.contains("[E_GENERIC_NAME]") && !m.contains("E_RESERVED_NAME"),
+                            "{kind} x `{p}`: {m}");
+                    continue;
+                }
                 if let Some(m) = parse_err(&src) {
                     assert!(!m.contains("E_RESERVED_NAME"), "{kind} x `{p}`: {m}");
                     panic!("{kind} x `{p}` does not parse at all (the cell is broken): {m}");

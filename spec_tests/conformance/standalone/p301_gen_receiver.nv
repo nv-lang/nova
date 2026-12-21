@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 73 42 62
+module standalone.p301_gen_receiver
+
+type View protocol { @size() -> int }
+type Left { n int }
+type Right { m int, x int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+
+fn gen[View] mut @merge(other Self) -> @ {}
+fn gen[T View] @same(other T) -> int => other.size()
+fn gen[View] @add(other gen[View]) -> int => @size() + other.size()
+fn main() Io -> () {
+    mut a = Left { n: 31 }
+    ro b = Right { m: 42, x: 7 }
+    a.merge(Left { n: 5 })
+    println("${a.add(b)} ${b.same(b)} ${a.add(a)}")
+}

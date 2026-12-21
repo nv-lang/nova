@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_TUPLE_RECEIVER
+module neg.p301_receiver_tuple_single
+
+// nova:expect E_TUPLE_RECEIVER -- a tuple receiver has at least two elements; one element is not a tuple type
+fn (gen[T]) @one() -> T => (@).0
+fn main() {}

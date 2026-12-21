@@ -3710,6 +3710,27 @@ fn conv_line_start_offset(src: &str, line: usize) -> usize {
     src.match_indices('\n').nth(line - 2).map(|(i, _)| i + 1).unwrap_or(0)
 }
 
+/// A parser style warning printed separately by the CLI follows the same
+/// next-line and mandatory-reason rule as the convention lints.
+pub fn parser_style_allowed(src: &str, line: usize, message: &str) -> bool {
+    let Some(("[W_GEN_UNUSED_NAME", _)) = message.split_once(']') else {
+        return false;
+    };
+    parse_nova_allow_comments(src).iter().any(|a| {
+        a.has_reason && a.line + 1 == line && a.rule_ids.contains("W_GEN_UNUSED_NAME")
+    })
+}
+
+#[test]
+fn generic_style_allow_is_local_and_reasoned() {
+    let src = "// nova:allow W_GEN_UNUSED_NAME -- explicit type argument at caller\nfn f() {}";
+    let msg = "[W_GEN_UNUSED_NAME] generic name";
+    assert!(parser_style_allowed(src, 2, msg));
+    assert!(!parser_style_allowed(src, 3, msg));
+    assert!(!parser_style_allowed(src, 2, "[E_GENERIC_NAME] invalid"));
+    assert!(!parser_style_allowed("// nova:allow W_GEN_UNUSED_NAME\nfn f() {}", 2, msg));
+}
+
 /// Применяет `nova:allow`-суппрессию к `out` (in-place) + добавляет
 /// `E_LINT_ALLOW_NO_REASON` для комментариев без причины.
 fn apply_nova_allow_suppressions(src: &str, out: &mut Vec<LintWarning>) {

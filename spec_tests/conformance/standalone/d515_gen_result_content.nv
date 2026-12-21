@@ -1,0 +1,29 @@
+// EXPECT_STDOUT 7
+module standalone.d515_gen_result_content
+
+type Renderable protocol { @size() -> int }
+type Total { n int }
+fn Total.new(cap int = 0) -> Self => { n: 0 }
+fn Total mut @push(x int) -> () { @n += x }
+fn Total consume @finish() -> Self => { @n }
+fn Total @size() -> int => @n
+
+type Content protocol {
+    @content() -> gen[Renderable]
+}
+
+#impl(Content)
+type Parts { first int }
+
+// The expanded builder body passed to D515 by D516.
+fn Parts @content() -> gen[Renderable] {
+    mut b = Total.new()
+    b.push(@first)
+    b.push(5)
+    b.finish()
+}
+
+fn main() Io -> () {
+    ro p = Parts { first: 2 }
+    println(p.content().size())
+}

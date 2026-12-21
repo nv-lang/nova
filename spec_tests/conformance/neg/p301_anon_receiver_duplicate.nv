@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_DUPLICATE_DECL
+module neg.p301_anon_receiver_duplicate
+
+type FirstView protocol { @one() -> int }
+// nova:expect E_DUPLICATE_DECL -- the same receiver and signature were already declared
+fn gen[FirstView] @value() -> int => @one()
+// nova:expect E_BLANKET_CONFLICT -- two blanket methods with this name apply to the same protocol
+fn gen[FirstView] @value() -> int => @one()

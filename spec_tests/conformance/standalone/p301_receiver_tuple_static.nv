@@ -1,0 +1,17 @@
+// EXPECT_STDOUT x 1|2 y|str two
+module standalone.p301_receiver_tuple_static
+
+// A static method of a tuple type takes its parameters from the written types;
+// of two that fit, the one with a fixed element answers.
+fn (gen[T], gen[U]).swap_types(a (T, U)) -> (U, T) => (a.1, a.0)
+fn (gen[T], gen[U]).kind() -> str => "two"
+fn (gen[T], str).kind() -> str => "str"
+
+fn main() Io -> () {
+    ro p = (int, str).swap_types((1, "x"))
+    print("${p.0} ${p.1}|")
+    // Each pair of written types is its own specialization.
+    ro q = (str, int).swap_types(("y", 2))
+    print("${q.0} ${q.1}|")
+    print("${(int, str).kind()} ${(str, int).kind()}")
+}

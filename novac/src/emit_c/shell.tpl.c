@@ -1120,6 +1120,10 @@ struct NovaValue_VecIter {
     nova_int idx;
     nova_int len;
 };
+#ifndef NOVA_TUPLE_TYPEDEF__NovaTuple_2_10_Nova_Vec_p_10_Nova_Vec_p
+#define NOVA_TUPLE_TYPEDEF__NovaTuple_2_10_Nova_Vec_p_10_Nova_Vec_p
+typedef struct _NovaTuple_2_10_Nova_Vec_p_10_Nova_Vec_p { Nova_Vec* f0; Nova_Vec* f1; } _NovaTuple_2_10_Nova_Vec_p_10_Nova_Vec_p;
+#endif
 #ifndef NOVA_TUPLE_TYPEDEF__NovaTuple_2_22_Nova_Vec____nova_int_p_22_Nova_Vec____nova_int_p
 #define NOVA_TUPLE_TYPEDEF__NovaTuple_2_22_Nova_Vec____nova_int_p_22_Nova_Vec____nova_int_p
 typedef struct _NovaTuple_2_22_Nova_Vec____nova_int_p_22_Nova_Vec____nova_int_p { Nova_Vec____nova_int* f0; Nova_Vec____nova_int* f1; } _NovaTuple_2_22_Nova_Vec____nova_int_p_22_Nova_Vec____nova_int_p;
@@ -1300,6 +1304,10 @@ typedef struct NovaOpt_Nova_Permit_p { Nova_Permit* value; } NovaOpt_Nova_Permit
 static inline nova_bool nova_opt_eq_Nova_Permit_p(NovaOpt_Nova_Permit_p a, NovaOpt_Nova_Permit_p b) {
     return a.value == b.value;
 }
+typedef struct NovaOpt_Nova_Vec_p { Nova_Vec* value; } NovaOpt_Nova_Vec_p;
+static inline nova_bool nova_opt_eq_Nova_Vec_p(NovaOpt_Nova_Vec_p a, NovaOpt_Nova_Vec_p b) {
+    return a.value == b.value;
+}
 typedef struct NovaOpt__NovaTuple_2_8_nova_int_9_nova_char { int tag; _NovaTuple_2_8_nova_int_9_nova_char value; } NovaOpt__NovaTuple_2_8_nova_int_9_nova_char;
 static inline nova_bool nova_opt_eq__NovaTuple_2_8_nova_int_9_nova_char(NovaOpt__NovaTuple_2_8_nova_int_9_nova_char a, NovaOpt__NovaTuple_2_8_nova_int_9_nova_char b);
 typedef struct NovaOpt_NovaValue_Utf8Error { int tag; NovaValue_Utf8Error value; } NovaOpt_NovaValue_Utf8Error;
@@ -1346,10 +1354,6 @@ typedef struct NovaOpt_Nova_JsonDeserializer_p { Nova_JsonDeserializer* value; }
 static inline nova_bool nova_opt_eq_Nova_JsonDeserializer_p(NovaOpt_Nova_JsonDeserializer_p a, NovaOpt_Nova_JsonDeserializer_p b);
 typedef struct NovaOpt_NovaOpt_nova_int { int tag; NovaOpt_nova_int value; } NovaOpt_NovaOpt_nova_int;
 static inline nova_bool nova_opt_eq_NovaOpt_nova_int(NovaOpt_NovaOpt_nova_int a, NovaOpt_NovaOpt_nova_int b);
-typedef struct NovaOpt_Nova_Vec_p { Nova_Vec* value; } NovaOpt_Nova_Vec_p;
-static inline nova_bool nova_opt_eq_Nova_Vec_p(NovaOpt_Nova_Vec_p a, NovaOpt_Nova_Vec_p b) {
-    return a.value == b.value;
-}
 typedef struct NovaOpt_NovaValue_EnvVar { int tag; NovaValue_EnvVar value; } NovaOpt_NovaValue_EnvVar;
 static inline nova_bool nova_opt_eq_NovaValue_EnvVar(NovaOpt_NovaValue_EnvVar a, NovaOpt_NovaValue_EnvVar b);
 typedef struct NovaOpt_Nova_SerFrame_p { Nova_SerFrame* value; } NovaOpt_Nova_SerFrame_p;
@@ -5734,7 +5738,7 @@ static nova_char* nova_fn_11collections3vec9alloc_buf____nova_char(nova_int n);
 static Nova_Vec____nova_char* Vec____nova_char_method_reserve(Nova_Vec____nova_char* nova_self, nova_int additional);
 static Nova_SerFrame** nova_fn_11collections3vec9alloc_buf____Nova_SerFrame_p(nova_int n);
 static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_reserve(Nova_Vec____Nova_SerFrame_p* nova_self, nova_int additional);
-static Nova_Vec____nova_str* Nova_NovaValue_VecIter____nova_str_method_collect(NovaValue_VecIter____nova_str nova_self);
+static Nova_Vec____nova_str* Nova_NovaValue_VecIter____nova_str_method_collect(NovaValue_VecIter____nova_str* nova_self);
 static NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_iter(Nova_Vec_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self);
 static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p_method_next(NovaValue_VecIter_____NovaTuple_2_8_nova_str_16_Nova_JsonValue_p* nova_self);
 static Nova_Vec____nova_str* Vec____nova_str_method_msort(Nova_Vec____nova_str* nova_self, void* cmp);
@@ -5770,7 +5774,7 @@ static Nova_Vec____nova_int* Vec____nova_int_method_cap__nova_int(Nova_Vec____no
 static Nova_Vec____nova_f64* Vec____nova_f64_method_cap__nova_int(Nova_Vec____nova_f64* nova_self, nova_int n);
 static Nova_Vec____Nova_ProbeShape_p* Vec____Nova_ProbeShape_p_method_cap__nova_int(Nova_Vec____Nova_ProbeShape_p* nova_self, nova_int n);
 static NovaRes_nova_unit_NovaValue_SerError* Nova_ProbeSpan_method_serialize____Nova_JsonSerializer_p(Nova_ProbeSpan* nova_self, Nova_JsonSerializer* s);
-static NovaRes_nova_unit_NovaValue_SerError* Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_ProbeShape_p__Nova_JsonSerializer_p(Nova_Vec____Nova_ProbeShape_p* nova_self, Nova_JsonSerializer* s);
+static NovaRes_nova_unit_NovaValue_SerError* Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_JsonSerializer_p__Nova_ProbeShape_p(Nova_Vec____Nova_ProbeShape_p* nova_self, Nova_JsonSerializer* s);
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Nova_Vec____Nova_Slot____nova_str__nova_int_p_static_new(nova_int cap);
 static Nova_Vec____Nova_Slot____nova_str__nova_int_p* Vec____Nova_Slot____nova_str__nova_int_p_method_push__Nova_Slot____nova_str__nova_int_p(Nova_Vec____Nova_Slot____nova_str__nova_int_p* nova_self, Nova_Slot____nova_str__nova_int* v);
 static nova_unit HashMap____nova_str__nova_int_method_rehash(Nova_HashMap____nova_str__nova_int* nova_self, nova_int new_cap);
@@ -7585,22 +7589,22 @@ static Nova_File* Nova_File_static__of__sret(nova_int fd, nova_bool readable, no
 static NovaRes_Nova_File_p_NovaValue_IoError* Nova_File_static_open(NovaValue_Path path) {
     nova_preempt_check();
     NovaValue_OpenOptions _nv_tmp_220 = Nova_OpenOptions_static_new();
-    NovaValue_OpenOptions _nv_tmp_221 = (*(Nova_OpenOptions_method_read(&_nv_tmp_220, true)));
-    return Nova_OpenOptions_method_open(_nv_tmp_221, path);
+    NovaValue_OpenOptions* _nv_tmp_221 = Nova_OpenOptions_method_read(&_nv_tmp_220, true);
+    return Nova_OpenOptions_method_open((*(_nv_tmp_221)), path);
 }
 
 static NovaRes_Nova_File_p_NovaValue_IoError* Nova_File_static_create(NovaValue_Path path) {
     nova_preempt_check();
     NovaValue_OpenOptions _nv_tmp_222 = Nova_OpenOptions_static_new();
-    NovaValue_OpenOptions _nv_tmp_223 = (*(Nova_OpenOptions_method_truncate(Nova_OpenOptions_method_create(Nova_OpenOptions_method_write(&_nv_tmp_222, true), true), true)));
-    return Nova_OpenOptions_method_open(_nv_tmp_223, path);
+    NovaValue_OpenOptions* _nv_tmp_223 = Nova_OpenOptions_method_truncate(Nova_OpenOptions_method_create(Nova_OpenOptions_method_write(&_nv_tmp_222, true), true), true);
+    return Nova_OpenOptions_method_open((*(_nv_tmp_223)), path);
 }
 
 static NovaRes_Nova_File_p_NovaValue_IoError* Nova_File_static_append(NovaValue_Path path) {
     nova_preempt_check();
     NovaValue_OpenOptions _nv_tmp_224 = Nova_OpenOptions_static_new();
-    NovaValue_OpenOptions _nv_tmp_225 = (*(Nova_OpenOptions_method_create(Nova_OpenOptions_method_append(&_nv_tmp_224, true), true)));
-    return Nova_OpenOptions_method_open(_nv_tmp_225, path);
+    NovaValue_OpenOptions* _nv_tmp_225 = Nova_OpenOptions_method_create(Nova_OpenOptions_method_append(&_nv_tmp_224, true), true);
+    return Nova_OpenOptions_method_open((*(_nv_tmp_225)), path);
 }
 
 static nova_int Nova_File_method_file_read_at(Nova_File* nova_self, Nova_Vec____nova_byte* buf, nova_int offset) {
@@ -25310,7 +25314,7 @@ static Nova_Vec____nova_str* Nova_Nova_Vec____nova_str_method_collect(Nova_Vec__
     nova_preempt_check();
     typedef NovaValue_VecIter____nova_str _nv_lvt_253;
     NovaValue_VecIter____nova_str it = Vec____nova_str_method_iter(nova_self);
-    return Nova_NovaValue_VecIter____nova_str_method_collect(it);
+    return Nova_NovaValue_VecIter____nova_str_method_collect(&(it));
 }
 
 static Nova_Vec____nova_str* IndexMap____nova_str__Nova_JsonValue_p_method_keys(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
@@ -26414,7 +26418,7 @@ static Nova_Vec____Nova_SerFrame_p* Vec____Nova_SerFrame_p_method_reserve(Nova_V
     return nova_self;
 }
 
-static Nova_Vec____nova_str* Nova_NovaValue_VecIter____nova_str_method_collect(NovaValue_VecIter____nova_str nova_self) {
+static Nova_Vec____nova_str* Nova_NovaValue_VecIter____nova_str_method_collect(NovaValue_VecIter____nova_str* nova_self) {
     nova_preempt_check();
     Nova_Vec____nova_str* _nv_tmp_3640;
     {
@@ -26427,7 +26431,7 @@ static Nova_Vec____nova_str* Nova_NovaValue_VecIter____nova_str_method_collect(N
     while (1) {
         if (!(true)) break;
         nova_preempt_check();
-        NovaOpt_nova_str _nv_scr_3642 = VecIter____nova_str_method_next(&(nova_self));
+        NovaOpt_nova_str _nv_scr_3642 = VecIter____nova_str_method_next(&((*nova_self)));
         nova_unit _nv_match_3643;
         int _nv_matched_3644 = 0;
         if (!_nv_matched_3644 && ((_nv_scr_3642.tag == NOVA_TAG_Option_Some))) {
@@ -26743,7 +26747,7 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_ProbeDto_method_serialize____N
     NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3709 = Nova_JsonSerializer_method_struct_field(s, _nova_strlit_f5dd976edd4fc90f);
     if (_nv_tmp_3709->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3709->payload.Err._0); }
     (void)((_nv_tmp_3709->payload.Ok._0));
-    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3710 = Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_ProbeShape_p__Nova_JsonSerializer_p((nova_self->shapes), s);
+    NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3710 = Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_JsonSerializer_p__Nova_ProbeShape_p((nova_self->shapes), s);
     if (_nv_tmp_3710->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("shell_probe.nv", 1); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3710->payload.Err._0); }
     (void)((_nv_tmp_3710->payload.Ok._0));
     return Nova_JsonSerializer_method_end_struct(s);
@@ -27286,7 +27290,7 @@ static NovaRes_nova_unit_NovaValue_SerError* Nova_ProbeSpan_method_serialize____
     return Nova_JsonSerializer_method_end_struct(s);
 }
 
-static NovaRes_nova_unit_NovaValue_SerError* Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_ProbeShape_p__Nova_JsonSerializer_p(Nova_Vec____Nova_ProbeShape_p* nova_self, Nova_JsonSerializer* s) {
+static NovaRes_nova_unit_NovaValue_SerError* Nova_Vec____Nova_ProbeShape_p_method_serialize____Nova_JsonSerializer_p__Nova_ProbeShape_p(Nova_Vec____Nova_ProbeShape_p* nova_self, Nova_JsonSerializer* s) {
     nova_preempt_check();
     NovaRes_nova_unit_NovaValue_SerError* _nv_tmp_3789 = Nova_JsonSerializer_method_begin_seq(s, Vec____Nova_ProbeShape_p_method_len(nova_self));
     if (_nv_tmp_3789->tag == NOVA_TAG_Result_Err) { nova_throw_trace_push("serde.nv", 320); return nova_make_NovaRes_nova_unit_NovaValue_SerError_Err(_nv_tmp_3789->payload.Err._0); }
@@ -29199,14 +29203,16 @@ int main(int argc, char** argv) {
         nova_owner_enter(_nova_main_ctx, true);
         nova_fiber_spawn_into(&_nova_main_scope, _nova_main_fiber_entry, _nova_main_ctx);
         nova_supervised_run(&_nova_main_scope);
-        nova_owner_leave();
     }
     nova_supervised_drain_main_scope(&_nova_main_scope);
     _nova_active_scope = NULL;
     _nova_active_slot  = -1;
     nova_runtime_drain_orphans();
+    nova_thread_slots_close();
+    nova_owner_leave();
     nova_runtime_shutdown();
     nova_evloop_close();
+    nova_pool_slots_shutdown();
     nova_gc_shutdown();
     return 0;
 }

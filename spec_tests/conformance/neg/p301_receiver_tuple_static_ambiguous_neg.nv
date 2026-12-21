@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_TUPLE_RECEIVER_AMBIGUOUS
+module neg.p301_receiver_tuple_static_ambiguous_neg
+
+fn (gen[T], gen[U]).kind() -> str => "two"
+fn (gen[U], gen[T]).kind() -> str => "also two"
+
+fn main() Io -> () {
+    // nova:expect E_TUPLE_RECEIVER_AMBIGUOUS -- both declarations are equally general; fix an element type or remove one declaration
+    ro k = (int, str).kind()
+    println("${k}")
+}

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_witness_conflict
+
+type PairSource[T] protocol { @read_item() -> T
+    @write_item(item T) -> int }
+type Source { value int }
+fn Source @read_item() -> int => @value
+fn Source @write_item(item str) -> int => 4
+fn gen[PairSource[T]] @first_item() -> T => @read_item()
+fn main() Io -> () {
+    ro item = Source { value: 7 }
+    // nova:expect E_BOUND_NOT_SATISFIED -- separate methods cannot make different choices for T
+    println(item.first_item())
+}

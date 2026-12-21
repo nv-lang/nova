@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_RETURN
+module neg.carina_d511_return_neg
+
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n += x }
+fn collect() -> Digits {
+    // nova:expect E_FROM_ITEMS_RETURN -- an items block cannot return before the builder is finished
+    return Digits { n: 2 }
+}
+fn main() -> () {}

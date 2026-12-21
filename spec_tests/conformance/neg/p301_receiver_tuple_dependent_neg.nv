@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_receiver_tuple_dependent_neg
+
+type Source[K] protocol { @read() -> K }
+type Counter { x int }
+#impl(Source[int])
+fn Counter @read() -> int => @x
+
+fn (gen[T Source[K]], K) @left[K]() -> K => @0.read()
+
+fn main() {
+    ro a = (Counter{x: 42}, "x")
+    // nova:expect E_BOUND_NOT_SATISFIED -- Counter implements Source[int], the tuple requires Source[str]
+    println(a.left())
+}

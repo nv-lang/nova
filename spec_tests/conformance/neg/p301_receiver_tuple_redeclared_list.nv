@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_GEN_REDECLARED
+module neg.p301_receiver_tuple_redeclared_list
+
+// nova:expect E_GEN_REDECLARED -- the method list and receiver may not both declare T
+fn (gen[T], T) @swap[T]() -> (T, T) => ((@).1, (@).0)
+fn main() {}

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT isolated
+module standalone.p301_factory_seed
+
+type Policy { mut limit int }
+fn Policy.build() -> Policy => { limit: 1 }
+fn Policy mut @set(n int) -> @ { @limit = n }
+fn create() -> Policy => { limit: 2 }
+fn configured() -> Policy => Policy.build().set(3).set(4)
+
+fn duplicate(s str) -> []u8 => s.bytes().clone()
+fn lookup(s str, i int) -> Option[u8] => s.bytes().get(i)
+fn initialized() -> []u8 => []u8.new().resize(3, 0 as u8)
+fn padded(s str) -> []u8 => s.bytes().clone().resize(4, 0 as u8)
+
+fn main() Io {
+    supervised {
+        spawn {
+            ro a = Policy.build().set(8)
+            ro b = create().set(9)
+            ro c = Policy.build().set(5).set(6)
+            assert(a.limit == 8)
+            assert(b.limit == 9)
+            assert(c.limit == 6)
+            assert(configured().limit == 4)
+            ro blank = initialized()
+            ro grown = padded("ab")
+            ro items = Vec[int].new(cap: 3).push(8).push(9)
+            assert(blank.len() == 3)
+            assert(grown.len() == 4)
+            assert(grown[0] == 97 as u8)
+            assert(items.len() == 2)
+            assert(items[1] == 9)
+            mut copy = duplicate("abc")
+            copy[0] = 100
+            assert(lookup("abc", 0) == Some(97 as u8))
+            assert(lookup("abc", 3) == None)
+            assert(copy[0] == 100)
+            assert("abc".bytes().get(1) == Some(98 as u8))
+        }
+    }
+    print("isolated")
+}

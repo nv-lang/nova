@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_RESERVED_NAME
+module neg.p301_receiver_tuple_reserved
+
+// nova:expect E_RESERVED_NAME -- `__` is a compiler namespace (D487)
+fn (gen[__T], gen[U]) @swap() -> (U, __T) => ((@).1, (@).0)
+fn main() {}

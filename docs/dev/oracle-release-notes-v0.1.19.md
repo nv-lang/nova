@@ -52,10 +52,10 @@ handlers and dependencies are ready.
 
 ### Thread ownership
 
-Oracle rejects `#thread_affine`. Remove the attribute and put `SameThread`
+Replace `#os_thread` with `#thread(new)`. For a function requiring its owner,
+replace `#thread_affine` with `SameThread`
 in the effect row, as in `fn read(x i32) SameThread -> i32`. Propagate the
-requirement through wrappers and callback types. A call without another
-proven owner requires the main thread.
+requirement through wrappers and callback types. Use `MainThread` for an explicit main-thread requirement.
 
 For native bindings, check the library's thread contract. Mark constructors
 with `#owner_create(main)` or `#owner_create(current)` and operations on a
@@ -294,7 +294,18 @@ paths to the intended slow files and enable their categories with `--full`.
   Only the nearest loop receives the result. A resource moves to the
   recipient before remaining scope cleanup runs. Use bare exits in
   `for` and `while`.
-- Mark a function with `#os_thread` to run each invocation on a dedicated
+- Declare generic inputs and receivers with `gen[T]` or a protocol bound.
+  A result such as `-> gen[View]` hides one concrete type per specialization.
+  Use `fn []gen[T]` in place of the old `fn [T] []T` receiver prefix.
+- Collect block items with `#from_items`, including an explicit builder on a
+  protocol requirement. Eligible calls can omit empty parentheses before
+  a trailing block. The last parameter must accept a function.
+- Embed JavaScript source with `js! { ... }`. The result is a string.
+- Use `MainThread` and `SameThread` to state execution requirements.
+  Place tasks with `#thread(main)`, `#thread(same)`, `#thread(new)` or
+  `#thread(pool)`. Module variables support `#thread(local)` for OS thread
+  storage and `#thread(main)` for main-thread access.
+- Mark a function with `#thread(new)` to run each invocation on a dedicated
   OS thread. The caller joins the invocation after cleanup. A dedicated
   thread can own its own resources but cannot take over a main-thread handle.
 

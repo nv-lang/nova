@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_RESERVED_NAME
+module neg.p301_receiver_oracle_retracted_reserved
+
+// D514: a reserved name is diagnosed first, on its own token (D487), before
+// the retracted prefix is reported.
+// nova:expect E_RESERVED_NAME -- the reserved namespace is checked before retraction
+fn[__T] T @same() -> T => @
+fn main() {}

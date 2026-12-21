@@ -1293,6 +1293,201 @@ then makes a shallow copy. Invalid input causes a panic.
 `merge(other)` combines the two sorted sets and panics on a shared path.
 D412
 
+## Items bodies
+
+Under [D511](decisions/03-syntax.md#current-d511), the block body of a
+function, a method or a full closure is an **items body** when its declared
+result type is marked `#from_items`. Each expression statement of the block
+becomes an item of the result. An expression body after `=>` still yields
+its value directly.
+
+A typed local initializer has an items body too, as in `ro elem View = { … }`
+and `mut elem View = { … }`. A brace group with the shape of a record
+literal, such as `{ label: "rec", kids: [] }` or `{ label }`, remains a
+record literal.
+
+A parameter typed as a function that returns a marked type is a slot. A
+trailing block after the call under D43 is the items body of that closure,
+as in `Column() { Text("a") }`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_from_items_example.nv -->
+
+```nova
+module standalone.spec_from_items_example
+
+#from_items
+type View {
+    label str
+    kids []View
+}
+
+fn View.new(cap int = 0) -> View => { label: "", kids: Vec[View].new(cap: cap) }
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn App(n int) -> View {
+    Text("a")
+    if n > 1 { Text("c") }
+    Text("last")
+}
+
+fn main() Io -> () {
+    ro page View = App(2)
+    for kid in page.kids { println(kid.label) }
+}
+```
+
+```text
+a
+c
+last
+```
+
+- The compiler creates the builder before the first statement and passes
+  the number of item positions as `cap`. `cap` is a capacity hint, not an
+  obligation.
+- An item is an expression statement of a type other than `()`. Its type
+  is the parameter type of `push`; any other type is rejected. Statements
+  of type `()` run as usual.
+- The arms of `if`, `else if` and `match` and the bodies of `for`, `while`
+  and `loop` are items regions that share the builder. An `if` with `else`
+  is a value, not an item: bind it first and record the binding.
+- `return` is rejected inside an items body. To pick one value, use `if`
+  and `else` or a binding. To leave early, use an expression body.
+- `?` keeps its rule for `Result` and `Option`, where the attribute does
+  not apply. `!!` is valid in an item.
+- The blocks `consume X = e { … }`, `with E = … { … }` and `unsafe { … }`
+  stay ordinary and cannot add items.
+- The block bodies of `new`, `push` and `finish` on the marked type and on
+  its builder stay ordinary under D40: they define how the value is built.
+- An empty body is legal, and a body with one item goes through the builder.
+  The value of the body is the builder, or `b.finish()` for `#from_items(B)`,
+  exactly once on every normal exit.
+
+In the development branch, Oracle supports D511. Carina supports local
+non-generic records in one unit and slots of local free functions with
+the last parameter `fn() -> T`. Carina rejects ambiguous slots.
+
+### Builders on protocol method requirements
+
+Under [D516](decisions/03-syntax.md#current-d516), place
+`#from_items(TreeBuilder)` immediately before a method requirement such
+as `@body() -> gen[Renderable]` inside a protocol. The builder is required
+here. The protocol declaration itself cannot carry the attribute.
+
+The implementing block inherits the builder. For a separately declared
+method, `#impl(P)` on the type or method establishes the link (D186, D268).
+Default bodies and implementations in protocol literals already have it.
+Structural compatibility alone leaves an existing body unchanged.
+Different builders inherited by the same method conflict. Inheriting
+the same builder twice still produces a single collection.
+
+The builder name resolves at the requirement. Its D511 contract is
+checked there, with dependent checks made after substitution. Each normal
+exit yields `b.finish()` exactly once, even for an empty block or when the
+builder and result types coincide. The concrete result must match the
+declared result. For `-> gen[Renderable]`, it supplies the single hidden
+concrete type for this specialization under D515 and must satisfy
+`Renderable`. The bound alone does not trigger collection.
+
+This rule applies only to the implementing block. It takes precedence
+over collection on the result record. The bodies of the contract members
+`new`, `push` and `finish` stay ordinary. An expression body after `=>`
+yields its value directly. A nested trailing block under D43 uses its
+own slot result type.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d516_embedded.nv -->
+
+```nova
+module standalone.d516_embedded
+
+type Counter { n int }
+fn Counter.new(cap int = 0) -> Self => { n: cap }
+fn Counter mut @push(x int) -> () { @n += x }
+// nova:allow W_CONSUME_NAKED_NAME -- D511 and D516 call the builder method by its required name finish
+fn Counter consume @finish() -> int => @n + 10
+
+type BaseCount protocol {
+    #from_items(Counter)
+    @total() -> int
+}
+type ExtendedCount protocol {
+    use BaseCount
+}
+
+#impl(ExtendedCount)
+type Part { id int }
+fn Part @total() -> int { @id; 3 }
+
+fn through_protocol(p ExtendedCount) -> int => p.total()
+fn main() Io -> () {
+    ro p = Part { id: 3 }
+    println(p.total())
+    println(through_protocol(p))
+}
+```
+
+```text
+18
+18
+```
+
+### Builder contract
+
+A type marked `#from_items` provides exactly one static constructor
+`new(cap int = d)` and a method `mut @push(x T)` with one positional
+parameter. The compiler calls `push` positionally and ignores its result.
+`#from_items(B)` names a builder type `B` that provides these members and
+`consume @finish() -> R`, which yields the value of an items body. A marked
+type without a member is rejected. No type of the standard library is
+marked.
+[D511](decisions/03-syntax.md#current-d511).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_from_items_builder_example.nv -->
+
+```nova
+module standalone.spec_from_items_builder_example
+
+#from_items(ListB)
+type List {
+    items []str
+}
+
+type ListB consume { items []str }
+
+fn ListB.new(cap int = 0) -> Self => { items: Vec[str].new(cap: cap) }
+
+fn ListB mut @push(elem str) -> @ { @items.push(elem) }
+
+// nova:allow W_CONSUME_NAKED_NAME -- D511 requires the builder method named finish
+fn ListB consume @finish() -> List {
+    ro items = @items
+    consume @
+    return List { items }
+}
+
+fn words(flags []bool) -> List {
+    for i in 0..flags.len() {
+        if flags[i] { "b" } else { "d" }
+    }
+}
+
+fn main() Io -> () {
+    ro list = words([true, false, false])
+    println(list.items.len())
+    for w in list.items { println(w) }
+}
+```
+
+```text
+3
+b
+d
+d
+```
+
 ## Naming conventions
 
 Use `OrderLine` for a type and `line_total`, `first_line` and `unit_price` for a function, local name and field. One item costs `7`.
@@ -1338,7 +1533,25 @@ to top-level declarations (D125).
 > **Nova Oracle limitation.** A local name such as `int` may trigger no warning.
 
 A declared type name must have at least two characters
-(`E_TYPE_NAME_TOO_SHORT`). Reserve single letters for type parameters.
+(`E_TYPE_NAME_TOO_SHORT`). A type parameter name must be a single
+uppercase Latin letter. Declaring `[Item]` is an error even if no type
+named `Item` is visible. For `[__T]`, `E_RESERVED_NAME` takes precedence
+under D487.
+
+The word `gen` (short for *generic*) has a special meaning in
+[signatures](protocols.md#type-parameters-and-bounds). Declaring a
+parameterized type or alias named `gen` is an error. The diagnostic
+suggests renaming it to `Gen`. Other uses of the name, including a
+variable `gen` and the expression `gen[i]`, remain valid. A bare
+receiver is written `gen[T]`, as in `fn gen[T] @to_str() -> str`
+([D422](decisions/02-types.md#current-d422)).
+Declare each parameter at its first occurrence in the receiver type.
+Write `gen[T]`, `[]gen[T]` or `(gen[T], T)`. Using a `fn[T]` prefix before
+these receivers produces `E_RETRACTED_RECEIVER_PREFIX`.
+[D514](decisions/02-types.md#current-d514)
+
+> **Nova Oracle limitation.** The compiler may accept a type parameter
+> name with several letters. Use `[T]` and update references to that parameter.
 
 | What | Style | Example |
 |---|---|---|

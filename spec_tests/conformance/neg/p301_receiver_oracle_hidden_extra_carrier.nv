@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_GEN_RESULT
+module neg.p301_receiver_oracle_hidden_extra_carrier
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+type Box[T] { v T }
+
+fn Box[T] @pick[V](x V) -> gen[View] => Left { n: 1 }
+fn main() Io -> () {
+    ro b = Box { v: 1 }
+    // nova:expect E_GEN_RESULT -- the carrier parameter takes no slot before a hidden result
+    ro r = b.pick[int, str](1)
+    println("${r.size()}")
+}

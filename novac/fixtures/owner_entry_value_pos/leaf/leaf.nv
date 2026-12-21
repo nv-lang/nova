@@ -4,7 +4,7 @@
 // declaration is visible.
 module owner_entry_value_pos.leaf
 
-#os_thread
+#thread(new)
 export fn run(x int) -> int => x + 1
 
 export fn plain(x int) -> int => x + 2

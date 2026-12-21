@@ -10,10 +10,12 @@
 module neg.d511_from_items_no_ctor_neg
 
 #from_items
-type NoCtor { label str } // nova:expect E_FROM_ITEMS_NO_CTOR -- invalid #from_items no ctor
+// nova:expect E_FROM_ITEMS_NO_CTOR -- the builder needs new with a defaulted cap parameter
+type NoCtor { label str }
 
 #from_items
-type NoCap { label str } // nova:expect E_FROM_ITEMS_NO_CTOR -- invalid #from_items no ctor
+// nova:expect E_FROM_ITEMS_NO_CTOR -- the builder needs new with a defaulted cap parameter
+type NoCap { label str }
 
 fn NoCap.new() -> NoCap => { label: "" }
 

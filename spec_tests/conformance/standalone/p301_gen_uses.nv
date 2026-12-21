@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 17 17
+module standalone.p301_gen_uses
+
+type View protocol { @size() -> int }
+type Left { n int }
+fn Left @size() -> int => @n
+fn ok[T View](x T) -> bool => x.size() > 0
+fn read[T View](x T) -> int => x.size()
+fn body(x gen[T View]) -> int => read[T](x)
+fn contract(x gen[T View]) -> int
+    requires ok[T](x)
+=> x.size()
+
+fn main() Io -> () {
+    ro a = Left { n: 17 }
+    println("${body(a)} ${contract(a)}")
+}

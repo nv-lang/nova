@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+// Required hint: fn []gen[T]
+module neg.p301_receiver_oracle_retracted_slice
+
+// D514: the element parameter is declared in the receiver type.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- declare the receiver parameters in the receiver type
+fn[T] []T @first() -> Option[T] => None
+fn main() {}

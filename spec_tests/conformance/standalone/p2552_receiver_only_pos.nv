@@ -3,7 +3,7 @@ module standalone.p2552_receiver_only_pos
 
 // The receiver alone uses the prefix parameter. Its spelling does not
 // change either the unused-parameter check or primitive dispatch.
-fn[Element] Element @answer() -> int => 42
+fn gen[E] @answer() -> int => 42
 
 fn main() Io -> () {
     ro number = 1

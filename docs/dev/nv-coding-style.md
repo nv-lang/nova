@@ -569,12 +569,14 @@ fn Locale @to_lower() -> str => "custom"
   позиции параметра (D72, `02-types.md:3460-3467`). Гетерогенный `[]Protocol` стоит heap-box
   (~16 байт) на элемент (`docs/dev/simplifications.md:28027`) — бери ТОЛЬКО при реальной
   разнородности runtime-значений.
-- **Bounds без двоеточия** (`[T Hash + Equal]`, multi-bound `+` — Plan 101.3); параметры
-  объявляй слева-направо, **forward-ссылки запрещены** (`02-types.md:3354-3360,3423-3441`).
+- Ограничения пишутся без двоеточия, например `[T Hash + Equal]`.
+  В явном списке имена видны во всём списке по [D72](../../spec/decisions/02-types.md#current-d72).
+  При использовании `gen` объявляй параметр при первом упоминании
+  по [D514](../../spec/decisions/02-types.md#current-d514).
 
 ```nv
 // universal: статический моно-диспетч, zero-cost, hot-path (как std/sort.nv:184):
-fn[T Compare] []T @min_of() -> Option[T] {
+fn []gen[T Compare] @min_of() -> Option[T] {
     if @is_empty() { return None }
     mut m = @get(0).unwrap()
     for x in @ { if x.compare(m) < 0 { m = x } }
@@ -1223,7 +1225,7 @@ ro y = x.clamp(lo, hi)
 **`@max`/`@min`** доступны на всех числовых типах (`int`/`uint`/`i8`..`i64`/
 `u8`..`u64`/`f32`/`f64`, `defaults.nv`) и на любом `value`-типе, реализующем
 собственный `@max`/`@min` (например `Duration`, `std/time/duration/core.nv`).
-**`@clamp`** — бланкет `fn[T Ints] T @clamp(lo T, hi T) -> T`
+**`@clamp`** — бланкет `fn gen[T Ints] @clamp(lo T, hi T) -> T`
 (`std/prelude/protocols.nv`, D74 amend Plan 200) для всех целых + отдельные
 конкретные `f32 @clamp`/`f64 @clamp` (`defaults.nv`, float ∉ `Ints`).
 **Для НЕ-числового Comparable-типа своего `@max`/`@min`/`@clamp` бланкета

@@ -329,8 +329,8 @@ same spelling the rest of the stdlib uses.
 ([D145 AMEND](../../spec/decisions/02-types.md#d145-fnt-префикс--receiver-generic-decl--bounds-plan-101)),
 fixed in both the parser and the monomorphizer (Plan 153.5, commit `1c323d0e`):
 
-- Both spellings are accepted and equivalent under D239: `fn[T] Vec[Vec[T]] @m` ≡
-  `fn[T] [][]T @m`. The full structured receiver type is carried on `Receiver.receiver_ty`
+- The equivalent spellings under D239 and [D514](../../spec/decisions/02-types.md#current-d514)
+  are `fn Vec[Vec[T]] @m` and `fn [][]gen[T] @m`. The full structured receiver type is carried on `Receiver.receiver_ty`
   (`type_name` flattens to `"[][]T"` and would lose the depth, so a separate slot is needed).
 - The receiver typevar binds to the **innermost** element, recursively: `Vec[Vec[T]]` ⇒
   `T = element-of-element`; `Vec[Vec[Vec[T]]]` ⇒ third-level element; and so on

@@ -19,7 +19,7 @@ import ../builtins.{BLOCKING_ATTR}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
-import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
+import ../sem.{branch_children, attr_kids_name, dedicated_entry_attr, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
 import ../sem.{FnRow, no_row}
 
 /// An `import` declaration, judged by the subset walk.
@@ -81,7 +81,7 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
     // unread is how a subset becomes WIDER than the language.
     if (@owner_proven || @owner_native) &&
         (attr_kids_name(children, "owner_create") || attr_kids_name(children, "owner_use") ||
-         attr_kids_name(children, "os_thread")) { return }
+         dedicated_entry_attr(children)) { return }
     if attr_kids_name(children, "thread_affine") {
         @report_first_leaf_kind(children,
             "D441 removed #thread_affine in 0.1.19. Declare SameThread for OS thread affinity. Exclusive only protects exclusive access.",

@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_receiver_tuple_bound_neg
+
+type View protocol { @size() -> int }
+type Left { n int }
+#impl(View)
+fn Left @size() -> int => @n
+
+fn (gen[T View], gen[U View]) @sizes() -> int => (@).0.size() + (@).1.size()
+
+fn main() {
+    ro a = (Left { n: 1 }, 5)
+    // nova:expect E_BOUND_NOT_SATISFIED -- the second element is `int`, which does not implement `View`
+    ro b = a.sizes()
+}

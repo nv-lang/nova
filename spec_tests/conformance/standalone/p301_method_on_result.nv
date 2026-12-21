@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7 9 14
+module standalone.p301_method_on_result
+
+type View protocol { @measure(width int) -> int }
+type Label value { n int }
+fn Label @measure(width int) -> int => @n + width
+fn Label mut @grow(step int) -> @ { @n += step }
+fn make() -> gen[View] => Label { n: 1 }
+fn label() -> Label => { n: 3 }
+
+fn main() Io -> () {
+    ro hidden = make().measure(6)
+    ro direct = label().measure(6)
+    ro fluent = label().grow(2).grow(3).measure(6)
+    println("${hidden} ${direct} ${fluent}")
+}

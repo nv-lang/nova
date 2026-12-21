@@ -8,7 +8,8 @@
 module neg.d511_from_items_no_finish_neg
 
 #from_items(BoxB)
-type Box { items []int } // nova:expect E_FROM_ITEMS_NO_FINISH -- invalid #from_items no finish
+// nova:expect E_FROM_ITEMS_NO_FINISH -- the consuming finish method must return the required type
+type Box { items []int }
 
 type BoxB { items []int }
 

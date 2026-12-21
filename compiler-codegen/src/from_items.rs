@@ -1,9 +1,11 @@
-//! D511 (plan 300): `#from_items` — items bodies.
+//! D511 and D516: `#from_items` on records and protocol method requirements.
 //!
 //! A block whose declared type is a record marked `#from_items` (or
 //! `#from_items(B)`) is an *items body*: every expression statement of the
 //! block becomes an item, passed to `push` on a hidden builder. This pass is
 //! the expansion D511 §4 describes as text the user could have written.
+//! A D516 requirement supplies the same explicit builder for its own
+//! implementing block without marking the result type.
 //!
 //! # Where it runs
 //!
@@ -19,7 +21,8 @@
 //! item. The type is known only to the type checker, and the checker reads
 //! the module. So:
 //!
-//! 1. **Mark** (stage A): syntactic. The contract is checked here; every
+//! 1. **Mark** (stage A): overloaded slots first consult the D84 call targets.
+//!    The contract is checked here and every
 //!    items body gets its hidden builder and its result expression; the
 //!    candidate statements are recorded by `ExprId`.
 //! 2. **Probe**: one `types::check_module` on a clone. The clone is a valid
@@ -33,13 +36,18 @@
 //! `NOVA_FROM_ITEMS_DEBUG=1` (a compile-time switch) prints every candidate
 //! with the type the probe gave it.
 
+mod requirements;
 use std::collections::HashMap;
-
+use requirements::{Inheritance, Rule};
 use crate::ast::*;
 use crate::diag::Diagnostic;
 use crate::Span;
 use crate::number_exprs::number_unset_exprs;
 use crate::types::ResolvedType;
+
+pub(crate) fn target_error(span: Span) -> Diagnostic {
+    Diagnostic::new("[E_FROM_ITEMS_TARGET] Use #from_items or #from_items(Builder) on a record, or #from_items(Builder) on a protocol method requirement.", span)
+}
 
 /// The hidden builder's name. `_nv_` is a compiler-reserved prefix (D487),
 /// so no user binding can collide with it.
@@ -120,26 +128,66 @@ fn builder_group(name: &str) -> Option<usize> {
 struct ParamSummary {
     name: String,
     has_default: bool,
+    variadic: bool,
     is_int: bool,
     ty: TypeRef,
 }
 
 struct FnSummary {
+    span: Span,
     /// without the `@` of an instance method
     name: String,
     owner: Option<String>,
-    receiver_args: Vec<TypeRef>,
+    /// Index of the receiver parameter used directly as the item type.
+    push_item_param: Option<usize>,
     static_: bool,
     mutable: bool,
     consume_recv: bool,
     params: Vec<ParamSummary>,
     ret: Option<String>,
-    /// result type of the last parameter, when it is a function type
-    last_param_ret: Option<TypeRef>,
+    return_type: Option<TypeRef>,
+}
+
+/// D511 §3: bind by the push receiver's parameter order, not by a
+/// conventional name such as T or by the record declaration's spelling.
+fn push_item_param(f: &FnDecl) -> Option<usize> {
+    if f.name.trim_start_matches('@') != "push" {
+        return None;
+    }
+    let [param] = f.params.as_slice() else { return None };
+    let TypeRef::Named { path, generics, .. } = &param.ty else { return None };
+    if path.len() != 1 || !generics.is_empty() {
+        return None;
+    }
+    f.receiver.as_ref()?.generics.iter().position(|p| named_path(p) == Some(path))
+}
+
+impl FnSummary {
+    fn slot_result(&self) -> Option<&TypeRef> {
+        match &self.params.last()?.ty {
+            TypeRef::Func { params, return_type, .. } if params.is_empty() => return_type.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn is_ctor(&self) -> bool {
+        self.static_ && self.params.iter().any(|p| p.name == "cap" && p.is_int)
+            && self.params.iter().all(|p| p.has_default && !p.variadic)
+    }
+
+    fn is_push(&self) -> bool {
+        !self.static_ && self.mutable && !self.consume_recv
+            && matches!(&self.params[..], [p] if !p.has_default && !p.variadic)
+    }
+
+    fn is_finish(&self) -> bool {
+        !self.static_ && self.consume_recv && self.params.is_empty()
+    }
 }
 
 #[derive(Default)]
 struct Info {
+    inherited: Inheritance,
     /// marked record name -> builder name (`None`: form 1, the type builds itself)
     marked: Vec<(String, Option<String>)>,
     /// marked records whose contract holds; the others keep ordinary bodies
@@ -166,30 +214,28 @@ impl Info {
                     }
                 }
                 Item::Fn(f) => info.fns.push(FnSummary {
+                    span: f.span,
                     name: f.name.trim_start_matches('@').to_string(),
                     owner: f.receiver.as_ref().map(|r| r.type_name.clone()),
-                    receiver_args: f.receiver.as_ref().map(|r| r.generics.clone()).unwrap_or_default(),
+                    push_item_param: push_item_param(f),
                     static_: f.receiver.as_ref().map_or(false, |r| r.kind == ReceiverKind::Static),
                     mutable: f.receiver.as_ref().map_or(false, |r| r.mutable),
                     consume_recv: f.receiver.as_ref().map_or(false, |r| r.consume),
                     params: f.params.iter().map(|p| ParamSummary {
                         name: p.name.clone(),
                         has_default: p.default.is_some(),
+                        variadic: p.is_variadic,
                         is_int: named_path(&p.ty).and_then(last) == Some("int"),
                         ty: p.ty.clone(),
                     }).collect(),
+                    return_type: f.return_type.clone(),
                     ret: f.return_type.as_ref().and_then(named_path).and_then(last).map(str::to_string),
-                    last_param_ret: f.params.last().and_then(|p| match &p.ty {
-                        TypeRef::Func { return_type: Some(r), .. } => {
-                            Some((**r).clone())
-                        }
-                        _ => None,
-                    }),
                 }),
                 _ => {}
             }
         }
-        let errors = info.check_contract(module);
+        let mut errors = info.check_contract(module);
+        info.inherited = Inheritance::collect(module, &info, &mut errors);
         (info, errors)
     }
 
@@ -210,7 +256,7 @@ impl Info {
                 .filter(|f| f.owner.as_deref() == Some(b.as_str()) && f.name == name).collect::<Vec<_>>();
             let error: Option<Diagnostic> = (|| {
                 if !is_record(r.as_str()) {
-                    return fail("E_FROM_ITEMS_TARGET", "`#from_items` applies to a record type declaration only; its argument is a builder type name: `#from_items(BuilderType)`.".into());
+                    return Some(target_error(span));
                 }
                 if let Some(bn) = &builder {
                     if !type_names.contains(&bn.as_str()) {
@@ -219,15 +265,13 @@ impl Info {
                     }
                 }
                 let ctors = members("new");
-                let ctor_ok = ctors.iter().all(|f| f.static_) && ctors.len() == 1
-                    && ctors[0].params.iter().any(|p| p.name == "cap" && p.has_default && p.is_int)
-                    && ctors[0].params.iter().all(|p| p.has_default);
+                let ctor_ok = matches!(&ctors[..], [ctor] if ctor.is_ctor());
                 if !ctor_ok {
                     return fail("E_FROM_ITEMS_NO_CTOR", format!(
                         "type `{r}` is marked `#from_items` but has no static constructor `{b}.new(cap int = ...)` — an items body is collected through exactly ONE static constructor with a named `cap int = d` parameter (a capacity hint). Add the constructor, or remove the `#from_items` attribute."));
                 }
                 let pushes = members("push");
-                if !pushes.iter().any(|f| !f.static_ && f.mutable && !f.consume_recv && f.params.len() == 1) {
+                if !pushes.iter().any(|f| f.is_push()) {
                     return fail("E_FROM_ITEMS_NO_PUSH", format!(
                         "type `{r}` is marked `#from_items` but has no `mut @push(x T)` method — one positional parameter on a mutating receiver. Add it, or remove the attribute."));
                 }
@@ -235,7 +279,7 @@ impl Info {
                     let finishes = members("finish");
                     let returns_r = finishes.first().and_then(|f| f.ret.as_deref())
                         .map_or(false, |ret| ret == r.as_str() || (ret == "Self" && b == r));
-                    if !(finishes.len() == 1 && !finishes[0].static_ && finishes[0].consume_recv && finishes[0].params.is_empty() && returns_r) {
+                    if !(finishes.len() == 1 && finishes[0].is_finish() && returns_r) {
                         return fail("E_FROM_ITEMS_NO_FINISH", format!(
                             "builder `{b}` (via `#from_items` on `{r}`) must have exactly one `consume @finish() -> {r}`."));
                     }
@@ -269,7 +313,8 @@ impl Info {
         if !matches!(f.name.trim_start_matches('@'), "new" | "push" | "finish") {
             return false;
         }
-        self.marked.iter().any(|(r, b)| *r == recv.type_name || b.as_deref() == Some(recv.type_name.as_str()))
+        self.inherited.contract_types.contains(&recv.type_name)
+            || self.marked.iter().any(|(r, b)| *r == recv.type_name || b.as_deref() == Some(recv.type_name.as_str()))
     }
 
     fn is_consume(&self, name: &str) -> bool {
@@ -277,8 +322,8 @@ impl Info {
     }
 
     /// The one concrete type every one-argument `push` of the builder
-    /// accepts, when they all agree; `None` when a `push` is generic — then
-    /// the ordinary call diagnostic decides.
+    /// accepts after receiver substitution. If there is no single named
+    /// type to compare, leave the decision to ordinary call checking.
     fn push_accepts(&self, ty: &TypeRef) -> Option<String> {
         let TypeRef::Named { path, generics, .. } = ty else { return None };
         let builder = last(path)?;
@@ -286,16 +331,11 @@ impl Info {
         for f in self.fns.iter().filter(|f|
             f.owner.as_deref() == Some(builder) && f.name == "push" && !f.static_ && f.params.len() == 1)
         {
-            let param = named_path(&f.params[0].ty)?;
-            // Substitute the receiver's own parameter, not the first type
-            // argument of the record. Complex shapes stay with the checker.
-            let name = if let Some(i) = f.receiver_args.iter().position(|arg|
-                named_path(arg) == Some(param))
-            {
-                last(named_path(generics.get(i)?)?)?
-            } else {
-                last(param)?
-            }.to_string();
+            let item = match f.push_item_param {
+                Some(i) => generics.get(i)?,
+                None => &f.params[0].ty,
+            };
+            let name = last(named_path(item)?)?.to_string();
             match &agreed {
                 None => agreed = Some(name),
                 Some(a) if *a == name => {}
@@ -336,8 +376,8 @@ impl Ctx {
 struct Group {
     /// the record the body is collected into
     result: String,
-    /// the builder's type, as written on the declaration the body belongs to
-    ty: TypeRef,
+    /// Common item type after applying this builder's receiver arguments.
+    accepted: Option<String>,
 }
 
 /// One expression statement the probe has to classify.
@@ -355,6 +395,7 @@ struct Cand {
 trait Visit {
     /// The block body of a named function. `true`: fully handled.
     fn fn_block(&mut self, f: &mut FnDecl) -> bool;
+    fn protocol_block(&mut self, _proto: &str, _name: &str, _arity: usize, _block: &mut Block) -> bool { false }
     /// A binding declaration (an item or a statement). `true`: fully handled.
     fn let_decl(&mut self, d: &mut LetDecl) -> bool;
     /// Called after the statements and the result of a block were walked.
@@ -375,10 +416,19 @@ trait Visit {
 /// anew, and `seed` is their literal-type seed (see the end of this function).
 pub fn lower_module(module: &mut Module) -> (Option<HashMap<ExprId, ResolvedType>>, Vec<Diagnostic>) {
     let (info, mut errors) = Info::collect(module);
-    if info.valid.is_empty() {
+    if info.valid.is_empty() && info.inherited.rules.is_empty() {
         return (None, errors);
     }
-    let mut mark = Mark { info: &info, groups: Vec::new(), cands: Vec::new(), errors: Vec::new() };
+    // A name alone suffices only for a unique free declaration. Pay for
+    // the pre-expansion walk only if a marked slot has a namesake.
+    let mut counts = HashMap::new();
+    for f in info.fns.iter().filter(|f| f.owner.is_none()) {
+        *counts.entry(&f.name).or_insert(0usize) += 1;
+    }
+    let overloaded = info.fns.iter().any(|f| f.owner.is_none() && counts[&f.name] > 1
+        && f.slot_result().and_then(|ty| info.builder_of(ty)).is_some());
+    let callees = if overloaded { crate::types::resolve_items_callees(module) } else { HashMap::new() };
+    let mut mark = Mark { info: &info, callees, groups: Vec::new(), cands: Vec::new(), errors: Vec::new() };
     for item in module.items.iter_mut() {
         item_walk(&mut mark, item);
     }
@@ -405,8 +455,8 @@ pub fn lower_module(module: &mut Module) -> (Option<HashMap<ExprId, ResolvedType
         }
     }
     let mut fix = Fix {
-        info: &info, resolved, by_span, cands: &mark.cands, groups: &mark.groups,
-        caps: vec![0; mark.groups.len()], errors: Vec::new(), pushed: 0,
+        resolved, by_span, cands: &mark.cands, groups: &mark.groups,
+        caps: vec![0; mark.groups.len()], errors: Vec::new(),
     };
     for item in module.items.iter_mut() {
         item_walk(&mut fix, item);
@@ -419,17 +469,17 @@ pub fn lower_module(module: &mut Module) -> (Option<HashMap<ExprId, ResolvedType
     // of another one — measured: a `VecIter` local typed as its element.)
     // Returns the literal seed of that numbering, for the caller to hand to
     // the checker in place of the seed of the first run.
-    let seed = if fix.pushed > 0 {
-        Some(crate::number_exprs::number_exprs(module))
-    } else {
-        None
-    };
-    (seed, errors)
+    // Even an empty region added a constructor and possibly a finish call.
+    if !info.inherited.rules.is_empty() {
+        requirements::sync_defaults(module);
+    }
+    (Some(crate::number_exprs::number_exprs(module)), errors)
 }
 
 // ── stage A: mark ───────────────────────────────────────────────────────────
 
 struct Mark<'a> {
+    callees: HashMap<ExprId, Span>,
     info: &'a Info,
     groups: Vec<Group>,
     cands: Vec<Cand>,
@@ -444,13 +494,20 @@ impl<'a> Mark<'a> {
         // Form 2 is what the attribute says -- `#from_items(R)` on `R`
         // itself included: then `R` has `consume @finish() -> R`.
         let form2 = self.info.marked.iter().find(|(n, _)| *n == r).and_then(|(_, b)| b.as_ref()).is_some();
-        let ty = if form2 {
-            TypeRef::Named { path: vec![builder.clone()], generics: Vec::new(), span: block.span }
-        } else {
-            result.clone()
-        };
+        self.collect_region(block, r, builder, (!form2).then_some(result))
+    }
+
+    fn inherited_region(&mut self, block: &mut Block, rule: &Rule) -> bool {
+        self.collect_region(block, rule.result.clone(), rule.builder.clone(), None)
+    }
+
+    fn collect_region(&mut self, block: &mut Block, r: String, builder: String, implicit: Option<&TypeRef>) -> bool {
+        let form2 = implicit.is_none();
+        let ty = implicit.cloned().unwrap_or_else(|| TypeRef::Named {
+            path: vec![builder.clone()], generics: Vec::new(), span: block.span,
+        });
         let group = self.groups.len();
-        self.groups.push(Group { result: r, ty: ty.clone() });
+        self.groups.push(Group { result: r, accepted: self.info.push_accepts(&ty) });
         let consume = self.info.is_consume(&builder);
         w_block(self, block, Ctx { region: Some(group), in_items: true, ordinary: false });
         let name = format!("{BUILDER_PREFIX}{group}");
@@ -513,37 +570,41 @@ impl<'a> Mark<'a> {
             .all(|f| f.ret.is_none())
     }
 
-    /// A slot (D511 §2 item 3): the parameterless block after `)` of a call
-    /// (D43), when the callee is the one free function of that name and its
-    /// last parameter is a function returning a marked type.
-    fn slot(&mut self, call_func: &Expr, block: &mut Block) -> bool {
-        let name = match &call_func.kind {
-            ExprKind::Ident(n) => Some(n.clone()),
-            ExprKind::Path(p) if p.len() == 1 => Some(p[0].clone()),
-            _ => None,
+    /// Keep the complete result type, including type arguments. The
+    /// explicit arguments select the declaration before the body is built.
+    fn slot(&self, id: ExprId, func: &Expr) -> Option<TypeRef> {
+        let name = match &func.unwrap_turbofish().kind {
+            ExprKind::Ident(n) => n,
+            ExprKind::Path(p) if p.len() == 1 => &p[0],
+            _ => return None,
         };
-        let Some(name) = name else { return false };
-        let mut callees = self.info.fns.iter().filter(|f| f.owner.is_none() && f.name == name);
-        let (callee, ambiguous) = (callees.next(), callees.next().is_some());
-        if ambiguous {
-            return false;
-        }
-        let Some(ret) = callee.and_then(|f| f.last_param_ret.clone()) else { return false };
-        self.region(block, &ret)
+        let mut candidates = self.info.fns.iter().filter(|f| f.owner.is_none() && &f.name == name);
+        let callee = if let Some(span) = self.callees.get(&id) {
+            candidates.find(|f| f.span == *span)?
+        } else {
+            let only = candidates.next()?;
+            if candidates.next().is_some() { return None; }
+            only
+        };
+        let ty = callee.slot_result()?;
+        self.info.builder_of(ty)?;
+        Some(ty.clone())
     }
 }
 
 impl<'a> Visit for Mark<'a> {
     fn fn_block(&mut self, f: &mut FnDecl) -> bool {
-        let Some(ret) = &f.return_type else { return false };
-        if self.info.is_contract_member(f) || self.info.builder_of(ret).is_none() {
-            return false;
-        }
-        let ret = ret.clone();
+        if self.info.is_contract_member(f) { return false }
         let FnBody::Block(b) = &mut f.body else { return false };
-        let ret = ret.clone();
-        self.region(b, &ret);
-        true
+        if let Some(rule) = self.info.inherited.methods.get(&f.span) {
+            return self.inherited_region(b, rule);
+        }
+        f.return_type.as_ref().is_some_and(|ret| self.region(b, ret))
+    }
+
+    fn protocol_block(&mut self, proto: &str, name: &str, arity: usize, b: &mut Block) -> bool {
+        let Some(rule) = self.info.inherited.lookup(proto, name, arity) else { return false };
+        self.inherited_region(b, rule)
     }
 
     fn let_decl(&mut self, d: &mut LetDecl) -> bool {
@@ -605,12 +666,18 @@ impl<'a> Visit for Mark<'a> {
     }
 
     fn expr(&mut self, e: &mut Expr) -> bool {
-        if let ExprKind::Call { trailing, .. } = &mut e.kind {
-            if let Some(Trailing::Block(_)) = trailing.as_mut() {
-                let ExprKind::Call { func, trailing, .. } = &mut e.kind else { unreachable!() };
-                let Some(Trailing::Block(b)) = trailing.as_mut() else { unreachable!() };
-                return self.slot(func, b);
+        if let ExprKind::Call { func, args, trailing: Some(Trailing::Block(b)) } = &mut e.kind {
+            let Some(ty) = self.slot(e.id, func) else { return false };
+            // Handling the block consumes the visit. A nested slot can
+            // also occur in an explicit argument of this call.
+            w_expr(self, func, Ctx::plain());
+            for arg in args {
+                match arg {
+                    CallArg::Item(x) | CallArg::Spread(x) | CallArg::Named { value: x, .. } =>
+                        w_expr(self, x, Ctx::plain()),
+                }
             }
+            return self.region(b, &ty);
         }
         false
     }
@@ -641,7 +708,6 @@ impl<'a> Visit for Mark<'a> {
 // ── stage B: resolve ────────────────────────────────────────────────────────
 
 struct Fix<'a> {
-    info: &'a Info,
     resolved: HashMap<ExprId, ResolvedType>,
     /// the checker's type of every walked expression (`ModuleEnv::all_expr_types`)
     by_span: HashMap<ExprId, TypeRef>,
@@ -649,7 +715,6 @@ struct Fix<'a> {
     groups: &'a [Group],
     caps: Vec<i64>,
     errors: Vec<Diagnostic>,
-    pushed: usize,
 }
 
 impl<'a> Fix<'a> {
@@ -665,7 +730,6 @@ impl<'a> Fix<'a> {
         e.kind = ExprKind::Call { func: Box::new(func), args: vec![CallArg::Item(arg)], trailing: None };
         e.id = ExprId::UNSET;
         self.caps[g] += 1;
-        self.pushed += 1;
     }
 
     fn ty_name(&self, c: Cand) -> Option<String> {
@@ -693,6 +757,23 @@ impl<'a> Fix<'a> {
     /// whatever it became).
     fn resolve(&mut self, e: &mut Expr) -> bool {
         let Some(c) = self.cand(e.id) else { return false };
+        // D511 §5: a statement in an ordinary scope, and the scope
+        // itself, cannot contribute to the enclosing collection. In
+        // particular a unit block has no type name, just like an open
+        // probe. Neither may fall through to the synthetic push.
+        let ordinary_block = matches!(e.kind, ExprKind::With { .. })
+            || matches!(&e.kind, ExprKind::Block(b) if b.is_unsafe);
+        if ordinary_block {
+            if let Some(ty) = self.ty_name(c) {
+                self.ordinary_error(e, &ty);
+            }
+            return false; // still walk the body and its nested slots
+        }
+        if matches!(self.resolved.get(&c.id), Some(ResolvedType::Unit))
+            || self.by_span.get(&c.id).is_some_and(|t| matches!(t.strip_modifiers(), TypeRef::Unit(_)))
+        {
+            return false;
+        }
         let Some(ty) = self.ty_name(c) else {
             // Type unknown to the checker's channels: the shape decides
             // (`Mark::unit_by_shape`).
@@ -712,16 +793,7 @@ impl<'a> Fix<'a> {
             return true;
         };
         let group = &self.groups[g];
-        // D511 §5: a `with` block (`unsafe { … }` included) stays ordinary —
-        // its value is not an item, and it cannot add one.
-        if matches!(e.kind, ExprKind::With { .. })
-            || matches!(&e.kind, ExprKind::Block(b) if b.is_unsafe)
-        {
-            self.ordinary_error(e, &ty);
-            w_expr(self, e, Ctx::plain());
-            return true;
-        }
-        if self.info.push_accepts(&group.ty).map_or(false, |accepted| accepted != ty) {
+        if group.accepted.as_deref().is_some_and(|accepted| accepted != ty) {
             self.item_type_error(e, &group.result, &ty);
             w_expr(self, e, Ctx::plain());
             return true;
@@ -815,7 +887,17 @@ fn item_walk(v: &mut impl Visit, item: &mut Item) {
             FnBody::Block(b) => w_block(v, b, Ctx::plain()),
             FnBody::External => {}
         },
-        Item::Type(t) => for ac in &mut t.assoc_consts { w_expr(v, &mut ac.value, Ctx::plain()) },
+        Item::Type(t) => {
+            for ac in &mut t.assoc_consts { w_expr(v, &mut ac.value, Ctx::plain()) }
+            if let TypeDeclKind::Protocol { methods, .. } = &mut t.kind {
+                for m in methods {
+                    let (Some(attr), Some(body)) = (&m.items_builder, &mut m.default_body) else { continue };
+                    if !attr.expression_default && !v.protocol_block(&t.name, &m.name, m.params.len(), body) {
+                        w_block(v, body, Ctx::plain());
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -829,7 +911,7 @@ fn w_stmt(v: &mut impl Visit, s: &mut Stmt, ctx: Ctx) {
         Stmt::TupleAssign { lhs, rhs, .. } => {
             for e in lhs.iter_mut().chain(rhs.iter_mut()) { w_expr(v, e, ctx.inside()) }
         }
-        Stmt::Return { value, .. } => if let Some(x) = value { w_expr(v, x, ctx.inside()) },
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => if let Some(x) = value { w_expr(v, x, ctx.inside()) },
         Stmt::Throw { value, .. } => w_expr(v, value, ctx.inside()),
         Stmt::Defer { body, .. } => w_expr(v, body, ctx.inside()),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -837,11 +919,10 @@ fn w_stmt(v: &mut impl Visit, s: &mut Stmt, ctx: Ctx) {
             w_block(v, body, ctx.ordinary());
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => w_expr(v, expr, ctx.inside()),
-        Stmt::Break { value, .. } => if let Some(x) = value { w_expr(v, x, ctx.inside()) },
-        Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Apply { args, .. } => for e in args.iter_mut() { w_expr(v, e, ctx.inside()) },
         Stmt::Calc { steps, .. } => for st in steps.iter_mut() { w_expr(v, &mut st.expr, ctx.inside()) },
-        Stmt::ConsumeReceiver(_) | Stmt::Reveal { .. } => {}
+        Stmt::Reveal { .. } => {}
     }
 }
 
@@ -949,7 +1030,19 @@ fn w_expr(v: &mut impl Visit, e: &mut Expr, ctx: Ctx) {
             for b in bindings.iter_mut() { w_expr(v, &mut b.handler, inner) }
             w_block(v, body, ctx.ordinary());
         }
-        ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
+        ExprKind::ProtocolLit { proto_name, methods } => {
+            for m in methods {
+                match &mut m.body {
+                    HandlerMethodBody::Expr(x) => w_expr(v, x, Ctx::plain()),
+                    HandlerMethodBody::Block(b) => {
+                        if !v.protocol_block(last(proto_name).unwrap_or(""), &m.name, m.params.len(), b) {
+                            w_block(v, b, Ctx::plain());
+                        }
+                    }
+                }
+            }
+        }
+        ExprKind::HandlerLit { methods, .. } => {
             for m in methods.iter_mut() {
                 match &mut m.body {
                     HandlerMethodBody::Expr(x) => w_expr(v, x, Ctx::plain()),

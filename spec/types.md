@@ -90,6 +90,11 @@ with a suggested correction (D241).
 The alias `Count` preserves the identity of `int`. The declaration of
 `Price` creates a distinct type. The set `Numeric` constrains a type parameter.
 
+A set can also bound the parameter of a receiver. `Ints` is a set of
+the ten integer types, and `fn gen[T Ints] @checked_add(rhs T) -> Option[T]`
+declares one checked addition for all of them. The receiver fixes `T`,
+so `rhs` has the type of the receiver.
+
 Declare a sum with a name and the `enum` marker. Use its name in parameters,
 fields, bindings and function results.
 Supply at least one variant. A variant can have no fields, positional fields in
@@ -322,7 +327,10 @@ For example, `ro c = Red` is ambiguous when both `Color.Red` and `Signal.Red` ar
 An annotation `[]T` can supply the type of an empty array.
 Use `[]T.new(cap: …)` to reserve capacity. In
 `HashMap[str, int].new()`, brackets supply type arguments.
-In `rows[i].len()`, they index a value.
+In `rows[i].len()`, they index a value. For a method declared as
+`@fold[A](mut init A, f fn(A, T) -> A) -> A`, the brackets in
+`rows.fold[int](0, add)` specify the accumulator type `A`.
+The type of `rows` already determines the element type `T`.
 [D38](decisions/03-syntax.md#current-d38) ·
 [D372](decisions/02-types.md#current-d372).
 
@@ -510,7 +518,7 @@ fn ListB mut @push(elem str) -> @ { @items.push(elem) }
 fn ListB consume @finish() -> List {
     ro items = @items
     consume @
-    { items }
+    return List { items }
 }
 
 fn words(flags []bool) -> List {
@@ -606,7 +614,8 @@ describes the error variants, byte offsets and rounding of tiny values.
 ## Type conversions
 
 Write `n as f64` for an explicit cast. Call `n.to_str()` to format a
-number as a string. A name such as `Point.from_polar` denotes a
+number as a string. `@to_str` is declared once for every type as
+`fn gen[T] @to_str() -> str`. A name such as `Point.from_polar` denotes a
 constructor from another representation. The name alone does not
 enable implicit conversion.
 [D54](decisions/03-syntax.md#current-d54) · [D73](decisions/08-runtime.md#current-d73)

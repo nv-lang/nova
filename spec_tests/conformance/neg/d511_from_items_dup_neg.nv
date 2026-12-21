@@ -7,7 +7,8 @@
 module neg.d511_from_items_dup_neg
 
 #from_items
-#from_items(BoxB) // nova:expect E_FROM_ITEMS_DUP -- invalid #from_items dup
+// nova:expect E_FROM_ITEMS_DUP -- only one builder can be selected for this declaration
+#from_items(BoxB)
 type Box { items []int }
 
 fn main() Io -> () {}

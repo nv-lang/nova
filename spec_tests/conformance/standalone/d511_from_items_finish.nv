@@ -34,7 +34,7 @@ fn NodeB consume @finish() -> View {
     println("finish ${@kids.len()}")
     ro kids = @kids
     consume @
-    { label: "node", kids }
+    return View { label: "node", kids }
 }
 
 fn Text(s str) -> View => { label: s, kids: [] }

@@ -2,8 +2,8 @@
 // EXPECT_STDOUT first 7 second 9
 module standalone.p2563_default_specializations
 
-type Select[Key, Value] protocol {
-    @pick_value(k Key, v Value) -> Value { v }
+type Select[K, V] protocol {
+    @pick_value(k K, v V) -> V { v }
 }
 
 #impl(Select[int, str])

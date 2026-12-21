@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d515_gen_result_bound_neg
+
+type View protocol { @read() -> int }
+type Label { n int }
+fn Label @read() -> str => "unrelated"
+// nova:expect E_BOUND_NOT_SATISFIED -- read must return int, not str
+fn wrong() -> gen[View] => Label { n: 1 }
+fn main() -> () {}

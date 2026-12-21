@@ -6,7 +6,8 @@
 
 module neg.d511_from_items_arg_neg
 
-#from_items(BoxB[T]) // nova:expect E_FROM_ITEMS_TARGET -- invalid #from_items arg
+// nova:expect E_FROM_ITEMS_TARGET -- the attribute requires a supported target and one builder type name
+#from_items(BoxB[T])
 type Box[T] { items []T }
 
 fn main() Io -> () {}

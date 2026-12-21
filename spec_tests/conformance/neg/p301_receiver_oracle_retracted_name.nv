@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_NAME
+module neg.p301_receiver_oracle_retracted_name
+
+// D30: the length of the declared name is judged before the prefix is
+// reported as retracted.
+// nova:expect E_GENERIC_NAME -- D30 is checked before retraction
+fn[Tx] []Tx @same() -> int => 0
+fn main() {}

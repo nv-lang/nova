@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 5 7 11 13
+module standalone.p301_receiver_tuple_bounds
+
+type View protocol { @size() -> int }
+type Left { n int }
+type Right { m int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+
+fn (gen[View], gen[View]) @sum_views() -> int => @0.size() + @1.size()
+fn (gen[T View], T) @sum_same() -> int => @0.size() + @1.size()
+
+fn main() Io -> () {
+    ro a = (Left { n: 1 }, Right { m: 4 })
+    ro b = (Right { m: 3 }, Left { n: 4 })
+    ro c = (Left { n: 5 }, Left { n: 6 })
+    ro d = (Right { m: 6 }, Right { m: 7 })
+    println("${a.sum_views()} ${b.sum_views()} ${c.sum_same()} ${d.sum_same()}")
+}

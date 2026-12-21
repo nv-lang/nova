@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 20 9 2
+module standalone.p301_gen_methods
+
+type View protocol { @size() -> int }
+type Left { n int }
+type Right { n int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @n
+
+fn gen[View] @amount() -> int => @size()
+fn Left @amount() -> int => @n * 2
+fn gen[View] @choose[U](x gen[View], y gen[V], z U) -> ro V => y
+fn main() Io -> () {
+    ro a = Left { n: 10 }
+    ro b = Right { n: 9 }
+    ro result = b.choose[str, int](a, 2, "tag")
+    println("${a.amount()} ${b.amount()} ${result}")
+}

@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_NAME
+module neg.p301_gen_name_protocol
+
+type Reader protocol {
+    // nova:expect E_GENERIC_NAME -- D30 requires a single uppercase Latin letter for a type parameter
+    @read[Item](x Item) -> int
+}

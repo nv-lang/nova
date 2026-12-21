@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.p301_tuple_value_static
+fn (gen[T], gen[U]).mark() -> int => 1
+fn main() Io -> () {
+    ro p = (1, "x")
+    // nova:expect E_NO_MATCHING_OVERLOAD -- the receiver is a value and the declaration requires a type
+    println(p.mark())
+}

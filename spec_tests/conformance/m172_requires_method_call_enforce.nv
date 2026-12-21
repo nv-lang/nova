@@ -68,7 +68,7 @@ fn m172_method_call_ensures(b M172Box) -> M172Box
 // generic `#unverified`-метод с простым self-условием, тот же класс, что
 // `Vec[T] @index` / `Bag[int] @at` (Plan 140 cgfix комментарий). ---
 #unverified
-export fn[T Ints] T @m172_generic_unverified_check() -> T
+export fn gen[T Ints] @m172_generic_unverified_check() -> T
     requires @ > (0 as T)
 => @
 

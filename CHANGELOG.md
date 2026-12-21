@@ -97,7 +97,18 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
   Only the nearest loop receives the result. A resource moves to the
   recipient before remaining scope cleanup runs. Use bare exits in
   `for` and `while`.
-- Mark a function with `#os_thread` to run each invocation on a dedicated
+- Declare generic inputs and receivers with `gen[T]` or a protocol bound.
+  A result such as `-> gen[View]` hides one concrete type per specialization.
+  Use `fn []gen[T]` in place of the old `fn [T] []T` receiver prefix.
+- Collect block items with `#from_items`, including an explicit builder on a
+  protocol requirement. Eligible calls can omit empty parentheses before
+  a trailing block. The last parameter must accept a function.
+- Embed JavaScript source with `js! { ... }`. The result is a string.
+- Use `MainThread` and `SameThread` to state execution requirements.
+  Place tasks with `#thread(main)`, `#thread(same)`, `#thread(new)` or
+  `#thread(pool)`. Module variables support `#thread(local)` for OS thread
+  storage and `#thread(main)` for main-thread access.
+- Mark a function with `#thread(new)` to run each invocation on a dedicated
   OS thread. The caller joins the invocation after cleanup. A dedicated
   thread can own its own resources but cannot take over a main-thread handle.
 

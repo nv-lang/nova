@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_DUP
+module neg.d516_conflict
+
+type First { n int }
+fn First.new(cap int = 0) -> Self => { n: 0 }
+fn First mut @push(x int) -> () { @n += x }
+fn First consume @finish() -> int => @n
+
+type Second { n int }
+fn Second.new(cap int = 0) -> Self => { n: 1 }
+fn Second mut @push(x int) -> () { @n += x }
+fn Second consume @finish() -> int => @n
+
+type Left protocol {
+    #from_items(First)
+    @content() -> int
+}
+type Right protocol {
+    #from_items(Second)
+    @content() -> int
+}
+#impl(Left + Right)
+type Panel { n int }
+// nova:expect E_FROM_ITEMS_DUP -- only one builder can be selected for this declaration
+fn Panel @content() -> int { 1; 2 }
+
+fn main() -> () {}

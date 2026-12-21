@@ -31,7 +31,7 @@ const MSG = "hello"
 fn seven() -> int => 7
 ro RUNTIME = seven()
 
-fn[T Ints] T @twice() -> i64 => (@ as i64) * 2
+fn gen[Ints] @twice() -> i64 => (@ as i64) * 2
 
 fn main() Io -> () {
     println("ok ${SEVEN.to_nanos().nanos()} ${NEG.to_str()} ${RUNTIME.to_nanos().nanos()} ${I64_MIN.to_nanos().nanos()} ${HALF.to_str()} ${LESS.to_str()} ${SEVEN.to_str()} ${SEVEN.twice()} ${DECIMAL_MAX_SHIFT.to_str()} ${ON.to_str()} ${MSG.byte_len()} ${TYPED.to_nanos().nanos()}")

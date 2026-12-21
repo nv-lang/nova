@@ -4,6 +4,9 @@
 //! методы для каждого нетерминала. Никаких внешних парсер-комбинаторов:
 //! минимум зависимостей в bootstrap'е.
 
+mod gen;
+pub(crate) use gen::check_name as check_generic_name;
+
 use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -94,6 +97,8 @@ impl ContractAttrs {
 }
 
 pub struct Parser {
+    // D514: type-position references within the current declaration.
+    type_uses: Vec<(u8, Span)>,
     tokens: Vec<Token>,
     pos: usize,
     /// Когда true — `Ident { ... }` не парсится как record-литерал
@@ -429,6 +434,7 @@ impl Parser {
     pub fn with_src(tokens: Vec<Token>, src: String) -> Self {
         Self {
             tokens,
+            type_uses: Vec::new(),
             pos: 0,
             no_struct_lit: false,
             no_struct_lit_since: 0,
@@ -2354,6 +2360,9 @@ impl Parser {
             && !matches!(self.peek().kind, TokenKind::KwType)
         {
             let span = self.peek().span;
+            if type_attrs.iter().any(|a| matches!(a, TypeAttr::FromItems(_))) {
+                return Err(crate::from_items::target_error(span));
+            }
             return Err(Diagnostic::new(
                 "`#from_fields` / `#from_pairs` / `#zero_on_move` / `#pub_to` / `#serde` / `#no_copy` are only valid before `type`",
                 span,
@@ -3370,6 +3379,24 @@ impl Parser {
         Ok(attrs)
     }
 
+    /// D511/D516 share the bare type-name argument grammar.
+    fn parse_items_attribute(&mut self) -> Result<Option<String>, Diagnostic> {
+        self.bump(); // #
+        self.bump(); // from_items
+        if self.eat(&TokenKind::LParen).is_none() {
+            return Ok(None);
+        }
+        let name = match &self.peek().kind {
+            TokenKind::Ident(n) => n.clone(),
+            _ => return Err(crate::from_items::target_error(self.peek().span)),
+        };
+        self.bump();
+        if self.eat(&TokenKind::RParen).is_none() {
+            return Err(crate::from_items::target_error(self.peek().span));
+        }
+        Ok(Some(name))
+    }
+
     /// Plan 52 Ф.1 (D108): атрибуты-маркеры перед `type`-декларацией.
     /// Plan 91.9 (D186): `#impl(P1 + P2 + ...)` — protocol opt-in список.
     ///
@@ -3431,31 +3458,7 @@ impl Parser {
                             hash_span,
                         ));
                     }
-                    self.bump(); // #
-                    self.bump(); // from_items
-                    let builder = if matches!(self.peek().kind, TokenKind::LParen) {
-                        self.bump(); // (
-                        let bad = |s: &mut Self| {
-                            let span = s.peek().span;
-                            Diagnostic::new(
-                                "[E_FROM_ITEMS_TARGET] `#from_items` takes one builder type name: `#from_items(BuilderType)`.",
-                                span,
-                            )
-                        };
-                        let name = match &self.peek().kind {
-                            TokenKind::Ident(n) => n.clone(),
-                            _ => return Err(bad(self)),
-                        };
-                        self.bump();
-                        // `B[T]` is not supported in 0.1.20: the argument is a bare name.
-                        if !matches!(self.peek().kind, TokenKind::RParen) {
-                            return Err(bad(self));
-                        }
-                        self.bump(); // )
-                        Some(name)
-                    } else {
-                        None
-                    };
+                    let builder = self.parse_items_attribute()?;
                     attrs.push(crate::ast::TypeAttr::FromItems(builder));
                 }
                 "from_pairs" => {
@@ -4029,13 +4032,10 @@ impl Parser {
         let start = self.peek().span;
         self.expect(&TokenKind::KwFn)?;
 
-        // Plan 101.1 / D145: `fn[T] ReceiverType @method` префикс — generic
-        // declaration для receiver'ов без carrier-brackets (`[]T`, bare T,
-        // tuple `(T, U)`). Detection: `[` сразу после `fn` + identifier (НЕ `]`,
-        // т.к. `[]T` — slice-receiver case ниже).
-        //
-        // Example: `fn[T] []T @push(a T) { ... }` — T декларирован prefix'ом,
-        // потом используется в `[]T` receiver и `(a T)` param.
+        let mut inputs = self.gen_inputs();
+        // A leading list still belongs to a free function or a nominal
+        // carrier. D514 rejects it only after identifying a receiver.
+        let prefix_lbracket = self.peek().span;
         let mut prefix_generics: Vec<GenericParam> = Vec::new();
         if matches!(self.peek().kind, TokenKind::LBracket)
             && !matches!(self.peek_at(1).kind, TokenKind::RBracket)
@@ -4056,7 +4056,20 @@ impl Parser {
         // `Named{Vec,[Named{Vec,[Named T]}]}` for `Vec[Vec[T]]`) so the
         // monomorphizer can bind a receiver typevar at ANY nesting depth.
         let mut receiver_structured_ty: Option<TypeRef> = None;
-        if matches!(self.peek().kind, TokenKind::LBracket)
+        if matches!(self.peek().kind, TokenKind::LParen) {
+            let ty = self.parse_receiver_element(Some(&mut inputs))?;
+            let TypeRef::Tuple(elements, _) = &ty else {
+                return Err(Diagnostic::new(
+                    "[E_TUPLE_RECEIVER] a tuple receiver needs at least two elements, e.g. `fn (gen[T], gen[U]) @swap()`",
+                    ty.span(),
+                ));
+            };
+            first_ident = crate::ast::tuple_receiver_key(elements.len());
+            first_span = ty.span();
+            receiver_structured_ty = Some(ty);
+        } else if self.at_gen_receiver() {
+            (first_ident, first_span) = self.gen_input(&mut inputs)?;
+        } else if matches!(self.peek().kind, TokenKind::LBracket)
             && matches!(self.peek_at(1).kind, TokenKind::RBracket)
         {
             let lb = self.bump().span;
@@ -4070,7 +4083,7 @@ impl Parser {
             // receiver, e.g. `[]T.deserialize[D Deserializer](...)`) must NOT
             // be folded into the element type as a dotted qualified path.
             self.receiver_elem_ctx = true;
-            let elem_ty = self.parse_type()?;
+            let elem_ty = self.parse_receiver_element(Some(&mut inputs))?;
             let elem_span = elem_ty.span();
             // Full structured receiver type = outer Array wrapping whatever
             // `parse_type` produced (which already nests every inner `[]`).
@@ -4120,6 +4133,7 @@ impl Parser {
             }
         }
 
+        inputs.finish_receiver();
         let receiver: Option<Receiver>;
         let name: String;
         let mut fn_generics: Vec<GenericParam> = Vec::new();
@@ -4178,6 +4192,13 @@ impl Parser {
                 consume: receiver_consume,
                 span: first_span,
             });
+            if !prefix_generics.is_empty() {
+                if let Some(error) = self.receiver_prefix_error(
+                    &prefix_generics, receiver.as_ref().expect("receiver parsed"), prefix_lbracket,
+                ) {
+                    return Err(error);
+                }
+            }
             let (n, _) = self.parse_ident()?;
             name = n;
         } else {
@@ -4186,6 +4207,7 @@ impl Parser {
             // bounds), а `first_ident` — имя.
             receiver = None;
             name = first_ident;
+            for g in &generics_first_decl { gen::check_name(&g.name, g.span)?; }
             fn_generics.extend(generics_first_decl);
         }
 
@@ -4214,7 +4236,7 @@ impl Parser {
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen) {
-            params.push(self.parse_param()?);
+            params.push(self.parse_param_inner(Some(&mut inputs))?);
             if !matches!(self.peek().kind, TokenKind::RParen) {
                 self.expect(&TokenKind::Comma)?;
                 self.skip_newlines();
@@ -4321,7 +4343,7 @@ impl Parser {
                     let consume_span = self.peek().span;
                     return Err(return_consume_prefix_retracted_error(consume_span));
                 }
-                let rt = self.parse_type()?;
+                let rt = self.parse_decl_result()?;
                 // [M-redundant-param-ro-diagnostic] (Plan 172.13 batch 4,
                 // D246 amendment): `-> mut T` — redundant `mut` in return
                 // position (returned value is caller-owned; the caller's
@@ -4532,6 +4554,7 @@ impl Parser {
             }
             Some(ExclusiveContract { inputs, fresh })
         } else { None };
+        self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref())?;
         Ok(FnDecl {
             return_isolated,
             doc,
@@ -4612,6 +4635,10 @@ impl Parser {
     }
 
     fn parse_param(&mut self) -> Result<Param, Diagnostic> {
+        self.parse_param_inner(None)
+    }
+
+    fn parse_param_inner(&mut self, inputs: Option<&mut gen::Inputs>) -> Result<Param, Diagnostic> {
         // Plan 238 Ф.3 (D446 §4/§5 амендмент): `#fiber_safe name Type` —
         // explicit annotation, parsed FIRST (before `...`/`ro`/`const`/
         // `consume`/`mut`), same contextual-after-`#` convention as
@@ -4824,7 +4851,13 @@ impl Parser {
             ));
         }
         let ty = {
-            let inner = self.parse_type()?;
+            let inner = match inputs {
+                Some(vars) if self.at_gen() => {
+                    let (name, span) = self.gen_input(vars)?;
+                    TypeRef::Named { path: vec![name], generics: vec![], span }
+                }
+                _ => self.parse_type()?,
+            };
             // D53 retires inline value parameters. D72 bounds use a separate parser.
             if let TypeRef::Protocol { span, .. } = &inner {
                 return Err(Diagnostic::new(
@@ -5072,6 +5105,11 @@ impl Parser {
         } else {
             Vec::new()
         };
+
+        if name == "gen" && !generics.is_empty() {
+            return Err(Diagnostic::new(
+                "[E_GEN_TYPE_NAME] `gen[...]` declares a generic parameter. Rename this type or alias and its uses to `Gen` (D30)", name_span));
+        }
 
         // Plan 100.1 (D133 / D1): `type X consume { ... }` — type-level
         // must-be-consumed marker. После имени и generics, перед body.
@@ -6397,6 +6435,22 @@ impl Parser {
                     sp,
                 ));
             }
+            let mut items_builder = None;
+            while matches!(self.peek().kind, TokenKind::Hash)
+                && matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "from_items")
+            {
+                let span = self.peek().span;
+                if !is_protocol {
+                    return Err(crate::from_items::target_error(span));
+                }
+                if items_builder.is_some() {
+                    return Err(Diagnostic::new("[E_FROM_ITEMS_DUP] duplicate `#from_items` attribute", span));
+                }
+                let name = self.parse_items_attribute()?
+                    .ok_or_else(|| crate::from_items::target_error(span))?;
+                items_builder = Some(RequirementBuilder { name, span, expression_default: false });
+                self.skip_newlines();
+            }
             // Plan 214 (D429 R15): `#coerce` on a protocol/effect method REQUIREMENT
             // is rejected outright — an attribute on a requirement would hand a pair
             // to EVERY implementor (mass R3/R11 conflicts). `#coerce` is only legal on
@@ -6556,8 +6610,9 @@ impl Parser {
             }
 
             let (name, name_span) = self.parse_ident()?;
+            let mut inputs = self.gen_inputs();
             // Plan 15 (D72): generics — declaration form с optional bounds.
-            let generics: Vec<GenericParam> = if matches!(self.peek().kind, TokenKind::LBracket) {
+            let mut generics: Vec<GenericParam> = if matches!(self.peek().kind, TokenKind::LBracket) {
                 self.parse_generic_decl_params()?
             } else {
                 Vec::new()
@@ -6565,7 +6620,7 @@ impl Parser {
             self.expect(&TokenKind::LParen)?;
             let mut params = Vec::new();
             while !matches!(self.peek().kind, TokenKind::RParen) {
-                params.push(self.parse_param()?);
+                params.push(self.parse_param_inner(Some(&mut inputs))?);
                 if self.eat(&TokenKind::Comma).is_none() {
                     break;
                 }
@@ -6576,7 +6631,7 @@ impl Parser {
             let mut return_isolated = false;
             let return_type = if self.eat(&TokenKind::Arrow).is_some() {
                 return_isolated = self.eat_signature_attr("isolated").is_some();
-                Some(self.parse_type()?)
+                Some(self.parse_decl_result()?)
             } else {
                 None
             };
@@ -6625,6 +6680,9 @@ impl Parser {
             // метод abstract (implementer ОБЯЗАН реализовать).
             self.skip_newlines();
             let default_body: Option<Block> = if matches!(self.peek().kind, TokenKind::FatArrow) {
+                if let Some(attr) = &mut items_builder {
+                    attr.expression_default = true;
+                }
                 self.bump(); // =>
                 let expr = self.parse_expr()?;
                 let span = expr.span;
@@ -6649,7 +6707,9 @@ impl Parser {
                     name_span.merge(end),
                 ));
             }
+            self.finish_inputs(inputs, &mut generics, None)?;
             methods.push(EffectMethod {
+                items_builder,
                 return_isolated,
                 name,
                 generics,
@@ -7959,6 +8019,13 @@ impl Parser {
     // ─── types ───────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<TypeRef, Diagnostic> {
+        self.parse_receiver_element(None)
+    }
+
+    /// D514: only the tuple and array arms propagate receiver declarations.
+    /// A named carrier and the bounds of a binder use ordinary type syntax.
+    /// Keeping this borrowed context on the stack also scopes error recovery.
+    fn parse_receiver_element(&mut self, mut inputs: Option<&mut gen::Inputs>) -> Result<TypeRef, Diagnostic> {
         let start = self.peek().span;
         // **Plan 138.5 (2026-06-11):** capture-and-clear the pointee context.
         // Only an immediately-enclosing `*` (Star arm) sets `pointee_ctx`
@@ -7972,6 +8039,12 @@ impl Parser {
         // same pattern as `is_pointee` above — see `receiver_elem_ctx` doc.
         let no_dotted_path = self.receiver_elem_ctx;
         self.receiver_elem_ctx = false;
+        if let Some(vars) = inputs.as_deref_mut() {
+            if self.at_gen() {
+                let (name, span) = self.gen_input(vars)?;
+                return Ok(TypeRef::Named { path: vec![name], generics: Vec::new(), span });
+            }
+        }
         match self.peek().kind {
             // Plan 184 (D326-ревизия, 2026-07-07): `ref` — ОГРАНИЧЕННЫЙ тип
             // (аналог C++ `T&`), а НЕ «режим передачи». Парсер принимает `ref T`
@@ -8207,13 +8280,13 @@ impl Parser {
                     // recursive inner call so the no-dotted-path restriction
                     // survives further `[]`/`[N]` nesting (`[][]T.method`).
                     self.receiver_elem_ctx = no_dotted_path;
-                    let inner = self.parse_type()?;
+                    let inner = self.parse_receiver_element(inputs)?;
                     let span = start.merge(inner.span());
                     Ok(TypeRef::FixedArray(n as usize, Box::new(inner), span))
                 } else {
                     self.expect(&TokenKind::RBracket)?;
                     self.receiver_elem_ctx = no_dotted_path;
-                    let inner = self.parse_type()?;
+                    let inner = self.parse_receiver_element(inputs)?;
                     let span = start.merge(inner.span());
                     Ok(TypeRef::Array(Box::new(inner), span))
                 }
@@ -8224,9 +8297,9 @@ impl Parser {
                     let end = self.bump().span;
                     return Ok(TypeRef::Unit(start.merge(end)));
                 }
-                let mut tys = vec![self.parse_type()?];
+                let mut tys = vec![self.parse_receiver_element(inputs.as_deref_mut())?];
                 while self.eat(&TokenKind::Comma).is_some() {
-                    tys.push(self.parse_type()?);
+                    tys.push(self.parse_receiver_element(inputs.as_deref_mut())?);
                 }
                 let end = self.expect(&TokenKind::RParen)?.span;
                 if tys.len() == 1 {
@@ -8326,6 +8399,7 @@ impl Parser {
                     Vec::new()
                 };
                 let end = self.tokens[self.pos.saturating_sub(1)].span;
+                self.record_type_use(&path, start);
                 Ok(TypeRef::Named {
                     path,
                     generics,
@@ -8475,7 +8549,9 @@ impl Parser {
     /// Forward-references проверяются ниже type-checker'ом
     /// (текущий список параметров доступен только слева направо).
     fn parse_generic_decl_params(&mut self) -> Result<Vec<GenericParam>, Diagnostic> {
-        self.parse_generic_decl_params_inner(false)
+        let params = self.parse_generic_decl_params_inner(false)?;
+        for g in &params { gen::check_name(&g.name, g.span)?; }
+        Ok(params)
     }
 
     /// Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: variant that, in
@@ -8552,6 +8628,7 @@ impl Parser {
                 for (tv, tv_span) in tvars {
                     if !params.iter().any(|p: &GenericParam| p.name == tv) {
                         params.push(GenericParam {
+                            origin: crate::ast::GenericOrigin::List,
                             name: tv,
                             bounds: Vec::new(),
                             default: None,
@@ -8585,6 +8662,7 @@ impl Parser {
                     // the same name across slots collapses to one GenericParam.
                     if !params.iter().any(|p: &GenericParam| p.name == tv) {
                         params.push(GenericParam {
+                            origin: crate::ast::GenericOrigin::List,
                             name: tv,
                             bounds: Vec::new(),
                             default: None,
@@ -8678,6 +8756,7 @@ impl Parser {
                 .or_else(|| bounds.last().map(|t| t.span()))
                 .unwrap_or(name_span);
             params.push(GenericParam {
+                origin: crate::ast::GenericOrigin::List,
                 name,
                 bounds,
                 default,
@@ -8897,6 +8976,7 @@ impl Parser {
             if !p.bounds.is_empty() || p.consume_bound {
                 // Bound in carrier: `fn Vec[T Printable] @method()`.
                 // Store for informational / future enforcement; don't error.
+                gen::check_name(&p.name, p.span)?;
                 carrier_bounds.push(p.clone());
             }
             out.push(TypeRef::Named {
@@ -8927,6 +9007,13 @@ impl Parser {
     /// method-call (base — value, не тип). Без этого `@buf[i]` (i как одно-
     /// именный type-арг) мис-парсился turbofish'ем `@buf::<i>`, теряя индекс.
     fn try_parse_turbofish_args(&mut self, base_is_type_like: bool) -> Option<(Vec<TypeRef>, Span)> {
+        let checkpoint = self.type_uses.len();
+        let parsed = self.probe_turbofish_args(base_is_type_like);
+        if parsed.is_none() { self.type_uses.truncate(checkpoint); }
+        parsed
+    }
+
+    fn probe_turbofish_args(&mut self, base_is_type_like: bool) -> Option<(Vec<TypeRef>, Span)> {
         debug_assert!(matches!(self.peek().kind, TokenKind::LBracket));
         let saved_pos = self.pos;
         // Bump `[`
@@ -9074,7 +9161,7 @@ impl Parser {
     /// открывающим backtick). `rel_off` сплиттера отсчитывается от него, и без
     /// сдвига диагностика внутри `${…}` указала бы в начало файла.
     fn parse_template_args(
-        &self,
+        &mut self,
         arg_srcs: &[(String, usize)],
         raw_base: usize,
         file_id: crate::diag::FileId,
@@ -9092,6 +9179,7 @@ impl Parser {
             let mut sub = self.sub_parser(toks, src_text.clone());
             sub.src_base = abs_off;
             let e = sub.parse_expr()?;
+            self.type_uses.append(&mut sub.type_uses);
             if !matches!(sub.peek().kind, TokenKind::Eof | TokenKind::Newline) {
                 return Err(Diagnostic::new(
                     "[E_TAGGED_TEMPLATE_ARG] интерполяция `${…}` должна \
@@ -9991,9 +10079,14 @@ impl Parser {
     fn parse_postfix(&mut self) -> Result<Expr, Diagnostic> {
         let mut expr = self.parse_primary()?;
         loop {
+            // D37: `@0` is the same projection as `(@).0`. Use the same
+            // positional parser for chained projections such as `@0.1`.
+            let self_index = matches!(expr.kind, ExprKind::SelfAccess)
+                && expr.span.end == self.peek().span.start
+                && matches!(self.peek().kind, TokenKind::Int(_) | TokenKind::Float(_));
             match self.peek().kind {
-                TokenKind::Dot => {
-                    self.bump();
+                _ if self_index || matches!(self.peek().kind, TokenKind::Dot) => {
+                    if !self_index { self.bump(); }
                     // .field или .0 (positional). Float-токен `0.0` после
                     // `.` появляется когда лексер увидел `<expr>.0.0` и
                     // съел `.0.0` как `Dot Float(0.0)` — расщепляем
@@ -10729,6 +10822,10 @@ impl Parser {
                         self.bump();
                         path.push(self.parse_ident()?.0);
                     }
+                }
+                // T.make() refers to T as a type. A field named T (x.T) does not.
+                if starts_uppercase && path.len() > 1 {
+                    self.record_type_use(&path[..1], first_span);
                 }
                 // Если за path идёт `{`, и **это валидно как record-литерал**:
                 if matches!(self.peek().kind, TokenKind::LBrace) {
@@ -14355,6 +14452,7 @@ impl Parser {
                         span,
                     )
                 })?;
+                self.type_uses.append(&mut sub.type_uses);
                 if let (Some(parent), Some(edits)) = (&mut self.method_edits, sub.method_edits.take()) {
                     // Tokens already carry absolute spans. Never apply decoded-string
                     // offsets to different source bytes (escapes or synthetic literals).

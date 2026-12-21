@@ -1,6 +1,6 @@
-// D355 — Blanket protocol-receiver methods: `fn[I Proto[T]] I @name(...) -> R`.
+// D355 — Blanket protocol-receiver methods: `fn gen[Proto[T]] @name(...) -> R`.
 // Norm (spec/decisions/02-types.md §D355, Plan 161): a blanket declaration takes a
-// TYPEVAR receiver `I` bounded by a parametric protocol `Proto[T]`; the bound's type
+// receiver bounded by a parametric protocol `Proto[T]`; the bound's type
 // args (`T`) are INFERRED from the protocol, not declared explicitly (§1). At a call
 // `expr.name(...)` where `expr` has a concrete type `C` implementing `Proto[…]`, the
 // blanket method is visible on `C`, `I` binds to `C`, and the body's protocol-method
@@ -47,7 +47,7 @@ fn D355StrFeed mut @pull() -> Option[str] {
 // inferred from the bound (never written on the receiver). Concrete return type `int`
 // (V1 per §6). Drains the source via the bound method `@pull`, which under §3 dispatches
 // to the concrete receiver's OWN `@pull`. ONE declaration serves EVERY implementor.
-fn[I D355Source[T]] I mut @d355_drain() -> int {
+fn gen[D355Source[T]] mut @d355_drain() -> int {
     mut count = 0
     while true {
         match @pull() {
@@ -60,7 +60,7 @@ fn[I D355Source[T]] I mut @d355_drain() -> int {
 
 // A second blanket terminator with a concrete `bool` return — `T` surfaces only inside
 // the predicate, return type stays concrete (V1). Reports whether the source is empty.
-fn[I D355Source[T]] I mut @d355_is_empty() -> bool {
+fn gen[D355Source[T]] mut @d355_is_empty() -> bool {
     match @pull() {
         Some(_) => false
         None => true

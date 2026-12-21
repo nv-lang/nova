@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_TARGET
+module neg.d516_bare
+
+type Unused protocol {
+    // nova:expect E_FROM_ITEMS_TARGET -- the attribute requires a supported target and one builder type name
+    #from_items
+    @content() -> int
+}
+
+fn main() -> () {}

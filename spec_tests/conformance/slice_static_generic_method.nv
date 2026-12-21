@@ -1,5 +1,5 @@
-// A user generic STATIC method on a slice receiver — `fn[T ..] []T.method[D ..]
-// (..) -> ..` (D42/D38 static receiver) — monomorphizes PER call-site element,
+// A user generic STATIC method on a slice receiver — `fn []gen[T].method[D
+// ..](..) -> ..` (D42/D38 static receiver, D514 in-place parameter) — monomorphizes PER call-site element,
 // and its `Result` return is recognised by `?` at a turbofish call site.
 //
 // Regression guard for [M-slice-static-deserialize-garbage-len]: the array-ext
@@ -18,7 +18,7 @@ type DeError value {
 // Minimal array-ext static: echoes the seed twice into a fresh `[]T`. The
 // method-level generic `D` (a stand-in for the serde `Deserializer`) is bound
 // from the second argument, exercising the per-element + method-level mono.
-fn[T] []T.echo2[D](seed T, d D) -> Result[[]T, DeError] {
+fn []gen[T].echo2[D](seed T, d D) -> Result[[]T, DeError] {
     mut out []T = []
     out.push(seed)
     out.push(seed)

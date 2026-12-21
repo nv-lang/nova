@@ -14,9 +14,42 @@
 //! Moved out of `emit_c.rs` unchanged (arch-ratchet: the legacy file must
 //! not grow; the call sites stay at the dispatch and at the guard).
 
-use crate::ast::Expr;
+use crate::ast::{Expr, FnDecl, TypeRef};
 
 impl super::CEmitter {
+    /// A temporary receiver may be queried before the literal is emitted.
+    /// Record the element now, keeping worklist insertion in register_literal_vec.
+    pub(super) fn literal_vec_type(&self, elem_c: &str) -> String {
+        let type_args_c = [elem_c.to_owned()];
+        let mangled = self.compute_generic_type_c_name("Vec", &type_args_c);
+        self.generic_type_instance_info
+            .borrow_mut()
+            .entry(mangled.clone())
+            .or_insert_with(|| ("Vec".to_string(), Self::args_lift(&type_args_c)));
+
+        mangled
+    }
+
+    /// An anonymous element is still a declared parameter. Its internal
+    /// spelling is not constrained by D30, unlike a source-level name.
+    pub(super) fn receiver_parameters(f: &FnDecl, ty: &TypeRef) -> Vec<String> {
+        if let Some(g) = f.slice_element() {
+            return vec![g.name.clone()];
+        }
+        let mut names = Vec::new();
+        Self::collect_receiver_typevars(ty, &mut names);
+        names
+    }
+
+    /// The receiver supplies only its element. Generic parameters on the
+    /// method have their own call slots, even if the first is named T.
+    pub(super) fn slice_subst(f: &FnDecl, elem_c: &str) -> Vec<(String, Option<String>)> {
+        f.generics.iter().map(|g| {
+            let is_element = g.origin == crate::ast::GenericOrigin::SliceElement;
+            (g.name.clone(), is_element.then(|| elem_c.to_string()))
+        }).collect()
+    }
+
     /// `loc_for_span_raw` + колонка: нужна диагностикам codegen'а, которые
     /// рендерятся в форме `file:line:col: error: …` (Diagnostic::render),
     /// чтобы раннер мог пришпилить `nova:expect` к строке (№2165).

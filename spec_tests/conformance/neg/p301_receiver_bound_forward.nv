@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_GEN_FORWARD
+module neg.p301_receiver_bound_forward
+
+type Source[U] protocol { @value() -> U }
+
+// An inline declaration in a later element is outside this bound's scope.
+// nova:expect E_GEN_FORWARD -- the next element cannot introduce a name used here
+fn (gen[T Source[U]], gen[U]) @first() -> T => @0

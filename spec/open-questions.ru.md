@@ -5715,7 +5715,7 @@ fn HashMap[K, V] @values() -> Iter[V]
 ```nova
 fn Iter[T] @map[U](f fn(T) -> U) -> Iter[U]
 fn Iter[T] @filter(pred fn(T) -> bool) -> Iter[T]
-fn Iter[T] @fold[Acc](init Acc, f fn(Acc, T) -> Acc) -> Acc
+fn Iter[T] mut @fold[A](mut init A, f fn(A, T) -> A) -> A
 fn Iter[T] @count() -> int
 fn Iter[T] @collect() -> []T                  // в массив; collect[Out]() — Q-collect-mechanism
 ```

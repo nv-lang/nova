@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7 11 18 2
+module standalone.p301_value_receiver_mut
+
+type Counter protocol { mut @step() -> () }
+type Reading value { mut n int }
+type Meter[T] value { mut n int, tag T }
+fn Reading mut @step() -> () { @n += 2 }
+fn Meter[T] mut @step() -> () { @n += 5 }
+
+fn gen[Counter] mut @advance() -> () { @step() }
+fn gen[T] mut @assign(mut value T) -> () { @ = value }
+
+fn main() Io -> () {
+    mut readout = Reading { n: 5 }
+    mut meter Meter[str] = { n: 6, tag: "x" }
+    mut number = 1
+    mut readings = [Reading { n: 0 }]
+    readout.advance()
+    meter.advance()
+    number.assign(18)
+    readings[0].advance()
+    println("${readout.n} ${meter.n} ${number} ${readings[0].n}")
+}

@@ -10,7 +10,7 @@ import std.collections.vec_iter.{FilterIter}
 // source; a generic `A` cannot be statically proven value-safe, and the
 // STRICT norm applies uniformly). Callers passing a fresh rvalue such as
 // `0` or `false` are unaffected.
-fn[I Next[T]] I mut @bfold[A](mut init A, f fn(A, T) -> A) -> A {
+fn gen[Next[T]] mut @bfold[A](mut init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {

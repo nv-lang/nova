@@ -1861,7 +1861,7 @@ fn main() {
 > `str.from_debug(v)` как legal bootstrap-конверсию (D35) — asymmetric с (в):
 > `char @to_str()` уже существовал РЯДОМ с `str.from(char)`, давая ДВА входа для
 > одной операции («скаляр → строка»), нарушая D9. Plan 174.2 закрывает разрыв:
-> единственный публичный вход — bare-T blanket `fn[T] T @to_str() -> str =>
+> единственный публичный вход — bare-T blanket `fn gen[T] @to_str() -> str =>
 > "${@}"` (std/runtime/string/core.nv), специализируемый конкретными
 > перегрузками (`[]u8 @to_str() -> Result[str, Utf8Error]` — decode, другая
 > arity/семантика; `char`/`str` — покрыты blanket'ом без явного override).
@@ -2396,7 +2396,7 @@ ro n = magnitude.abs()
 
 > **Амендмент (Plan 200 Step 0, 2026-07-16, владелец): `@clamp` — бланкет над
 > `Ints`.** Конкретный `int @clamp(lo int, hi int)` retracted; заменён на
-> `fn[T Ints] T @clamp(lo T, hi T) -> T` (std/src/prelude/protocols.nv, тот же
+> `fn gen[T Ints] @clamp(lo T, hi T) -> T` (std/src/prelude/protocols.nv, тот же
 > D310 type-set `Ints`, что и Plan 206 `@checked_*`/`@saturating_*`/
 > `@wrapping_*` — D423) — один бланкет вместо per-width конкретных методов,
 > покрывает i8..i64/u8..u64/int/uint. Контракт байт-идентичен старому: `@ <

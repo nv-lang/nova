@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.p301_receiver_tuple_static_neg
+
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+
+fn main() Io -> () {
+    // nova:expect E_NO_MATCHING_OVERLOAD -- `@swap` is declared for a tuple value; `(int, str)` is a tuple of types, a static call needs `fn (gen[T], gen[U]).name(..)`
+    ro b = (int, str).swap()
+}

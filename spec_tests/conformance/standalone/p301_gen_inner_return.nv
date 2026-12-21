@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3 12
+module standalone.p301_gen_inner_return
+
+type View protocol { @read() -> int }
+type Label { n int }
+fn Label @read() -> int => @n
+fn run(body fn() -> int) -> int => body()
+
+// D515 with #2612 and #2621: the explicit `int` returns of an inner light
+// closure and the signature inferred for a light closure at its first call
+// belong to those closures alone. The enclosing hidden result still has one
+// returning path, and it returns Label.
+fn make(flag bool) -> gen[View] {
+    ro code = || {
+        if flag { return 1 } else { return 0 }
+    }
+    ro pass = |item| { return item }
+    ro _ = code()
+    pass(Label { n: 3 })
+}
+
+// The trailing block returns int to its caller. The outer function
+// has one concrete result type even across the early exit.
+fn from_block(flag bool) -> gen[View] {
+    if flag { return Label { n: 4 } }
+    ro n = run() { return 12 }
+    Label { n }
+}
+
+fn main() Io -> () {
+    ro view = make(true)
+    ro other = from_block(false)
+    println(view.read(), " ", other.read())
+}

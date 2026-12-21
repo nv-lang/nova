@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_tuple_literal_constraint
+
+type Sized protocol { @size() -> int }
+fn (gen[T Sized], gen[U]) @amount() -> int => 1
+
+fn main() Io -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED -- a tuple literal imposes the same constraints as a local value
+    println((1, "word").amount())
+}

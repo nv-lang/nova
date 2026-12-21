@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_GEN_RESULT_NAME
+module neg.p301_gen_result
+
+type View protocol { @size() -> int }
+
+// nova:expect E_GEN_RESULT_NAME -- a hidden result cannot introduce a named parameter
+fn make() -> gen[T View] => 1

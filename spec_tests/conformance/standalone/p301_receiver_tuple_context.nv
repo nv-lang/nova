@@ -1,0 +1,23 @@
+// EXPECT_STDOUT 5|p q|(2, 1)
+module standalone.p301_receiver_tuple_context
+
+// `gen` stays a type name without brackets; the binder context ends with the receiver.
+type gen { n int }
+fn gen @value() -> int => @n
+
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+fn pair(x gen, y gen) -> int => x.value() + y.value()
+fn make() -> (int, int) => (1, 2)
+fn swap_values(p (int, int)) -> (int, int) => (p.1, p.0)
+
+fn main() Io -> () {
+    ro g = gen { n: 5 }
+    print("${pair(g, g) / 2}")
+    ro s = "p"
+    ro t = "q"
+    print("|${s} ${t}")
+    ro a = make()
+    ro b = swap_values(a)
+    print("|(${b.0}, ${b.1})")
+    println("")
+}

@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 2 2|1 x|b two|c two
+module standalone.p301_receiver_tuple_specificity
+
+// A repeated parameter fixes its element without being a written type: the
+// declaration with a fixed element is the more specific one, in either order.
+fn (gen[T], T) @rank() -> int => 1
+fn (gen[U], int) @rank() -> int => 2
+fn (gen[U], int) @grade() -> int => 2
+fn (gen[T], T) @grade() -> int => 1
+
+// One receiver, two declarations of one generality: the argument types choose.
+fn (gen[T], gen[U]) @pick(i int) -> T => (@).0
+fn (gen[T], gen[U]) @pick(s str) -> U => (@).1
+
+// A parameter inside a nested type is bound from the element it sits in.
+fn (gen[T], gen[U]) @head() -> str => "two"
+fn (gen[T], Vec[T]) @head() -> T => (@).1[0]
+
+fn main() Io -> () {
+    ro p = (1, 2)
+    print("${p.rank()} ${p.grade()}")
+    ro a = (1, "x")
+    print("|${a.pick(1)} ${a.pick("a")}")
+    ro b = ("b", ["b", "c"])
+    print("|${b.head()} ${p.head()}")
+    ro c = ("c", ["c"])
+    // A receiver of another shape takes the open declaration.
+    print("|${c.head()} ${a.head()}")
+    println("")
+}

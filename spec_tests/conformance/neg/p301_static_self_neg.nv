@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_SELF_OUTSIDE_METHOD
+module neg.p301_static_self_neg
+
+type Counter { x int }
+fn Counter.first(x Counter) -> int {
+    // nova:expect E_SELF_OUTSIDE_METHOD -- static visibility does not provide an instance
+    @x
+}

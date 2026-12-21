@@ -1,0 +1,36 @@
+// EXPECT_STDOUT 17
+module standalone.p301_carina_result
+
+type View protocol {
+    @size() -> int
+}
+
+type Label {
+    n int
+}
+
+type Panel {
+    n int
+}
+
+fn Label @size() -> int => @n
+fn Panel @size() -> int => @n
+
+fn make(early bool) -> gen[View] {
+    if early { return Label { n: 2 } }
+    Label { n: 3 }
+}
+
+fn wrap(mut x gen[View]) -> gen[View] => x
+fn same(x gen[T], y T) -> bool {
+    ro _ = x
+    ro _ = y
+    true
+}
+
+fn main() {
+    assert(same(make(true), make(false)))
+    ro a = wrap(Label { n: 5 })
+    ro b = wrap(Panel { n: 7 })
+    println(make(true).size() + make(false).size() + a.size() + b.size())
+}

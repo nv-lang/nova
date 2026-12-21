@@ -423,3 +423,9 @@ export fn coerce_shell_symbol(ctx Ctx, via FnRow) -> str {
     ro fd = ctx.fns.rows[raw_row(via)]
     shell_method_symbol(ctx, via, ctx.fns.params[fd.param_off].type_id)
 }
+
+/// Recognise the joined dedicated entry, keeping the bootstrap spelling
+/// distinct from other placements such as thread(pool) and thread(main).
+export fn dedicated_entry_attr(kids []Node) -> bool =>
+    attr_kids_name(kids, "os_thread") ||
+    (attr_kids_name(kids, "thread") && attr_args_all(kids, "new"))

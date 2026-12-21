@@ -912,6 +912,63 @@ pub struct Receiver {
     pub span: Span,
 }
 
+/// D514: table key of a tuple receiver. It carries the arity alone; which
+/// declaration answers a call is decided by matching the element types.
+pub fn tuple_receiver_key(arity: usize) -> String {
+    format!("({})", vec!["T"; arity].join(", "))
+}
+
+/// D514: the types a tuple literal names, when every element is a written
+/// type (`(int, str)` of `(int, str).make(..)`); `None` for a tuple of values.
+pub fn written_tuple_type(obj: &Expr) -> Option<TypeRef> {
+    let ExprKind::TupleLit(elements) = &obj.kind else { return None };
+    let mut types = Vec::with_capacity(elements.len());
+    for e in elements {
+        let path = match &e.kind {
+            ExprKind::Ident(name) => vec![name.clone()],
+            ExprKind::Path(parts) => parts.clone(),
+            _ => return None,
+        };
+        types.push(TypeRef::Named { path, generics: Vec::new(), span: e.span });
+    }
+    Some(TypeRef::Tuple(types, obj.span))
+}
+
+pub fn slice_receiver_key(depth: usize) -> String {
+    format!("{}T", "[]".repeat(depth))
+}
+
+impl TypeRef {
+    /// D239: []T and Vec[T] have the same element type.
+    pub fn slice_inner(&self) -> Option<&TypeRef> {
+        match self {
+            Self::Array(inner, _) | Self::FixedArray(_, inner, _) => Some(inner),
+            Self::Named { path, generics, .. }
+                if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 =>
+                    Some(&generics[0]),
+            _ => None,
+        }
+    }
+
+    pub fn slice_depth(&self) -> usize {
+        std::iter::successors(self.slice_inner(), |t| t.slice_inner()).count()
+    }
+}
+
+impl Receiver {
+    pub fn slice_depth(&self) -> usize {
+        self.receiver_ty.as_ref().map_or(0, TypeRef::slice_depth)
+    }
+
+    /// D514: `fn (gen[T], gen[U]) @swap()` — the number of receiver elements.
+    pub fn tuple_arity(&self) -> Option<usize> {
+        match &self.receiver_ty {
+            Some(TypeRef::Tuple(elements, _)) => Some(elements.len()),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReceiverKind {
     Instance, // @
@@ -1035,6 +1092,57 @@ impl ParamIsolation {
     }
 }
 
+/// D514. List and named input parameters have explicit call slots.
+/// The receiver and anonymous inputs are always inferred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenericOrigin {
+    List,
+    NamedInput,
+    AnonymousInput,
+    Receiver,
+    /// Declared in the element type of a slice receiver (`[]gen[T]`). The
+    /// receiver binds it and it takes no explicit slot, like `Receiver`;
+    /// unlike a bare receiver it is carried by the `[]T` method machinery,
+    /// so the input specialization leaves it alone.
+    SliceElement,
+}
+
+impl FnDecl {
+    /// D514: an element binder is inferred from the receiver even when
+    /// method parameters precede it in the generic list.
+    pub fn slice_element(&self) -> Option<&GenericParam> {
+        self.generics.iter().find(|g| g.origin == GenericOrigin::SliceElement)
+    }
+
+    /// The table key for an open slice family records only its depth.
+    /// Keep the real parameter name in receiver_ty and the declaration.
+    pub fn receiver_key(&self, receiver: &Receiver) -> String {
+        if self.slice_element().is_some() {
+            return slice_receiver_key(receiver.slice_depth());
+        }
+        receiver.type_name.clone()
+    }
+
+    /// Match each declared slice layer against a concrete array or Vec.
+    pub fn slice_binding<'a>(&self, mut ty: &'a TypeRef) -> Option<(&GenericParam, &'a TypeRef)> {
+        let parameter = self.slice_element()?;
+        for _ in 0..self.receiver.as_ref()?.slice_depth() {
+            ty = ty.slice_inner()?;
+        }
+        Some((parameter, ty))
+    }
+
+    pub fn has_gen_inputs(&self) -> bool {
+        self.generics.iter().any(|g| !matches!(g.origin, GenericOrigin::List | GenericOrigin::SliceElement))
+    }
+
+    pub fn explicit_generics(&self) -> &[GenericParam] {
+        let n = self.generics.partition_point(|g|
+            matches!(g.origin, GenericOrigin::List | GenericOrigin::NamedInput));
+        &self.generics[..n]
+    }
+}
+
 /// Plan 15 (D72): generic-параметр с optional bound.
 ///
 /// `[T]` — `GenericParam { name: "T", bounds: [] }`.
@@ -1047,10 +1155,11 @@ impl ParamIsolation {
 /// дополнительной декларации.
 ///
 /// Bound — это protocol-тип ([D72](spec/decisions/02-types.md#d72)).
-/// Запрещены forward-references: имя в bound должно быть объявлено
-/// раньше в том же `[...]` или в окружающем type-context.
+/// D72 makes all entries of one list visible to each other. D514 requires
+/// each inline binder to precede later references.
 #[derive(Debug, Clone)]
 pub struct GenericParam {
+    pub origin: GenericOrigin,
     pub name: String,
     /// Plan 101.3: список bound'ов (conjunction). Пустой = unbounded.
     /// Один = `[T Bound]` (D72 legacy). Несколько = `[T A + B]`.
@@ -1077,9 +1186,14 @@ pub struct GenericParam {
 }
 
 impl GenericParam {
+    /// Anonymous D514 binders use the compiler-reserved namespace (D487).
+    pub fn is_anonymous_input(&self) -> bool {
+        self.origin == GenericOrigin::AnonymousInput
+    }
+
     /// Helper для legacy кода: если bound не нужен.
     pub fn unbounded(name: String, span: Span) -> Self {
-        Self { name, bounds: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
+        Self { origin: GenericOrigin::List, name, bounds: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
     }
 
     /// Plan 101.3 helper: первый bound (legacy single-bound API).
@@ -1712,6 +1826,8 @@ pub enum SumVariantKind {
 
 #[derive(Debug, Clone)]
 pub struct EffectMethod {
+    /// D516: explicit builder and attribute location on a protocol requirement.
+    pub items_builder: Option<RequirementBuilder>,
     pub return_isolated: bool,
     pub name: String,
     /// Plan 15 (D72): generic-параметры на effect/protocol method.
@@ -1765,6 +1881,14 @@ pub struct EffectMethod {
     /// Для effect-методов всегда None (default bodies применимы только к
     /// protocols).
     pub default_body: Option<Block>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RequirementBuilder {
+    pub name: String,
+    pub span: Span,
+    /// D183 represents both forms as a block. Only braces collect items.
+    pub expression_default: bool,
 }
 
 /// Plan 33.3 Ф.9 (D24): Operation vs PureView для effect-метода.
@@ -2143,6 +2267,14 @@ impl Default for TypeRef {
 }
 
 impl TypeRef {
+    /// D515. Only the implementation selects the concrete result type.
+    pub fn gen_result_bound(&self) -> Option<&TypeRef> {
+        match self {
+            Self::Named { path, generics, .. } if path.as_slice() == ["gen"] && generics.len() == 1 => generics.first(),
+            _ => None,
+        }
+    }
+
     pub fn span(&self) -> Span {
         match self {
             TypeRef::Named { span, .. }

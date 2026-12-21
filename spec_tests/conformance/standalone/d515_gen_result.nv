@@ -1,0 +1,56 @@
+// EXPECT_STDOUT ok
+module standalone.d515_gen_result
+
+type View protocol {
+    @read() -> int
+}
+
+type Label { n int }
+type Panel { n int }
+fn Label @read() -> int => @n
+fn Panel @read() -> int => @n + 10
+
+fn label(n int) -> gen[View] => Label { n }
+fn forward(n int) -> gen[View] => label(n)
+fn Label @next() -> gen[View] => Panel { n: @n + 1 }
+fn choose(flag bool) -> gen[View] {
+    if flag { return Label { n: 1 } }
+    Label { n: 2 }
+}
+fn checked(flag bool) -> gen[View] =>
+    if flag { Label { n: 3 } } else { panic("unreachable") }
+
+fn matched(flag bool) -> gen[View] => match flag {
+    false => panic("unreachable")
+    true => Label { n: 11 }
+}
+
+fn hide[T View](mut x T) -> gen[View] => x
+fn anonymous(mut x gen[View]) -> gen[View] => x
+fn independent(x gen[View]) -> gen[View] => Panel { n: x.read() }
+fn both[T View](x T, y T) -> int => x.read() + y.read()
+fn boxed() -> View => Label { n: 7 }
+
+fn main() Io -> () {
+    ro a = label(2)
+    ro b = label(3)
+    assert(both(a, b) == 5)
+    assert(choose(true).read() == 1)
+    assert(choose(false).read() == 2)
+    assert(checked(true).read() == 3)
+    assert(matched(true).read() == 11)
+    assert(forward(4).read() == 4)
+    ro l = Label { n: 5 }
+    assert(l.next().read() == 16)
+    mut x = Label { n: 8 }
+    mut y = Panel { n: 9 }
+    ro u = hide(x)
+    ro v = hide(y)
+    assert(u.read() == 8)
+    assert(v.read() == 19)
+    assert(anonymous(y).read() == 19)
+    assert(independent(x).read() == 18)
+    mut p = boxed()
+    assert(p.read() == 7)
+    print("ok")
+}

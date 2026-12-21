@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_GENERIC_PROTOCOL_VALUE
+
+module neg.d516_requirement_genericlit
+
+type Count { n int }
+fn Count.new(cap int = 0) -> Self => { n: 0 }
+fn Count mut @push(x int) -> () { @n += x }
+fn Count consume @finish() -> int => @n + 10
+type Content[T] protocol {
+    #from_items(Count)
+    @content() -> int
+}
+fn main() Io -> () {
+    // nova:expect E_GENERIC_PROTOCOL_VALUE -- the literal has no applied protocol arguments
+    ro p = protocol Content { content() { 2 } }
+    println(p.content())
+}

@@ -1,0 +1,26 @@
+// EXPECT_STDOUT 4 3|5 x|6|str two|any
+module standalone.p301_receiver_tuple_shape
+
+// Positional forms: a fixed element, a repeated parameter, two parameters.
+fn (gen[T], int) @adjust() -> (int, T) => ((@).1, (@).0)
+fn (gen[T], T) @total() -> T => (@).0
+fn (gen[T], gen[U]) @name() -> str => "two"
+fn (gen[T], str) @name() -> str => "str"
+// A blanket on any receiver answers only when no tuple declaration fits (D355).
+fn gen[T] @name() -> str => "any"
+
+fn main() Io -> () {
+    ro a = (3, 4)
+    ro b = a.adjust()
+    print("${b.0} ${b.1}")
+    ro c = ("x", 5)
+    ro d = c.adjust()
+    print("|${d.0} ${d.1}")
+    ro e = (6, 6)
+    print("|${e.total()}")
+    // The form with a fixed element answers before the open one.
+    ro f = (1, "k")
+    print("|${f.name()} ${a.name()}")
+    // A receiver that is not a tuple still takes the blanket.
+    print("|${5.name()}")
+}

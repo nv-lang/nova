@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7 11 13
+module standalone.trailing_exit_scope
+
+fn text(task fn() -> str) -> str => task()
+fn work(task fn() -> ()) -> () { task() }
+
+fn main() Io -> () {
+    ro code = || {
+        ro s = text() { return "hello" }
+        assert(s == "hello")
+        return 7
+    }
+    ro first = |x| {
+        work() { return }
+        return x
+    }
+    ro nested = || {
+        ro s = text() {
+            loop { break }
+            return "inside"
+        }
+        if s == "inside" { return 13 }
+        return 0
+    }
+    println(code(), " ", first(11), " ", nested())
+}

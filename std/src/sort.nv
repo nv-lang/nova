@@ -165,7 +165,7 @@ export fn []int @max() -> Option[int] {
 /// assert(["zebra", "apple", "mango"].min_of() == Some("apple"))
 /// ```
 #stable(since = "0.1")
-export fn[T Compare] []T @min_of() -> Option[T] {
+export fn []gen[T Compare] @min_of() -> Option[T] {
     ro n = @len()
     if n == 0 { return None }
     mut m = @[0]
@@ -178,7 +178,7 @@ export fn[T Compare] []T @min_of() -> Option[T] {
 
 /// Generic max for any `[T Compare]`. `None` for empty.
 #stable(since = "0.1")
-export fn[T Compare] []T @max_of() -> Option[T] {
+export fn []gen[T Compare] @max_of() -> Option[T] {
     ro n = @len()
     if n == 0 { return None }
     mut m = @[0]
@@ -198,7 +198,7 @@ export fn[T Compare] []T @max_of() -> Option[T] {
 /// assert(xs == ["apple", "mango", "zebra"])
 /// ```
 #stable(since = "0.1")
-export fn[T Compare] []T mut @sort_of() -> @ {
+export fn []gen[Compare] mut @sort_of() -> @ {
     ro n = @len()
     for i in 1..n {
         ro key = @[i]
@@ -226,7 +226,7 @@ export fn[T Compare] []T mut @sort_of() -> @ {
 /// }
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @min_by_of(cmp fn(T, T) -> int) -> Option[T] {
+export fn []gen[T] @min_by_of(cmp fn(T, T) -> int) -> Option[T] {
     ro n = @len()
     if n == 0 { return None }
     mut m = @[0]
@@ -239,7 +239,7 @@ export fn[T] []T @min_by_of(cmp fn(T, T) -> int) -> Option[T] {
 
 /// Generic max_by with a custom comparator.
 #stable(since = "0.1")
-export fn[T] []T @max_by_of(cmp fn(T, T) -> int) -> Option[T] {
+export fn []gen[T] @max_by_of(cmp fn(T, T) -> int) -> Option[T] {
     ro n = @len()
     if n == 0 { return None }
     mut m = @[0]
@@ -259,7 +259,7 @@ export fn[T] []T @max_by_of(cmp fn(T, T) -> int) -> Option[T] {
 /// assert(xs == [5, 4, 3, 2, 1])
 /// ```
 #stable(since = "0.1")
-export fn[T] []T mut @reverse_of() -> @ {
+export fn []gen[T] mut @reverse_of() -> @ {
     ro n = @len()
     mut i = 0
     mut j = n - 1
@@ -311,7 +311,7 @@ export fn []int @product() -> int {
 /// assert(xs.position_of(|x| x > 100) == None)
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @position_of(pred fn(T) -> bool) -> Option[int] {
+export fn []gen[T] @position_of(pred fn(T) -> bool) -> Option[int] {
     ro n = @len()
     for i in 0..n {
         ro v = @[i]
@@ -328,7 +328,7 @@ export fn[T] []T @position_of(pred fn(T) -> bool) -> Option[int] {
 /// assert(xs.count_of(|x| x > 3) == 3)   // 4, 7, 8
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @count_of(pred fn(T) -> bool) -> int {
+export fn []gen[T] @count_of(pred fn(T) -> bool) -> int {
     ro n = @len()
     mut count = 0
     for i in 0..n {
@@ -346,7 +346,7 @@ export fn[T] []T @count_of(pred fn(T) -> bool) -> int {
 /// assert(xs.find_of(|x| x > 3) == Some(4))
 /// ```
 #stable(since = "0.1")
-export fn[T] []T @find_of(pred fn(T) -> bool) -> Option[T] {
+export fn []gen[T] @find_of(pred fn(T) -> bool) -> Option[T] {
     ro n = @len()
     for i in 0..n {
         ro v = @[i]
@@ -364,7 +364,7 @@ export fn[T] []T @find_of(pred fn(T) -> bool) -> Option[T] {
 /// xs.sort_by_of(|a, b| b - a)    // descending
 /// ```
 #stable(since = "0.1")
-export fn[T] []T mut @sort_by_of(cmp fn(T, T) -> int) -> @ {
+export fn []gen[T] mut @sort_by_of(cmp fn(T, T) -> int) -> @ {
     ro n = @len()
     for i in 1..n {
         ro key = @[i]
@@ -382,7 +382,7 @@ export fn[T] []T mut @sort_by_of(cmp fn(T, T) -> int) -> @ {
 /// Generic binary_search for a sorted `[T Compare]`.
 /// Returns `Some(idx)` where `@[idx] == target` (via @compare == 0), or `None`.
 #stable(since = "0.1")
-export fn[T Compare] []T @binary_search_of(target T) -> Option[int] {
+export fn []gen[T Compare] @binary_search_of(target T) -> Option[int] {
     mut lo = 0
     mut hi = @len() - 1
     while lo <= hi {

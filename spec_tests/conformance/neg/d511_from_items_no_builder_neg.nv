@@ -7,6 +7,7 @@
 module neg.d511_from_items_no_builder_neg
 
 #from_items(MissingBuilder)
-type Box { items []int } // nova:expect E_FROM_ITEMS_NO_BUILDER -- invalid #from_items no builder
+// nova:expect E_FROM_ITEMS_NO_BUILDER -- the selected builder type must be declared
+type Box { items []int }
 
 fn main() Io -> () {}

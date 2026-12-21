@@ -25,7 +25,7 @@ fn ListB mut @push(elem str) -> @ { @items.push(elem) }
 fn ListB consume @finish() -> List {
     ro items = @items
     consume @
-    { items }
+    return List { items }
 }
 
 fn words(flags []bool) -> List {

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p301_nested_receiver_input_neg
+
+type View protocol { @read() -> int }
+type Left { n int }
+type Right { n int, offset int }
+fn Left @read() -> int => @n
+fn Right @read() -> int => @n + @offset
+
+fn [][]gen[View] @hide(mut item gen[T View]) -> gen[View] => item
+fn [][][]gen[U] @take[V](mut item V) -> V => item
+
+fn main() -> () {
+    ro grid = [[Left { n: 1 }]]
+    ro cubes = [grid]
+    mut other = Right { n: 5, offset: 7 }
+    // nova:expect E7301 -- the named input fixes T independently of the nested slice
+    ro a = grid.hide[Left](other)
+    // nova:expect E7301 -- the method's own V must match even at depth three
+    ro b = cubes.take[Left](other)
+}

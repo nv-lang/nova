@@ -11,9 +11,9 @@ fn Left @size() -> int => @n
 #impl(View)
 fn Right @size() -> int => @m
 
-fn[T View] T mut @merge(other T) -> @ {}
+fn gen[T View] mut @merge(other T) -> @ {}
 fn probe(mut a Left, b Right) -> bool {
-    // nova:expect E7301
+    // nova:expect E7301 -- the actual argument disagrees with the fixed type parameter
     a.merge(b)
     true
 }

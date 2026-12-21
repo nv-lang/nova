@@ -1,0 +1,9 @@
+// EXPECT_STDOUT 73
+module standalone.p301_gen_plain
+
+type gen { n int }
+fn take(x gen) -> int => x.n
+fn main() Io -> () {
+    ro item gen = { n: 73 }
+    println("${take(item)}")
+}

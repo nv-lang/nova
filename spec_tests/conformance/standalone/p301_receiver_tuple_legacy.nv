@@ -1,0 +1,19 @@
+// EXPECT_STDOUT x 1|b 2|2 b
+module standalone.p301_receiver_tuple_legacy
+
+// D145 example migrated to D514. D37 also permits positional access on @.
+fn (gen[T], gen[U]) @swap() -> (U, T) => (@1, @0)
+fn (gen[T], gen[U]) @roundtrip(other (U, T)) -> (U, T) => other.swap().swap()
+
+fn main() Io -> () {
+    ro a = (1, "x")
+    ro b = a.swap()
+    print("${b.0} ${b.1}")
+    ro c = (2, "b")
+    ro d = c.roundtrip(("b", 2))
+    print("|${d.0} ${d.1}")
+    // An odd chain must use the preceding result on every call. A fluent
+    // rewrite through the original tuple would give the wrong order.
+    ro e = d.swap().swap().swap()
+    print("|${e.0} ${e.1}")
+}

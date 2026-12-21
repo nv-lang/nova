@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_FINISH
+
+module neg.d516_requirement_badfinish
+
+type Count { n int }
+fn Count.new(cap int = 0) -> Self => { n: 0 }
+fn Count mut @push(x int) -> () { @n += x }
+fn Count consume @finish() -> int => @n + 10
+type Content[T] protocol {
+    #from_items(Count)
+    @content(x int) -> T
+}
+#impl(Content[str])
+type Part { id int }
+// nova:expect E_FROM_ITEMS_NO_FINISH -- the consuming finish method must return the required type
+fn Part @content(x int) -> str { x; 3 }
+fn main() Io -> () {
+    ro p = Part { id: 2 }
+    println(p.content(2))
+}

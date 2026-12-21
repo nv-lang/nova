@@ -4,7 +4,7 @@ import std.collections.vec.{Vec}
 import std.prelude.collections.{Next}
 import std.collections.vec_iter.{MapIter}
 
-fn[I Next[T]] I mut @bfor_each(f fn(T) -> ()) -> () {
+fn gen[Next[T]] mut @bfor_each(f fn(T) -> ()) -> () {
     mut go = true
     while go {
         match @next() {

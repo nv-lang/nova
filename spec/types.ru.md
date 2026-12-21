@@ -90,6 +90,11 @@ D445
 Псевдоним `Count` сохраняет идентичность `int`. Объявление `Price`
 создаёт отдельный тип. Множество `Numeric` ограничивает параметр типа.
 
+Множество может ограничивать и параметр получателя. `Ints` — множество
+десяти целых типов, а `fn gen[T Ints] @checked_add(rhs T) -> Option[T]`
+объявляет метод сложения с проверкой переполнения для всех этих типов.
+Получатель задаёт `T`, поэтому `rhs` имеет тип получателя.
+
 Объявите суммарный тип с именем и маркером `enum`. В параметрах,
 полях, привязках и результатах функций используйте это имя.
 Укажите хотя бы один вариант. Вариант может быть без полей,
@@ -332,7 +337,10 @@ fn main() Io -> () {
 Пустому массиву можно задать тип аннотацией `[]T`. Для создания
 с резервом используйте `[]T.new(cap: …)`. В `HashMap[str, int].new()`
 скобки задают параметры типа. В `rows[i].len()` они индексируют
-значение. [D38](decisions/03-syntax.md#current-d38) ·
+значение. Если метод объявлен как `@fold[A](mut init A, f fn(A, T) -> A) -> A`,
+то в `rows.fold[int](0, add)` скобки задают тип накопителя `A`.
+Тип элемента `T` уже определён типом `rows`.
+[D38](decisions/03-syntax.md#current-d38) ·
 [D372](decisions/02-types.md#current-d372).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_value_construction_example.nv -->
@@ -524,7 +532,7 @@ fn ListB mut @push(elem str) -> @ { @items.push(elem) }
 fn ListB consume @finish() -> List {
     ro items = @items
     consume @
-    { items }
+    return List { items }
 }
 
 fn words(flags []bool) -> List {
@@ -620,7 +628,8 @@ fn main() Io -> () {
 ## Преобразования типов
 
 Для явного приведения напишите `n as f64`. Для получения строки
-вызовите `n.to_str()`. Имя вроде `Point.from_polar` обозначает
+вызовите `n.to_str()`. Метод `@to_str` объявлен один раз для всех типов как
+`fn gen[T] @to_str() -> str`. Имя вроде `Point.from_polar` обозначает
 конструктор из другого представления. Само имя не разрешает
 неявное преобразование.
 [D54](decisions/03-syntax.md#current-d54) · [D73](decisions/08-runtime.md#current-d73)

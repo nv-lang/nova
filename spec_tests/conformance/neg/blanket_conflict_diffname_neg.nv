@@ -12,5 +12,6 @@ module neg.blanket_conflict_diffname_neg
 
 import std.prelude.collections.{Next}
 
-fn[I Next[T]] I mut @take_second() -> Option[T] { @next() }
-fn[J Next[U]] J mut @take_second() -> Option[U] { @next() }
+fn gen[I Next[T]] mut @take_second() -> Option[T] { @next() }
+// nova:expect E_BLANKET_CONFLICT -- two blanket methods with this name apply to the same protocol
+fn gen[J Next[U]] mut @take_second() -> Option[U] { @next() }
