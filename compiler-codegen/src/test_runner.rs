@@ -1686,14 +1686,13 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     let compile_start = Instant::now();
 
     // Step 1: codegen.
-    // codegen_to_c returns Ok((codegen_warns, lint_warns, has_runnable_entry))
+    // codegen_to_c returns Ok((codegen_warns, lint_warns, entry, artifact))
     // on success, Err(msg) on compile error. codegen_warnings — lints от
     // CEmitter (anonymous-embed override etc); lint_warnings — от
     // lints::lint_module (Plan 52 Ф.9: NaN-key, duplicate-map-key, и др. для
-    // EXPECT_COMPILE_WARNING сверки). has_runnable_entry (Fix
-    // [M-runner-testless-units-main-impl]) — true если module имеет ≥1
-    // test-блок или явный `fn main()` (иначе `nova_fn_main_impl` не
-    // эмитится, cc/link неизбежно упадёт — SKIP ниже).
+    // EXPECT_COMPILE_WARNING сверки). TestEntry::Missing means neither
+    // tests nor main were found, so skip before linking
+    // [M-runner-testless-units-main-impl].
     // Plan 48 Ф.7.6: mono_depth прокинут через opts (None = default 500).
     // Plan 194 A2.1 (замена Plan 140 Ф.2): contracts_mode прокинут через opts
     // (build-policy режим). Per-fixture `// CONTRACTS checked|optimized|verified`
@@ -3074,6 +3073,8 @@ enum TestEntry {
     Mixed,
 }
 
+type TestCodegenOutput = (Vec<String>, Vec<String>, TestEntry, CodegenArtifact);
+
 /// Plan 209 Ф.2: which shape `codegen_to_c` produced.
 ///
 /// `Single` — the existing/default behavior, UNCHANGED: a single `.c`
@@ -3120,7 +3121,7 @@ fn codegen_to_c(
     // Plan 260 measure 8: can the selected C toolchain compile several
     // units? `false` keeps this CU as one `.c` even with multi-TU on.
     multi_tu_capable: bool,
-) -> Result<(Vec<String>, Vec<String>, TestEntry, CodegenArtifact), String> {
+) -> Result<TestCodegenOutput, String> {
     // Plan 57.D.1: PerfTimer wraps вокруг каждого pass. Markers эмитятся
     // если NOVA_PERF_TIMER=1, accumulated если NOVA_PERF_TIMER_AGGREGATE=1.
     let (mut module, parser_warnings) = {
@@ -7072,7 +7073,7 @@ mod plan156_slow_lane_tests {
 /// default a CU over the threshold is split and no single file is written.
 #[cfg(test)]
 fn generated_c_text(
-    result: &(Vec<String>, Vec<String>, bool, CodegenArtifact),
+    result: &TestCodegenOutput,
     out_dir: &Path,
 ) -> String {
     match &result.3 {
