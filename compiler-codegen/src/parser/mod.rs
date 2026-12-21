@@ -858,33 +858,13 @@ impl Parser {
                     "redundant-module-doc: module description repeats its summary", doc.span));
             }
         }
-        let main_types: std::collections::HashSet<_> = items.iter().filter_map(|item| {
-            match item {
-                Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadMain) => Some(td.name.clone()),
-                _ => None,
-            }
-        }).collect();
+        // The owner can be declared in an imported module. Resolve the
+        // complete nominal type before accepting any implicit main slot.
         for item in &mut items {
-            let Item::Let(binding) = item else { continue };
-            if !binding.mutable || binding.thread_storage.is_some() { continue; }
-            let name = match (&binding.ty, &binding.value.kind) {
-                (Some(TypeRef::Named { path, .. }), _) => path.last(),
-                (None, ExprKind::RecordLit { type_name: Some(path), .. }) => path.last(),
-                _ => None,
-            };
-            if name.is_some_and(|n| main_types.contains(n))
-                && matches!(binding.pattern, Pattern::Ident { .. })
-            {
-                binding.thread_storage = Some(ThreadStorage::Main);
-            } else {
-                return Err(Diagnostic::new(
-                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
-                     module level — module-level mutable globals are an \
-                     anti-pattern. Use `ro X = …` for runtime constants, \
-                     `const X = …` for compile-time, or wrap mutable state in \
-                     a record type (Plan 114 D184).".to_string(),
-                    binding.span,
-                ));
+            if let Item::Let(binding) = item {
+                if binding.mutable && binding.thread_storage.is_none() {
+                    binding.thread_storage = Some(ThreadStorage::FromType);
+                }
             }
         }
         Ok(Module {

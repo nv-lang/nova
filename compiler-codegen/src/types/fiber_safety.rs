@@ -7008,13 +7008,34 @@ pub fn check_exclusive(
     for item in &module.items {
         let Item::Let(binding) = item else { continue };
         let Some(storage) = &binding.thread_storage else { continue };
-        let Pattern::Ident { name, .. } = &binding.pattern else { continue };
+        let inferred = resolved_type_named_ref(resolved_types.get(&binding.value.id));
+        let policy = binding.ty.as_ref().or(inferred.as_ref())
+            .and_then(|ty| thread_policy(ty, &type_decls))
+            .or_else(|| match &binding.value.kind {
+                ExprKind::RecordLit { type_name: Some(path), .. } =>
+                    thread_type(type_decls.get(path.last()?)?),
+                _ => None,
+            });
+        if !matches!(binding.pattern, Pattern::Ident { .. }) ||
+            (matches!(storage, crate::ast::ThreadStorage::FromType) && policy != Some(true)) {
+            errors.push(crate::diag::Diagnostic::new(
+                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
+                     module level — module-level mutable globals are an \
+                     anti-pattern. Use `ro X = …` for runtime constants, \
+                     `const X = …` for compile-time, or wrap mutable state in \
+                     a record type (Plan 114 D184).".to_string(),
+                    binding.span,
+            ));
+            continue;
+        }
+        let Pattern::Ident { name, .. } = &binding.pattern else { unreachable!() };
         thread_slots.insert(name.as_str());
         match storage {
-            crate::ast::ThreadStorage::Main => { main_slots.insert(name.as_str()); }
+            crate::ast::ThreadStorage::Main | crate::ast::ThreadStorage::FromType => {
+                main_slots.insert(name.as_str());
+            }
             crate::ast::ThreadStorage::Local => {
-                let inferred = resolved_type_named_ref(resolved_types.get(&binding.value.id));
-                if binding.ty.as_ref().or(inferred.as_ref()).and_then(|ty| thread_policy(ty, &type_decls)) == Some(true) {
+                if policy == Some(true) {
                     errors.push(crate::diag::Diagnostic::new(
                         "[E_THREAD_STORAGE] a main-thread resource cannot be replicated in thread-local storage (D518)",
                         binding.span));

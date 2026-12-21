@@ -1841,6 +1841,7 @@ pub struct EffectAxiom {
 
 #[derive(Debug, Clone)]
 pub enum ThreadStorage {
+    FromType,
     Main,
     Local,
 }

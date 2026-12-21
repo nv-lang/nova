@@ -11662,7 +11662,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             "NULL".to_string()
         };
-        if matches!(mode, ThreadStorage::Main) {
+        if matches!(mode, ThreadStorage::Main | ThreadStorage::FromType) {
             self.emit_lazy_const(name, symbol, ty, value)?;
             if cleanup != "NULL" {
                 let (_, body, _) = self.pending_const_inits.last_mut().unwrap();
