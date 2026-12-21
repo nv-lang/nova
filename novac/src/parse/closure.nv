@@ -36,7 +36,7 @@ import ../tree.{Node, NodeKind}
 /// expression is read with the constructor restriction LIFTED, the
 /// handler-op body's own discipline: a record constructor may be the whole
 /// body (`|e| Point { x: 1 }`).
-fn Cursor mut @closure_lit() -> Node {
+fn Cursor mut @closure_lit(trailing bool = false) -> Node {
     mut kids = []Node.new()
     if @peek() == TokenKind.PipePipe {
         // `||`: zero params, ONE token -- the lexer folds the two pipes.
@@ -59,7 +59,17 @@ fn Cursor mut @closure_lit() -> Node {
         }
         @push_expected(kids, TokenKind.Pipe)
     }
-    if @peek() == TokenKind.LBrace {
+    if trailing && @peek() != TokenKind.RBrace && !@at_eof() {
+        mut items = []Node.new()
+        @block_items(items, false)
+        if items.len() == 1 {
+            kids.push(items[0])
+        } else {
+            // The outer method owns the braces. Keep the statements and
+            // separators in an ordinary block without duplicating leaves.
+            kids.push(@node(NodeKind.Block, items))
+        }
+    } else if @peek() == TokenKind.LBrace {
         kids.push(@block())
     } else {
         ro saved = @no_ctor

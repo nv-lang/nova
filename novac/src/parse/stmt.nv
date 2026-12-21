@@ -21,6 +21,14 @@ import ../tree.{Node, NodeKind, branch, leaf, is_assign_op}
 /// Parse `{ stmt* }`.
 fn Cursor mut @block(fail_arm bool = false) -> Node {
     mut kids = []Node.of(@take()) // LBrace
+    @block_items(kids, fail_arm)
+    @push_expected(kids, TokenKind.RBrace)
+    @node(NodeKind.Block, kids)
+}
+
+/// Both a braced block and a D43 trailing argument stop before the caller's
+/// closing brace. Only the enclosing reader consumes that token.
+fn Cursor mut @block_items(mut kids []Node, fail_arm bool) -> () {
     while !@at_eof() && @peek() != TokenKind.RBrace {
         // Guard against non-advancement (274.3/F15-F16): recovery can
         // return a zero-width node without moving the cursor — then the loop
@@ -71,8 +79,6 @@ fn Cursor mut @block(fail_arm bool = false) -> Node {
         @push_if(kids, TokenKind.Semicolon)
         if @i == before { break }
     }
-    @push_expected(kids, TokenKind.RBrace)
-    @node(NodeKind.Block, kids)
 }
 
 /// Head expression of if/while/for: record constructors OFF for its extent.

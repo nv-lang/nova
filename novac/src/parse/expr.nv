@@ -335,6 +335,22 @@ fn Cursor mut @primary() -> Node {
             mut ck = []Node.of(@node(NodeKind.Name, []Node.of(only_child(kids[0]), kids[1], kids[2])), @take())
             @ctor_fields(ck)
             e = @node(NodeKind.RecordCtor, ck)
+        } else if @tail_lambda_ahead() {
+            // THE METHOD'S TAIL LAMBDA (D43, the owner's amendment of 0.1.18):
+            // `people.filter{|p| p.active}` -- ONE positional argument, the
+            // light closure with a non-empty parameter list, written after the
+            // method's name with no parentheses. It is the ordinary call with
+            // the argument in place: a MethodCall whose braces are two leaves
+            // and whose closure is the argument, exactly where `f` stands in
+            // `.map(|x| x)` -- so every reader of a call's arguments counts it
+            // without a second door. Until here the brace fell to the record
+            // constructor's reader and the closure's tokens came out one by
+            // one as "novac did not parse this" -- inside an interpolation
+            // slot too, where the form is the same expression (D44).
+            kids.push(@take()) // `{`
+            kids.push(@closure_lit(trailing: true))
+            @push_expected(kids, TokenKind.RBrace)
+            e = @node(NodeKind.MethodCall, kids)
         } else {
             e = @node(NodeKind.FieldAccess, kids)
         }
@@ -896,4 +912,22 @@ fn Cursor mut @atom() -> Node {
         return @error_node(TokenKind.ErrorTok)
     }
     @node(NodeKind.Err, []Node.of(@take()))
+}
+
+/// Does the cursor stand on the BRACE of a method's tail lambda -- the `{`
+/// after a method's name that opens `{|p, q| body}` (D43, the owner's
+/// amendment of 0.1.18)? The question is local, one token each way:
+/// - the brace is on the NAME's line (a space before it is allowed, a line
+///   break is not), and the position is one where a constructor may stand
+///   (`@no_ctor` closes a control head: there the argument keeps its
+///   parentheses, the amendment's own rule);
+/// - the first token inside is ONE `|`: a non-empty parameter list. `||` is
+///   its own token kind and stays what it was (the amendment keeps zero-arity
+///   blocks as they were), and a record's field list never opens with a pipe,
+///   so the constructor's reader and this door never meet.
+fn Cursor @tail_lambda_ahead() -> bool {
+    if @peek() != TokenKind.LBrace { return false }
+    if @no_ctor { return false }
+    if @peek(skip: 1) != TokenKind.Pipe { return false }
+    @peek_same_line()
 }

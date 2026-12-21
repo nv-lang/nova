@@ -344,3 +344,44 @@ test "a float exponent is one FloatLit token (registry 1605), and an `e` that st
     assert(ctl[4].kind == TokenKind.IntLit && ctl[5].kind == TokenKind.DotDot)
     assert(reserialize(ctl) == "1.5e x 3e- 0..3")
 }
+
+test "a slot holding a tail lambda, parentheses, a nested block and a nested string lexes to real tokens (D44, D43)" {
+    // The slot is a Nova expression, not string content (the D44 amendment of
+    // 2026-07-25): its braces nest, so the closure's own `}` is not the slot's.
+    ro src = "f(\"\${b.map{|x| x % 2}.get()} and \${g(\"n\")} and \${ if c { 1 } else { 2 } }\")"
+    ro toks = lex(src)
+    assert(reserialize(toks) == src)
+    mut opens = 0
+    mut closes = 0
+    mut nested_strs = 0
+    for t in toks {
+        if t.kind == TokenKind.InterpOpen { opens += 1 }
+        if t.kind == TokenKind.InterpClose { closes += 1 }
+        if t.kind == TokenKind.StrLit { nested_strs += 1 }
+    }
+    assert(opens == 3, "slots opened ${opens}")
+    assert(closes == 3, "slots closed ${closes}")
+    assert(nested_strs == 1, "nested strings ${nested_strs}")
+    // The FIRST slot, token by token: the lambda's pipes and braces are
+    // ordinary tokens, and the slot's own `}` is the InterpClose.
+    assert(toks[6].kind == TokenKind.Ident, "the method's name")
+    assert(toks[7].kind == TokenKind.LBrace, "the lambda's brace")
+    assert(toks[8].kind == TokenKind.Pipe, "the opening pipe")
+    assert(toks[9].kind == TokenKind.Ident, "the parameter")
+    assert(toks[10].kind == TokenKind.Pipe, "the closing pipe")
+    assert(toks[11].kind == TokenKind.Ident, "the body's first name")
+}
+
+test "an unterminated slot is no hang and no lost byte -- with a tail lambda too" {
+    // The D44 amendment moved "unterminated interpolation" to the lexer:
+    // the run stops at the end of input and the bytes stay ours.
+    ro a = lex("f(\"abc \${x")
+    assert(reserialize(a) == "f(\"abc \${x")
+    assert(a[a.len() - 1].kind == TokenKind.Eof)
+    ro b = lex("f(\"\${xs.filter{|x| x")
+    assert(reserialize(b) == "f(\"\${xs.filter{|x| x")
+    assert(b[b.len() - 1].kind == TokenKind.Eof)
+    ro c = lex("f(\"\${xs.filter{|x| { ro y = x")
+    assert(reserialize(c) == "f(\"\${xs.filter{|x| { ro y = x")
+    assert(c[c.len() - 1].kind == TokenKind.Eof)
+}

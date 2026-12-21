@@ -121,7 +121,7 @@ export type NodeKind enum
     /// E2 effects/consume horizon's debt; check refuses the node by name, so
     /// no later pass ever meets it.
     | DeferStmt
-    | MethodCall
+    | MethodCall /// `recv . name ( args )`, or the tail lambda of D43's 0.1.18 amendment: `recv . name { |p, q| body }` -- the braces are two leaves and the ClosureLit is the ONE argument (children: recv, '.', name, '{', ClosureLit, '}')
     | FieldAccess
     | TypeDecl
     | ConstDecl

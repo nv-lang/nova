@@ -511,7 +511,8 @@ test "shape: a nested positional/record sub-pattern in a variant payload parses,
     ro src = "fn m(p Pos) -> int {\n    match p {\n        Nowhere => 0\n        Point((first, mut cnt)) => first\n    }\n}\n"
     ro f = parse(lex(src))
     assert(tree_reserialize(f) == src, "the tree must reserialize byte for byte -- no token lost to recovery")
-    assert(count_err(f) == 0, "a form the parser reads cleanly plants no NodeKind.Err -- a nonzero count means some part still fell into the fallback")
+    assert(count_err(f) == 0,
+           "a form the parser reads cleanly plants no NodeKind.Err -- a nonzero count means some part still fell into the fallback")
 
     mut found_match = false
     match ret_test_fn_block(f) {
@@ -522,7 +523,8 @@ test "shape: a nested positional/record sub-pattern in a variant payload parses,
         }
         Leaf(_) => {}
     }
-    assert(found_match, "the match expression itself must parse as MatchExpr, not fall into recovery before reaching the arms")
+    assert(found_match,
+           "the match expression itself must parse as MatchExpr, not fall into recovery before reaching the arms")
 
     // Control: the record sub-pattern form (`{first, second}`, D157's other
     // half) parses the same way, on its own probe.
@@ -592,7 +594,8 @@ test "shape: a handler literal is one HandlerLit, ops are HandlerOps with every 
                                 assert(ok[4].kind_of() == NodeKind.LeafNode)
                                 assert(ok[5].kind_of() == NodeKind.RetType)
                                 assert(ok[6].kind_of() == NodeKind.LeafNode, "the `=>` is kept")
-                                assert(ok[7].kind_of() == NodeKind.ArrayLit, "the body is the constructor expression `[]u8.new()` -- the ArrayLit form")
+                                assert(ok[7].kind_of() == NodeKind.ArrayLit,
+           "the body is the constructor expression `[]u8.new()` -- the ArrayLit form")
                             }
                             Leaf(_) => assert(false)
                         }
@@ -874,4 +877,98 @@ test "shape: a `for` binder can carry a type inside a tuple" {
     ro osk = branch_children_of(for_stmt_of(parse(lex(ok_src))))
     assert(osk.len() == 5, "slots ${osk.len()}")
     assert(leaf_kind_of(osk[2]) == TokenKind.KwIn, "slot 2")
+}
+
+/// The first node of this kind in the tree, or the tree itself when there is
+/// none (the caller's own kind assertion then fails at ITS line).
+fn first_of_kind(n Node, kind NodeKind) -> ro Node {
+    if n.kind_of() == kind { return n }
+    for k in branch_children_of(n) {
+        ro hit = first_of_kind(k, kind)
+        if hit.kind_of() == kind { return hit } else { continue }
+    }
+    n
+}
+
+/// The one tail-lambda call of a source: its six children are checked here so
+/// every shape test below asks the same question once.
+fn tail_call_shape(src str) -> int {
+    assert(roundtrip(src), "the tree lost bytes")
+    ro f = parse(lex(src))
+    assert(count_err(f) == 0, "errs ${count_err(f)}")
+    ro mc = first_of_kind(f, NodeKind.MethodCall)
+    ro ck = branch_children_of(mc)
+    if ck.len() != 6 { return 100 + ck.len() }
+    if leaf_kind_of(ck[3]) != TokenKind.LBrace { return 200 }
+    if ck[4].kind_of() != NodeKind.ClosureLit { return 300 }
+    if leaf_kind_of(ck[5]) != TokenKind.RBrace { return 400 }
+    ro lk = branch_children_of(ck[4])
+    if lk.len() != 4 { return 500 + lk.len() }
+    if leaf_kind_of(lk[0]) != TokenKind.Pipe || leaf_kind_of(lk[2]) != TokenKind.Pipe { return 600 }
+    if leaf_text_of(lk[1]) != "x" { return 700 }
+    if leaf_kind_of(ck[1]) != TokenKind.Dot { return 800 }
+    0
+}
+
+test "shape: a method's tail lambda `.map{|x| body}` is the call with ONE argument, inside a slot and outside (D43 0.1.18, D44)" {
+    // Outside an interpolation: `b.map{|x| x + 1}`.
+    assert(tail_call_shape("fn f(b Box) -> int => b.map {|x| x + 1}\n") == 0, "outside, a space before the brace")
+    // No space before the brace, the corpus's own spelling.
+    assert(tail_call_shape("fn f(b Box) -> int => b.map{|x| x + 1}\n") == 0, "outside, no space")
+    // Inside an interpolation slot -- the L103 line: the form is one expression
+    // there too, and the slot's own `}` closes the slot, not the closure.
+    assert(tail_call_shape("fn f(b Box) -> str => \"n=\${b.map{|x| x + 1}}\"\n") == 0, "inside a slot")
+    // A BLOCK body: the closure's braces are its own, under the lambda's.
+    assert(tail_call_shape("fn f(b Box) -> int => b.map{|x| { x + 1 }}\n") == 0, "a block body")
+    // A CHAIN: the next call belongs to the previous result.
+    ro chain = "fn f(b Box) -> int => b.map{|x| x + 1}.map{|y| y * 2}\n"
+    assert(roundtrip(chain), "the tree lost bytes")
+    ro cf = parse(lex(chain))
+    assert(count_err(cf) == 0, "errs ${count_err(cf)}")
+    ro outer = branch_children_of(first_of_kind(cf, NodeKind.MethodCall))
+    assert(outer.len() == 6, "the outer call's children ${outer.len()}")
+    assert(outer[0].kind_of() == NodeKind.MethodCall, "the receiver is the first call")
+    assert(roundtrip("fn f() { ro s = \"\${xs.iter().filter{|x| x % 2 == 0}.count()} evens\" }\n"),
+           "the tree lost bytes")
+}
+
+test "shape: what the amendment keeps is kept -- parens, records, zero arity, a line break, a control head" {
+    // THE PARENTHESISED FORM is the call it always was.
+    ro paren = "fn f(b Box) -> int => b.map(|x| x + 1)\n"
+    assert(roundtrip(paren), "the tree lost bytes")
+    ro pk = branch_children_of(first_of_kind(parse(lex(paren)), NodeKind.MethodCall))
+    assert(pk.len() == 6, "the call's children ${pk.len()}")
+    assert(leaf_kind_of(pk[3]) == TokenKind.LParen, "the parenthesised form keeps its parens")
+    // A RECORD after a qualified head is a construction, not a call.
+    ro rec = "fn f() -> Pt => Point.make { x: 1, y: 2 }\n"
+    assert(roundtrip(rec), "the tree lost bytes")
+    assert(count_err(parse(lex(rec))) == 0, "errs")
+    assert(first_of_kind(parse(lex(rec)), NodeKind.RecordCtor).kind_of() == NodeKind.RecordCtor,
+           "the record stays a record")
+    // ZERO ARITY after the name is NOT the tail lambda (the amendment keeps it).
+    ro zero = "fn f(b Box) -> int {\n    ro v = b.map{|| 0}\n    v\n}\n"
+    assert(roundtrip(zero), "the tree lost bytes")
+    ro zf = parse(lex(zero))
+    assert(first_of_kind(zf, NodeKind.MethodCall).kind_of() != NodeKind.MethodCall, "no call was built")
+    assert(first_of_kind(zf, NodeKind.FieldAccess).kind_of() == NodeKind.FieldAccess, "the name stays a field access")
+    assert(first_of_kind(zf, NodeKind.ClosureLit).kind_of() == NodeKind.ClosureLit, "the block still holds a closure")
+    // A LINE BREAK between the name and the brace: the brace starts on another line.
+    ro brk = "fn f(b Box) -> int {\n    ro v = b.map\n    {|x| x + 1}\n    v\n}\n"
+    assert(roundtrip(brk), "the tree lost bytes")
+    assert(first_of_kind(parse(lex(brk)), NodeKind.MethodCall).kind_of() != NodeKind.MethodCall,
+           "no tail lambda across a line break")
+    // A CONTROL HEAD: the argument keeps its parentheses there.
+    ro head = "fn f(b Box) {\n    if b.map{|x| x > 0} { }\n}\n"
+    assert(roundtrip(head), "the tree lost bytes")
+    assert(first_of_kind(parse(lex(head)), NodeKind.MethodCall).kind_of() != NodeKind.MethodCall,
+           "no tail lambda in a head")
+}
+
+test "shape: an unterminated slot with a tail lambda ends at EOF, loses nothing, and names the loss" {
+    // No hang: each run ends, and the only Err nodes are the missing closers.
+    for src in []str.of("fn f() { ro s = \"\${xs.filter{|x| x", "fn f() { ro s = \"\${xs.filter{|x|",
+        "fn f() { ro s = \"\${xs.filter{") {
+        assert(roundtrip(src), "the tree lost bytes: ${src}")
+        assert(count_err(parse(lex(src))) > 0, "the missing closer is named: ${src}")
+    }
 }
