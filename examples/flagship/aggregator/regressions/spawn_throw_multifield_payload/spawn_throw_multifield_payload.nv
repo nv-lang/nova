@@ -16,7 +16,7 @@ type M187ThrowErr enum
 
 fn m187_thrower(id str, detail str) Fail[M187ThrowErr] Time -> M187Data {
     0.to_millis().sleep()
-    throw M187ThrowErr.Multi { id, detail, code: 7, blob: [1, 2, 3] as []u8 }
+    throw M187ThrowErr.Multi { id, detail, code: 7, blob: x"01 02 03" }
 }
 
 fn m187_guarded(src M187Src, deadline Monotonic) Time -> bool {
