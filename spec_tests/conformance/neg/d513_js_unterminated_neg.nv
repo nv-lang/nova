@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_JS_UNTERMINATED
+//
+// D513 (R3). Негативная фикстура: конец файла раньше закрывающей `}`.
+module neg.d513_js_unterminated_neg
+
+fn wrap(a str, b int) -> str => ""
+
+fn f() -> str {
+    // nova:expect E_JS_UNTERMINATED -- the block is closed at the indentation of the js! line
+    ro s = js! {
+      x

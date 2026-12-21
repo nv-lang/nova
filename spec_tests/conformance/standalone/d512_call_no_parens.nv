@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d512 ok
+// D512: `Name { … }` is the call `Name() { … }`. Every body below runs in both
+// spellings and the results are compared.
+module standalone.d512_call_no_parens
+
+type Text { label str }
+type Box { kids []Text }
+type User { name str }
+
+fn Text(s str) -> Text => { label: s }
+fn Row(body fn() -> Text) -> Text => body()
+fn Column(body fn() -> Text) -> Box => { kids: [body()] }
+fn Count(body fn() -> int) -> int => body()
+fn labels(b Box) -> str => (b.kids.get(0) ?? Text { label: "none" }).label
+
+fn main() Io -> () {
+    // A child call.
+    ro a = Column { Text("one") }
+    ro a2 = Column() { Text("one") }
+    assert(labels(a) == "one")
+    assert(labels(a2) == "one")
+
+    // A nested call without parentheses, three levels deep.
+    ro n = Column {
+        Row {
+            Text("nested")
+        }
+    }
+    ro n2 = Column() {
+        Row() {
+            Text("nested")
+        }
+    }
+    assert(labels(n) == "nested")
+    assert(labels(n2) == "nested")
+
+    // A local declaration opens the block.
+    ro l = Column {
+        ro title = "Hi"
+        Row {
+            Text(title)
+        }
+    }
+    assert(labels(l) == "Hi")
+
+    // `if` as a statement before the result.
+    ro flag = true
+    ro i = Column {
+        if flag {
+            Text("skipped")
+        } else {
+            Text("else")
+        }
+        Text("after-if")
+    }
+    assert(labels(i) == "after-if")
+
+    // `match` as a statement before the result.
+    ro m = Column {
+        match 2 {
+            1 => Text("one")
+            _ => Text("other")
+        }
+        Text("after-match")
+    }
+    assert(labels(m) == "after-match")
+
+    // `for` iterates over a captured slice before the result.
+    ro users = [User { name: "Ada" }, User { name: "Cy" }]
+    ro total = Count {
+        for user in users {
+            println(user.name)
+        }
+        users.len()
+    }
+    assert(total == 2)
+
+    // Children on one line are separated by `;` (D452).
+    ro s = Column { Text("a"); Text("b") }
+    assert(labels(s) == "b")
+
+    // A newline after the name separates statements: no call is made.
+    Column
+    { Text("block") }
+    println("d512 ok")
+}

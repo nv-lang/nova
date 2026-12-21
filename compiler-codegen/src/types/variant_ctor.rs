@@ -108,7 +108,7 @@ impl<'a> TypeCheckCtx<'a> {
         let (sum, variant) = match &callee.kind {
             ExprKind::Ident(name) => {
                 if shadows_type_or_variant(name)
-                    || self.sig.fn_decls.contains_key(name)
+                    || self.sig.bare_fn_decls(name, callee.span).is_some()
                     || self.types_get_here(name).is_some()
                 {
                     return None;
@@ -893,7 +893,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let ExprKind::Call { func, .. } = &expr.kind else { return };
+        let ExprKind::Call { func, trailing, .. } = &expr.kind else { return };
         let (name, span) = match &func.kind {
             ExprKind::Ident(n) => (n, func.span),
             ExprKind::TurboFish { base, .. } => match &base.kind {
@@ -902,6 +902,20 @@ impl<'a> TypeCheckCtx<'a> {
             },
             _ => return,
         };
+        // D43 and D512 share a Call node. A record literal never reaches
+        // this check, and a record declaration cannot bind a callback.
+        if trailing.is_some()
+            && self.sig.bare_fn_decls(name, span).is_none()
+            && !scope.contains_key(name)
+            && !self.variant_name_visible_here(name)
+            && matches!(self.types_get_here(name).map(|td| &td.kind), Some(TypeDeclKind::Record(_)))
+        {
+            errors.push(Diagnostic::new(
+                format!("[E_CALL_NOT_CALLABLE] `{name}` names a record type here. A trailing block requires a callable value."),
+                span,
+            ));
+            return;
+        }
         // The identifier walker's own line: a SCREAMING_SNAKE name is a
         // constant and already refused there when unknown (#882).
         if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -1065,7 +1079,7 @@ impl<'a> TypeCheckCtx<'a> {
         let shadowed = scope.contains_key(name)
             || scope.contains_key(&super::local_shadow_key(name))
             || self.has_visible_module_value(name, value.span)
-            || self.sig.fn_decls.contains_key(name)
+            || self.sig.bare_fn_decls(name, value.span).is_some()
             || self.types_get_here(name).is_some();
         if shadowed {
             return;

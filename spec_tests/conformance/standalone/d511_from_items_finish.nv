@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT finish 2
+// EXPECT_STDOUT node
+// EXPECT_STDOUT leaf-0
+// EXPECT_STDOUT leaf-2
+// EXPECT_STDOUT finish 0
+// EXPECT_STDOUT empty=0
+// EXPECT_STDOUT finish 1
+// EXPECT_STDOUT one=only
+// EXPECT_STDOUT finish 1
+// EXPECT_STDOUT page=1
+
+// D511 (spec/decisions/03-syntax.md), form 2: `#from_items(NodeB)` names a
+// consume-obligatory builder. `consume @finish()` yields the value exactly
+// once on every normal exit: after a loop with `continue`, for an empty
+// body, for one item, and for a typed initializer.
+
+module standalone.d511_from_items_finish
+
+#from_items(NodeB)
+type View {
+    label str
+    kids []View
+}
+
+type NodeB consume { kids []View }
+
+fn NodeB.new(cap int = 0) -> Self => { kids: Vec[View].new(cap: cap) }
+
+fn NodeB mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn NodeB consume @finish() -> View {
+    println("finish ${@kids.len()}")
+    ro kids = @kids
+    consume @
+    { label: "node", kids }
+}
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn App(n int) Io -> View {
+    for i in 0..n {
+        if i == 1 { continue }
+        { label: "leaf-${i}", kids: [] }
+    }
+}
+
+fn Empty() -> View {}
+
+fn One() -> View { Text("only") }
+
+fn main() Io -> () {
+    ro a = App(3)
+    println(a.label)
+    for k in a.kids { println(k.label) }
+    ro e = Empty()
+    println("empty=${e.kids.len()}")
+    ro o = One()
+    println("one=${o.kids[0].label}")
+    ro page View = { Text("p") }
+    println("page=${page.kids.len()}")
+}

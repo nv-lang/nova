@@ -12216,8 +12216,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// inferred call-expression result. There's no checker call to resolve
     /// against `resolved_types` here: the annotation IS the concrete type,
     /// written verbatim in source, so `type_ref_to_c` on it is already the
-    /// correct/only path (mirrors the `infer_handler_interrupt_ty` /
-    /// `infer_func_c_name` LEGIT-LOWERING verdicts in the same audit — a
+    /// correct/only path (mirrors the `infer_handler_interrupt_ty`
+    /// LEGIT-LOWERING verdict in the same audit — a
     /// declared-syntax reader, not a re-derivation of resolved-type info).
     fn extract_result_type_params(&self, ty: &TypeRef) -> Option<(String, String)> {
         if let TypeRef::Named { path, generics, .. } = ty {
@@ -42469,7 +42469,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// A trailing block is emitted as a static C function and passed as an extra argument.
     fn emit_call_with_trailing(&mut self, func: &Expr, args: &[CallArg], trailing: Option<&TrailingBlock>, call_id: crate::ast::ExprId) -> Result<String, String> {
         // D38 turbofish: для trailing-block пути нужен stripped func (Ident/Path)
-        // для infer_trailing_block_sig / infer_func_c_name. Для обычного пути —
+        // для infer_trailing_block_sig / call_variant_ctx. Для обычного пути —
         // передаём оригинал в emit_call, чтобы TurboFish type_args дошли до
         // generic-fn dispatch (строка ~9975) и resolve_mono_type_args.
         let func_stripped = func.unwrap_turbofish();
@@ -42484,20 +42484,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // For simplicity: look up fn-param signature for the function being called.
             let (param_c_tys, ret_c_ty) = self.infer_trailing_block_sig(func_stripped, tb);
 
-            // Plan 103.5: Closure capture for trailing blocks.
-            // Collect free identifiers in the body, subtract locally-bound names and
-            // trailing-block params, then filter to var_types (outer scope vars).
-            // This mirrors the spawn-body capture mechanism (lines ~5140-5170) so that
-            // `{ counter.fetch_add(1) }` correctly captures `counter` from the enclosing
-            // function (or spawn body) via a heap-allocated env struct.
+            // D43 uses the same lexical walk as explicit closures. In particular,
+            // loop bindings are local only inside the loop, and nested callbacks
+            // can be the sole readers of an outer value.
             let captures: Vec<(String, String)> = {
-                let mut raw: std::collections::HashSet<String> = std::collections::HashSet::new();
-                Self::collect_free_idents_block(&tb.body, &mut raw);
-                let mut bound: std::collections::HashSet<String> = std::collections::HashSet::new();
-                Self::collect_bound_names_block(&tb.body, &mut bound);
-                for p in &tb.params { bound.insert(p.name.clone()); }
+                let mut raw = HashSet::new();
+                let mut bound = tb.params.iter().map(|p| p.name.clone()).collect();
+                crate::free_idents::collect_truly_free_idents_block(&tb.body, &mut bound, &mut raw);
+                let mut callees = HashSet::new();
+                self.collect_resolved_call_target_names_block(&tb.body, &mut callees);
                 let mut v: Vec<(String, String)> = raw.into_iter()
-                    .filter(|n| !bound.contains(n) && self.is_capture(tb.body.span.file_id, n))
+                    .filter(|n| !callees.contains(n) && self.is_capture(tb.body.span.file_id, n))
                     .filter_map(|n| self.var_types.get(&n).map(|ty| (n, ty.clone())))
                     .collect();
                 v.sort_by_key(|(n, _)| n.clone()); // deterministic ordering
@@ -42516,7 +42513,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // outer variable via the #define macro below.
                 let mut td = format!("typedef struct {{ ");
                 for (cap, ty) in &captures {
-                    td.push_str(&format!("{}* {}; ", ty, Self::mangle_field_name(cap)));
+                    // Outer capture macros must not expand the field of a nested env.
+                    td.push_str(&format!("{}* _nv_tb_{id}_{}; ", ty, Self::mangle_field_name(cap)));
                 }
                 td.push_str(&format!("}} {};", name));
                 self.lambda_forward_decls.push_str(&td);
@@ -42551,7 +42549,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 for (cap, _) in &captures {
                     // #define cap (*_env->cap) — dereferences T* field → T
                     // (same approach as spawn body #define macros at ~line 4742/5044).
-                    self.line(&format!("#define {0} (*_env->{0})", Self::mangle_field_name(cap)));
+                    self.line(&format!("#define {0} (*_env->_nv_tb_{id}_{0})", Self::mangle_field_name(cap)));
                 }
             }
             // Register trailing block params in var_types
@@ -42626,7 +42624,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         format!("&{}", Self::mangle_field_name(cap))
                     };
-                    self.line(&format!("{}->{} = {};", env_tmp, Self::mangle_field_name(cap), addr_expr));
+                    self.line(&format!("{}->_nv_tb_{id}_{} = {};", env_tmp, Self::mangle_field_name(cap), addr_expr));
                 }
                 self.line(&format!("{}->env = (void*)({});", clos_tmp, env_tmp));
             } else {
@@ -42660,7 +42658,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             // Free function call (Ident): emit the call with closure pointer as extra arg
-            let func_c = self.infer_func_c_name(func_stripped);
+            let func_c = match &func_stripped.kind {
+                ExprKind::Ident(name) => match self.call_variant_ctx(call_id, name, args.len() + 1) {
+                    Some((sum, _)) => format!("nova_make_{}_{}", sum, name),
+                    None => self.free_fn_c_name_at_call(name, call_id),
+                },
+                _ => self.free_fn_c_name("unknown"),
+            };
             let mut arg_strs: Vec<String> = Vec::new();
             for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
             arg_strs.push(format!("(void*)({})", clos_tmp));
@@ -42708,34 +42712,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         (param_tys, ret_ty)
     }
 
-    /// Infer the C function name for a call expression (without emitting args).
-    ///
-    /// Plan 196.3 (мелочь-пакет, one-window inventory) verdict: LEGIT-LOWERING,
-    /// не кандидат на миграцию к `resolved_callees` — это не пере-резолв
-    /// перегрузки (то, что закрывает канал `resolved_callees`, U.4.3, §0/§7.7),
-    /// а простой dispatch «sum-variant-конструктор vs свободная fn», который
-    /// делегирует фактическое mangling'ование ЕДИНОЙ канонической точке
-    /// `free_fn_c_name` (:16481 «Единая точка построения имени»). Само
-    /// mangling — по дизайну codegen-side lowering (см. коммент поля
-    /// `fn_ret_by_span` :906 «mangling/return are codegen lowering, §0/§7.7»),
-    /// НЕ входит в объём resolved_types/resolved_callees. Единственный
-    /// вызывающий (`emit_call_with_trailing`, :29762) достигает этой ветки
-    /// ТОЛЬКО когда `func_stripped` — свободный вызов по идентификатору
-    /// (Member/Path перехвачены раньше, :29739-29759, и уходят через
-    /// `emit_call`); `_ => free_fn_c_name("unknown")` — defensive fallback
-    /// для прочих `ExprKind`, структурно недостижим на этом пути.
-    fn infer_func_c_name(&self, func: &Expr) -> String {
-        match &func.kind {
-            ExprKind::Ident(name) => {
-                // Plan 62.A.bis Ф.2.2: registry-driven variant resolution.
-                if let Some((type_name, _)) = self.variant_sum_by_name(name) {
-                    format!("nova_make_{}_{}", type_name, name)
-                } else {
-                    self.free_fn_c_name(name)
-                }
+    /// Keep emission, result typing and payload boxing on the same target.
+    /// The expected-type constructor wins (#658). A resolved function rules
+    /// out the fallback by spelling (#979), including for trailing blocks.
+    fn call_variant_ctx(&self, id: crate::ast::ExprId, name: &str, argc: usize) -> Option<(String, Vec<String>)> {
+        self.channel_variant_ctx(id, name, argc).or_else(|| {
+            if !variant_shadow_fix_disabled() && self.resolved_callees.contains_key(&id) {
+                None
+            } else {
+                self.debt_find_variant_ctx(name, Some(argc))
             }
-            _ => self.free_fn_c_name("unknown"),
-        }
+        })
     }
 
     /// Emit block statements and trailing expression with explicit return type.
@@ -67139,9 +67126,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // wrapper-type derivation for the SAME expr; diverging the two
                 // would re-open the M-178 class (emission and C-type naming
                 // two DIFFERENT sums).
-                if let Some((type_name, _)) = self
-                    .channel_variant_ctx(expr.id, name, args.len())
-                    .or_else(|| self.debt_find_variant_ctx(name, Some(args.len())))
+                if let Some((type_name, _)) = self.call_variant_ctx(expr.id, name, args.len())
                 {
                     if type_name == "Option" || type_name == "NovaOpt_nova_int" {
                         if name == "Some" && !args.is_empty() {

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_PUSH
+
+// D511 (spec/decisions/03-syntax.md) §3: a marked record needs a method
+// `mut @push(x T)` -- a mutating receiver and one positional parameter.
+// `finish` without parameters and a `push` on a non-mutating receiver
+// do not satisfy it.
+
+module neg.d511_from_items_no_push_neg
+
+#from_items
+type Box { items []int }
+
+fn Box.new(cap int = 0) -> Box => { items: Vec[int].new(cap: cap) }
+
+fn Box @push(x int) {}
+
+fn main() Io -> () {}

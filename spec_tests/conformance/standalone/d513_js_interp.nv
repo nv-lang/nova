@@ -1,0 +1,18 @@
+// EXPECT_STDOUT true
+// EXPECT_STDOUT 7:ok:7
+module standalone.d513_js_interp
+
+fn wrap(s str) -> str => s
+
+fn main() Io -> () {
+    ro n = 7
+    ro actual = "a\n  ${n}:${wrap(js! {
+      const t = `x ${missing}`
+      // } "
+      }
+    })}:${n}"
+    ro expected = "a\n  7:      const t = `x \${missing}`\n      // } \"\n      }\n:7"
+    println("${actual == expected}")
+    println("${n}:${js! {
+    }}ok:${n}")
+}

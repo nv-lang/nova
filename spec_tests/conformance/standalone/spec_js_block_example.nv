@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 67
+// EXPECT_STDOUT 2:      return n
+// D513: the chapter example of spec/syntax.md and spec/syntax.ru.md. The
+// value is the body as written -- 67 bytes: five lines with their
+// indentation, a JS template literal and nested braces untouched.
+module standalone.spec_js_block_example
+
+fn wrap(code str, n int) -> str => "${n}:${code}"
+
+fn main() Io -> () {
+    ro a = 1
+    ro script = js! {
+      const t = `${a} / ${`x`}`
+      if (a) {
+        b()
+      }
+    }
+    println(script.byte_len())
+    println(wrap(js! {
+      return n
+    }, 2))
+}

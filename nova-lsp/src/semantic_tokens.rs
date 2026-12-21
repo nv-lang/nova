@@ -930,7 +930,7 @@ fn emit(tokens: &[Token], cx: &Context, src: &str, rope: &Rope) -> Vec<AbsTok> {
                 push_span(src, rope, tok.span.start, tok.span.end, ttype, mods, &mut out);
                 i += 1;
             }
-            TokenKind::Str(_) | TokenKind::Backtick(_) => {
+            TokenKind::Str(_) | TokenKind::Backtick(_) | TokenKind::JsBlock(_) => {
                 push_span(src, rope, tok.span.start, tok.span.end, T_STRING, 0, &mut out);
                 i += 1;
             }
@@ -1276,6 +1276,37 @@ mod tests {
     /// Find the first decoded token whose text equals `name`.
     fn find<'a>(dec: &'a [(String, u32, u32)], name: &str) -> Option<&'a (String, u32, u32)> {
         dec.iter().find(|(t, _, _)| t == name)
+    }
+
+    // ── D513: `js! { … }` is one string token across lines; Nova resumes after `}` ──
+
+    #[test]
+    fn js_block_is_a_string_token_and_nova_resumes_after_it() {
+        let src = concat!(
+            "module basics.lsp\n",
+            "fn len(s str) -> int => s.byte_len()\n",
+            "fn main() Io -> () {\n",
+            "    ro n = len(js! {\n",
+            "      const t = `${a}`\n",
+            "      if (a) { b() }\n",
+            "    }, 7)\n",
+            "    println(n)\n",
+            "}\n",
+        );
+        let dec = decode(src, &tokens("js_block", src));
+        let strs: Vec<&str> = dec
+            .iter()
+            .filter(|(_, t, _)| *t == T_STRING)
+            .map(|(text, _, _)| text.as_str())
+            .collect();
+        assert_eq!(
+            strs,
+            vec!["js! {", "      const t = `${a}`", "      if (a) { b() }", "    }"]
+        );
+        // The tokens after the closing brace are Nova again, not string: the
+        // second argument is a number and the call a name.
+        assert_eq!(find(&dec, "7").expect("second argument").1, T_NUMBER);
+        assert!(find(&dec, "println").is_some());
     }
 
     // ── POS: distinct classes for fn / type / var / param / field ────────────────

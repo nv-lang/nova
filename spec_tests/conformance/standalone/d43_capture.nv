@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d43 captures ok
+module standalone.d43_capture
+
+fn lane(phase str, content fn() -> []str) -> []str => content()
+fn board(content fn() -> []str) -> []str => content()
+
+fn selectKids(phase str, items []str) -> []str {
+    ro names = ["first", "second"]
+    lane(phase) {
+        mut kids = ["heading"]
+        for i in 0..items.len() {
+            if items[i] == phase {
+                kids.push(names[i])
+            }
+        }
+        kids
+    }
+}
+
+fn explicitKids(phase str, items []str) -> []str {
+    ro names = ["first", "second"]
+    lane(phase, fn() -> []str {
+        mut kids = ["heading"]
+        for i in 0..items.len() {
+            if items[i] == phase {
+                kids.push(names[i])
+            }
+        }
+        kids
+    })
+}
+
+// Only the inner block reads items. Both environments must carry it.
+fn nestedKids(items []str) -> []str {
+    board() {
+        lane("todo") {
+            mut kids = ["heading"]
+            for item in items { kids.push(item) }
+            kids
+        }
+    }
+}
+
+fn explicitOuter(items []str) -> []str {
+    board(fn() -> []str {
+        lane("todo") { items }
+    })
+}
+
+fn main() Io -> () {
+    ro items = ["done", "todo"]
+    assert(selectKids("todo", items)[1] == "second")
+    assert(explicitKids("done", items)[1] == "first")
+    assert(nestedKids(items)[2] == "todo")
+    assert(explicitOuter(items)[0] == "done")
+    println("d43 captures ok")
+}

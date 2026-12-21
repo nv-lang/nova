@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_TARGET
+
+// D511 (spec/decisions/03-syntax.md) §3 and §7: the argument of
+// `#from_items` is a bare type name; a generic builder is not supported.
+
+module neg.d511_from_items_arg_neg
+
+#from_items(BoxB[T])
+type Box[T] { items []T }
+
+fn main() Io -> () {}

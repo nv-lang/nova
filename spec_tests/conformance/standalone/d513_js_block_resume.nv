@@ -1,0 +1,29 @@
+// EXPECT_STDOUT elem=17
+// EXPECT_STDOUT 2:      ${n}
+// EXPECT_STDOUT chained=0
+// EXPECT_STDOUT the name js is free
+// D513 §3: блок — выражение. До `js! {` и после закрывающей `}` на той же
+// строке стоят токены Nova: аргумент вызова через запятую, элемент массива,
+// метод. Имя `js` остаётся свободным: тег `js`…` (D48) не меняется.
+module standalone.d513_js_block_resume
+
+fn wrap(code str, n int) -> str => "${n}:${code}"
+
+fn js(parts []str, args []int) -> str => parts[0]
+
+fn main() Io -> () {
+    ro parts = [
+      js! {
+        return 1
+      },
+      "plain",
+    ]
+    println("elem=${parts[0].byte_len()}")
+    println(wrap(js! {
+      ${n}
+    }, 2))
+    ro chained = js! {
+    }.byte_len()
+    println("chained=${chained}")
+    println(js`the name js is free`)
+}

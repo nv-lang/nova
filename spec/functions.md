@@ -133,6 +133,82 @@ The program prints one line.
 42
 ```
 
+### Items bodies
+
+Under [D511](decisions/03-syntax.md#current-d511), the block body of a
+function, a method or a full closure is an **items body** when its declared
+result type is marked `#from_items`. Each expression statement of the block
+becomes an item of the result. An expression body after `=>` still yields
+its value directly.
+
+A typed local initializer has an items body too, as in `ro elem View = { … }`
+and `mut elem View = { … }`. A brace group with the shape of a record
+literal, such as `{ label: "rec", kids: [] }` or `{ label }`, remains a
+record literal.
+
+A parameter typed as a function that returns a marked type is a slot. A
+trailing block after the call under D43 is the items body of that closure,
+as in `Column() { Text("a") }`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_from_items_example.nv -->
+
+```nova
+module standalone.spec_from_items_example
+
+#from_items
+type View {
+    label str
+    kids []View
+}
+
+fn View.new(cap int = 0) -> View => { label: "", kids: Vec[View].new(cap: cap) }
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn App(n int) -> View {
+    Text("a")
+    if n > 1 { Text("c") }
+    Text("last")
+}
+
+fn main() Io -> () {
+    ro page View = App(2)
+    for kid in page.kids { println(kid.label) }
+}
+```
+
+```text
+a
+c
+last
+```
+
+- The compiler creates the builder before the first statement and passes
+  the number of item positions as `cap`. `cap` is a capacity hint, not an
+  obligation.
+- An item is an expression statement of a type other than `()`. Its type
+  is the parameter type of `push`; any other type is rejected. Statements
+  of type `()` run as usual.
+- The arms of `if`, `else if` and `match` and the bodies of `for`, `while`
+  and `loop` are items regions that share the builder. An `if` with `else`
+  is a value, not an item: bind it first and record the binding.
+- `return` is rejected inside an items body. To pick one value, use `if`
+  and `else` or a binding. To leave early, use an expression body.
+- `?` keeps its rule for `Result` and `Option`, where the attribute does
+  not apply. `!!` is valid in an item.
+- The blocks `consume X = e { … }`, `with E = … { … }` and `unsafe { … }`
+  stay ordinary and cannot add items.
+- The block bodies of `new`, `push` and `finish` on the marked type and on
+  its builder stay ordinary under D40: they define how the value is built.
+- An empty body is legal, and a body with one item goes through the builder.
+  The value of the body is the builder, or `b.finish()` for `#from_items(B)`,
+  exactly once on every normal exit.
+
+Oracle reads the attribute. The checked Carina does not: the form is
+outside its subset.
+
 ## Function arguments after call parentheses
 
 Under [D43](decisions/03-syntax.md#current-d43), a parameterless
@@ -149,6 +225,20 @@ on the method name's line. Keep parentheses in control heads that reserve
 the next block, free calls and calls with other arguments. The old spelling
 remains accepted until the automatic migrator ships. In `make() { |x| x }`
 the parameterless block returns a closure.
+
+Under [D512](decisions/03-syntax.md#current-d512), a function whose only
+parameter is `fn() -> T` can drop the call parentheses: `Column { Text("Hello") }`
+is the call `Column() { Text("Hello") }`. Keep the opening brace on the line of
+the name. The block must start with a child call `Name(`, a nested call `Name {`,
+`for`, `if`, `match` or a `ro`, `mut`, `consume` binding. A block that starts
+otherwise, including an empty block, is not a call; write `Column() { child }`
+or `Column() {}`. A record reading always wins: `Column { x: 1 }`, `Column { x }`,
+`Column { x, y }` and `Column { ...c }` stay record literals. In the head of
+`if` and `match`, keep the parentheses or enclose the call in its own, as in
+`if (Column { Text("a") }).ok { … }`. After the closing brace a method chain
+continues as after `Name() { … }`, on the same line or with the dot starting
+the next line. The form changes the spelling only. What the block collects
+is not decided by D512.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_function_body_example.nv -->
 

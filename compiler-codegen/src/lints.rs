@@ -8918,6 +8918,7 @@ fn conv_is_redundant_atom(kind: &crate::lexer::TokenKind) -> bool {
             | TokenKind::Str(_)
             | TokenKind::Char(_)
             | TokenKind::HexBlob(_)
+            | TokenKind::JsBlock(_)
             | TokenKind::KwTrue
             | TokenKind::KwFalse
             | TokenKind::Ident(_)

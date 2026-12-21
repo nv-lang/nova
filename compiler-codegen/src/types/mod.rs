@@ -1098,6 +1098,10 @@ pub struct ModuleEnv {
     /// carries garbage. This is REAL inference lifted from the checker (`infer_expr_type` +
     /// the semantic `resolved_types_buf` channel), never a textual heuristic.
     pub expr_types: HashMap<Span, crate::ast::TypeRef>,
+    /// D511 (plan 300): inferred type of every expression the `f1` walk
+    /// visited, by `ExprId` — including `()` and zero-width synthetic spans.
+    /// Populated by [`check_module_with_expr_types`] only.
+    pub all_expr_types: HashMap<crate::ast::ExprId, crate::ast::TypeRef>,
 }
 
 /// Минимальная проверка модуля. Регистрирует имена и базовую структуру —
@@ -2374,6 +2378,8 @@ fn check_module_impl(
     // `record_expr_types` was set (i.e. via check_module_with_expr_types) — zero-overhead
     // guarantee for the normal compile path.
     env.expr_types = type_check_ctx.expr_types_buf.take();
+    // D511: the unfiltered by-id companion of the map above (same flag).
+    env.all_expr_types = type_check_ctx.all_expr_types_buf.take();
 
     perf.mark("tail passes (after fiber-safety .. end of check_module_impl)");
 
@@ -4954,6 +4960,11 @@ struct TypeCheckCtx<'a> {
     /// `&self` (mirrors `resolved_types_buf` / `resolved_callees`). Empty (untouched) in the
     /// default compile path.
     expr_types_buf: std::cell::RefCell<HashMap<Span, TypeRef>>,
+    /// D511 (plan 300): EVERY walked expression's inferred type by id — no
+    /// span filter, unit kept. The `from_items` probe reads it to tell an
+    /// item from a `()` statement. Filled under the same `record_expr_types`
+    /// flag as `expr_types_buf`.
+    all_expr_types_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
 }
 
 /// Plan 114.4.2 D199: RAII guard для in_const_fn flag.
@@ -5957,6 +5968,7 @@ impl<'a> TypeCheckCtx<'a> {
             // flips it AFTER build; the empty buffer stays empty on the normal compile path.
             record_expr_types: false,
             expr_types_buf: std::cell::RefCell::new(HashMap::new()),
+            all_expr_types_buf: std::cell::RefCell::new(HashMap::new()),
         }
     }
 
@@ -12338,6 +12350,11 @@ impl<'a> TypeCheckCtx<'a> {
         // through this wrapper (the inner arms call `self.f1_expr`), so nested `a.b.c` records
         // all three levels. Pure side-channel: it reads inference, never changes it.
         if self.record_expr_types {
+            if e.id.is_set() {
+                if let Some(tr) = self.infer_expr_type(e, scope) {
+                    self.all_expr_types_buf.borrow_mut().insert(e.id, tr);
+                }
+            }
             self.record_expr_type_ide(e, gs, scope);
         }
     }
@@ -14117,7 +14134,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         args: vec![],
                                     },
                                 );
-                            } else if let Some(overloads) = self.sig.fn_decls.get(fname.as_str()) {
+                            } else if let Some(overloads) = self.sig.bare_fn_decls(fname.as_str(), func.span) {
                                 // Q1/static-return producer: bare free-fn call
                                 // (`name(args)`) — channel the callee's OWN DECLARED
                                 // return type directly, mirroring legacy `user_fn_sigs`
@@ -20313,7 +20330,7 @@ impl<'a> TypeCheckCtx<'a> {
         let ExprKind::Call { func, args, .. } = &e.kind else { return None };
         let ExprKind::Ident(name) = &func.kind else { return None };
         if scope.contains_key(name)
-            || self.sig.fn_decls.get(name)
+            || self.sig.bare_fn_decls(name, func.span)
                 .map_or(false, |ov| ov.iter().any(|f| f.receiver.is_none()))
         {
             return None;
@@ -20334,6 +20351,43 @@ impl<'a> TypeCheckCtx<'a> {
             generics: Vec::new(),
             span: e.span,
         })
+    }
+
+    // A free function (including one taking a trailing callback) may have no
+    // materialized return type yet. Recover a unique declaration for diagnostics
+    // only. Do not write callee or substitution entries for fluent calls.
+    fn chain_call_result(
+        &self,
+        expr: &Expr,
+        scope: &HashMap<String, TypeRef>,
+        gs: &GenericScope,
+    ) -> Option<TypeRef> {
+        let ExprKind::Call { func, args, .. } = &expr.kind else { return None; };
+        match &func.kind {
+            ExprKind::Ident(name) if !scope.contains_key(name) => {
+                let decls = self.sig.bare_fn_decls(name, func.span)?;
+                let [only] = decls.as_slice() else { return None; };
+                if !only.generics.is_empty() { return None; }
+                only.return_type.clone()
+            }
+            ExprKind::Member { obj, name } => {
+                let recv = self.chain_call_result(obj, scope, gs)?;
+                self.resolve_instance_method_return_arity(
+                    &recv, name, Some(args.len()), Some((args, scope)), None, None, gs,
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn unknown_primitive_method(&self, rt: &TypeRef, type_name: &str, method_name: &str) -> bool {
+        is_primitive_recv_name(type_name)
+            && !matches!(type_name, "never" | "any" | "unit")
+            && self.method_overloads(type_name, method_name).is_none()
+            && !crate::codegen::emit_c::CEmitter::primitive_instance_method_known(
+                type_name, method_name,
+            )
+            && !self.prefix_generic_method_exists(rt, method_name)
     }
 
     fn check_instance_overload(
@@ -20441,6 +20495,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.infer_expr_type(obj, scope)
                     .or_else(|| self.generic_sum_ctor_owner(obj, scope))
                     .or_else(|| explicit.and_then(|_| self.infer_method_call_channel_type(obj, scope, gs)))
+                    .or_else(|| self.chain_call_result(obj, scope, gs))
                     .filter(|t| {
                         // A chained instance call also needs the D119 checks.
                         // Preserve the existing dispatch for unrelated methods.
@@ -20452,7 +20507,8 @@ impl<'a> TypeCheckCtx<'a> {
                         // #2479: call results must reach the fixed-array method gate.
                         matches!(self.spell_through_aliases(t), TypeRef::FixedArray(..) | TypeRef::Pointer(..))
                             || self.blanket_method_names.contains_key(method_name)
-                            || needs_check || self.has_recv_consume_pair(t, method_name)
+                            || needs_check
+                            || matches!(t, TypeRef::Named { path, .. } if path.len() == 1 && self.unknown_primitive_method(t, &path[0], method_name)) || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
             }
@@ -20613,14 +20669,7 @@ impl<'a> TypeCheckCtx<'a> {
         // the checker's tables, e.g. a net `TcpListener`/`UdpSocket` receiver seen as
         // `never`). Flagging `never.close()` / `never.send_to()` would be a false positive;
         // `never`/`any`/`unit` therefore stay permissive (defer to codegen). §7.3.
-        if is_primitive_recv_name(type_name)
-            && !matches!(type_name, "never" | "any" | "unit")
-            && self.method_overloads(type_name, method_name).is_none()
-            && !crate::codegen::emit_c::CEmitter::primitive_instance_method_known(
-                type_name, method_name,
-            )
-            && !self.prefix_generic_method_exists(rt, method_name)
-        {
+        if self.unknown_primitive_method(rt, type_name, method_name) {
             // One refusal per call site: where the member-access pass has
             // already said `[E7320] no field or method ...` here, the specific
             // diagnostic replaces it.
@@ -21493,7 +21542,7 @@ impl<'a> TypeCheckCtx<'a> {
         // `a.nv` + `f(str)` в `b.nv` того же `module foo` —
         // вызов из `a.nv` перестал бы видеть `f(str)` из `b.nv`).
         let is_own = |c: &&FnDecl| -> bool { self.same_physical_module(caller_file_id, c.span.file_id) };
-        let visible: Option<Vec<&FnDecl>> = self.sig.fn_decls.get(n).map(|v| {
+        let visible: Option<Vec<&FnDecl>> = self.sig.bare_fn_decls(n, at).map(|v| {
             let filtered: Vec<&FnDecl> = v.iter()
                 .filter(|c| !c.file_private || c.span.file_id == caller_file_id)
                 .copied()
@@ -25786,6 +25835,7 @@ impl<'a> TypeCheckCtx<'a> {
         if return_compat_disabled() {
             return;
         }
+        assign_value::check_contextual_closure(value, ret, errors);
         // №2357 (D87): a handler literal returned as `Effect[E]` / `Effect[E, IRT]`.
         self.check_handler_factory(value, ret, scope, errors);
         // `-> ()` — значение тела не возвращается; о лишнем значении говорит
@@ -26677,10 +26727,7 @@ impl<'a> TypeCheckCtx<'a> {
         if scope.contains_key(name) {
             return None;
         }
-        if self
-            .sig
-            .fn_decls
-            .get(name)
+        if self.sig.bare_fn_decls(name, func.span)
             .map_or(false, |ov| ov.iter().any(|f| f.receiver.is_none()))
         {
             return None;
@@ -27822,10 +27869,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         // Not a declared free fn — else the channel would hijack a real call.
-        if self
-            .sig
-            .fn_decls
-            .get(name)
+        if self.sig.bare_fn_decls(name, func.span)
             .map_or(false, |ov| ov.iter().any(|f| f.receiver.is_none()))
         {
             return;
@@ -29752,7 +29796,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// qualified form. A name in scope, a declared free fn, a type name, or a
     /// variant name two sums share is left untyped, as before.
     fn bare_variant_ctor_type(&self, name: &str, args: &[CallArg], scope: &HashMap<String, TypeRef>, span: Span) -> Option<TypeRef> {
-        if scope.contains_key(name) || self.sig.fn_decls.contains_key(name) || self.types_get_here(name).is_some() {
+        if scope.contains_key(name) || self.sig.bare_fn_decls(name, span).is_some() || self.types_get_here(name).is_some() {
             return None;
         }
         // Item 49/29 family (task 144, module-local wins), several sums declare
@@ -29890,7 +29934,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // candidate discipline as the free-fn-CALL producer, `f1_expr_
                 // inner`'s Ident/Call arm ~8925) — an ambiguous or generic name
                 // is honestly left unresolved (`None`) rather than guessing.
-                if let Some(overloads) = self.sig.fn_decls.get(name) {
+                if let Some(overloads) = self.sig.bare_fn_decls(name, expr.span) {
                     let candidates: Vec<&&FnDecl> = overloads.iter()
                         .filter(|f| f.receiver.is_none() && f.generics.is_empty())
                         .collect();
@@ -31300,7 +31344,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // ещё не выполнена на этом этапе, безопаснее fallback к
                     // `None` чем выбрать random overload). U.5.4: `from_type_ref`
                     // mirrors the deleted `ty_of_ref` for the `never` check.
-                    if let Some(decls) = self.sig.fn_decls.get(name) {
+                    if let Some(decls) = self.sig.bare_fn_decls(name, func.span) {
                         if !decls.is_empty()
                             && decls.iter().all(|d| {
                                 d.return_type.as_ref().map_or(false, |tr| {
@@ -39843,7 +39887,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // static (`StringBuilder.new(128)` — `Path`, 2 сегмента, однозначный
         // `method_table`-lookup) резолвился и ловил D102 по факту случайной
         // разницы AST-формы, а не по спеке.
-        let (callee_params, callee_name): (&[Param], &str) = match &base.kind {
+        let (callee, callee_name): (&FnDecl, &str) = match &base.kind {
             ExprKind::Ident(name) => {
                 // Plan 153 fix (regression from vec `resize_with`/`fill_with`,
                 // 2026-06-14): a LOCAL binding named `name` — in particular a
@@ -39868,9 +39912,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     }
                     return;
                 }
-                let Some(overloads) = self.sig.fn_decls.get(name) else { return; };
+                let Some(overloads) = self.sig.bare_fn_decls(name, base.span) else { return; };
                 match overloads.as_slice() {
-                    [single] => (&single.params, name.as_str()),
+                    [single] => (single, name.as_str()),
                     _ => return, // overload — пропускаем (D102: нет overload,
                                  // но bootstrap fn_decls может иметь несколько).
                 }
@@ -39880,7 +39924,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 let Some(methods) = self.sig.method_table.get(&parts[0]) else { return; };
                 let Some(overloads) = methods.get(&parts[1]) else { return; };
                 match overloads.as_slice() {
-                    [single] => (&single.params, parts[1].as_str()),
+                    [single] => (single, parts[1].as_str()),
                     _ => return,
                 }
             }
@@ -39921,12 +39965,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     self.resolve_instance_method(obj, method_name, scope, args.len() + usize::from(trailing.is_some()))
                 };
                 match resolved {
-                    Some(f) => (&f.params, method_name.as_str()),
+                    Some(f) => (f, method_name.as_str()),
                     None => return,
                 }
             }
             _ => return,
         };
+        let callee_params = callee.params.as_slice();
         // Plan 46 Ф.3: trailing-форма (D43) связывает ПОСЛЕДНРЙ
         // функциональный параметр. Bind'аем против params без него.
         // Также: если named-arg назван как trailing-bound param — это
@@ -40711,7 +40756,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // выводится из самого вызова, и отвечать `Box` вместо `Box[int]` значило бы
         // подменить один неверный ответ другим. Тот же принцип, по которому
         // существующая ветка ниже отказывается от генерического возврата.
-        if !self.sig.fn_decls.contains_key(name.as_str()) {
+        let candidates = self.sig.bare_fn_decls(name, func.span);
+        if candidates.is_none() {
             if let Some(decl) = self.type_decls.get(name.as_str()) {
                 if decl.generics.is_empty() {
                     return Some(TypeRef::Named {
@@ -40722,7 +40768,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        let cands = self.sig.fn_decls.get(name.as_str())?;
+        let cands = candidates?;
         let first = cands.first()?;
         let ret = first.return_type.as_ref()?;
         // Перегрузки с РАЗНЫМИ возвратами — не нашe дело здесь.
@@ -42167,7 +42213,7 @@ impl<'a> CapabilityCtx<'a> {
                         ExprKind::Ident(fname) => {
                             let has_detach = self
                                 .sig
-                                .free_fns(fname)
+                                .bare_fn_decls(fname, func.span)
                                 .map_or(false, |fns| {
                                     fns.iter().any(|f| {
                                         f.effects.iter().any(|ef| matches!(
@@ -42719,7 +42765,7 @@ impl<'a> CapabilityCtx<'a> {
             // unrelated top-level `f` from another module of the merged unit.
             let locally_bound = state.scopes.iter().rev().any(|s| s.contains_key(&path[0]));
             if !locally_bound {
-                if let Some(overloads) = self.sig.fn_decls.get(&path[0]) {
+                if let Some(overloads) = self.sig.bare_fn_decls(&path[0], e.span) {
                     for callee in overloads.iter() {
                         // File-private decls of another file are invisible here.
                         if callee.file_private && callee.span.file_id != e.span.file_id {
@@ -43610,7 +43656,7 @@ impl<'a> CapabilityCtx<'a> {
             _ => return None,
         };
         let overloads = match recv {
-            None => self.sig.fn_decls.get(&name)?,
+            None => self.sig.bare_fn_decls(&name, func.span)?,
             Some(t) => self.sig.method_table.get(&t)?.get(&name)?,
         };
         let v: Vec<&FnDecl> = overloads.iter().copied()
@@ -45112,6 +45158,9 @@ impl NameResCtx {
                     && name.starts_with('_')
                     && !name.starts_with("_nova_")
                     && !name.starts_with("_at_")
+                    // `_nv_*` — зарезервированный префикс D487; D511 кладёт
+                    // туда скрытый построитель items-тела (`from_items.rs`).
+                    && !name.starts_with("_nv_")
                     // Компиляторные имена: `__`-префикс зарезервирован за
                     // генерацией (сериализация, derive, wire-таблицы) — правило
                     // адресовано ЧЕЛОВЕЧЕСКОМУ соглашению об именовании, а не

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 0
+module d38_qualified_array.d38_qualified_array
+
+import ./widgets
+
+type View { children []widgets.View }
+
+fn View.new(cap int = 0) -> Self => {
+    children: Vec[widgets.View].new(cap: cap)
+}
+
+fn main() Io -> () {
+    ro obj = View.new(2)
+    println(obj.children.len())
+}

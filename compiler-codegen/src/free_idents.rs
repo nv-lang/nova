@@ -106,9 +106,13 @@ pub fn collect_truly_free_idents(
         ExprKind::Unary { operand, .. } => {
             collect_truly_free_idents(operand, bound, out);
         }
-        ExprKind::Call { func, args, .. } => {
+        ExprKind::Call { func, args, trailing, .. } => {
             collect_truly_free_idents(func, bound, out);
             for a in args { collect_truly_free_idents(a.expr(), bound, out); }
+            // A D43 block is a zero-argument closure in the caller's scope.
+            if let Some(Trailing::Block(block)) = trailing {
+                collect_truly_free_idents_block(block, bound, out);
+            }
         }
         ExprKind::Member { obj, .. } => {
             collect_truly_free_idents(obj, bound, out);

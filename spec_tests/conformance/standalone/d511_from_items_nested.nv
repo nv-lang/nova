@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 513
+// EXPECT_STDOUT 55
+
+// D511 (spec/decisions/03-syntax.md) §4 item 5 and §5: an arm without
+// braces is an arm with one statement, and a control structure as an arm
+// is a statement whose own arms share the builder. `cap` counts every
+// item position -- 1, 2, 5, 3, 4 -- so the constructor sees five.
+
+module standalone.d511_from_items_nested
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n = @n * 10 + x }
+fn collect(a int, b int) -> Digits {
+    match a {
+        0 => match b {
+            0 => 1
+            _ => 2
+        }
+        _ => 5
+    }
+    if b == 0 { 3 } else { if a == 0 { 4 } }
+}
+fn main() Io -> () {
+    println("${collect(0, 0).n} ${collect(1, 1).n}")
+}

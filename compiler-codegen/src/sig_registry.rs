@@ -20,6 +20,7 @@
 //! (the C-type / mangling facts codegen needs), so neither layer re-derives.
 
 use crate::ast::{FnDecl, Item, Module, ReceiverKind};
+use crate::diag::{FileId, Span};
 use std::collections::HashMap;
 
 /// Codegen-facing view of one signature. Mirrors `emit_c.rs::MethodSig`; in
@@ -139,9 +140,36 @@ pub struct SigRegistry<'a> {
     pub method_table: HashMap<String, HashMap<String, Vec<&'a FnDecl>>>,
     /// Free-fn checker index: `name → overloads`.
     pub fn_decls: HashMap<String, Vec<&'a FnDecl>>,
+    // Bare calls shared by argument binding and type inference (plan 300).
+    peers: HashMap<FileId, &'a crate::ast::PeerFile>,
+    variant_owners: HashMap<&'a str, Vec<&'a crate::ast::TypeDecl>>,
+    aliases: Option<&'a HashMap<Span, crate::ast::ImportAliasRef>>,
 }
 
 impl<'a> SigRegistry<'a> {
+    /// A function in a client module cannot shadow a library's own variant.
+    /// Keep explicit imports and the normal overload set of the caller's module.
+    pub fn bare_fn_decls(&self, name: &str, at: Span) -> Option<&Vec<&'a FnDecl>> {
+        let decls = self.fn_decls.get(name)?;
+        let Some(owners) = self.variant_owners.get(name) else { return Some(decls) };
+        let caller = self.peers.get(&at.file_id);
+        let visible = |file, private: bool| {
+            file == at.file_id || !private && caller.zip(self.peers.get(&file)).is_some_and(|(a, b)| {
+                a.module_name == b.module_name && a.path.parent() == b.path.parent()
+            })
+        };
+        if owners.iter().any(|td| visible(td.span.file_id, td.file_private))
+            && !decls.iter().any(|f| visible(f.span.file_id, f.file_private))
+            && !self.aliases.is_some_and(|aliases| aliases.contains_key(&at))
+            && !caller.is_some_and(|p| p.imports.iter().any(|i| {
+                i.items.iter().flatten().any(|item| item.alias.is_none() && item.name == name)
+            }))
+        {
+            return None;
+        }
+        Some(decls)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -251,6 +279,17 @@ impl<'a> SigRegistry<'a> {
                     f.name.clone(),
                     SigEntry { fn_decl: f, codegen: CodegenView::default() },
                 );
+            }
+        }
+        reg.aliases = Some(&module.import_alias_refs);
+        reg.peers.extend(module.peer_files.iter().map(|p| (p.file_id, p)));
+        for item in &module.items {
+            let Item::Type(td) = item else { continue };
+            let crate::ast::TypeDeclKind::Sum(variants) = &td.kind else { continue };
+            for v in variants {
+                if reg.fn_decls.contains_key(&v.name) {
+                    reg.variant_owners.entry(&v.name).or_default().push(td);
+                }
             }
         }
         reg

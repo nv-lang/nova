@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cap 7
+// EXPECT_STDOUT cap 2
+// EXPECT_STDOUT a
+// EXPECT_STDOUT c
+// EXPECT_STDOUT small
+// EXPECT_STDOUT i0
+// EXPECT_STDOUT i2
+// EXPECT_STDOUT many
+// EXPECT_STDOUT tail
+// EXPECT_STDOUT x
+// EXPECT_STDOUT y
+// EXPECT_STDOUT cap 1
+// EXPECT_STDOUT m1
+// EXPECT_STDOUT m2
+
+// D511 (spec/decisions/03-syntax.md), form 1, the table of §5 in one
+// program: arms of `if`/`else`, a `for` body with `break` and `continue`, a
+// value chosen by `match` through a binding, a trailing `if` without `else`,
+// a typed local initializer (`ro` and `mut`), statements of type `()`, the
+// `cap` hint (the number of item positions, a loop body counted once), and
+// the block body of the contract member `new`, which stays ordinary (D40).
+
+module standalone.d511_from_items_body
+
+#from_items
+type View {
+    label str
+    kids []View
+}
+
+fn View.new(cap int = 0) -> View {
+    println("cap ${cap}")
+    mut v = Vec[View].new(cap: cap)
+    { label: "", kids: v }
+}
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn show(v View) Io {
+    println(v.label)
+    for k in v.kids { show(k) }
+}
+
+// Item positions: a, c, big, small, i, many, tail -- seven (the arms of
+// `match` give one bound value, not items).
+fn App(n int) Io -> View {
+    Text("a")
+    if n > 1 { Text("c") }
+    if n > 5 { Text("big") } else { Text("small") }
+    for i in 0..n {
+        if i == 1 { continue }
+        if i == 9 { break }
+        Text("i${i}")
+    }
+    ro pick = match n {
+        0 => Text("zero")
+        1 => Text("one")
+        _ => Text("many")
+    }
+    pick
+    if n > 1 { Text("tail") }
+}
+
+fn main() Io -> () {
+    ro v = App(3)
+    show(v)
+    ro page View = { Text("x"); Text("y") }
+    show(page)
+    mut m View = { Text("m1") }
+    m.push(Text("m2"))
+    show(m)
+}

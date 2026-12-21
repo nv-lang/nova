@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2 3 1 4
+module standalone.d511_generic
+
+// D511: a generic result may have more than one type argument.
+// The push parameter belongs to the receiver, not to the calling scope.
+#from_items
+type Bag[K, T] { n int }
+fn Bag[K, T].new(cap int = 0) -> Bag[K, T] => { n: 0 }
+fn Bag[K, T] mut @push(x T) -> () { @n += 1 }
+
+fn numbers() -> Bag[str, int] { 4; 9 }
+fn words() -> Bag[int, str] { "a"; "b"; "c" }
+fn collect(children fn() -> Bag[int, str]) -> Bag[int, str] => children()
+
+fn main() Io -> () {
+    ro local Bag[str, int] = { 42 }
+    ro nested = collect { ro a = "a"; a; "b"; "c"; "d" }
+    println("${numbers().n} ${words().n} ${local.n} ${nested.n}")
+}

@@ -619,6 +619,53 @@ The program prints one line.
 alice: 42
 ```
 
+## JavaScript text — `js! { … }`
+
+Under [D513](decisions/03-syntax.md#current-d513), `js! {` opens a multi-line
+string literal of type `str`. The value is JavaScript text as written.
+Oracle and Carina support the literal in the development branch. The target release is provisional.
+The development branch also tests a literal nested in a Nova string interpolation.
+
+Write `js! {` with no space before `!`. After `{`, put only spaces up to the
+end of the line. Start the body on the next line. The compiler does not parse
+the body: `${…}`, a backtick and a backslash are text, and the indentation
+stays in the value.
+
+A line that starts with `}` closes the block when its indentation equals the
+indentation of the line that holds `js! {`. Each body line must be indented
+deeper. A tab in the indentation of any line of the block is an error.
+The line endings `\r\n` become `\n`.
+
+The block is an expression. Tokens may precede `js! {` on its line and follow
+`}` on the closing line, as in a call argument.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_js_block_example.nv -->
+
+```nova
+module standalone.spec_js_block_example
+
+fn wrap(code str, n int) -> str => "${n}:${code}"
+
+fn main() Io -> () {
+    ro a = 1
+    ro script = js! {
+      const t = `${a} / ${`x`}`
+      if (a) {
+        b()
+      }
+    }
+    println(script.byte_len())
+    println(wrap(js! {
+      return n
+    }, 2))
+}
+```
+
+```text
+67
+2:      return n
+```
+
 ## Separators
 
 A semicolon separates two statements on one line. The expression after `+` continues on the next line. Both forms of `match` select the arm for 3. The output is `three yes`.

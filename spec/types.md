@@ -479,6 +479,57 @@ because the key may already exist.
 > **Nova Oracle limitation.** Returning a map literal from a function can cause
 > `E_CODEGEN_TYPE_UNKNOWN` during code generation.
 
+A type marked `#from_items` provides exactly one static constructor
+`new(cap int = d)` and a method `mut @push(x T)` with one positional
+parameter. The compiler calls `push` positionally and ignores its result.
+`#from_items(B)` names a builder type `B` that provides these members and
+`consume @finish() -> R`, which yields the value of an items body. A marked
+type without a member is rejected. No type of the standard library is
+marked.
+[D511](decisions/03-syntax.md#current-d511).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_from_items_builder_example.nv -->
+
+```nova
+module standalone.spec_from_items_builder_example
+
+#from_items(ListB)
+type List {
+    items []str
+}
+
+type ListB consume { items []str }
+
+fn ListB.new(cap int = 0) -> Self => { items: Vec[str].new(cap: cap) }
+
+fn ListB mut @push(elem str) -> @ { @items.push(elem) }
+
+fn ListB consume @finish() -> List {
+    ro items = @items
+    consume @
+    { items }
+}
+
+fn words(flags []bool) -> List {
+    for i in 0..flags.len() {
+        if flags[i] { "b" } else { "d" }
+    }
+}
+
+fn main() Io -> () {
+    ro list = words([true, false, false])
+    println(list.items.len())
+    for w in list.items { println(w) }
+}
+```
+
+```text
+3
+b
+d
+d
+```
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 
 ```nova

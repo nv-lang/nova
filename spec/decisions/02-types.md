@@ -19868,7 +19868,11 @@ record, sum, named tuple, newtype, external opaque (то же множество
 
 ## D450. Контракт `#from_fields`/`#from_pairs` — один конструктор `new(cap:)`
 <a name="current-d450"></a>
-<!-- feature: syntax; revised-by: -; revises: D108 -->
+<!-- feature: syntax; revised-by: D511; revises: D108 -->
+
+> **Уточнено [D511](03-syntax.md#current-d511)** (2026-12-19): `#from_items` — третий член
+> семейства, с тем же контрактом конструктора `new(cap int = d)` и обязательной
+> диагностикой; `cap` там — подсказка о вместимости.
 
 > Решение владельца 2026-08-09: «по нашей текущей концепции мы вызываем
 > `new(cap:)` одной функцией, предлагаю это перенести в

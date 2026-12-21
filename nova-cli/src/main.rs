@@ -2575,6 +2575,20 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
                             elapsed_ms: measure(t0),
                         };
                     }
+                    Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags)) => {
+                        return CheckResult {
+                            file: path.to_path_buf(),
+                            error: Some(
+                                diags
+                                    .iter()
+                                    .map(|d| d.render(&src, &path.to_string_lossy()))
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            ),
+                            warnings: Vec::new(),
+                            elapsed_ms: measure(t0),
+                        };
+                    }
                     Err(nova_codegen::check_pipeline::PrepareError::Embed(diags)) => {
                         return CheckResult {
                             file: path.to_path_buf(),
@@ -5295,7 +5309,9 @@ fn cmd_build_oracle(
         )
         .map_err(|e| match e {
             nova_codegen::check_pipeline::PrepareError::Import(e) => e,
-            nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
+            nova_codegen::check_pipeline::PrepareError::FromItems(diags)
+            // D511: rendered like embed diagnostics.
+            | nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
                 // [M-diag-dep-file-span-misattribution]: same file_id-aware
                 // fix as the type-check error path below — an `embed(...)`
                 // diagnostic's span may belong to a peer/dependency file,

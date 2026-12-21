@@ -124,6 +124,7 @@ pub struct Parser {
     /// of a `${...}` body holds only that fragment, while its tokens carry
     /// file offsets; slices of `src` by a token span subtract this.
     src_base: usize,
+    first_indent: Option<usize>,
     /// **Plan 118.5 / D216 V2 §V2.6 (2026-06-04):** parser-emitted lint
     /// warnings collected during parsing. Drained by the driver via
     /// `into_warnings()` and merged with post-parse lint_module() output.
@@ -435,6 +436,7 @@ impl Parser {
             method_edits: None,
             src,
             src_base: 0,
+            first_indent: None,
             warnings: Vec::new(),
             pointee_ctx: false,
             receiver_elem_ctx: false,
@@ -3375,6 +3377,42 @@ impl Parser {
                     self.bump(); // #
                     self.bump(); // from_fields
                     attrs.push(crate::ast::TypeAttr::FromFields);
+                }
+                "from_items" => {
+                    // D511 (plan 300): `#from_items` / `#from_items(Builder)`.
+                    let hash_span = self.peek().span;
+                    if attrs.iter().any(|a| matches!(a, crate::ast::TypeAttr::FromItems(_))) {
+                        return Err(Diagnostic::new(
+                            "[E_FROM_ITEMS_DUP] duplicate `#from_items` attribute",
+                            hash_span,
+                        ));
+                    }
+                    self.bump(); // #
+                    self.bump(); // from_items
+                    let builder = if matches!(self.peek().kind, TokenKind::LParen) {
+                        self.bump(); // (
+                        let bad = |s: &mut Self| {
+                            let span = s.peek().span;
+                            Diagnostic::new(
+                                "[E_FROM_ITEMS_TARGET] `#from_items` takes one builder type name: `#from_items(BuilderType)`.",
+                                span,
+                            )
+                        };
+                        let name = match &self.peek().kind {
+                            TokenKind::Ident(n) => n.clone(),
+                            _ => return Err(bad(self)),
+                        };
+                        self.bump();
+                        // `B[T]` is not supported in 0.1.20: the argument is a bare name.
+                        if !matches!(self.peek().kind, TokenKind::RParen) {
+                            return Err(bad(self));
+                        }
+                        self.bump(); // )
+                        Some(name)
+                    } else {
+                        None
+                    };
+                    attrs.push(crate::ast::TypeAttr::FromItems(builder));
                 }
                 "from_pairs" => {
                     if attrs.contains(&crate::ast::TypeAttr::FromPairs) {
@@ -10354,6 +10392,12 @@ impl Parser {
                 self.bump();
                 self.desugar_string_interpolation(s, start)
             }
+            // D513: `js! { … }` — a `str` literal; the lexer already holds
+            // the value (text as written, `\r\n` normalized).
+            TokenKind::JsBlock(s) => {
+                self.bump();
+                Ok(Expr::new(ExprKind::StrLit(s), start))
+            }
             // D412 (Plan 186): hex-blob literal `x"48 69"` → compile-time
             // `[]u8`. Bytes already decoded by the lexer.
             TokenKind::HexBlob(bytes) => {
@@ -10604,6 +10648,32 @@ impl Parser {
                     }
                     if self.looks_like_record_lit() {
                         return self.parse_record_lit_after_path(path, first_span);
+                    }
+                    // D512: `Name { … }` — вызов `Name() { … }` без скобок.
+                    // Место то же, что у trailing-block после `)`: флаг
+                    // no_trailing_block с оговоркой о скобке заголовка, как у
+                    // record-литала. `{` — смежный токен, значит на строке имени
+                    // (условие 3). Приоритет записи решён выше (условие 1), начало
+                    // блока — d512_block_opens_at (условие 4). Только голое имя:
+                    // вызов через точку форма не покрывает.
+                    if path.len() == 1
+                        && (!self.no_trailing_block
+                            || (self.no_struct_lit
+                                && self.inside_open_bracket_from(self.no_struct_lit_since)))
+                        && self.d512_block_opens_at(self.pos)
+                    {
+                        let tb = self.parse_trailing_block()?;
+                        return Ok(Expr::new(
+                            ExprKind::Call {
+                                func: Box::new(Expr::new(
+                                    ExprKind::Ident(first),
+                                    first_span.merge(self.tokens[self.pos.saturating_sub(1)].span),
+                                )),
+                                args: Vec::new(),
+                                trailing: Some(crate::ast::Trailing::Block(Box::new(tb.body))),
+                            },
+                            first_span.merge(tb.span),
+                        ));
                     }
                 }
                 // Item 54 (generic_literal_args): `Holder[str] { … }` —
@@ -11265,6 +11335,36 @@ impl Parser {
         false
     }
 
+    /// D512: читает токены за `{` в позиции `brace`, ничего не потребляя.
+    /// Истина, когда тело начинается с одного из начал блока (условие 4 D512):
+    /// вызов ребёнка `Name (` на той же строке, вложенный вызов без скобок
+    /// `Name {` (сам под условиями 1–4), `for`/`if`/
+    /// `match`, объявление `ro`/`mut`/`consume`.
+    fn d512_block_opens_at(&self, brace: usize) -> bool {
+        let mut i = brace + 1;
+        while matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Newline)) {
+            i += 1;
+        }
+        let Some(first) = self.tokens.get(i) else { return false };
+        match &first.kind {
+            TokenKind::KwFor
+            | TokenKind::KwIf
+            | TokenKind::KwMatch
+            | TokenKind::KwRo
+            | TokenKind::KwMut
+            | TokenKind::KwConsume => true,
+            TokenKind::Ident(_) => match self.tokens.get(i + 1).map(|t| &t.kind) {
+                // Смежные токены: между именем и `(` нет Newline — одна строка.
+                Some(TokenKind::LParen) => true,
+                // Тело записи началом не открывается, так что запись внутри
+                // вложенной ветки отсекается сама.
+                Some(TokenKind::LBrace) => self.d512_block_opens_at(i + 1),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn inside_open_bracket_from(&self, from: usize) -> bool {
         let mut depth: i32 = 0;
         let mut i = self.pos.min(self.tokens.len());
@@ -11459,6 +11559,17 @@ impl Parser {
             let end = self.expect(&TokenKind::RBracket)?.span;
             if let TokenKind::Ident(_) = &self.peek().kind {
                 if matches!(self.peek_at(1).kind, TokenKind::Dot) {
+                    // D38 uses a single identifier before the static method.
+                    // A second member before the call would discard the module
+                    // and can dispatch to a local namesake recursively.
+                    if matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+                        && matches!(self.peek_at(3).kind, TokenKind::Dot)
+                    {
+                        return Err(Diagnostic::new(
+                            "[E_ARRAY_ELEMENT_PATH] use Vec[module.Type].new(...) for a qualified array element type",
+                            start.merge(self.peek_at(2).span),
+                        ));
+                    }
                     let (elem_type_name, ty_span) = self.parse_ident()?;
                     return Ok(Expr::new(
                         ExprKind::Path(vec!["__array".to_string(), elem_type_name]),
@@ -13987,7 +14098,9 @@ impl Parser {
     /// written (a `\` skips the next byte, so `\${` is not an interpolation).
     /// `None` when this parser's source does not hold that span (a sub-parser
     /// sees only its fragment).
-    fn interp_body_offsets(&self, span: Span) -> Option<Vec<usize>> {
+    fn interp_body_offsets(&self, span: Span) -> Option<Vec<(usize, usize)>> {
+        let start = span.start.checked_sub(self.src_base)?;
+        let lexer = crate::lexer::Lexer::fragment(&self.src, self.first_indent);
         let lit = self.src.as_bytes()
             .get(span.start.checked_sub(self.src_base)?..span.end.checked_sub(self.src_base)?)?;
         let mut out = Vec::new();
@@ -13995,8 +14108,12 @@ impl Parser {
         while i < lit.len() {
             if lit[i] == b'\\' { i += 2; continue; }
             if lit[i] == b'$' && i + 1 < lit.len() && lit[i + 1] == b'{' {
-                let close = crate::lexer::scan_interpolation_body(lit, i + 1)?;
-                out.push(span.start + i + 2);
+                let close = lexer.scan_interpolation_body(start + i + 1).ok()?? - start;
+                // R2 uses the physical source line, even after decoded escapes.
+                let line = self.src[..start + i].rfind('\n').map_or(0, |p| p + 1);
+                let indent = self.first_indent.filter(|_| line == 0).unwrap_or_else(||
+                    self.src[line..].bytes().take_while(|&b| b == b' ').count());
+                out.push((span.start + i + 2, indent));
                 i = close + 1;
                 continue;
             }
@@ -14008,14 +14125,16 @@ impl Parser {
     /// The number of `${...}` interpolations in a lexed string body, scanned
     /// the way `desugar_string_interpolation` scans it (the `\x01$` sentinel
     /// of an escaped `${` is not one).
-    fn interp_count(bytes: &[u8]) -> usize {
+    fn interp_count(raw: &str, offsets: &[(usize, usize)]) -> usize {
+        let bytes = raw.as_bytes();
         let mut n = 0;
         let mut i = 0;
         while i < bytes.len() {
             if bytes[i] == 0x01 && i + 1 < bytes.len() && bytes[i + 1] == b'$' { i += 2; continue; }
             if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-                match crate::lexer::scan_interpolation_body(bytes, i + 1) {
-                    Some(j) => { n += 1; i = j + 1; continue; }
+                let lexer = crate::lexer::Lexer::fragment(&raw[i..], offsets.get(n).map(|o| o.1));
+                match lexer.scan_interpolation_body(1).ok().flatten() {
+                    Some(j) => { n += 1; i += j + 1; continue; }
                     None => return n,
                 }
             }
@@ -14036,8 +14155,8 @@ impl Parser {
         // literal as written -- `raw` has its escapes decoded, so its offsets
         // are not the file's. Used only when both texts hold the same number
         // of interpolations; otherwise the spans stay fragment-relative.
-        let body_offsets: Option<Vec<usize>> = self.interp_body_offsets(span)
-            .filter(|o| o.len() == Self::interp_count(bytes));
+        let body_offsets = self.interp_body_offsets(span)
+            .filter(|o| o.len() == Self::interp_count(&raw, o));
         let mut interp_idx = 0usize;
         let mut i = 0;
         while i < bytes.len() {
@@ -14077,10 +14196,12 @@ impl Parser {
                 // (started here)" с точным span'ом на `${`) — проверка ниже
                 // остаётся defensive (не unreachable!()), т.к. `raw` в
                 // принципе мог бы прийти не только из `lex_string`.
-                let brace_pos = i + 1;
+                let offset = body_offsets.as_ref().and_then(|o| o.get(interp_idx));
+                let indent = offset.map(|o| o.1);
                 let expr_start = i + 2;
-                let close_pos = match crate::lexer::scan_interpolation_body(bytes, brace_pos) {
-                    Some(j) => j,
+                let lexer = crate::lexer::Lexer::fragment(&raw[i..], indent);
+                let close_pos = match lexer.scan_interpolation_body(1)? {
+                    Some(j) => i + j,
                     None => {
                         return Err(Diagnostic::new(
                             "unterminated ${...} interpolation in string literal",
@@ -14097,7 +14218,7 @@ impl Parser {
                     ));
                 }
                 // Sub-lex и sub-parse выражение из ${...}.
-                let mut tokens = crate::lexer::lex(expr_src).map_err(|e| {
+                let mut tokens = crate::lexer::Lexer::fragment(expr_src, indent).lex().map_err(|e| {
                     Diagnostic::new(
                         format!("invalid expression in `${{...}}`: {}", e.message),
                         span,
@@ -14123,9 +14244,7 @@ impl Parser {
                 // остаются relative к `expr_src` substring'у, как и раньше
                 // (только `file_id`, единственное поле, использующееся как
                 // HashMap-ключ в const-резолве, был неверен).
-                let shift = body_offsets.as_ref()
-                    .and_then(|o| o.get(interp_idx).copied())
-                    .unwrap_or(0);
+                let shift = offset.map_or(0, |o| o.0);
                 interp_idx += 1;
                 for t in &mut tokens {
                     t.span.file_id = span.file_id;
@@ -14134,6 +14253,7 @@ impl Parser {
                 }
                 let mut sub = self.sub_parser(tokens, expr_src.to_string());
                 sub.src_base = shift;
+                sub.first_indent = indent;
                 if self.method_edits.is_some() {
                     sub.method_edits = Some(Vec::new());
                 }

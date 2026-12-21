@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 42
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d43_closure_result_pos
+
+type D43GoodView { n int }
+fn d43GoodSlot(content fn() -> D43GoodView) -> D43GoodView => content()
+fn d43Unit(content fn() -> ()) -> () => content()
+
+fn main() Io -> () {
+    d43Unit() {}
+    d43Unit() { if true { () } }
+    d43Unit() { for i in 0..1 { () } }
+    ro view = d43GoodSlot() {
+        mut n = 0
+        for i in 0..3 { n = n + i }
+        if n == 3 { D43GoodView { n: 40 } } else { D43GoodView { n: 0 } }
+    }
+    ro f fn() -> int = fn() -> int { return 2 }
+    println(view.n + f())
+}

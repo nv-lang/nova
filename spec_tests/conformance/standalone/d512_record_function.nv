@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT record and function ok
+module standalone.d512_record_function
+
+type Panel { value int }
+fn Panel(body fn() -> int) -> Panel => { value: body() + 1 }
+fn child() -> int => 7
+
+fn main() Io -> () {
+    ro value = 3
+    ro short = Panel { value }
+    ro full = Panel { value: 5 }
+    ro spread = Panel { ...full }
+    ro explicit = Panel() { child() }
+    ro implicit = Panel { child() }
+    assert(short.value == 3)
+    assert(spread.value == 5)
+    assert(explicit.value == 8)
+    assert(implicit.value == 8)
+    println("record and function ok")
+}

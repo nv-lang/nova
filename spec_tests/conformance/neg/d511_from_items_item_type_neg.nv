@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_ITEM_TYPE
+
+// D511 (spec/decisions/03-syntax.md) §4 item 2 and §5: an item has the
+// parameter type of `push`. A statement of another type is an error, not a
+// dropped value; so is a statement with a value placed directly inside an
+// ordinary block (`unsafe`) of an items body.
+
+module neg.d511_from_items_item_type_neg
+
+#from_items
+type View { label str, kids []View }
+
+fn View.new(cap int = 0) -> View => { label: "", kids: Vec[View].new(cap: cap) }
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn App(n int) -> View {
+    // nova:expect E_FROM_ITEMS_ITEM_TYPE -- an int where an item belongs
+    n + 1
+    Text("a")
+    mut p = 1
+    unsafe {
+        // nova:expect E_FROM_ITEMS_ITEM_TYPE -- a statement directly inside an ordinary block
+        Text("in")
+        println(raw &p == raw &p)
+    }
+    Text("b")
+}
+
+fn main() Io -> () {
+    ro v = App(1)
+}

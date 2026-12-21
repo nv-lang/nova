@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_JS_CONTENT_INDENT
+//
+// D513 (R3). Негативная фикстура: строка текста стоит на отступе не глубже открывающей строки.
+module neg.d513_js_content_indent_neg
+
+fn wrap(a str, b int) -> str => ""
+
+fn f() -> str {
+    ro s = js! {
+      // nova:expect E_JS_CONTENT_INDENT -- body lines are indented deeper than the js! line (the next line)
+  x
+    }
+    s
+}

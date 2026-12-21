@@ -493,6 +493,57 @@ boxes: 5
 > **Ограничение Nova Oracle.** При возврате литерала словаря из функции возможна
 > ошибка генерации кода `E_CODEGEN_TYPE_UNKNOWN`.
 
+Тип, помеченный `#from_items`, предоставляет ровно один статический
+конструктор `new(cap int = d)` и метод `mut @push(x T)` с одним позиционным
+параметром. Компилятор зовёт `push` позиционно и не использует результат.
+`#from_items(B)` называет тип-построитель `B`, который предоставляет эти
+члены и `consume @finish() -> R`, дающий значение items-тела. Отсутствие
+члена у помеченного типа вызывает ошибку. Ни один тип стандартной
+библиотеки не помечен.
+[D511](decisions/03-syntax.md#current-d511).
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_from_items_builder_example.nv -->
+
+```nova
+module standalone.spec_from_items_builder_example
+
+#from_items(ListB)
+type List {
+    items []str
+}
+
+type ListB consume { items []str }
+
+fn ListB.new(cap int = 0) -> Self => { items: Vec[str].new(cap: cap) }
+
+fn ListB mut @push(elem str) -> @ { @items.push(elem) }
+
+fn ListB consume @finish() -> List {
+    ro items = @items
+    consume @
+    { items }
+}
+
+fn words(flags []bool) -> List {
+    for i in 0..flags.len() {
+        if flags[i] { "b" } else { "d" }
+    }
+}
+
+fn main() Io -> () {
+    ro list = words([true, false, false])
+    println(list.items.len())
+    for w in list.items { println(w) }
+}
+```
+
+```text
+3
+b
+d
+d
+```
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_collection_literal_example.nv -->
 
 ```nova

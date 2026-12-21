@@ -208,7 +208,10 @@ language explicitly optimized for the pair "LLM writes, human reviews".
 
    Each `#os_thread` call creates and joins a fresh OS thread (D441).
 
-A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. A block after `)` fills the final parameter in the declaration. It must accept a function. This rule also applies to a trailing `fn` during migration.
+A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. A block after `)` fills the final parameter in the declaration. It must accept a function. This rule also applies to a trailing `fn` during migration. A function whose only parameter is a parameterless block can also drop the call parentheses: `Column { Text("Hello") }` is `Column() { Text("Hello") }` when the brace stays on the line of the name and the block starts with a child call, `for`, `if`, `match` or a local binding; a record reading such as `Column { x: 1 }` always wins ([D512](decisions/03-syntax.md#current-d512)).
+A block `js! { … }` is a `str` literal with JavaScript text as written: no interpolation, no escapes and no dedent, and the closing `}` stands at the indentation of the opening line ([D513](decisions/03-syntax.md#current-d513)). Oracle and Carina support the literal in the development branch. The Oracle 0.1.19 candidate includes this syntax.
+
+For a result type marked with [`#from_items`](decisions/03-syntax.md#current-d511), a block collects items in order. An expression body after `=>` returns a value directly. In the development branch, Oracle supports collected slots. Carina supports local record builders and trailing blocks for local free functions whose last parameter is `fn() -> T`.
 
 ## What it borrows from whom
 

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_DUP
+
+// D511 (spec/decisions/03-syntax.md) §3: the attribute is written once on
+// a declaration.
+
+module neg.d511_from_items_dup_neg
+
+#from_items
+#from_items(BoxB)
+type Box { items []int }
+
+fn main() Io -> () {}

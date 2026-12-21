@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_NON_FUNCTION
+// D43 rule 3 holds for the call without parentheses (D512): it is the same call.
+module neg.d512_trailing_block_not_fn
+
+type Text { label str }
+type Box { kids []Text }
+
+fn mk(n int) -> Text => { label: "t" }
+fn Column(items []Text) -> Box => { kids: items }
+fn zero() -> int => 0
+
+fn main() -> () {
+    // nova:expect E_TRAILING_NON_FUNCTION -- slice parameter
+    ro a = Column { mk(1) }
+    // nova:expect E_TRAILING_NON_FUNCTION -- no parameters
+    ro b = zero { mk(1) }
+}

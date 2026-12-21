@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_CTOR
+
+// D511 (spec/decisions/03-syntax.md) §3: the contract is checked where the
+// type is declared. A marked record without exactly one static constructor
+// `View.new(cap int = d)` is an error, never a silently ignored marker
+// (the class of registry 221.1 №503). The first type has no `new`; the
+// second has one without `cap`.
+
+module neg.d511_from_items_no_ctor_neg
+
+#from_items
+type NoCtor { label str }
+
+#from_items
+type NoCap { label str }
+
+fn NoCap.new() -> NoCap => { label: "" }
+
+fn main() Io -> () {}

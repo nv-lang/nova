@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
+// D512: the call without parentheses takes a bare function name. A call
+// through a dot is not covered by the form and keeps its former parsing.
+module neg.d512_call_no_parens_dot
+
+type Text { label str }
+type Box { kids []Text }
+
+fn mk(n int) -> Text => { label: "t" }
+fn Column(body fn() -> Text) -> Box => { kids: [body()] }
+fn Box @width(n int) -> int => n + @kids.len()
+
+fn main() -> () {
+    // nova:expect E_STMT_SEP_MISSING -- call through a dot
+    std Column { mk(1) }
+}

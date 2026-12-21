@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module neg.p300_chain_int_receiver
+type Box { kids []int }
+fn Button(body fn() -> int) -> Box => { kids: [body()] }
+fn mk() -> Box => { kids: [1] }
+fn Box @width(n int) -> int => n + @kids.len()
+fn Box @height(n int) -> int => n + @width(0)
+fn main() Io -> () {
+    ro b = mk()
+    // nova:expect E_UNKNOWN_METHOD -- width returns int, which has no height method
+    println(b.width(3).height(2).to_str())
+    // nova:expect E_UNKNOWN_METHOD -- a trailing callback does not change the result type of width
+    println(Button() { 1 }.width(3).height(2).to_str())
+}

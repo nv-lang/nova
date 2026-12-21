@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_JS_CLOSE_INDENT
+module neg.d513_js_interp_close_neg
+
+fn f() -> str {
+    ro s = "${js! {
+      const t = `${x}`
+      // nova:expect E_JS_CLOSE_INDENT -- closing brace on next line is too shallow
+  }}"
+    s
+}

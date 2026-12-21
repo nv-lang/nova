@@ -37,6 +37,10 @@ pub enum TokenKind {
     Float(f64),
     Str(String),
     Backtick(String),
+    /// D513: `js! { … }` block — literal JavaScript text. The value is the
+    /// body as written (no dedent, no interpolation, no escapes; `\r\n` is
+    /// normalized to `\n`). Type `str`.
+    JsBlock(String),
     /// D412: hex-blob literal `x"48 69"` — compile-time byte sequence.
     /// Separators (`_`, space, newline) already stripped, hex digit-pairs
     /// already decoded into raw bytes by the lexer. Type `[]u8` (NOT a
@@ -273,6 +277,7 @@ impl TokenKind {
             TokenKind::Float(_) => "float literal",
             TokenKind::Str(_) => "string literal",
             TokenKind::Backtick(_) => "backtick string",
+            TokenKind::JsBlock(_) => "js! block",
             TokenKind::HexBlob(_) => "hex-blob literal",
             TokenKind::Ident(_) => "identifier",
             TokenKind::DocComment { kind: DocCommentKind::Outer, .. } => "outer doc-comment `///`",
@@ -433,6 +438,112 @@ mod tests {
             kinds(r#""hi\nyou""#),
             vec![TokenKind::Str("hi\nyou".into())]
         );
+    }
+
+    #[test]
+    fn js_block_value_is_text_as_written() {
+        let toks = lex("ro s = js! {\n  const t = `${a} / ${`x`}`}`\n  if (a) {\n    b()\n  }\n}\nprintln(s)\n").unwrap();
+        let kinds: Vec<TokenKind> = toks.iter().map(|t| t.kind.clone()).collect();
+        assert!(matches!(&kinds[0], TokenKind::KwRo));
+        let TokenKind::JsBlock(body) = &kinds[3] else {
+            panic!("{kinds:?}")
+        };
+        assert_eq!(
+            body,
+            "  const t = `${a} / ${`x`}`}`\n  if (a) {\n    b()\n  }\n"
+        );
+        assert_eq!(kinds[4], TokenKind::Newline);
+        assert_eq!(kinds[5], TokenKind::Ident("println".into()));
+    }
+
+    #[test]
+    fn js_block_empty_and_crlf() {
+        let TokenKind::JsBlock(body) = &kinds("js! {\r\n  a\r\n}\r\n")[0] else {
+            panic!()
+        };
+        assert_eq!(body, "  a\n");
+        // A CRLF blank line is a blank line; `\r` not followed by `\n` is text.
+        let TokenKind::JsBlock(body) = &kinds("js! {\r\n  a\r\n\r\n}\r\n")[0] else {
+            panic!()
+        };
+        assert_eq!(body, "  a\n\n");
+        let TokenKind::JsBlock(body) = &kinds("js! {\n  a\rb\n}")[0] else {
+            panic!()
+        };
+        assert_eq!(body, "  a\rb\n");
+        // An empty block is the empty string.
+        let TokenKind::JsBlock(body) = &kinds("js! {\n}")[0] else {
+            panic!()
+        };
+        assert_eq!(body, "");
+    }
+
+    #[test]
+    fn js_block_resumes_nova_after_closing_brace() {
+        let kinds = kinds("f(js! {\n  x\n}, 2)");
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Ident("f".into()),
+                TokenKind::LParen,
+                TokenKind::JsBlock("  x\n".into()),
+                TokenKind::Comma,
+                TokenKind::Int(2),
+                TokenKind::RParen,
+            ]
+        );
+    }
+
+    #[test]
+    fn js_name_stays_free() {
+        assert_eq!(kinds("js(1)"), vec![TokenKind::Ident("js".into()), TokenKind::LParen, TokenKind::Int(1), TokenKind::RParen]);
+        // `js!` without a brace and `js!!` are not the block.
+        assert_eq!(
+            kinds("js!"),
+            vec![TokenKind::Ident("js".into()), TokenKind::Bang]
+        );
+        assert_eq!(
+            kinds("js! 5"),
+            vec![
+                TokenKind::Ident("js".into()),
+                TokenKind::Bang,
+                TokenKind::Int(5)
+            ]
+        );
+        assert_eq!(kinds("js!!")[1], TokenKind::Bang);
+        // `js!! {` is `js`, the operator `!!` (D85) and a brace -- not a block.
+        assert_eq!(
+            kinds("js!! {\n  x\n}"),
+            vec![
+                TokenKind::Ident("js".into()),
+                TokenKind::Bang,
+                TokenKind::Bang,
+                TokenKind::LBrace,
+                TokenKind::Ident("x".into()),
+                TokenKind::RBrace,
+            ]
+        );
+    }
+
+    #[test]
+    fn js_block_diagnostics() {
+        let cases: [(&str, &str); 5] = [
+            ("js! { x\n}", "[E_JS_OPENER_TRAILING]"),
+            ("js! {\n\tx\n}", "[E_JS_TAB_INDENT]"),
+            ("js! {\nx\n}", "[E_JS_CONTENT_INDENT]"),
+            ("  js! {\n    x\n}", "[E_JS_CLOSE_INDENT]"),
+            ("js! {\n  x\n", "[E_JS_UNTERMINATED]"),
+        ];
+        for (src, code) in cases {
+            let err = lex(src).err().unwrap_or_else(|| panic!("{src:?} must fail"));
+            assert!(err.message.starts_with(code), "{src:?}: {}", err.message);
+        }
+        // A closing brace deeper than the block is text; whitespace-only
+        // lines are text at any indentation.
+        let TokenKind::JsBlock(body) = &kinds("js! {\n  }\n\n}")[0] else {
+            panic!()
+        };
+        assert_eq!(body, "  }\n\n");
     }
 
     #[test]

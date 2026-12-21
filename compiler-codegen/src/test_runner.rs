@@ -3209,6 +3209,7 @@ fn codegen_to_c(
         )
         .map_err(|e| match e {
             crate::check_pipeline::PrepareError::Import(e) => format!("import resolution: {:#}", e),
+            crate::check_pipeline::PrepareError::FromItems(diags) |
             crate::check_pipeline::PrepareError::Embed(diags) => {
                 // module.peer_files is already populated (import-resolve —
                 // step 1 of `prepare_module_for_check_with` — succeeded

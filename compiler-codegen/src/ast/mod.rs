@@ -1147,6 +1147,12 @@ pub enum TypeAttr {
     /// protocol (D415 §0 — an empty-marker protocol would be trivially
     /// true for every type); a plain type-attribute like `#impl`/`#forbid`.
     Share,
+    /// D511 (plan 300): `#from_items` — a record whose block bodies are
+    /// items bodies. `None` is form 1 (the type takes the items itself),
+    /// `Some(builder)` is form 2 `#from_items(B)`: the builder takes them
+    /// and `consume @finish() -> R` yields the value. Expansion:
+    /// `from_items.rs`.
+    FromItems(Option<String>),
 }
 
 /// Plan 180 Ф.6 (D382) + 180.1 Ф.1/Ф.7 (D-амендмент field-attrs): один

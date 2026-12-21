@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_TARGET
+
+// D511 (spec/decisions/03-syntax.md) §3: the attribute stands on a record
+// type declaration, and its argument is one builder type name.
+
+module neg.d511_from_items_target_neg
+
+#from_items
+type Choice enum First | Second(int)
+
+fn main() Io -> () {}

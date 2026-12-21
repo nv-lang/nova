@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_JS_CLOSE_INDENT
+//
+// D513 (R3). Негативная фикстура: закрывающая `}` левее отступа открывающей строки.
+module neg.d513_js_close_indent_neg
+
+fn wrap(a str, b int) -> str => ""
+
+fn f() -> str {
+    ro s = js! {
+      x
+      // nova:expect E_JS_CLOSE_INDENT -- the closing brace stands at the indentation of the js! line (the next line)
+  }
+    s
+}
