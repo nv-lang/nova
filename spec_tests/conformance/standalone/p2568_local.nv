@@ -2,12 +2,12 @@
 // EXPECT_STDOUT 65
 module standalone.p2568_local
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
 
 fn raise(h i32) Fail[i32] -> int => throw h
 
-#os_thread
+#thread(new)
 fn visit() Fail[i32] -> int {
     ro h = abs(-65)
     raise(65)

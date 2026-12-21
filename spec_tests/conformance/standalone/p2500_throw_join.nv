@@ -2,7 +2,7 @@
 // EXPECT_STDOUT first second 17 joined
 module standalone.p2500_throw_join
 
-#os_thread
+#thread(new)
 fn fail_after_cleanup() Io Fail[int] -> int {
     defer { print("second ") }
     defer { print("first ") }

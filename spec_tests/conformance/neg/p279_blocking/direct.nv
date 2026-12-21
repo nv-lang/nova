@@ -2,7 +2,7 @@
 module p279_blocking.direct
 
 fn bound() SameThread -> () {}
-#blocking fn offload() -> () {
+#thread(pool) fn offload() -> () {
     // nova:expect E_FIBER_UNSAFE_CALL -- a pool thread is not the owner
     bound()
 }

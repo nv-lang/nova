@@ -22862,7 +22862,7 @@ impl<'a> TypeCheckCtx<'a> {
                     && callee.params.len() == 1 && callee.receiver.is_none()
                     && callee.generics.is_empty() && callee.contracts.is_empty()
                     && !callee.blocking_attr
-                    && !callee.effects.iter().any(|e| effect_named(e, "SameThread"))
+                    && !callee.effects.iter().any(|e| effect_named(e, "SameThread") || effect_named(e, "MainThread"))
                     && fixed_view_reader(&callee.body, &param.name)
                 {
                     if let Some(ty) = self.infer_expr_type(source, scope) {
@@ -42457,10 +42457,10 @@ impl<'a> CapabilityCtx<'a> {
                 //
                 // Plan 173.3 (D415 §2 amendment, owner P1 2026-07-11): investigated
                 // and confirmed no capture-check belongs here. The LIVE replacement
-                // (`#blocking fn`, Plan 113) is a top-level `fn`-item attribute
+                // (`#thread(pool) fn`, Plan 113) is a top-level `fn`-item attribute
                 // (parser::parse_blocking_attr, gated on a preceding `fn`), never a
                 // closure/lambda literal — Nova `fn` items do not close over the
-                // caller's lexical scope, so a `#blocking fn` body has no capture
+                // caller's lexical scope, so a `#thread(pool) fn` body has no capture
                 // surface at all (own fresh parameter scope, not nested in the
                 // caller's `state.scopes`). This dead `ExprKind::Blocking(Block)`
                 // arm is itself a vestige of the incomplete D172 retraction —
@@ -43227,7 +43227,7 @@ impl<'a> CapabilityCtx<'a> {
     /// enclosing scope on another OS thread under M:N: `spawn`, `parallel
     /// for`, `detach` (2026-07-11 amendment — orphan fiber, fire-and-forget,
     /// never joined, identical race surface to `spawn`), and the retracted-
-    /// but-AST-stable `blocking { }` block-form. `#blocking fn` (the live
+    /// but-AST-stable `blocking { }` block-form. `#thread(pool) fn` (the live
     /// replacement, Plan 113) is NOT a boundary here: it is a top-level `fn`
     /// item with its own fresh parameter scope, not a lexical closure over
     /// the caller — see the `ExprKind::Blocking` arm comment for the full

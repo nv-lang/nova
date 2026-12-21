@@ -83,7 +83,11 @@ struct Summary {
 pub(super) fn marked(fd: &FnDecl) -> bool {
     fd.effects
         .iter()
-        .any(|e| effect_name(e) == Some("SameThread"))
+        .any(|e| matches!(effect_name(e), Some("SameThread" | "MainThread")))
+}
+
+pub(super) fn main_thread(fd: &FnDecl) -> bool {
+    fd.effects.iter().any(|e| effect_name(e) == Some("MainThread"))
 }
 
 pub(super) fn dedicated(fd: &FnDecl) -> bool {
@@ -618,6 +622,7 @@ impl Pass<'_> {
         let f = &self.item.frame;
         let entry = self.item.fd.is_some_and(dedicated);
         result.same_thread = self.item.fd.is_some_and(marked);
+        result.main_only = self.item.fd.is_some_and(main_thread);
         let mut transfers = Vec::new();
         loop {
             let mut changed = false;
@@ -790,7 +795,13 @@ impl Pass<'_> {
                 if summary.same_thread && !dedicated(fd) && self.reaches_here(site) {
                     result.same_thread = true;
                 }
-                if summary.main_only && !dedicated(fd) {
+                if summary.main_only && !dedicated(fd) && self.reaches_here(site) {
+                    if !entry && main_thread(fd) && self.item.fd.is_some_and(|caller|
+                        !(caller.name == "main" && caller.receiver.is_none()) && !main_thread(caller)) {
+                        diagnostics.push(Diagnostic::new(
+                            "[E_MAIN_THREAD_REQUIRED] declare MainThread on this caller or place the task on the main thread (D493)",
+                            func.span));
+                    }
                     if entry {
                         diagnostics.push(Diagnostic::new(
                             "[E_OWNER_PROOF] main thread required by this call, including through wrappers (D493)", func.span));

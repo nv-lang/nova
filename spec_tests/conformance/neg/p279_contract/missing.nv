@@ -1,6 +1,6 @@
-// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] `#owner_use` must
+// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] `#thread(use, ...)` must
 module p279_contract.missing
 
 // nova:expect E_OWNER_CONTRACT -- invalid owner declaration
-#owner_use(other)
+#thread(use, other)
 extern "C" fn take(handle int) SameThread -> ()

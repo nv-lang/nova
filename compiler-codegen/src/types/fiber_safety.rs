@@ -3934,6 +3934,7 @@ fn markers() -> &'static [&'static str] {
 struct Marks {
     exclusive: bool,
     same_thread: bool,
+    main_thread: bool,
 }
 
 impl Marks {
@@ -3941,16 +3942,22 @@ impl Marks {
         Self {
             exclusive: self.exclusive || other.exclusive,
             same_thread: self.same_thread || other.same_thread,
+            main_thread: self.main_thread || other.main_thread,
         }
     }
 
     fn from_names(names: &[&str]) -> Self {
-        Self { exclusive: names.contains(&"Exclusive"), same_thread: names.contains(&"SameThread") }
+        Self {
+            exclusive: names.contains(&"Exclusive"),
+            same_thread: names.contains(&"SameThread") || names.contains(&"MainThread"),
+            main_thread: names.contains(&"MainThread"),
+        }
     }
 
     fn violates(self, allowed: &[&str]) -> bool {
         (self.exclusive && !allowed.contains(&"Exclusive"))
             || (self.same_thread && !allowed.contains(&"SameThread"))
+            || (self.main_thread && !allowed.contains(&"MainThread"))
     }
 }
 
@@ -4346,6 +4353,10 @@ fn render_fn_row(ty: &TypeRef) -> String {
 /// The marker effects that no entry of `names` forbids — neither as the
 /// marker's own name, nor through the bound of the row variable it names.
 /// Empty: every marker is forbidden.
+fn forbids_marker(name: &str, marker: &str) -> bool {
+    name == marker || (name == "SameThread" && marker == "MainThread")
+}
+
 fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'static str]) -> Vec<&'static str> {
     markers
         .iter()
@@ -4353,11 +4364,11 @@ fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[
             let m = **m;
             !names.iter().any(|f| {
                 let Some(n) = effect_name(f) else { return false };
-                n == m
+                forbids_marker(n, m)
                     || generics
                         .iter()
                         .find(|g| g.name == n)
-                        .map(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                        .map(|g| g.forbid.iter().any(|x| effect_name(x).is_some_and(|name| forbids_marker(name, m))))
                         .unwrap_or(false)
             })
         })
@@ -4378,7 +4389,7 @@ fn unbound_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'st
             !generics
                 .iter()
                 .filter(|g| names.iter().any(|f| effect_name(f).as_deref() == Some(g.name.as_str())))
-                .any(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                .any(|g| g.forbid.iter().any(|x| effect_name(x).is_some_and(|name| forbids_marker(name, m))))
         })
         .copied()
         .collect()
@@ -4492,7 +4503,7 @@ fn carrier_unforbidden(
     markers: &[&'static str],
 ) -> Vec<&'static str> {
     let forbidden = carrier_forbidden_names(ty, type_decls, depth);
-    markers.iter().filter(|m| !forbidden.contains(**m)).copied().collect()
+    markers.iter().filter(|m| !forbidden.iter().any(|n| forbids_marker(n, m))).copied().collect()
 }
 
 fn carrier_forbidden_names(
@@ -4787,7 +4798,7 @@ impl<'a> Collector<'a> {
             },
             sites: Vec::new(),
             // D172 offloads the entire function body to the blocking pool.
-            bd: fd.filter(|f| f.blocking_attr).map(|_| "#blocking"),
+            bd: fd.filter(|f| f.blocking_attr).map(|_| "#thread(pool)"),
             withs_stack: Vec::new(),
             forbids,
             fd,
@@ -6091,6 +6102,7 @@ impl<'a> Judge<'a> {
     fn decl_marked(&self, fd: &FnDecl) -> Marks {
         Marks {
             exclusive: fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("Exclusive")),
+            main_thread: owner::main_thread(fd),
             same_thread: !owner::dedicated(fd)
                 && (self.cx.affine.contains(&fd.span)
                     || self.cx.same_thread_decls.contains(&fd.span)),
@@ -6120,6 +6132,11 @@ impl<'a> Judge<'a> {
     fn infer_closure(&self, idx: usize) -> Marks {
         let c = &self.f.closures[idx];
         let mut marks = Marks::default();
+        marks.main_thread = self.cx.all[self.instance.frame].sites.iter().any(|site| {
+            let Site::Call { func, .. } = site else { return false };
+            c.span.start <= func.span.start && func.span.end <= c.span.end
+                && self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd))
+        });
         marks.same_thread = !self.cx.affine.is_empty()
             && self.cx.all[self.instance.frame].sites.iter().any(|site| {
                 let Site::Call { id, func, .. } = site else { return false };
@@ -6416,7 +6433,9 @@ fn returned_row(&self) -> RetVerdict {
         // even when a value comes from another partially bounded slot.
         let (msg, advice) = match row {
             Some(Row::Exact { marked }) if marked.violates(allowed) => {
-                let (name, advice) = if marked.same_thread && !allowed.contains(&"SameThread") {
+                let (name, advice) = if marked.main_thread && !allowed.contains(&"MainThread") {
+                    ("MainThread", "keep the value on the main thread")
+                } else if marked.same_thread && !allowed.contains(&"SameThread") {
                     ("SameThread", "keep the value on its owner thread")
                 } else {
                     ("Exclusive", CURE)
@@ -6734,7 +6753,7 @@ fn returned_row(&self) -> RetVerdict {
                 .or_else(|| self.callee_decl(value, None));
             if target.is_some_and(owner::dedicated) {
                 self.errors.push(crate::diag::Diagnostic::new(
-                    "[E_OWNER_PROOF] direct calls only for an `#os_thread` entry (D441)", value.span));
+                    "[E_OWNER_PROOF] direct calls only for a `#thread(new)` entry (D441)", value.span));
             }
         }
         for decl in &frame.decls {
@@ -6744,9 +6763,9 @@ fn returned_row(&self) -> RetVerdict {
         }
         if let Some(fd) = self.cx.all[self.instance.frame].fd {
             self.check_default_contracts(fd);
-            if fd.blocking_attr && fd.effects.iter().any(|e| effect_name(e) == Some("SameThread")) {
+            if fd.blocking_attr && owner::marked(fd) {
                 self.errors.push(crate::diag::Diagnostic::new(
-                    "[E_FIBER_UNSAFE_CALL] a `#blocking` function cannot require `SameThread` (D441). The blocking pool does not guarantee its owner thread.",
+                    "[E_FIBER_UNSAFE_CALL] a `#thread(pool)` function cannot require `SameThread` (D441). The blocking pool does not guarantee its owner thread.",
                     fd.span,
                 ));
             }
@@ -6818,8 +6837,8 @@ fn returned_row(&self) -> RetVerdict {
                     // Arguments cross into the pool even when the caller
                     // itself runs on main. The body is judged at definition.
                     let offload = self.cx.targets.get(&func.id).and_then(|fd| {
-                        if owner::dedicated(fd) { Some("#os_thread") }
-                        else { fd.blocking_attr.then_some("#blocking") }
+                        if owner::dedicated(fd) { Some("#thread(new)") }
+                        else { fd.blocking_attr.then_some("#thread(pool)") }
                     });
                     if let Some(bd) = bd.or(offload) {
                         // Plan 279 П29 (the old S1a field-sink check is gone,
@@ -6988,7 +7007,7 @@ pub fn check_exclusive(
         }
     }
     let mut affine: HashSet<_> = by_span.values()
-        .filter(|fd| fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("SameThread")))
+        .filter(|fd| owner::marked(fd))
         .map(|fd| fd.span).collect();
     if !affine.is_empty() {
         let mut callers = HashMap::<Span, Vec<Span>>::new();
@@ -7310,7 +7329,7 @@ mod exclusive_tests {
         let clean = RetVerdict::Known(Marks::default());
         let exclusive = RetVerdict::Known(Marks::from_names(&["Exclusive"]));
         let owner = RetVerdict::Known(Marks::from_names(&["SameThread"]));
-        let both = RetVerdict::Known(Marks::from_names(markers()));
+        let both = RetVerdict::Known(Marks::from_names(&["Exclusive", "SameThread"]));
         assert_eq!(worst_of([]), clean);
         assert_eq!(worst_of([clean, clean]), clean);
         assert_eq!(worst_of([clean, exclusive]), exclusive);
@@ -7323,7 +7342,9 @@ mod exclusive_tests {
 
     #[test]
     fn partial_contracts_check_only_the_prohibited_markers() {
-        let cases: &[&[&str]] = &[&[], &["Exclusive"], &["SameThread"], markers()];
+        assert!(Marks::from_names(&["MainThread"]).violates(&["SameThread"]));
+        assert!(!Marks::from_names(&["SameThread"]).violates(&["SameThread"]));
+        let cases: &[&[&str]] = &[&[], &["Exclusive"], &["SameThread"], &["Exclusive", "SameThread"]];
         for (value, names) in cases.iter().enumerate() {
             for (allowed, open) in cases.iter().enumerate() {
                 assert_eq!(Marks::from_names(names).violates(open), value & !allowed != 0,

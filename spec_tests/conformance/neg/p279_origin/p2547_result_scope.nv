@@ -1,9 +1,9 @@
 // EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
 module p279_origin.p2547_result_scope
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn make() SameThread -> i32
-#owner_use(h)
+#thread(use, h)
 extern "C" fn touch(h i32) SameThread -> ()
 extern "C" fn raw() -> i32
 fn open() SameThread -> Result[i32, int] => Ok(make())

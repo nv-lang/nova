@@ -1,5 +1,5 @@
 // no-marker: Imported by the parent fixture.
 module osqualified.leaf
 
-#os_thread
+#thread(new)
 export fn relay(x int) -> int => x + 1

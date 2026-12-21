@@ -1997,8 +1997,9 @@ impl Parser {
         // стоять перед `external`). Дополнительный pass позже подберёт
         // attribute если он был между `external` и `fn`.
         let mut owner = None;
+        let mut blocking_attr = false;
         let mut exclusive = None;
-        while self.parse_safety_attr(&mut owner, &mut exclusive)? {}
+        while self.parse_safety_attr(&mut owner, &mut exclusive, &mut blocking_attr)? {}
         let pre_cancel_safe = self.parse_cancel_safe_attr();
         // Plan 214 (D429): pre-parse `#coerce` here too — mirrors
         // `pre_cancel_safe` exactly. Authors write `#coerce` on its own line
@@ -2081,7 +2082,7 @@ impl Parser {
         // Plan 91.12 Ф.-1 (D282): `extern "nova" fn` / `extern "C" fn` — canonical FFI syntax.
         // `external fn` keyword retracted (E_EXTERNAL_FN_RETRACTED): use `extern "nova" fn`.
         // `external type X` retracted (E_EXTERNAL_TYPE_RETRACTED); types/mod.rs enforces this.
-        while self.parse_safety_attr(&mut owner, &mut exclusive)? {}
+        while self.parse_safety_attr(&mut owner, &mut exclusive, &mut blocking_attr)? {}
         let (is_external, extern_abi) = if self.eat(&TokenKind::KwExternal).is_some() {
             // `external type X` — let parse proceed; types/mod.rs emits E_EXTERNAL_TYPE_RETRACTED.
             // `external fn` — hard error here.
@@ -2150,13 +2151,12 @@ impl Parser {
         // `#realtime` / `#realtime nogc` префикс перед `fn`. Атрибуты — через `#`
         // (а не `@`, чтобы не конфликтовать с receiver-prefix `@field`).
         // Парсим в RealtimeAttr enum, передаём в parse_fn.
-        // Plan 113 (D172): `#blocking` — fn-level threadpool offload attr.
-        // Both `#realtime` and `#blocking` may appear before `fn` in either order.
-        // Plan 110.7.3.a: parse #cancel_safe / #realtime / #blocking в любом
+        // Plan 113 (D172): `#thread(pool)` — fn-level threadpool offload attr.
+        // Both `#realtime` and `#thread(pool)` may appear before `fn` in either order.
+        // Plan 110.7.3.a: parse #cancel_safe / #realtime / #thread(pool) в любом
         // порядке. Iterate пока хотя бы один pattern matches. Pre-seed
         // cancel_safe_attr с pre_cancel_safe (consumed выше до eat KwExternal).
         let mut realtime_attr = self.parse_realtime_attr()?;
-        let mut blocking_attr = self.parse_blocking_attr();
         let mut cancel_safe_attr = pre_cancel_safe || self.parse_cancel_safe_attr();
         // Plan 214 (D429): `#coerce` — declares an implicit zero-cost conversion.
         // Parsed alongside the other leading `#`-attributes (any order, same loop).
@@ -2170,10 +2170,6 @@ impl Parser {
                     progressed = true;
                 }
             }
-            if !blocking_attr && self.parse_blocking_attr() {
-                blocking_attr = true;
-                progressed = true;
-            }
             if !cancel_safe_attr && self.parse_cancel_safe_attr() {
                 cancel_safe_attr = true;
                 progressed = true;
@@ -2182,7 +2178,7 @@ impl Parser {
                 coerce_attr = true;
                 progressed = true;
             }
-            progressed |= self.parse_safety_attr(&mut owner, &mut exclusive)?;
+            progressed |= self.parse_safety_attr(&mut owner, &mut exclusive, &mut blocking_attr)?;
             self.reject_thread_affine()?;
             if !progressed { break; }
         }
@@ -2212,7 +2208,7 @@ impl Parser {
         {
             let span = self.peek().span;
             return Err(Diagnostic::new(
-                "`#blocking` is only valid before `fn`",
+                "`#thread(pool)` is only valid before `fn`",
                 span,
             ));
         }
@@ -2580,10 +2576,30 @@ impl Parser {
         Ok(if nogc { RealtimeAttr::RealtimeNogc } else { RealtimeAttr::Realtime })
     }
 
-    fn parse_safety_attr(&mut self, owner: &mut Option<(OwnerContract, Span)>, exclusive: &mut Option<(bool, Vec<String>, Span)>) -> Result<bool, Diagnostic> {
+    fn parse_safety_attr(
+        &mut self,
+        owner: &mut Option<(OwnerContract, Span)>,
+        exclusive: &mut Option<(bool, Vec<String>, Span)>,
+        pool: &mut bool,
+    ) -> Result<bool, Diagnostic> {
         if matches!(self.peek().kind, TokenKind::Hash) {
-            let TokenKind::Ident(name) = &self.peek_at(1).kind else { return Ok(false) };
-            if matches!(name.as_str(), "exclusive_use" | "exclusive_fresh") {
+            let name = match &self.peek_at(1).kind {
+                TokenKind::Ident(n) => n.as_str(),
+                TokenKind::KwBlocking => "blocking",
+                _ => return Ok(false),
+            };
+            let replacement = match name {
+                "blocking" => Some("#thread(pool)"),
+                "os_thread" => Some("#thread(new)"),
+                "owner_create" => Some("#thread(create, main) or #thread(create, same)"),
+                "owner_use" => Some("#thread(use, parameter)"),
+                _ => None,
+            };
+            if let Some(new) = replacement {
+                return Err(Diagnostic::new(format!(
+                    "[E_THREAD_REPLACED] removed `#{name}`, use {new}"), self.peek().span));
+            }
+            if matches!(name, "exclusive_use" | "exclusive_fresh") {
                 let fresh = name == "exclusive_fresh";
                 let span = self.peek().span;
                 if exclusive.is_some() {
@@ -2604,50 +2620,46 @@ impl Parser {
                 self.skip_newlines();
                 return Ok(true);
             }
-            if !matches!(name.as_str(), "os_thread" | "owner_create" | "owner_use") {
-                return Ok(false);
+            if name != "thread" { return Ok(false); }
+            let span = self.peek().span;
+            self.bump();
+            self.bump();
+            self.expect(&TokenKind::LParen)?;
+            let (mode, _) = self.parse_ident()?;
+            if mode == "pool" {
+                if *pool {
+                    return Err(Diagnostic::new("[E_OWNER_CONTRACT] duplicate pool placement", span));
+                }
+                self.expect(&TokenKind::RParen)?;
+                self.skip_newlines();
+                *pool = true;
+                return Ok(true);
             }
             if let Some((_, first)) = owner {
                 return Err(Diagnostic::new("[E_OWNER_CONTRACT] only one owner contract is allowed", *first));
             }
-            let name = name.clone();
-            let span = self.peek().span;
-            self.bump();
-            self.bump();
-            let contract = if name == "os_thread" {
-                OwnerContract::OsThread
-            } else {
-                self.expect(&TokenKind::LParen)?;
-                let (arg, _) = self.parse_ident()?;
-                self.expect(&TokenKind::RParen)?;
-                match (name.as_str(), arg.as_str()) {
-                    ("owner_use", _) => OwnerContract::Use(arg),
-                    (_, "main") => OwnerContract::CreateMain,
-                    (_, "current") => OwnerContract::CreateCurrent,
-                    _ => return Err(Diagnostic::new(
-                        "[E_OWNER_CONTRACT] expected `#owner_create(main)` or `#owner_create(current)`", span)),
+            let contract = match mode.as_str() {
+                "new" => OwnerContract::OsThread,
+                "create" | "use" => {
+                    self.expect(&TokenKind::Comma)?;
+                    let (arg, _) = self.parse_ident()?;
+                    match (mode.as_str(), arg.as_str()) {
+                        ("use", _) => OwnerContract::Use(arg),
+                        (_, "main") => OwnerContract::CreateMain,
+                        (_, "same") => OwnerContract::CreateCurrent,
+                        _ => return Err(Diagnostic::new(
+                            "[E_OWNER_CONTRACT] expected `#thread(create, main)` or `#thread(create, same)`", span)),
+                    }
                 }
+                _ => return Err(Diagnostic::new(
+                    "[E_OWNER_CONTRACT] function placement requires #thread(new) or #thread(pool)", span)),
             };
+            self.expect(&TokenKind::RParen)?;
             *owner = Some((contract, span));
             self.skip_newlines();
             return Ok(true);
         }
         Ok(false)
-    }
-
-    /// Plan 113 (D172): parse `#blocking` attribute перед fn-declaration.
-    /// Returns true if `#blocking` was present, false otherwise.
-    fn parse_blocking_attr(&mut self) -> bool {
-        if !matches!(self.peek().kind, TokenKind::Hash) {
-            return false;
-        }
-        if !matches!(self.peek_at(1).kind, TokenKind::KwBlocking) {
-            return false;
-        }
-        self.bump(); // #
-        self.bump(); // blocking
-        self.skip_newlines();
-        true
     }
 
     /// Plan 110.7.3.a (D188 §FFI): parse `#cancel_safe` attribute перед
@@ -4396,10 +4408,10 @@ impl Parser {
             let invalid = |reason: &str| Diagnostic::new(format!("[E_OWNER_CONTRACT] {reason}"), *span);
             if matches!(contract, OwnerContract::OsThread) {
                 if name == "main" && receiver.is_none() {
-                    return Err(invalid("main is the process entry and cannot be an `#os_thread` entry"));
+                    return Err(invalid("main is the process entry and cannot be a `#thread(new)` entry"));
                 }
                 if is_external || blocking_attr || !matches!(realtime_attr, RealtimeAttr::None) {
-                    return Err(invalid("`#os_thread` requires a Nova body without `#blocking` or `#realtime`"));
+                    return Err(invalid("`#thread(new)` requires a Nova body without `#thread(pool)` or `#realtime`"));
                 }
             } else {
                 if !is_external || !effects.iter().any(|e| matches!(e, TypeRef::Named { path, .. }
@@ -4408,10 +4420,10 @@ impl Parser {
                 }
                 match contract {
                     OwnerContract::Use(param) if !params.iter().any(|p| &p.name == param) =>
-                        return Err(invalid("`#owner_use` must name a resource parameter")),
+                        return Err(invalid("`#thread(use, ...)` must name a resource parameter")),
                     OwnerContract::CreateMain | OwnerContract::CreateCurrent
                         if matches!(return_type, None | Some(TypeRef::Unit(_) | TypeRef::Tuple(..))) =>
-                        return Err(invalid("`#owner_create` requires a single resource result")),
+                        return Err(invalid("`#thread(create, ...)` requires a single resource result")),
                     _ => {}
                 }
             }
@@ -13067,14 +13079,14 @@ impl Parser {
     }
 
     /// Plan 113 (D172): `blocking { }` block-form is removed.
-    /// Emit a parse error directing users to extract body into `#blocking fn`.
+    /// Emit a parse error directing users to extract body into `#thread(pool) fn`.
     fn parse_blocking(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.expect(&TokenKind::KwBlocking)?.span;
         // Consume the block so the parser can continue after the error.
         let _ = self.parse_block();
         Err(Diagnostic::new(
             "[D172-block-form-removed] `blocking { }` block-form has been removed (Plan 113). \
-             Extract the body into a `#blocking fn` and call it instead. \
+             Extract the body into a `#thread(pool) fn` and call it instead. \
              See spec/decisions/06-concurrency.md §D172."
                 .to_string(),
             span,

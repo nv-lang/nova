@@ -2,11 +2,11 @@
 // EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
 module p279_origin.p2568_record
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
 
 type Failure value { ro h i32 }
-#os_thread
+#thread(new)
 fn visit() Fail[Failure] -> int {
     ro h = abs(-65)
     // nova:expect E_OWNER_PROOF -- packaging does not remove ownership

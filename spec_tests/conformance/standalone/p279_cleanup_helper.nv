@@ -5,7 +5,7 @@
 // EXPECT_STDOUT 42
 module standalone.p279_cleanup_helper
 
-#os_thread
+#thread(new)
 fn work() Io -> int {
     defer { finish() }
     defer { println("second") }

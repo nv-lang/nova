@@ -582,7 +582,7 @@ pub struct FnDecl {
     /// Plan 16 (D64 sugar §3697) / Plan 113: `#realtime` / `#realtime nogc` атрибут перед `fn`.
     /// Fn-level callee guarantee — body can only call other `#realtime` fns/primitives.
     pub realtime_attr: RealtimeAttr,
-    /// Plan 113 (D172): `#blocking` attribute перед `fn`.
+    /// Plan 113 (D172): `#thread(pool)` attribute перед `fn`.
     /// Runtime threadpool offload — callers wrap fn in uv_queue_work, fiber parks.
     pub blocking_attr: bool,
     pub owner_contract: Option<OwnerContract>,

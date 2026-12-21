@@ -2,5 +2,5 @@
 module p279_contract.row
 
 // nova:expect E_OWNER_CONTRACT -- invalid owner declaration
-#owner_create(current)
+#thread(create, same)
 extern "C" fn open() -> int

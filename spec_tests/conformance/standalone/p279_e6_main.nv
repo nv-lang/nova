@@ -1,0 +1,6 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_main
+
+fn value() MainThread -> int => 42
+fn redraw() MainThread -> int => value()
+fn main() Io -> () { print("${redraw()}") }

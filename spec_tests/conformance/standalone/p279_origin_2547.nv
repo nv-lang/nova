@@ -1,9 +1,9 @@
 // EXPECT_STDOUT 97
 module standalone.p279_origin_2547
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn abs(x i32) SameThread -> i32
-#owner_use(h)
+#thread(use, h)
 extern "C" fn tolower(h i32) SameThread -> i32
 
 type Boxed value { ro h i32 }
@@ -28,7 +28,7 @@ fn inspect(r Result[Boxed, int]) SameThread -> i32 {
 
 unsafe fn make(p *i32) SameThread -> i32 => abs(p.read_at(0))
 
-#os_thread
+#thread(new)
 fn job() -> i32 {
     ro x i32 = -65
     ro h = unsafe { make(&x) }

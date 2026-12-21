@@ -17878,9 +17878,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    /// Plan 113 (D172): emit a `#blocking fn` call-site offload.
+    /// Plan 113 (D172): emit a `#thread(pool) fn` call-site offload.
     ///
-    /// For `#blocking fn foo(a int, b str) -> int`, a call `foo(x, y)` becomes:
+    /// For `#thread(pool) fn foo(a int, b str) -> int`, a call `foo(x, y)` becomes:
     ///
     /// ```c
     /// typedef struct { nova_int a; nova_str b; nova_int _nova_result; } NovaBlkFnCtx_nova_blkfn_N;
@@ -17908,7 +17908,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         // Look up FnDecl to get param types and return type.
         let fn_decl = self.mono_fn_decls.get(fn_name)
-            .ok_or_else(|| format!("[E_BLOCKING_FN_DECL_MISSING] #blocking fn `{}` not in mono_fn_decls", fn_name))?
+            .ok_or_else(|| format!("[E_BLOCKING_FN_DECL_MISSING] #thread(pool) fn `{}` not in mono_fn_decls", fn_name))?
             .clone();
 
         // Collect param C types (parallel to args).
@@ -17921,7 +17921,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // callee receives the caller's storage address). Every OTHER call
         // path (ordinary free-fn calls via `synthesize_inout_refargs`,
         // `emit_fn_forward_decl`'s own signature emission) already applies
-        // this; `#blocking fn` calls have their OWN dedicated ctx-struct
+        // this; `#thread(pool) fn` calls have their OWN dedicated ctx-struct
         // codegen path (thread-offload machinery) that independently (and,
         // until now, incompletely) recomputes param types — never learned
         // about Р10. Invisible before Plan 248 wave 3: for the old pointer-
@@ -17934,7 +17934,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // from incompatible type 'NovaValue_AtomicI64 *'" (field decl) /
         // "passing 'NovaValue_AtomicI64' to parameter of incompatible type
         // 'NovaValue_AtomicI64 *'" (the `_c->d172_a` call-through) — found
-        // via `d172_realtime_blocking_attrs.nv`'s `#blocking fn
+        // via `d172_realtime_blocking_attrs.nv`'s `#thread(pool) fn
         // d172_blk_fetch_add(mut d172_a AtomicI64, delta int)`.
         // `bool` alongside each type: is this param's ctx field an inout-ptr
         // (Р10) — needed again below when filling the field (address-of the
@@ -17943,7 +17943,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // further change needed there).
         let param_c_types: Vec<(String, bool)> = fn_decl.params.iter()
             .map(|p| {
-                let base = self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback("#blocking fn parameter type", &e))?;
+                let base = self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback("#thread(pool) fn parameter type", &e))?;
                 Ok(if Self::param_is_inout_ptr(p, &base) {
                     (format!("{}*", base), true)
                 } else {
@@ -17975,7 +17975,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         // ─── ctx instance on stack + fill args ───
         // Note: `args` has already passed through `emit_call`'s
-        // `synthesize_inout_refargs` (Р10, upstream of the `#blocking fn`
+        // `synthesize_inout_refargs` (Р10, upstream of the `#thread(pool) fn`
         // dispatch that routes here) — a `mut x T` positional arg arrives
         // pre-wrapped as `RefArg(place)`, and `self.emit_expr` on that node
         // already emits the address (`&(place)`). No further address-of
@@ -19093,7 +19093,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return Ok(());
         }
         // Plan 103.6 / Plan 113: Non-generic free functions annotated with #parks/#wakes/#realtime
-        // or #blocking are stored in mono_fn_decls so emit_call can check sync_class / blocking_attr
+        // or #thread(pool) are stored in mono_fn_decls so emit_call can check sync_class / blocking_attr
         // at call sites (E_REALTIME_NESTED_SYNC_VIA_FN / E_BLOCKING_SYNC_PARK / blocking offload).
         if (f.sync_class.is_some() || f.blocking_attr) && f.generics.is_empty() && f.receiver.is_none() && !f.is_external {
             self.mono_fn_decls.entry(f.name.clone()).or_insert_with(|| f.clone());
@@ -31607,7 +31607,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         // Plan 113 (D172): set in_realtime / in_blocking for fn bodies so enforcement
-        // checks fire correctly inside #realtime fn / #blocking fn bodies.
+        // checks fire correctly inside #realtime fn / #thread(pool) fn bodies.
         let prev_in_realtime = self.in_realtime;
         let prev_in_blocking = self.in_blocking;
         if !matches!(f.realtime_attr, crate::ast::RealtimeAttr::None) {
@@ -43948,7 +43948,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         return Err(format!(
                             "[E_BLOCKING_SYNC_PARK] \
                              function `{}` is annotated `#parks` (may park fiber) and \
-                             cannot be called inside `#blocking` context. \
+                             cannot be called inside `#thread(pool)` context. \
                              Move the call outside the blocking context.",
                             fn_name
                         ));
@@ -43957,8 +43957,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
 
-        // Plan 113 (D172): #blocking fn — wrap call in nova_blocking_offload.
-        // When a fn is annotated #blocking, any call to it is offloaded to
+        // Plan 113 (D172): #thread(pool) fn — wrap call in nova_blocking_offload.
+        // When a fn is annotated #thread(pool), any call to it is offloaded to
         // libuv threadpool (fiber parks until work completes).
         if let ExprKind::Ident(fn_name) = &func.kind {
             let is_blocking_fn = self.mono_fn_decls.get(fn_name.as_str())
@@ -44173,7 +44173,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let (code, context) = if self.in_realtime {
                                 ("E_REALTIME_SYNC_PARK", "#realtime")
                             } else {
-                                ("E_BLOCKING_SYNC_PARK", "#blocking")
+                                ("E_BLOCKING_SYNC_PARK", "#thread(pool)")
                             };
                             let (name, line, col) = self.loc_line_col_for_span_raw(func.span);
                             let path = self.peer_paths_by_id.get(&func.span.file_id)
@@ -45793,7 +45793,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         {
                                             self.warnings.borrow_mut().push(format!(
                                                 "[W_BLOCKING_NOTIFY_RISK] \
-                                                 `Condvar.{}()` in `#blocking` context may wake a fiber \
+                                                 `Condvar.{}()` in `#thread(pool)` context may wake a fiber \
                                                  on the blocking thread (M:N safety risk). \
                                                  Suggestion: use an AtomicBool flag + fence() pattern \
                                                  and notify outside the blocking context.",
@@ -45860,7 +45860,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             if is_sync_type {
                                                 return Err(format!(
                                                     "[E_BLOCKING_SYNC_PARK] \
-                                                     `{}.{}()` may park the fiber inside `#blocking` context \
+                                                     `{}.{}()` may park the fiber inside `#thread(pool)` context \
                                                      (leaf-execution only). Move the call outside the blocking context.",
                                                     recv_ty, method
                                                 ));
@@ -48948,7 +48948,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     if self.in_blocking && sync_class == Some(SyncClass::Parks) {
                                         return Err(format!(
                                             "[E_BLOCKING_SYNC_PARK] \
-                                             `{}.{}()` may park the fiber inside `#blocking` context \
+                                             `{}.{}()` may park the fiber inside `#thread(pool)` context \
                                              (leaf-execution only). Move the call outside the blocking context.",
                                             base_name, method_stripped
                                         ));

@@ -1,13 +1,13 @@
 // EXPECT_STDOUT 97
 module standalone.p279_origin_ok
 
-#owner_create(main)
+#thread(create, main)
 extern "C" fn abs(x i32) SameThread -> i32
 
-#owner_create(current)
+#thread(create, same)
 extern "C" fn toupper(x i32) SameThread -> i32
 
-#owner_use(handle)
+#thread(use, handle)
 extern "C" fn tolower(handle i32) SameThread -> i32
 
 fn relay(x i32) -> i32 => x

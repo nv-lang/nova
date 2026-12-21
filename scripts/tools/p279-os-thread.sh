@@ -18,7 +18,7 @@ sed -e 's/module standalone.p279_os_thread/module probe/' \
     "$src/p279_os_thread.nv" >"$work/probe.nv"
 cat >>"$work/probe.nv" <<'NV'
 
-#os_thread
+#thread(new)
 fn identify() -> i32 => gettid()
 NV
 sed -e 's/module standalone.p279_oscancel/module cancel/' \
@@ -28,7 +28,7 @@ sed -e 's/module standalone.p279_oscancel/module cancel/' \
     "$src/p279_oscancel.nv" >"$work/cancel.nv"
 # Remove only the final identity entry's attribute.
 sed 's/module probe/module mutant/' "$work/probe.nv" | \
-    sed '/^#os_thread$/{N;s/^#os_thread\nfn identify()/fn identify()/;}' >"$work/mutant.nv"
+    sed '/^#thread(new)$/{N;s/^#thread(new)\nfn identify()/fn identify()/;}' >"$work/mutant.nv"
 for name in probe cancel mutant; do
     "$nova" build --strict-effects "$work/$name.nv" -o "$work/$name"
 done

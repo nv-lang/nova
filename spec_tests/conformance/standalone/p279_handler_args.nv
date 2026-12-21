@@ -5,7 +5,7 @@ type Counter effect {
     fn add(x int, y int) -> int
 }
 
-#os_thread
+#thread(new)
 fn work() Counter -> int => Counter.add(19, 20)
 
 fn relay() Counter -> int => work()

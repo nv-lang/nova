@@ -6,7 +6,7 @@ module standalone.p2500_default_osthread
 fn pinned2500() SameThread -> () {}
 fn clean2500() -> () {}
 
-#os_thread
+#thread(new)
 fn job2500(task fn() -> () = pinned2500) -> () { task() }
 
 fn main() Io -> () {

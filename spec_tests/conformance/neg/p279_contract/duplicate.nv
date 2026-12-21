@@ -2,6 +2,6 @@
 module p279_contract.duplicate
 
 // nova:expect E_OWNER_CONTRACT -- invalid owner declaration
-#owner_use(handle)
-#owner_create(current)
+#thread(use, handle)
+#thread(create, same)
 extern "C" fn take(handle int) SameThread -> int
