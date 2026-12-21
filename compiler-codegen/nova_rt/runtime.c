@@ -999,6 +999,118 @@ static __thread int _current_worker_id = -1;
  * across a yield: it never enters runnext, a worker ring or global overflow.
  * The registry guards only publication of the doorbell. A ticket contains
  * no dereferenceable reference to a coroutine, a loop or a suspended frame. */
+/* D518. A GC-visible node owns each dynamic value until the owning
+ * thread finishes. Register after successful construction so dependencies
+ * are destroyed in reverse construction order, including nested init. */
+typedef struct NovaThreadValue {
+    struct NovaThreadValue *next;
+    const void *key;
+    void *value;
+    NovaSlotFn cleanup;
+    bool closing;
+} NovaThreadValue;
+#ifdef _MSC_VER
+static __declspec(thread) NovaThreadValue *thread_values, *thread_initializing;
+#else
+static __thread NovaThreadValue *thread_values, *thread_initializing;
+#endif
+
+/* libuv owns the blocking workers. Their lifetime spans many offloads.
+ * Install one destructor per physical thread, never one per work item. */
+static uv_once_t pool_slot_once = UV_ONCE_INIT;
+static nova_atomic_bool pool_slots_used;
+#ifdef _WIN32
+static DWORD pool_slot_key;
+static VOID CALLBACK pool_slot_close(PVOID value) {
+#else
+static pthread_key_t pool_slot_key;
+static void pool_slot_close(void *value) {
+#endif
+    if (!value) return;
+    nova_thread_slots_close();
+    nova_gc_unregister_my_thread();
+}
+
+static void pool_slot_init(void) {
+#ifdef _WIN32
+    pool_slot_key = FlsAlloc(pool_slot_close);
+    if (pool_slot_key == FLS_OUT_OF_INDEXES) abort();
+#else
+    if (pthread_key_create(&pool_slot_key, pool_slot_close)) abort();
+#endif
+}
+
+void nova_pool_slot_enter(void) {
+    uv_once(&pool_slot_once, pool_slot_init);
+#ifdef _WIN32
+    if (FlsGetValue(pool_slot_key)) return;
+    if (!FlsSetValue(pool_slot_key, &pool_slot_key)) abort();
+#else
+    if (pthread_getspecific(pool_slot_key)) return;
+    if (pthread_setspecific(pool_slot_key, &pool_slot_key)) abort();
+#endif
+    (void)nova_gc_register_my_thread();
+    nova_abool_store(&pool_slots_used, true);
+}
+
+void nova_pool_slots_shutdown(void) {
+    if (!nova_abool_load(&pool_slots_used)) return;
+    uv_library_shutdown();
+#ifdef _WIN32
+    FlsFree(pool_slot_key);
+#else
+    pthread_key_delete(pool_slot_key);
+#endif
+}
+
+void nova_thread_slot_register(void *value, NovaSlotFn cleanup) {
+    NovaThreadValue *node = nova_alloc_uncollectable(sizeof(*node));
+    *node = (NovaThreadValue){thread_values, NULL, value, cleanup, false};
+    thread_values = node;
+}
+
+void *nova_thread_slot(const void *key, size_t size, NovaSlotFn init, NovaSlotFn cleanup) {
+    for (NovaThreadValue *p = thread_values; p; p = p->next) {
+        if (p->key != key) continue;
+        if (p->closing) NOVA_THROW("recursive thread slot cleanup");
+        return p->value;
+    }
+    for (NovaThreadValue *p = thread_initializing; p; p = p->next)
+        if (p->key == key) NOVA_THROW("recursive thread slot initialization");
+    NovaThreadValue *node = nova_alloc_uncollectable(sizeof(*node));
+    *node = (NovaThreadValue){thread_initializing, key, nova_alloc_uncollectable(size), cleanup, false};
+    thread_initializing = node;
+    NovaFailFrame failure;
+    nova_fail_push(&failure);
+    if (setjmp(failure.jmp)) {
+        nova_fail_pop();
+        thread_initializing = node->next;
+        nova_free_uncollectable(node->value);
+        nova_free_uncollectable(node);
+        nova_rethrow_with_suppressed(&failure);
+        abort();
+    }
+    init(node->value);
+    nova_fail_pop();
+    thread_initializing = node->next;
+    node->next = thread_values;
+    thread_values = node;
+    return node->value;
+}
+
+void nova_thread_slots_close(void) {
+    while (thread_values) {
+        NovaThreadValue *node = thread_values;
+        node->closing = true;
+        if (node->cleanup) node->cleanup(node->value);
+        NovaThreadValue **link = &thread_values;
+        while (*link != node) link = &(*link)->next;
+        *link = node->next;
+        if (node->key) nova_free_uncollectable(node->value);
+        nova_free_uncollectable(node);
+    }
+}
+
 typedef struct NovaOwnerWait {
     struct NovaOwnerWait *next;
     uint64_t id;
@@ -1273,6 +1385,15 @@ void nova_pin_current(bool constructing) {
     uv_mutex_unlock(&owner_mu);
 }
 
+NovaFailFrame *nova_pin_begin(void) {
+    nova_pin_current(true);
+    if (_current_worker_id < 0 || !_nova_fail_top || !owner_find_pin(mco_running()))
+        return NULL;
+    _nova_fail_top->rollback_pin = nova_pin_cleaned;
+    ++_nova_fail_top->pending_pins;
+    return _nova_fail_top;
+}
+
 static void owner_release_pin(mco_coro *co, NovaSpawnCtxBase *base) {
     if (!nova_owner_generation(base)) return;
     nova_owner_assert_current(nova_owner_generation(base));
@@ -1424,6 +1545,7 @@ static void dedicated_run(void *arg) {
     nova_fiber_spawn_into(&q, dedicated_entry, call);
     nova_supervised_run_cancel(&q, call->token);
     owner_drain();
+    nova_thread_slots_close();
     nova_owner_leave();
     uv_run(&loop, UV_RUN_DEFAULT);
     if (uv_loop_close(&loop)) abort();
@@ -2454,6 +2576,7 @@ static void _worker_main(void* arg) {
      * and its TLS are alive. nova_runtime_shutdown runs this worker's loop
      * once more after the join; a timer handle left in the dead TLS block
      * made that run read freed memory (fibers.h, _nova_idledump_thread_exit). */
+    nova_thread_slots_close();
     if (local_owner.generation) nova_owner_leave();
     _nova_idledump_thread_exit();
     /* Plan 44.7: worker thread exiting — its preempt_flag (in NovaWorker,

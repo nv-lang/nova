@@ -6986,25 +6986,6 @@ fn thread_policy(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> Option<boo
     thread_type(types.get(named_base(ty)?)?)
 }
 
-// Static TLS templates cannot contain GC pointers. Check the complete
-// declaration, not merely the subset of fields supplied by a literal.
-fn tls_template(binding: &crate::ast::LetDecl, types: &HashMap<String, &TypeDecl>) -> bool {
-    let scalar = |e: &Expr| matches!(e.kind, ExprKind::IntLit(_) | ExprKind::FloatLit(_)
-        | ExprKind::BoolLit(_) | ExprKind::CharLit(_));
-    if scalar(&binding.value) { return true; }
-    let ExprKind::RecordLit { type_name, fields, .. } = &binding.value.kind else { return false };
-    let name = binding.ty.as_ref().and_then(named_base)
-        .or_else(|| type_name.as_ref()?.last().map(String::as_str));
-    let Some(td) = name.and_then(|n| types.get(n)) else { return false };
-    let TypeDeclKind::Record(schema) = &td.kind else { return false };
-    td.allocation == crate::ast::AllocKind::Value && thread_type(td) != Some(true)
-        && schema.len() == fields.len()
-        && schema.iter().all(|field| matches!(named_base(&field.ty),
-            Some("int" | "i8" | "i16" | "i32" | "i64" | "uint" | "u8" | "u16" | "u32"
-                 | "u64" | "f32" | "f64" | "bool" | "byte" | "char")))
-        && fields.iter().all(|f| !f.is_spread && f.value.as_ref().is_some_and(|e| scalar(e)))
-}
-
 /// Plan 279: the independent D493 markers of one module. Unconditional
 /// (plan 279 П29: the rollout switch is gone).
 pub fn check_exclusive(
@@ -7032,9 +7013,10 @@ pub fn check_exclusive(
         match storage {
             crate::ast::ThreadStorage::Main => { main_slots.insert(name.as_str()); }
             crate::ast::ThreadStorage::Local => {
-                if !tls_template(binding, &type_decls) {
+                let inferred = resolved_type_named_ref(resolved_types.get(&binding.value.id));
+                if binding.ty.as_ref().or(inferred.as_ref()).and_then(|ty| thread_policy(ty, &type_decls)) == Some(true) {
                     errors.push(crate::diag::Diagnostic::new(
-                        "[E_THREAD_STORAGE] thread-local storage requires a scalar or a value record of scalar literals without main affinity",
+                        "[E_THREAD_STORAGE] a main-thread resource cannot be replicated in thread-local storage (D518)",
                         binding.span));
                 }
             }

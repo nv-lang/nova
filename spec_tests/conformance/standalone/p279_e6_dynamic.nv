@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_dynamic
+
+#thread(same)
+type E6Dynamic { ro id int }
+
+fn initial_number() -> int => 21
+
+#thread(local)
+mut e6_dynamic E6Dynamic = { id: initial_number() }
+
+#thread(new)
+fn read_other() -> int => e6_dynamic.id
+
+fn main() Io -> () {
+    print("${e6_dynamic.id + read_other()}")
+}

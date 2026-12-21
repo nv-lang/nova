@@ -155,6 +155,19 @@ static void sample_yields(const char *phase) {
             phase, start_tid, threads, (unsigned long long)latency, moved);
     if (!strcmp(phase, "pinned")) assert(moved == 0);
 }
+static void fail_constructor(void) {
+    NovaFailFrame frame;
+    nova_fail_push(&frame);
+    if (!setjmp(frame.jmp)) {
+        NovaFailFrame *guard = nova_pin_begin();
+        assert(guard == &frame);
+        NOVA_THROW("constructor failed");
+        abort();
+    }
+    nova_fail_pop();
+    assert(!frame.pending_pins);
+}
+
 static void pinned_worker(mco_coro *co) {
     NovaSpawnCtxBase *ctx = mco_get_user_data(co);
     _nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, co);
@@ -165,9 +178,16 @@ static void pinned_worker(mco_coro *co) {
     sample_yields("before");
     long tid = syscall(SYS_gettid);
     assert(tid != origin && !nova_owner_generation(ctx));
-    nova_pin_current(true);
+    fail_constructor();
+    assert(!nova_owner_generation(ctx));
+    NovaFailFrame stable;
+    nova_fail_push(&stable);
+    nova_pin_commit(nova_pin_begin());
+    nova_fail_pop();
     int generation = nova_owner_generation(ctx);
     assert(generation > 0);
+    fail_constructor();
+    assert(nova_owner_generation(ctx) == generation);
     nova_pin_current(true);
     sample_yields("pinned");
     nova_aint_inc(&entered);
@@ -202,6 +222,37 @@ static void probe_pins(void) {
     assert(nova_aint_load(&finished) == 2);
 }
 
+static char outer_key, inner_key;
+static int attempts, close_order;
+static void slot_drop(void *ptr) {
+    close_order = close_order * 10 + *(int *)ptr;
+}
+static void init_inner(void *value) { *(int *)value = 2; }
+static void init_outer(void *value) {
+    if (!attempts++)
+        (void)nova_thread_slot(&outer_key, sizeof(int), init_outer, slot_drop);
+    int *inner = nova_thread_slot(&inner_key, sizeof(int), init_inner, slot_drop);
+    assert(*inner == 2);
+    *(int *)value = 1;
+}
+
+static void probe_slots(void) {
+    NovaFailFrame frame;
+    nova_fail_push(&frame);
+    if (!setjmp(frame.jmp)) {
+        (void)nova_thread_slot(&outer_key, sizeof(int), init_outer, slot_drop);
+        abort();
+    }
+    nova_fail_pop();
+    assert(attempts == 1 && !close_order);
+    int *a = nova_thread_slot(&outer_key, sizeof(int), init_outer, slot_drop);
+    int *b = nova_thread_slot(&outer_key, sizeof(int), init_outer, slot_drop);
+    assert(a == b && *a == 1 && attempts == 2);
+    nova_thread_slots_close();
+    nova_thread_slots_close();
+    assert(close_order == 12);
+}
+
 static void owner_test(void) {
     origin = owner_tid = syscall(SYS_gettid);
     run_probe(true);
@@ -211,6 +262,7 @@ static void owner_test(void) {
     assert(!uv_thread_join(&th));
     assert(visits == 4 && cancels == 4);
     probe_pins();
+    probe_slots();
     fprintf(stderr,"main=%ld owner=%ld visits=%d\n",origin,owner_tid,visits);
 }
 static void register_effects(void) {}

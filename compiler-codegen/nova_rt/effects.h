@@ -106,6 +106,11 @@ typedef struct NovaFailFrame {
        reads it. Zeroed by nova_fail_push. */
     int fail_arm_ran;
     int dispatch_boundary; /* Finish a decision or leave a timed body before dispatching to an outer Fail. */
+    /* D517. Volatile because a failed initializer crosses setjmp.
+     * The callback keeps standalone effect-only consumers independent
+     * of the scheduler. Successful construction removes its own guard. */
+    volatile size_t pending_pins;
+    void (*volatile rollback_pin)(void);
 } NovaFailFrame;
 
 /* Registry 221.1 №2065 (D65 rule 2): defined with the handler stack, below
@@ -159,6 +164,8 @@ static inline NOVA_NOINLINE NovaFailFrame** nova_fail_top_slot(void) {
 #define _nova_fail_top (*nova_fail_top_slot())
 
 static inline void nova_fail_push(NovaFailFrame* f) {
+    f->pending_pins = 0;
+    f->rollback_pin = NULL;
     f->is_cleanup = 0;  /* Plan 173 Ф.4 #6: default; codegen marks cleanup frames */
     /* 173.4 Ф.2(а): ЦЕПОЧКА ОБЯЗАНА НАЧИНАТЬСЯ ПУСТОЙ. Кадр приходит со стека
      * (кодоген эмитит голое `NovaFailFrame _ff;`), а читатели поля появились:
@@ -208,7 +215,13 @@ static inline int nova_in_cleanup_unwind(void) {
 }
 
 static inline void nova_fail_pop(void) {
-    if (_nova_fail_top) _nova_fail_top = _nova_fail_top->prev;
+    NovaFailFrame *f = _nova_fail_top;
+    if (!f) return;
+    _nova_fail_top = f->prev;
+    while (f->pending_pins) {
+        --f->pending_pins;
+        f->rollback_pin();
+    }
 }
 
 /* ──────────────────────────────────────────────────────────────────

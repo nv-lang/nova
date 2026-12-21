@@ -2499,6 +2499,16 @@ void nova_owner_leave(void);
 int nova_owner_reserve(bool main_thread);
 void nova_pin_current(bool constructing);
 void nova_pin_cleaned(void);
+NovaFailFrame *nova_pin_begin(void);
+static inline void nova_pin_commit(NovaFailFrame *frame) {
+    if (frame) --frame->pending_pins;
+}
+typedef void (*NovaSlotFn)(void *);
+void *nova_thread_slot(const void *key, size_t size, NovaSlotFn init, NovaSlotFn cleanup);
+void nova_thread_slot_register(void *value, NovaSlotFn cleanup);
+void nova_thread_slots_close(void);
+void nova_pool_slot_enter(void);
+void nova_pool_slots_shutdown(void);
 void nova_owner_ready(int generation, mco_coro *co);
 void nova_owner_pump(void);
 bool nova_owner_in_step(void);
@@ -5893,6 +5903,7 @@ typedef struct NovaBlockingState {
 /* Выполняется на потоке libuv threadpool. НЕ Boehm-registered, НЕ fiber.
  * V1: `fn` обязан быть leaf (см. контракт выше). */
 static void _nova_blocking_work_cb(uv_work_t* req) {
+    nova_pool_slot_enter();
     NovaBlockingState* st = (NovaBlockingState*)req->data;
     st->fn(st->arg);
 }

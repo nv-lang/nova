@@ -1752,6 +1752,7 @@ pub struct CEmitter {
     /// concurrent initializer can race. (name, init-body C statements, free
     /// identifiers referenced by the initializer — used for the dependency
     /// topo-sort, filtered down to other lazy-const names at finalize time).
+    thread_slot_impls: String,
     pending_const_inits: Vec<(String, String, Vec<String>)>,
     /// Plan 14 Ф.4: fn-typed поля record'ов — `(record_name, field_name)
     /// → (param_c_tys, ret_c_ty)`. Заполняется при `emit_type_decl`
@@ -3270,6 +3271,7 @@ impl CEmitter {
             emitted_fn_thunks: HashSet::new(),
             expected_fail_payload: None,
             lazy_consts: HashSet::new(), pending_assoc_consts: Vec::new(), local_frames: Vec::new(), capture_scope: Default::default(), returned_leaves: HashSet::new(), record_lit_transfers: Vec::new(), discard_id: None, lazy_const_syms: HashSet::new(), module_value_tys: HashMap::new(),
+            thread_slot_impls: String::new(),
             pending_const_inits: Vec::new(),
             record_field_fn_sigs: HashMap::new(),
             trailing_block_counter: 0,
@@ -10036,23 +10038,8 @@ impl CEmitter {
             if let Some(units) = &mut self.program_units {
                 units.mark_private(format!("_nova_const_{c_name}_value"));
             }
-            if matches!(l.thread_storage, Some(ThreadStorage::Local)) {
-                // The OS copies the static template into every thread's TLS.
-                // Never run a process-wide initializer for a thread slot.
-                self.lazy_consts.insert(key.clone());
-                self.lazy_const_syms.insert(c_name.clone());
-                self.note_module_value(key, &ty_c);
-                let init = match &l.value.kind {
-                    ExprKind::RecordLit { type_name, fields, .. } =>
-                        self.emit_const_record_lit(type_name.as_deref(), fields, Some(&ty_c))?,
-                    _ => self.emit_expr(&l.value)?,
-                };
-                let storage = self.top_level_storage();
-                self.line("#ifdef _MSC_VER");
-                self.line(&format!("{storage}__declspec(thread) {ty_c} _nova_const_{c_name}_value = {init};"));
-                self.line("#else");
-                self.line(&format!("{storage}__thread {ty_c} _nova_const_{c_name}_value = {init};"));
-                self.line("#endif");
+            if let Some(mode) = &l.thread_storage {
+                self.emit_thread_storage(key, &c_name, &ty_c, &l.value, mode)?;
             } else {
                 self.emit_lazy_const(key, &c_name, &ty_c, &l.value)?;
             }
@@ -10344,6 +10331,7 @@ impl CEmitter {
         // ONE topo-sorted `nova_consts_init()`, emitted textually right
         // before `main()` (which `emit_main_wrapper` emits next, and whose
         // body calls it via the `/*__CONSTS_INIT_CALL__*/` marker below).
+        self.out.push_str(&self.thread_slot_impls);
         let consts_init_fn = self.render_consts_init_fn();
         self.out.push_str(&consts_init_fn);
 
@@ -11654,6 +11642,63 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let key = (file_id, r.to_owned());
         self.private_const_c_names.get(&key).or_else(|| self.const_owners.by_file.get(&key))
             .cloned().unwrap_or(key.1)
+    }
+
+    fn emit_thread_storage(&mut self, name: &str, symbol: &str, ty: &str,
+                           value: &Expr, mode: &ThreadStorage) -> Result<(), String> {
+        let storage = self.top_level_storage();
+        let slot = format!("_nova_const_{symbol}_value");
+        let record = self.auto_cleanup_type_name(ty);
+        let cleanup = if self.consume_cleanup_declared_types.contains(&record) {
+            let callback = format!("_nova_drop_{symbol}");
+            let receiver = if ty.starts_with("NovaValue_") {
+                format!("({ty}*)ptr")
+            } else {
+                format!("*({ty}*)ptr")
+            };
+            let _ = writeln!(self.thread_slot_impls,
+                "{storage}void {callback}(void *ptr) {{ Nova_{record}_consume_cleanup({receiver}, nova_make_ScopeOutcome_Success()); }}");
+            callback
+        } else {
+            "NULL".to_string()
+        };
+        if matches!(mode, ThreadStorage::Main) {
+            self.emit_lazy_const(name, symbol, ty, value)?;
+            if cleanup != "NULL" {
+                let (_, body, _) = self.pending_const_inits.last_mut().unwrap();
+                let _ = writeln!(body, "    nova_thread_slot_register(&{slot}, {cleanup});");
+            }
+            return Ok(());
+        }
+        self.lazy_consts.insert(name.to_owned());
+        self.lazy_const_syms.insert(symbol.to_owned());
+        self.note_module_value(name, ty);
+        if matches!(value.kind, ExprKind::IntLit(_) | ExprKind::BoolLit(_) |
+                                ExprKind::FloatLit(_) | ExprKind::CharLit(_)) {
+            let init = self.emit_expr(value)?;
+            self.line("#ifdef _MSC_VER");
+            self.line(&format!("{storage}__declspec(thread) {ty} {slot} = {init};"));
+            self.line("#else");
+            self.line(&format!("{storage}__thread {ty} {slot} = {init};"));
+            self.line("#endif");
+            return Ok(());
+        }
+
+        let get = format!("_nova_get_{symbol}");
+        let init = format!("_nova_init_{symbol}");
+        self.line(&format!("{storage}{ty} *{get}(void);"));
+        self.line(&format!("#define {slot} (*{get}())"));
+        let saved_out = std::mem::take(&mut self.out);
+        let saved_expected = self.expected_record_type.clone();
+        self.expected_record_type = Self::debt_struct_name_from_c_type(ty);
+        let expr = self.emit_expr_with_target_type(value, ty)?;
+        self.expected_record_type = saved_expected;
+        let body = std::mem::replace(&mut self.out, saved_out);
+        let _ = writeln!(self.thread_slot_impls,
+            "{storage}void {init}(void *ptr) {{\n{body}    *({ty}*)ptr = {expr};\n}}");
+        let _ = writeln!(self.thread_slot_impls,
+            "{storage}{ty} *{get}(void) {{ static char key; return ({ty}*)nova_thread_slot(&key, sizeof({ty}), {init}, {cleanup}); }}");
+        Ok(())
     }
 
     pub(crate) fn emit_lazy_const(&mut self, name: &str, c_name: &str, ty_c: &str, value: &Expr) -> Result<(), String> {
@@ -17805,6 +17850,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         if has_result {
             let _ = writeln!(self.lambda_forward_decls, "    {} _nova_result;", result_ty);
+        } else if captures.is_empty() {
+            self.lambda_forward_decls.push_str("    unsigned char _nova_empty;\n");
         }
         let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
@@ -18025,6 +18072,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         if has_result {
             let _ = writeln!(self.lambda_forward_decls, "    {} _nova_result;", result_ty);
+        } else if param_c_types.is_empty() {
+            self.lambda_forward_decls.push_str("    unsigned char _nova_empty;\n");
         }
         let _ = writeln!(self.lambda_forward_decls, "}} {};", ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
@@ -32546,6 +32595,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`nova_runtime_drain_orphans` returns immediately when `!_nova_
         // orphan_scope_inited`).
         self.line("nova_runtime_drain_orphans();");
+        self.line("nova_thread_slots_close();");
         self.line("nova_owner_leave();");
         // Plan 83.4.5.7 Ф.4 (2026-05-23): explicit runtime.shutdown ДО
         // evloop.close. Под armed M:N worker'ы могут быть ещё активны после
@@ -32562,6 +32612,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Закрывает active handles, drain pending callbacks. Под stub'ом —
         // no-op.
         self.line("nova_evloop_close();");
+        self.line("nova_pool_slots_shutdown();");
         self.line("nova_gc_shutdown();");
         self.line("return 0;");
         self.indent -= 1;
@@ -38231,6 +38282,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // literal being built completes.
         // Operand ordering can replace this expression and re-enter
         // emit_expr. Acquire only for the final constructor, exactly once.
+        let mut constructor_guard = None;
         if !self.same_thread_types.is_empty() {
             let needs_pin = match (&expr.kind, self.resolved_types.get(&expr.id)) {
                 (ExprKind::RecordLit { type_name: Some(path), .. }, _) =>
@@ -38241,7 +38293,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             };
             if needs_pin {
                 if matches!(expr.kind, ExprKind::RecordLit { .. }) {
-                    self.line("nova_pin_current(true);");
+                    let guard = self.fresh_tmp_named("pin_guard");
+                    self.line(&format!("NovaFailFrame *{guard} = nova_pin_begin();"));
+                    constructor_guard = Some(guard);
                 } else {
                     self.line("nova_pin_current(false);");
                 }
@@ -38264,6 +38318,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Some(rewritten) => self.emit_expr_inner(&rewritten),
             None => self.emit_expr_inner(expr),
         }?;
+        if let Some(guard) = constructor_guard {
+            self.line(&format!("nova_pin_commit({guard});"));
+        }
         if transferred { self.disarm_returned_value(expr, false); }
         // D500: both compound literals live in the enclosing C block.
         // Keep the producer inline so conditional execution is preserved.
