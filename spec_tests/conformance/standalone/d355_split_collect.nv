@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT first
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT second
+// EXPECT_STDOUT third
+// EXPECT_STDOUT 2
+
+module standalone.d355_split_collect
+
+// D355: Next[str] supplies the element type even without an expected Vec.
+// Reading once before collecting distinguishes the iterator from its source.
+fn main() Io -> () {
+    mut words = "first second third".split(" ")
+    match words.next() {
+        Some(word) => println(word)
+        None => println("missing")
+    }
+    ro rest = words.collect()
+    println(rest.len())
+    println(rest[0])
+    println(rest[1])
+    ro pair []str = "left right".split(" ").collect()
+    println(pair.len())
+}
