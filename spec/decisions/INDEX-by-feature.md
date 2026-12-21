@@ -93,7 +93,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D47](07-modules.md#current-d47) | — | [D5](07-modules.md#current-d5) |
 | [D78](07-modules.md#current-d78) | [D420](09-tooling.md#current-d420) | — |
 | [D99](07-modules.md#current-d99) | — | — |
-| [D184](03-syntax.md#current-d184) | — | — |
+| [D184](03-syntax.md#current-d184) | [D518](08-runtime.md#current-d518) | — |
 | [D200](02-types.md#current-d200) | — | — |
 | [D220](02-types.md#current-d220) | — | — |
 | [D281](02-types.md#current-d281) | — | — |
@@ -128,7 +128,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D432](02-types.md#current-d432) | — | [D131](05-memory.md#current-d131), [D133](02-types.md#current-d133), [D180](05-memory.md#current-d180), [D314](03-syntax.md#current-d314) |
 | [D468](08-runtime.md#current-d468) | — | — |
 | [D473](08-runtime.md#current-d473) | [D488](02-types.md#current-d488) | — |
-| [D518](08-runtime.md#current-d518) | — | — |
+| [D518](08-runtime.md#current-d518) | — | [D184](03-syntax.md#current-d184) |
 
 ## syntax
 

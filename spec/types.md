@@ -13,6 +13,8 @@ applies to parameters, fields and bindings. In a record literal,
 a colon separates a field name from its value, as in `id: 1`.
 [D184](decisions/03-syntax.md#current-d184)
 
+Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage.
+
 Local `ro` and `mut` declarations require `=` and an initializer
 (`E_BINDING_REQUIRES_INIT`). Omit the type to infer it. In destructuring,
 the leading mode applies to names without their own modifier. In

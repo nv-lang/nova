@@ -1422,6 +1422,8 @@ The program prints one line.
 See [Modules](modules.md) for declaration visibility, `priv` scopes,
 and initialization of module values. [D184](decisions/03-syntax.md#current-d184)
 
+Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage.
+
 A property's read and write methods can share a name.
 A reader `@name()` takes no arguments. A writer
 `mut @name(v str) -> @` takes one argument and returns the mutable

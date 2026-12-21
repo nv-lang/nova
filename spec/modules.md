@@ -176,7 +176,7 @@ A type has no mutable static fields or static initializer. Associate
 module values with a type using `const Box.NAME` or `ro Box.NAME`
 under D184. Use an effect handler for shared mutable state.
 
-At module scope, `mut` and `consume` bindings are invalid. They raise
+Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage. Other module-level `mut` bindings and all module-level `consume` bindings are invalid. They raise
 `E_MUT_AT_MODULE_LEVEL` and `E_CONSUME_AT_MODULE_LEVEL`, respectively.
 
 Module-level `ro NAME` and `ro Type.NAME` bindings are evaluated once
