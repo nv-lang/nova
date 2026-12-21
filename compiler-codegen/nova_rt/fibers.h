@@ -2498,6 +2498,7 @@ void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
 void nova_owner_leave(void);
 int nova_owner_reserve(bool main_thread);
 void nova_owner_pump(void);
+bool nova_owner_in_step(void);
 void nova_placed_call(int target, void (*body)(void *), void *args);
 void nova_os_thread_call(void (*body)(void *), void *args);
 void nova_owner_assert_current(int generation);
@@ -4907,7 +4908,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * pump_scope polls with UV_RUN_NOWAIT + uv_sleep(1) (1ms); no
              * broadcast needed — outer loop re-checks pending_remote. */
             /* Let the inline resumer progress before waiting on children. */
-            if (nova_fiber_has_resumer()) {
+            if (nova_fiber_has_resumer() || nova_owner_in_step()) {
                 nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
@@ -4923,7 +4924,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
         int parked = nova_sched_count_parked(q);
         if (parked > 0 && parked == alive) {
             /* The local-parked wait must also let an inline resumer progress. */
-            if (nova_fiber_has_resumer()) {
+            if (nova_fiber_has_resumer() || nova_owner_in_step()) {
                 nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }

@@ -1237,6 +1237,10 @@ static void owner_submit(int target, NovaDedicatedCall *call) {
 
 /* Only the physical owner touches active queues. Never hold owner_mu
  * across user code or a cancellation callback. */
+bool nova_owner_in_step(void) {
+    return local_owner.pumping && mco_running() != NULL;
+}
+
 void nova_owner_pump(void) {
     NovaOwnerSlot *slot = &local_owner;
     if (!slot->generation || slot->pumping || nova_fiber_has_resumer()) return;
@@ -1261,8 +1265,15 @@ void nova_owner_pump(void) {
     while (*link) {
         NovaPlacement *req = *link;
         NovaFiberQueue *q = &req->q;
-        if (nova_supervised_step(q) || nova_aint_load(&q->pending_remote) ||
-            nova_aint_load(&q->pending_sweeps)) {
+        int alive = nova_supervised_step(q);
+        if (alive > nova_sched_count_parked(q)) {
+            // Cooperative yield, including a nested join. No outside event
+            // will wake a runnable child when the driver goes back to sleep.
+            if (slot->worker) _worker_wake_send(slot->worker);
+            else if (slot->bell) nova_wake_signal(slot->bell);
+            else nova_runtime_signal_main();
+        }
+        if (alive || nova_aint_load(&q->pending_remote) || nova_aint_load(&q->pending_sweeps)) {
             link = &req->next;
             continue;
         }

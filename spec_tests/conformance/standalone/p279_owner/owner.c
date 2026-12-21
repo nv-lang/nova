@@ -60,6 +60,12 @@ static void probe_entry(mco_coro *co) {
         assert(previous.generation != first.generation);
         assert(!nova_owner_notify(previous));
     }
+    NovaOwnerTicket overlapping = nova_owner_arm(id);
+    assert(nova_owner_notify(first));
+    assert(nova_owner_notify(overlapping));
+    nova_owner_disarm(overlapping);
+    assert(!nova_owner_notify(overlapping));
+    assert(nova_owner_notify(first));
     previous = first;
     nova_owner_disarm(first);
     assert(!nova_owner_notify(first));
