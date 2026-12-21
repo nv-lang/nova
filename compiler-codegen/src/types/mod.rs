@@ -32497,8 +32497,11 @@ impl<'a> TypeCheckCtx<'a> {
                     return Some(peeled.clone());
                 }
                 let a = arity?;
-                let cands: Vec<&&FnDecl> =
-                    many.iter().filter(|f| f.params.len() == a).collect();
+                // #2638: omitted defaults must not erase the inferred return
+                // type of an overloaded method before checking its consumer.
+                let cands: Vec<&&FnDecl> = many.iter().filter(|f| {
+                    f.params.get(a..).is_some_and(|rest| rest.iter().all(|p| p.default.is_some()))
+                }).collect();
                 // Registry 221.1 #1336: a D84 MODE pair (`fn Option[Result[T, E]]
                 // @tp()` / `fn Option[Result[T consume, E consume]] consume @tp()`,
                 // or `@put(v T)` / `@put(consume v T)`) has the same arity and
