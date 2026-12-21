@@ -25787,7 +25787,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .collect();
         for (field_ty, arg) in field_types.iter().zip(args.iter()) {
             let arg_c = self.infer_expr_c_type(arg.expr());
-            self.infer_type_param_binding(field_ty, &arg_c, &mut subst);
+            // #2636: a fluent method returns an address for chaining, but
+            // a constructor specializes on the record stored in its payload.
+            let payload_c = arg_c.strip_suffix('*')
+                .filter(|ty| self.is_fluent_value_ptr_for_target(arg.expr(), ty))
+                .unwrap_or(&arg_c);
+            self.infer_type_param_binding(field_ty, payload_c, &mut subst);
         }
         self.checker_mono_subst(parent_type, variant_name, args.len(), call_id, &mut subst); // №2599
         // 4b. Item 8 (crew-harness `enum_str_payload`): a MIXED generic sum
@@ -44108,7 +44113,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
 
-        let mut value_sum_fields = Vec::new();
+        let mut ctor_fields = Vec::new();
+        let mut is_value_sum_ctor = false;
         let mut mono_payload_targets: Vec<Option<String>> = Vec::new();
         // The constructor and its payload share one owner lookup. A second
         // lookup by variant name can choose a different module (#2599).
@@ -44216,9 +44222,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         format!("nova_make_{}_{}", mangled, name)
                     } else {
                         erased_variant_payload = self.is_generic(&type_name);
-                        if self.value_sum_names.contains(&type_name) {
-                            value_sum_fields = fields;
-                        }
+                        is_value_sum_ctor = self.value_sum_names.contains(&type_name);
+                        ctor_fields = fields;
                         format!("nova_make_{}_{}", type_name, name)
                     }
                 } else {
@@ -51017,7 +51022,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else if let Some(Some(target)) = mono_payload_targets.get(arg_idx) {
                 self.emit_ctor_payload(a.expr(), target)?
             } else {
-                self.emit_sum_payload_argument(a.expr(), value_sum_fields.get(arg_idx).map(String::as_str))?
+                let target = ctor_fields.get(arg_idx).filter(|_| is_value_sum_ctor);
+                self.emit_sum_payload_argument(a.expr(), target.map(String::as_str))?
             };
             // Plan 72 P3-B: protocol-typed-parameter argument boxing is now
             // handled by the unified pre-pass at emit_call's start (covers free
@@ -51048,8 +51054,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 } else {
                     self.pending_option_inner_type = Some(format!("{}*", arg_ty));
                 }
-            } else if callee_param_c
+            } else if mono_payload_targets
                 .get(arg_idx)
+                .and_then(Option::as_ref)
+                // #2636: even a heap-allocated sum can take a value record
+                // by value. Use the selected constructor's payload signature.
+                .or_else(|| ctor_fields.get(arg_idx))
+                .or_else(|| callee_param_c.get(arg_idx))
                 .map(|pt| self.is_fluent_value_ptr_for_target(a.expr(), pt))
                 .unwrap_or(false)
             {
