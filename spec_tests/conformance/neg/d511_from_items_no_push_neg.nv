@@ -9,7 +9,7 @@
 module neg.d511_from_items_no_push_neg
 
 #from_items
-type Box { items []int }
+type Box { items []int } // nova:expect E_FROM_ITEMS_NO_PUSH -- invalid #from_items no push
 
 fn Box.new(cap int = 0) -> Box => { items: Vec[int].new(cap: cap) }
 

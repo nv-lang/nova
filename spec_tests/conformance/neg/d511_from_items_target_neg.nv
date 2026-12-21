@@ -7,6 +7,6 @@
 module neg.d511_from_items_target_neg
 
 #from_items
-type Choice enum First | Second(int)
+type Choice enum First | Second(int) // nova:expect E_FROM_ITEMS_TARGET -- invalid #from_items target
 
 fn main() Io -> () {}

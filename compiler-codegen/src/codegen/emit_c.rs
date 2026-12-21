@@ -6958,7 +6958,9 @@ impl CEmitter {
                 );
                 let plain_newtype = matches!(td.kind, TypeDeclKind::Newtype(_))
                     && !Self::debt_is_runtime_backed_newtype(td.name.as_str());
-                let qualifiable = matches!(td.kind, TypeDeclKind::Sum(_))
+                // An alias also owns a typedef and a lowering entry. Its bare
+                // name must not redirect a record in another module (#2630).
+                let qualifiable = matches!(td.kind, TypeDeclKind::Sum(_) | TypeDeclKind::Alias(_))
                     || heap_record
                     || value_record
                     || plain_newtype;
@@ -20122,9 +20124,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.user_type_fwd_decls.push_str(&fwd);
                     }
                 }
-                self.line(&format!("typedef {} Nova_{};", inner_c, t.name));
-                // Register alias so type_ref_to_c returns inner type directly (no extra *)
-                self.type_aliases.insert(t.name.clone(), inner_c);
+                let base = self.def_type_base(&t.name, t.span.file_id);
+                self.line(&format!("typedef {} Nova_{};", inner_c, base));
+                self.type_aliases.insert(base, inner_c);
             }
             TypeDeclKind::Effect(methods) => {
                 self.emit_effect_type(&t.name, methods)?;

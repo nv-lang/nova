@@ -6,7 +6,7 @@
 
 module neg.d511_from_items_arg_neg
 
-#from_items(BoxB[T])
+#from_items(BoxB[T]) // nova:expect E_FROM_ITEMS_TARGET -- invalid #from_items arg
 type Box[T] { items []T }
 
 fn main() Io -> () {}

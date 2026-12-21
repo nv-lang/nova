@@ -34718,7 +34718,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // прямо в образце — ответ точнее «текущего файла».
                     // Самая частая площадка по замеру: 124 чтения
                     // коллидирующих имён из 624 (пять разных имён).
-                    other => match self.types_get_for_file(other, tr_span.file_id) {
+                    other => match self.type_decl_at_ref(other, *tr_span) {
                         Some(td) => match &td.kind {
                             // Alias transparent (D52); newtype/record/sum/named-tuple
                             // nominal by name (+ generic args); protocol/effect/opaque permissive.

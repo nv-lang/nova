@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 7 11 23
+module p2630_alias_owner.p2630_alias_owner
+
+import ./peer as source
+
+type Entry2630 alias int
+type Mark2630 { code int }
+
+fn local_number() -> Entry2630 => 11
+fn local_record() -> Mark2630 => { code: 23 }
+
+fn main() Io {
+    ro record source.Entry2630 = source.entry()
+    ro number source.Mark2630 = source.mark()
+    ro local Entry2630 = local_number()
+    ro other Mark2630 = local_record()
+    println(record.count, " ", number, " ", local, " ", other.code)
+}

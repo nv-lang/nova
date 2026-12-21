@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: imported by p2630_alias_owner_neg.nv
+module p2630_alias_owner_neg.peer
+
+export type Entry2630 { count int }
+export type Mark2630 alias int
+
+export fn entry() -> Entry2630 => { count: 42 }
+export fn mark() -> Mark2630 => 7

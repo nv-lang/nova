@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module p2630_alias_owner_neg.p2630_alias_owner_neg
+
+import ./peer as source
+
+type Entry2630 alias int
+type Mark2630 { code int }
+
+fn main() {
+    // nova:expect E7301
+    ro local_number Entry2630 = source.entry()
+    // nova:expect E7301
+    ro local_record Mark2630 = source.mark()
+    // nova:expect E7301
+    ro peer_record source.Entry2630 = source.mark()
+    // nova:expect E7301
+    ro peer_number source.Mark2630 = source.entry()
+}

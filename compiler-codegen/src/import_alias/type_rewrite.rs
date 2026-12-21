@@ -30,20 +30,50 @@ type Aliases = HashMap<String, ImportAliasRef>;
 /// `peer_files` copies), recording each rewritten reference in
 /// `Module::import_alias_refs` (the unused-import lint counts it as a use).
 pub fn rewrite_type_aliases(module: &mut Module) {
-    let per_file = super::aliases_of_kind(module, super::AliasKind::Type);
+    let mut per_file = super::aliases_of_kind(module, super::AliasKind::Type);
+    // A qualified reference to a colliding alias has its own owner even
+    // when the file also declares the same bare name (#2630).
+    let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
+    let mut aliases = HashSet::new();
+    for item in &module.items {
+        if let Item::Type(t) = item {
+            if !seen.insert(t.name.clone()) {
+                duplicates.insert(t.name.clone());
+            }
+            if matches!(t.kind, TypeDeclKind::Alias(_)) {
+                aliases.insert(t.name.clone());
+            }
+        }
+    }
+    duplicates.retain(|name| aliases.contains(name));
+    let mut qualifiers = HashMap::new();
+    if !duplicates.is_empty() {
+        for peer in &module.peer_files {
+            for import in peer.imports.iter().filter(|i| i.items.is_none()) {
+                if let Some(prefix) = import.alias.as_ref().or_else(|| import.path.last()) {
+                    qualifiers.entry(peer.file_id).or_insert_with(HashMap::new)
+                        .insert(prefix.clone(), import.path.clone());
+                    per_file.entry(peer.file_id).or_default();
+                }
+            }
+        }
+    }
     if per_file.is_empty() {
         return;
     }
     let mut refs: HashMap<crate::diag::Span, ImportAliasRef> = HashMap::new();
     for item in &mut module.items {
         if let Some(a) = per_file.get(&super::item_file(item)) {
-            Rw { aliases: a, refs: &mut refs }.item(item);
+            let modules = qualifiers.get(&super::item_file(item));
+            Rw { aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
         }
     }
     for pf in &mut module.peer_files {
         for item in &mut pf.items_here {
             if let Some(a) = per_file.get(&super::item_file(item)) {
-                Rw { aliases: a, refs: &mut refs }.item(item);
+                let modules = qualifiers.get(&pf.file_id);
+                Rw { aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
             }
         }
     }
@@ -63,6 +93,8 @@ pub(crate) fn type_names(module: &Module) -> HashSet<&str> {
 }
 
 struct Rw<'a> {
+    modules: Option<&'a HashMap<String, Vec<String>>>,
+    duplicates: &'a HashSet<String>,
     aliases: &'a Aliases,
     refs: &'a mut HashMap<crate::diag::Span, ImportAliasRef>,
 }
@@ -78,6 +110,16 @@ impl<'a> Rw<'a> {
 
     /// A type path: `U` or `facade.U` (the last segment names the type).
     fn type_path(&mut self, path: &mut [String], at: crate::diag::Span) {
+        if let [prefix, name] = path {
+            if self.duplicates.contains(name) {
+                if let Some(owner) = self.modules.and_then(|m| m.get(prefix)) {
+                    self.refs.insert(at, ImportAliasRef {
+                        alias: prefix.clone(), name: name.clone(), path: owner.clone(),
+                    });
+                    return;
+                }
+            }
+        }
         if let Some(last) = path.last_mut() {
             self.name(last, at);
         }
@@ -97,7 +139,7 @@ impl<'a> Rw<'a> {
             for g in generics {
                 narrowed.remove(&g.name);
             }
-            f(&mut Rw { aliases: &narrowed, refs: &mut *self.refs });
+            f(&mut Rw { aliases: &narrowed, refs: &mut *self.refs, ..*self });
         } else {
             f(self);
         }

@@ -7,7 +7,7 @@
 module neg.d511_from_items_dup_neg
 
 #from_items
-#from_items(BoxB)
+#from_items(BoxB) // nova:expect E_FROM_ITEMS_DUP -- invalid #from_items dup
 type Box { items []int }
 
 fn main() Io -> () {}

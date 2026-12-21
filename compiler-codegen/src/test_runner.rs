@@ -2235,7 +2235,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     const RUN_LOCK_DELAY_MS: u64 = 200;
     // #2627: tests own the first process. A standalone fixture with explicit
     // program expectations still exercises main, in a fresh process. A failed
-    // test must never satisfy an expected panic or exit code from the program.
+    // test is reported separately from the expected program panic or exit code.
     let also_program = entry == TestEntry::Mixed
         && expect.iter().any(|m| {
             matches!(
