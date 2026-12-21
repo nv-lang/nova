@@ -9,13 +9,14 @@ trap 'rm -rf "$work"' EXIT
 cp -R compiler-codegen/nova_rt "$work/"
 src=spec_tests/conformance/standalone/p279_owner/owner.c
 export GC_MARKERS=2
-for fault in none owner wait slot route; do
+for fault in none owner wait slot early route; do
     echo "Testing $fault"
     cp compiler-codegen/nova_rt/runtime.c "$work/nova_rt/"
     case $fault in
         owner) sed -i 's/if (slot->generation != ticket.generation) continue;/if (false) continue;/' "$work/nova_rt/runtime.c" ;;
         wait) sed -i 's/ticket.wait != wait->id/false/' "$work/nova_rt/runtime.c" ;;
         slot) sed -i 's/ticket.slot != (uintptr_t)slot/false/' "$work/nova_rt/runtime.c" ;;
+        early) sed -i 's/if (!--pin->resources && !pin->borrowed)/if (true)/' "$work/nova_rt/runtime.c" ;;
         route) sed -i 's/if (nova_wake_signal(slot->bell)) abort();/nova_runtime_signal_main();/' "$work/nova_rt/runtime.c" ;;
     esac
     clang -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -D_GNU_SOURCE \
@@ -27,7 +28,7 @@ for fault in none owner wait slot route; do
         NOVA_MAXPROCS=$workers timeout -k 2 6 "$work/test" || rc=$?
         echo "$fault/$workers: $rc"
         case "$fault/$rc" in
-            none/0|owner/134|wait/134|slot/134|route/124) ;;
+            none/0|owner/134|wait/134|slot/134|early/134|route/124) ;;
             *) exit 1 ;;
         esac
     done

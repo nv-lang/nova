@@ -1197,7 +1197,6 @@ pub struct CEmitter {
     /// `full=false`.
     being_defined_record_types: HashSet<String>,
     same_thread_types: HashSet<String>,
-    task_needs_owner: bool,
     /// Concrete heap records are known before their field schemas are emitted.
     declared_heap_records: HashSet<String>,
     /// Maps effect name → method name → (param_types, return_type)
@@ -3179,7 +3178,6 @@ impl CEmitter {
             being_defined_sum_types: HashSet::new(),
             being_defined_record_types: HashSet::new(),
             same_thread_types: HashSet::new(),
-            task_needs_owner: false,
             declared_heap_records: HashSet::new(),
             effect_schemas: HashMap::new(),
             method_receivers: HashMap::new(),
@@ -15601,10 +15599,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// in the generated task entry. Only its user body crosses the boundary.
     fn place_task_body(&mut self, placement: Option<TaskPlacement>, name: &str,
                        context: &str, offset: usize) -> Result<(), String> {
-        // An unplaced child acquires its own worker only after dispatch.
-        // Never reserve the spawning parent's thread for an inferred owner.
         let dispatch = match placement {
-            None if self.task_needs_owner => "nova_placed_call(nova_owner_reserve(false), ",
             None => return Ok(()),
             Some(TaskPlacement::New) => "nova_os_thread_call(",
             Some(TaskPlacement::Pool) => "nova_blocking_offload(_nova_active_scope, _nova_active_slot, ",
@@ -16134,7 +16129,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // any *nested* spawn must not inherit it. Temporarily disable while
         // emitting the body.
         let placement_offset = self.out.len();
-        let outer_owner = std::mem::take(&mut self.task_needs_owner);
         let saved_parfor = self.current_parfor_send.take();
         // №1437: `return` in the body leaves THIS fiber through the epilogue below (fail-pop, slot free,
         // pending_remote--), never by a bare C `return` -- and never to the enclosing fn's ensures label.
@@ -16256,7 +16250,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let ExprKind::Block(block) = &body.kind {
             self.place_task_body(block.placement, &spawn_id, &ctx_ty, placement_offset)?;
         }
-        self.task_needs_owner = outer_owner;
         self.contracts_post_label = saved_spawn_post;
         self.current_fn_return_ty = saved_spawn_ret_ty;
 
@@ -34457,6 +34450,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "if (_nova_handler_ResourceTrace) {{ Nova_ResourceTrace_on_resource_exit(nova_str_from_cstr(\"{}\"), {}, (nova_int){}, (nova_bool)({} > 0 && {} > (int64_t){})); }}",
                 policy.type_name, o_local, dur_ms, policy.threshold_var, dur_ms, policy.threshold_var));
         }
+        if self.same_thread_types.contains(&policy.type_name) {
+            self.line("nova_pin_cleaned();");
+        }
         self.line(&format!("nv_consume_leave_shield({});", policy.prev_deadline_var));
         self.indent -= 1;
         self.line("} else {");
@@ -34465,6 +34461,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // R4b: watchdog-disarm + leave-shield UNCONDITIONAL even when the
         // cleanup threw/panicked.
         self.line(&format!("nv_cleanup_watchdog_disarm({});", wd_prev));
+        if self.same_thread_types.contains(&policy.type_name) {
+            self.line("nova_pin_cleaned();");
+        }
         self.line(&format!("nv_consume_leave_shield({});", policy.prev_deadline_var));
         match tail {
             ConsumeTail::FailChain { failframe, chain } => {
@@ -38213,15 +38212,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `disarm_auto_cleanup_receiver_call` already fired it for the same
     /// node).
     fn emit_expr(&mut self, expr: &Expr) -> Result<String, String> {
-        if !self.same_thread_types.is_empty() && !self.task_needs_owner {
-            self.task_needs_owner = match (&expr.kind, self.resolved_types.get(&expr.id)) {
-                (ExprKind::RecordLit { type_name: Some(path), .. }, _) =>
-                    path.last().is_some_and(|n| self.same_thread_types.contains(n)),
-                (_, Some(crate::types::ResolvedType::Named { name, .. })) =>
-                    self.same_thread_types.contains(name),
-                _ => false,
-            };
-        }
         self.disarm_auto_cleanup_receiver_call(expr);
         // №2593 (D489): a computed constant the checker proved for an `int`/`i64`
         // position is its value wherever it is emitted -- a call argument, a
@@ -38239,6 +38229,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // 221.1 №2595: a binding chosen as a consume field's value by one
         // branch of an `if` / `match` moves on that path only, when the
         // literal being built completes.
+        // Operand ordering can replace this expression and re-enter
+        // emit_expr. Acquire only for the final constructor, exactly once.
+        if !self.same_thread_types.is_empty() {
+            let needs_pin = match (&expr.kind, self.resolved_types.get(&expr.id)) {
+                (ExprKind::RecordLit { type_name: Some(path), .. }, _) =>
+                    path.last().is_some_and(|n| self.same_thread_types.contains(n)),
+                (_, Some(crate::types::ResolvedType::Named { name, .. })) =>
+                    self.same_thread_types.contains(name),
+                _ => false,
+            };
+            if needs_pin {
+                if matches!(expr.kind, ExprKind::RecordLit { .. }) {
+                    self.line("nova_pin_current(true);");
+                } else {
+                    self.line("nova_pin_current(false);");
+                }
+            }
+        }
         if self.record_lit_binding_leaf(expr) {
             if let ExprKind::Ident(name) = &expr.kind {
                 self.record_lit_leaf_moved(expr.id, vec![name.clone()])?; // №2595

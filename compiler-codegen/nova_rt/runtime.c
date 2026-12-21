@@ -1004,6 +1004,13 @@ typedef struct NovaOwnerWait {
     uint64_t id;
 } NovaOwnerWait;
 typedef struct NovaPlacement NovaPlacement;
+typedef struct NovaPin {
+    struct NovaPin *next;
+    mco_coro *co;
+    bool ready;
+    size_t resources;
+    bool borrowed;
+} NovaPin;
 static bool _worker_wake_send(NovaWorker *w);
 static int _nova_exit_grace_ms(void);
 static void owner_drain(void);
@@ -1016,6 +1023,7 @@ typedef struct NovaOwnerSlot {
     NovaWorker *worker;
     int reservations;
     NovaPlacement *inbox, *active;
+    NovaPin *pins;
     uv_async_t *bell;
 } NovaOwnerSlot;
 
@@ -1062,7 +1070,7 @@ void nova_owner_leave(void) {
     NovaOwnerSlot *slot = &local_owner;
     if (!slot->generation || mco_running()) abort();
     uv_mutex_lock(&owner_mu);
-    if (slot->waits || slot->reservations) abort();
+    if (slot->waits || slot->reservations || slot->pins) abort();
     NovaOwnerSlot **link = &owners;
     while (*link != slot) link = &(*link)->next;
     *link = slot->next;
@@ -1126,6 +1134,16 @@ static bool owner_wake(NovaOwnerTicket ticket, mco_coro *co, NovaSpawnCtxBase *b
             if (ticket.slot != (uintptr_t)slot || !wait) break;
         }
         if (base && !nova_published_elect(co, base)) break;
+        // The wake election has been won. A dynamically pinned worker
+        // fiber has no private queue to poll. Publish to its owner only.
+        if (co && slot->worker) {
+            for (NovaPin *pin = slot->pins; pin; pin = pin->next) {
+                if (pin->co == co) {
+                    pin->ready = true;
+                    break;
+                }
+            }
+        }
         if (slot->bell) {
             if (nova_wake_signal(slot->bell)) abort();
         } else if (slot->worker) _worker_wake_send(slot->worker);
@@ -1135,6 +1153,10 @@ static bool owner_wake(NovaOwnerTicket ticket, mco_coro *co, NovaSpawnCtxBase *b
     }
     uv_mutex_unlock(&owner_mu);
     return found;
+}
+
+void nova_owner_ready(int generation, mco_coro *co) {
+    owner_wake((NovaOwnerTicket){0, generation, 0}, co, NULL);
 }
 
 bool nova_owner_notify(NovaOwnerTicket ticket) {
@@ -1216,6 +1238,68 @@ int nova_owner_reserve(bool main_thread) {
     return id;
 }
 
+// Executed on the current fiber before evaluating a bound constructor.
+// A main, dedicated or explicitly placed fiber already has an owner.
+static NovaPin *owner_find_pin(mco_coro *co) {
+    // Membership changes only on this worker. Other threads can set
+    // ready under owner_mu, but cannot link or unlink a pin.
+    for (NovaPin *p = local_owner.pins; p; p = p->next)
+        if (p->co == co) return p;
+    return NULL;
+}
+
+void nova_pin_current(bool constructing) {
+    if (_current_worker_id < 0) return;
+    mco_coro *co = mco_running();
+    if (!co) abort();
+    NovaSpawnCtxBase *base = mco_get_user_data(co);
+    if (nova_owner_generation(base)) {
+        if (constructing) {
+            NovaPin *pin = owner_find_pin(co);
+            if (pin) {
+                if (pin->resources == SIZE_MAX) abort();
+                ++pin->resources;
+            }
+        }
+        return;
+    }
+    int id = nova_owner_reserve(false);
+    NovaPin *pin = malloc(sizeof(*pin));
+    if (!pin) abort();
+    uv_mutex_lock(&owner_mu);
+    *pin = (NovaPin){local_owner.pins, co, false, constructing ? 1u : 0u, !constructing};
+    local_owner.pins = pin;
+    nova_owner_publish_generation(base, id);
+    uv_mutex_unlock(&owner_mu);
+}
+
+static void owner_release_pin(mco_coro *co, NovaSpawnCtxBase *base) {
+    if (!nova_owner_generation(base)) return;
+    nova_owner_assert_current(nova_owner_generation(base));
+    uv_mutex_lock(&owner_mu);
+    NovaPin **link = &local_owner.pins;
+    while (*link && (*link)->co != co) link = &(*link)->next;
+    if (*link) {
+        NovaPin *pin = *link;
+        *link = pin->next;
+        --local_owner.reservations;
+        nova_owner_publish_generation(base, 0);
+        free(pin);
+    }
+    uv_mutex_unlock(&owner_mu);
+}
+
+// Called after cleanup has returned or thrown, on the same worker.
+// Explicit task placement has no dynamic pin and outlives every binding.
+void nova_pin_cleaned(void) {
+    if (_current_worker_id < 0) return;
+    mco_coro *co = mco_running();
+    NovaPin *pin = owner_find_pin(co);
+    if (!pin || !pin->resources) return;
+    if (!--pin->resources && !pin->borrowed)
+        owner_release_pin(co, mco_get_user_data(co));
+}
+
 struct NovaPlacement {
     NovaPlacement *next;
     NovaDedicatedCall *call;
@@ -1246,6 +1330,13 @@ void nova_owner_pump(void) {
     if (!slot->generation || slot->pumping || nova_fiber_has_resumer()) return;
     slot->pumping = true;
     uv_mutex_lock(&owner_mu);
+    // The yielded FIFO is private to this worker and cannot be stolen.
+    for (NovaPin *pin = slot->pins; pin; pin = pin->next) {
+        if (pin->ready) {
+            pin->ready = false;
+            _worker_yielded_push(slot->worker, pin->co);
+        }
+    }
     NovaPlacement *batch = slot->inbox;
     slot->inbox = NULL;
     uv_mutex_unlock(&owner_mu);
@@ -1912,6 +2003,7 @@ static void _worker_after_resume(NovaWorker* w, mco_coro* co, NovaResumeOutcome 
          * scope->fiber_effect_snapshot[slot] by the preamble; nothing
          * to free here (see nova_scope_sweep_dead_child doc). */
         NovaSpawnCtxBase* dead_ctx = (NovaSpawnCtxBase*)mco_get_user_data(co);
+        owner_release_pin(co, dead_ctx);
         nova_fiber_state_store(co, NOVA_FIBER_STATE_DEAD);
         mco_destroy(co);
         if (dead_ctx) {

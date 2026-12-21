@@ -124,6 +124,54 @@ static void run_dedicated(void *unused) {
     _nova_current_loop = NULL;
     nova_gc_unregister_my_thread();
 }
+// Exercise the same worker scope and sweep protocol as an ordinary spawn.
+// The second child must be able to run while the first pin sleeps.
+static nova_atomic_int entered;
+static nova_atomic_int finished;
+static void pinned_worker(mco_coro *co) {
+    NovaSpawnCtxBase *ctx = mco_get_user_data(co);
+    _nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, co);
+    ctx->_nova_worker_slot = _nova_active_slot;
+    ctx->_nova_fiber_scope = _nova_active_scope;
+    assert(_nova_active_slot >= 0);
+    assert(nova_runtime_current_worker_id() >= 0);
+    long tid = syscall(SYS_gettid);
+    assert(tid != origin && !nova_owner_generation(ctx));
+    nova_pin_current(true);
+    int generation = nova_owner_generation(ctx);
+    assert(generation > 0);
+    nova_pin_current(true);
+    nova_aint_inc(&entered);
+    while (nova_aint_load(&entered) != 2) time_sleep_ms(1);
+    nova_pin_cleaned();
+    assert(nova_owner_generation(ctx) == generation);
+    nova_fiber_yield();
+    time_sleep_ms(2);
+    assert(syscall(SYS_gettid) == tid);
+    assert(nova_owner_generation(ctx) == generation);
+    nova_pin_cleaned();
+    assert(!nova_owner_generation(ctx));
+    nova_aint_inc(&finished);
+    nova_scope_free_slot(_nova_active_scope, ctx->_nova_worker_slot);
+    _nova_active_slot = ctx->_nova_worker_slot = -1;
+    nova_aint_inc(&ctx->_nova_parent_scope->pending_sweeps);
+    nova_aint_fetch_sub_release(&ctx->_nova_parent_scope->pending_remote);
+    nova_runtime_signal_main();
+}
+
+static void probe_pins(void) {
+    NovaFiberQueue q;
+    nova_scope_init(&q);
+    for (int i = 0; i < 2; ++i) {
+        NovaSpawnCtxBase *ctx = nova_spawn_pool_acquire(sizeof(*ctx));
+        ctx->_nova_parent_scope = &q;
+        ctx->_nova_worker_slot = ctx->_nova_parent_slot = -1;
+        nova_runtime_spawn_into(&q, pinned_worker, ctx);
+    }
+    nova_supervised_run(&q);
+    assert(nova_aint_load(&finished) == 2);
+}
+
 static void owner_test(void) {
     origin = owner_tid = syscall(SYS_gettid);
     run_probe(true);
@@ -132,6 +180,7 @@ static void owner_test(void) {
     assert(!uv_thread_create(&th,run_dedicated,NULL));
     assert(!uv_thread_join(&th));
     assert(visits == 4 && cancels == 4);
+    probe_pins();
     fprintf(stderr,"main=%ld owner=%ld visits=%d\n",origin,owner_tid,visits);
 }
 static void register_effects(void) {}

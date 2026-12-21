@@ -205,7 +205,7 @@ static inline void _nova_goready_dispatch(mco_coro* co, NovaSpawnCtxBase* base) 
     }
     int owner = nova_owner_generation(base);
     if (owner) {
-        nova_owner_notify((NovaOwnerTicket){0, owner, 0});
+        nova_owner_ready(owner, co);
     } else if (scope && scope->dispatch_ready) {
         scope->dispatch_ready(scope->dispatch_ctx, co);
     } else {

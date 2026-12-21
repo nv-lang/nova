@@ -2497,6 +2497,9 @@ typedef struct {
 void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
 void nova_owner_leave(void);
 int nova_owner_reserve(bool main_thread);
+void nova_pin_current(bool constructing);
+void nova_pin_cleaned(void);
+void nova_owner_ready(int generation, mco_coro *co);
 void nova_owner_pump(void);
 bool nova_owner_in_step(void);
 void nova_placed_call(int target, void (*body)(void *), void *args);
@@ -2506,7 +2509,7 @@ NovaOwnerTicket nova_owner_arm(int generation);
 void nova_owner_disarm(NovaOwnerTicket ticket);
 bool nova_owner_notify(NovaOwnerTicket ticket);
 
-/* Publish the immutable generation before the root is made runnable.
+/* Publish before the root is runnable or from the running fiber before construction.
  * Its acquire reader also sees the initialized context. The independent
  * park word continues to carry the resumer CAS and wake token. */
 static inline void nova_owner_publish_generation(NovaSpawnCtxBase *base, int generation) {

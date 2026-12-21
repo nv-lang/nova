@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_cleanup
+import std.time.duration
+
+#thread(local)
+mut e6_clean int = 0
+
+#thread(same)
+type E6Owned { ro id int }
+
+fn E6Owned consume @cleanup(_outcome ScopeOutcome) SameThread Io -> () {
+    e6_clean = e6_clean + @id
+    if @id == 40 { print("${e6_clean}") }
+}
+
+fn main() Time Io -> () {
+    supervised {
+        spawn {
+            consume outer = E6Owned { id: 40 } {
+                e6_clean = 0
+                consume inner = E6Owned { id: 2 } {
+                    1.to_millis().sleep()
+                    assert(inner.id == 2)
+                }
+                1.to_millis().sleep()
+                assert(outer.id == 40)
+            }
+        }
+    }
+}
