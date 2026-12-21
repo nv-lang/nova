@@ -574,26 +574,29 @@ export fn args_misfit(fns FnTable, tys Interner, row FnRow, args []ArgSpec) -> i
     ARGS_FIT
 }
 
+/// Absolute index of the parameter filled by actual at, in a fitting row.
+#realtime nogc
+fn actual_param(fns FnTable, fd FnDef, args []ArgSpec, at int) -> int {
+    for s in 0..fd.param_cnt {
+        if bind_slot_of(fns.params, fd.param_off, fd.param_cnt, args, s) == at { return fd.param_off + s }
+    }
+    ice_at("novac/src/resolve/resolve.nv:583", "resolve: fitting row missing a supplied argument")
+}
+
 /// Does `a` beat `b` by P14 filter 4 -- no less specific in EVERY position, and
 /// strictly more specific in at least one?
 ///
-/// POSITION BY POSITION, and not by a sum of the positions, because a sum is a
-/// partial order squeezed into one number and the difference it loses is the
-/// one that matters. The spec says a set varying two parameters' modes
-/// OPPOSITELY is rejected as ambiguous -- "there is no silent choice"
-/// (D84, the mode-axis amendment, Plan 184 / D326-R13/R14). A sum reaches that
-/// verdict only when the two totals happen to collide: `f(consume a, ro b,
-/// ro c)` scores 2 and `f(ro a, ro b, mut c)` scores 1, so the sum names a
-/// winner although neither is more specific everywhere.
+/// D102 binds each actual independently. Compare modes and types in call
+/// order. Omitted defaults supply no evidence of specificity (D84).
 #realtime nogc
-fn dominates(fns FnTable, tys Interner, a FnRow, b FnRow) -> bool {
+fn dominates(fns FnTable, tys Interner, a FnRow, b FnRow, args []ArgSpec) -> bool {
     ro fa = fns.rows[raw_row(a)]
     ro fb = fns.rows[raw_row(b)]
-    mut no_worse = fa.param_cnt == fb.param_cnt
+    mut no_worse = true
     mut better_somewhere = false
-    for i in 0..fa.param_cnt {
-        ro sa = fns.params[fa.param_off + i].mode.specificity()
-        ro sb = fns.params[fb.param_off + i].mode.specificity()
+    for i in 0..args.len() {
+        ro sa = fns.params[actual_param(fns, fa, args, i)].mode.specificity()
+        ro sb = fns.params[actual_param(fns, fb, args, i)].mode.specificity()
         if sa < sb {
             no_worse = false
         } else {
@@ -614,7 +617,7 @@ fn dominates(fns FnTable, tys Interner, a FnRow, b FnRow) -> bool {
     // p274-carina-k1 this axis was missing, and every concrete method that
     // shares its name with a blanket one was an ambiguity: `[]u8 @to_str()`
     // beside `fn[T] T @to_str()` refused `bytes.to_str()` (registry 1543).
-    match type_order(fns, tys, fa, fb) {
+    match type_order(fns, tys, fa, fb, args) {
         Narrower => { return true }
         Apart => { return false }
         Alike => {}
@@ -641,11 +644,11 @@ type TypeOrder enum
 /// `[]u8` does not admit `T`. A position either row leaves untyped tells
 /// nothing, so it can make the pair `Alike` but never `Narrower`.
 #realtime nogc
-fn type_order(fns FnTable, tys Interner, fa FnDef, fb FnDef) -> TypeOrder {
+fn type_order(fns FnTable, tys Interner, fa FnDef, fb FnDef, args []ArgSpec) -> TypeOrder {
     mut narrower = false
-    for i in 0..fa.param_cnt {
-        ro ta = fns.params[fa.param_off + i].type_id
-        ro tb = fns.params[fb.param_off + i].type_id
+    for i in 0..args.len() {
+        ro ta = fns.params[actual_param(fns, fa, args, i)].type_id
+        ro tb = fns.params[actual_param(fns, fb, args, i)].type_id
         if !is_ty(ta) || !is_ty(tb) { continue }
         ro b_takes_a = type_admits(tys, tb, ta)
         ro a_takes_b = type_admits(tys, ta, tb)
@@ -732,9 +735,9 @@ export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec
         }
         if raw_row(winner) < 0 {
             winner = row
-        } else if dominates(fns, tys, row, winner) {
+        } else if dominates(fns, tys, row, winner, args) {
             winner = row
-        } else if dominates(fns, tys, winner, row) {
+        } else if dominates(fns, tys, winner, row, args) {
             // The standing candidate beats this row outright; nothing to settle.
         } else {
             // Incomparable. NOT a verdict: a row met later may beat them both
@@ -764,7 +767,7 @@ export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec
         if !@in_view(fns, row, view, home) { continue }
         if !fits(fns, tys, row, args, form) { continue }
         if row == winner { continue }
-        if !dominates(fns, tys, winner, row) {
+        if !dominates(fns, tys, winner, row, args) {
             unique = false
         } else {
             // The winner beats this one outright; the rest of the chain decides.
