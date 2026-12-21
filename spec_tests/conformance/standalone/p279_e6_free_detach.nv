@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_free_detach
+
+#thread(local)
+mut e6_detached int = 42
+
+#thread(new)
+fn launch() Io Detach -> () {
+    e6_detached = 7
+    detach { print("${e6_detached}") }
+}
+
+fn main() Io Detach -> () {
+    launch()
+}

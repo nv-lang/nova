@@ -2,6 +2,7 @@
 #include "nova_rt/nova_rt.h"
 #include "nova_rt/vela_runq.h"
 #include <assert.h>
+#include <dirent.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 static long origin, owner_tid;
@@ -128,6 +129,32 @@ static void run_dedicated(void *unused) {
 // The second child must be able to run while the first pin sleeps.
 static nova_atomic_int entered;
 static nova_atomic_int finished;
+static int thread_count(void) {
+    DIR *dir = opendir("/proc/self/task");
+    assert(dir);
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) if (entry->d_name[0] != '.') ++count;
+    closedir(dir);
+    return count;
+}
+static void sample_yields(const char *phase) {
+    long start_tid = syscall(SYS_gettid);
+    int threads = thread_count();
+    uint64_t start = uv_hrtime();
+    int moved = 0;
+    long tid = start_tid;
+    for (int i = 0; i < 32; ++i) {
+        nova_fiber_yield();
+        long next = syscall(SYS_gettid);
+        if (next != tid) ++moved;
+        tid = next;
+    }
+    uint64_t latency = (uv_hrtime() - start) / 32;
+    fprintf(stderr, "phase=%s tid=%ld threads=%d yield_ns=%llu moves=%d\n",
+            phase, start_tid, threads, (unsigned long long)latency, moved);
+    if (!strcmp(phase, "pinned")) assert(moved == 0);
+}
 static void pinned_worker(mco_coro *co) {
     NovaSpawnCtxBase *ctx = mco_get_user_data(co);
     _nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, co);
@@ -135,12 +162,14 @@ static void pinned_worker(mco_coro *co) {
     ctx->_nova_fiber_scope = _nova_active_scope;
     assert(_nova_active_slot >= 0);
     assert(nova_runtime_current_worker_id() >= 0);
+    sample_yields("before");
     long tid = syscall(SYS_gettid);
     assert(tid != origin && !nova_owner_generation(ctx));
     nova_pin_current(true);
     int generation = nova_owner_generation(ctx);
     assert(generation > 0);
     nova_pin_current(true);
+    sample_yields("pinned");
     nova_aint_inc(&entered);
     while (nova_aint_load(&entered) != 2) time_sleep_ms(1);
     nova_pin_cleaned();
@@ -151,6 +180,7 @@ static void pinned_worker(mco_coro *co) {
     assert(nova_owner_generation(ctx) == generation);
     nova_pin_cleaned();
     assert(!nova_owner_generation(ctx));
+    sample_yields("after");
     nova_aint_inc(&finished);
     nova_scope_free_slot(_nova_active_scope, ctx->_nova_worker_slot);
     _nova_active_slot = ctx->_nova_worker_slot = -1;
