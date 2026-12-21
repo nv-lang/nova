@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+A `MainThread` function requires its caller to run on the main thread. A `#thread(pool)` function sends work to the blocking pool. Its caller waits for the result.
+
 [Specification contents](nova-spec.md)
 
 Follow a call from its arguments to its result. For access to the caller’s data, see [Ownership and borrowing](ownership.md).
@@ -102,7 +104,7 @@ value's type, the row specifies a minimum under
 minimum rule has one exception: a function value passes only from a
 slot that forbids both `Exclusive` and `SameThread` (D493).
 
-An `#os_thread` entry allows direct calls only. A function value cannot
+A `#thread(new)` entry allows direct calls only. A function value cannot
 represent it. Returning a resource preserves its owner (D493, D441).
 
 A sequential wrapper need not declare `Exclusive`. The compiler tracks the

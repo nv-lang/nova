@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+Under D493, `MainThread` requires the main thread. Forbidding `SameThread` also excludes `MainThread`. Joint access requires proof of equal owners. Declare direct call requirements up to the boundary that satisfies them.
+
 ## Declaring and handling effects
 
 An effect declares operations. A handler provides their implementation.
@@ -300,10 +302,10 @@ thread. The entry point `main` establishes that context.
 
 An `extern` with `SameThread` may carry one trusted FFI contract.
 
-* `#owner_create(main)` requires proof of the main thread before the call.
-  `#owner_create(current)` requires an already pinned context. In either
+* `#thread(create, main)` requires proof of the main thread before the call.
+  `#thread(create, same)` requires an already pinned context. In either
   case the sole result is a new resource owned by the calling thread.
-* `#owner_use(handle)` names the formal resource parameter. Its established
+* `#thread(use, handle)` names the formal resource parameter. Its established
   owner must match the calling thread, including during cleanup.
 
 The compiler checks the declaration and every transfer path. The binding
@@ -339,7 +341,7 @@ Send and receive arms of one `select` use the same endpoint family.
 Suspension does not add an effect to a function signature. Use an
 ordinary call to invoke a function that can suspend. To require a
 function body to avoid suspension, declare it with `#realtime fn`.
-Use `#blocking fn` for blocking work that runs in the blocking pool.
+Use `#thread(pool) fn` for blocking work that runs in the blocking pool.
 [D62](decisions/04-effects.md#current-d62) · [D172](decisions/06-concurrency.md#current-d172)
 
 ## Handler contracts

@@ -30,6 +30,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D503](06-concurrency.md#current-d503) | — | [D415](06-concurrency.md#current-d415), [D441](06-concurrency.md#current-d441) |
 | [D508](06-concurrency.md#current-d508) | — | — |
 | [D510](06-concurrency.md#current-d510) | — | [D79](06-concurrency.md#current-d79), [D91](06-concurrency.md#current-d91) |
+| [D517](06-concurrency.md#current-d517) | — | — |
 
 ## conversions
 
@@ -127,6 +128,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D432](02-types.md#current-d432) | — | [D131](05-memory.md#current-d131), [D133](02-types.md#current-d133), [D180](05-memory.md#current-d180), [D314](03-syntax.md#current-d314) |
 | [D468](08-runtime.md#current-d468) | — | — |
 | [D473](08-runtime.md#current-d473) | [D488](02-types.md#current-d488) | — |
+| [D518](08-runtime.md#current-d518) | — | — |
 
 ## syntax
 

@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+Under [D518](decisions/08-runtime.md#current-d518), a `#thread(main)` module variable belongs to the main thread. `#thread(local)` gives each OS thread a separate slot. Never carry its address across migration.
+
 ## Memory and resource ownership
 
 Nova manages memory by default. Resource ownership governs when a

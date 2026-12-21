@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+Function placement admits `#thread(pool)` and `#thread(new)`. Use `MainThread` or `SameThread` to constrain the caller.
+
 [Specification contents](nova-spec.md)
 
 Read the first program, then follow how expressions, names and control flow fit together.
