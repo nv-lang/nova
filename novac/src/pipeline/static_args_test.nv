@@ -197,7 +197,7 @@ fn own_row_of(tree Node, ctx Ctx, want str) -> FnRow {
             // A declaration the collector did not read: not the row asked for.
         }
     }
-    ice_at("novac/src/pipeline/static_args_test.nv:169",
+    ice_at("novac/src/pipeline/static_args_test.nv:200",
            "test: the compiled file declares no readable row named `${want}`")
 }
 

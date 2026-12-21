@@ -18,6 +18,7 @@
 module novac.parse
 
 
+import ../builtins.{UNINIT_WORD}
 import ../lex.{Token, TokenKind, paren_delta, bracket_delta}
 import ../tree.{Node, NodeKind, BinOp, branch, leaf, is_binop, bin_op_of, is_unop, is_assign_op}
 
@@ -66,6 +67,11 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
     // `*mut []T` and `*Vec[T]` need no second rule.
     if @peek() == TokenKind.Star {
         out.push(@take())
+        if @peek_ident(UNINIT_WORD) {
+            out.push(@take())
+        } else {
+            // The pointee may carry the ordinary mutability qualifier.
+        }
         out.append(@type_ref(qualified: qualified))
         return out
     } else {

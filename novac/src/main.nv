@@ -31,7 +31,7 @@ import ./sem.{EmbedTable, embed_literals, embed_lit_path, embed_dir_of, embed_jo
 import ./sem.{embed_inside, embed_is_absolute, EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE}
 import ./pipeline.{compile_with_embeds, compile_to_c_with_embeds, parse_decls, interop_surface, select_program}
 import ./pipeline.{cfg_file_active, target_peer_active, mark_standard}
-import ./pipeline.{Unit, unit_of, same_dir, path_base, folder_member}
+import ./pipeline.{Unit, unit_of, same_dir, path_base}
 import ./pipeline.{compile_program_to_c, named_by_file}
 import ./diag.{to_json, json_escape, Diagnostic, Severity}
 import std.fs.{read, read_dir, real_fs, canonicalize}
@@ -465,39 +465,6 @@ fn project_root_of(dir str) Fs -> str {
     if top == "" { dir } else { top }
 }
 
-/// D29 and D78: a file that declares its directory shares the bodies
-/// of its peers. An unowned script or a single-file module stands alone.
-fn sibling_paths(entry str, target str) Fs -> []str {
-    mut peers = []str.new()
-    if entry.ends_with("_test.nv") || !target_peer_active(entry, target) { return peers }
-    ro real = canon_text(entry) ?? ""
-    if real == "" { return peers }
-    ro dir = embed_dir_of(real)
-    ro text = match read(real.to_path()) {
-        Ok(bytes) => bytes.to_str() ?? ""
-        Err(_) => ""
-    }
-    if text == "" || !cfg_file_active(text, target) { return peers }
-    ro name = module_dotted(parse_decls([]str.of(text), target_os: target)[0])
-    if name == "" { return peers }
-    mut link = InteropTable.new()
-    describe_package(dir, link)
-    if !folder_member(dir, link, name, name) { return peers }
-    mut paths = []str.new()
-    ro texts = read_decls(dir, paths, target, recursive: false)
-    ro trees = parse_decls(texts, target_os: target)
-    for i in 0..paths.len() {
-        if !folder_member(dir, link, name, module_dotted(trees[i])) { continue }
-        // Resolve the entry once. Its real peer already represents any
-        // directory alias, and a symlink outside this directory is not a peer.
-        if (canon_text(paths[i]) ?? "") != paths[i] { continue }
-        // nova:allow W_MANUAL_SLICE_COPY -- peers need not be adjacent
-        peers.push(paths[i])
-    }
-    if entry_file(real, peers) < 0 { return []str.new() }
-    peers
-}
-
 /// Read active declaration texts in path order. Standard and explicit
 /// program roots recurse. A folder module never includes a child directory.
 fn read_decls(dir str, mut names []str, target_os str, recursive bool = true) Fs -> []str {
@@ -785,7 +752,7 @@ fn run(a []str) -> int {
         mut self_texts = []str.new()
         mut in_program = false
         mut peers = []str.new()
-        match env("NOVAC_SELF_PATH") {
+        match input_root(env("NOVAC_SELF_PATH"), files, target_os, peers) {
             Some(self_dir) => {
                 // THE PROGRAM's modules are marked on the link surface: their
                 // bodies are the program's, so a call into one is judged by its
@@ -830,11 +797,7 @@ fn run(a []str) -> int {
                 decl_texts.append(self_texts)
             }
             None => {
-                if files.len() == 1 {
-                    peers = sibling_paths(files[0], target_os)
-                } else {
-                    // Batch inputs define their own groups.
-                }
+                // The input is a single module or an explicit batch.
             }
         }
         // Which file each declaration tree came from and its text, in the decls' order.

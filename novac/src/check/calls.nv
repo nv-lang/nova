@@ -508,7 +508,7 @@ fn Checker mut @record_free_callee(e Node, kids []Node, row FnRow, key []ArgSpec
         return
     }
     if !@call_context_ok(row, kids) { return }
-    if vfd.extern_c && !@extern_call_allowed(row, kids) { return }
+    if (vfd.extern_c || vfd.extern_nova) && !@extern_call_allowed(row, kids) { return }
     // A HANDED free function (wave W6): its body is std's, so the call is emitted
     // as the shell's symbol -- and the shell has to carry it, or the refusal
     // names the true reason (the row exists now; "not a callable" was the wrong

@@ -94,3 +94,19 @@ test "D29: directory peers have one declared identity and exclude single-file na
     assert(folder_member("x/y", flat, "x.y", "x.y"))
     assert(!folder_member("x/y", flat, "y.main", "y.main"))
 }
+
+test "D29: only an actual import from the owning package requests its program graph" {
+    mut link = InteropTable.new()
+    link.package_root = "repo/src"
+    link.package_name = "demo"
+    ro inputs = []str.of("module app\nimport demo.lib.{run}\n",
+        "module app\nimport demo_extra.lib.{run}\n", "module app\nimport std.fs\n",
+        "module app\n// import demo.lib\n", "module app\nimport ./other\n")
+    ro trees = parse_decls(inputs)
+    assert(imports_own_package(trees[0], link))
+    for i in 1..trees.len() {
+        assert(!imports_own_package(trees[i], link))
+    }
+    link.package_name = ""
+    assert(!imports_own_package(trees[0], link))
+}

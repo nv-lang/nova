@@ -111,6 +111,21 @@ export fn shell_surface() -> InteropTable {
             None => {}
         }
     }
+    // THE HEADERS the template `#include`s, as a resource DERIVED from them by
+    // scripts/tools/novac-shell-headers.py (its `--check` is the freshness
+    // judge). The compiler reads no file for this: `embed` hands the text in.
+    ro header_text = embed("shell_headers.txt").to_str() ?? ice_at(
+        "novac/src/emit_c/shell.nv:117", "emit: shell_headers.txt is not UTF-8")
+    for line in header_text.lines() {
+        if line.starts_with("S ") {
+            t.add(line[2..])
+        } else if line.starts_with("P ") {
+            t.add(line[2..])
+            t.add_receiver_abi(line[2..], true)
+        } else {
+            // A comment line, or an empty one.
+        }
+    }
     // The approved bootstrap hook is header-backed rather than spelled in the
     // embedded shell template, so add its existing ABI identifier to the surface.
     t.add(HOST_OS_C_FN)
@@ -278,7 +293,7 @@ fn strlit_defs(lits []str, tag str) -> str {
 /// hands in every unit's pool, each under its own mark (274.11 E.10 step 2b).
 fn render_spelled(lit_defs str, body str, init str, effects []str) -> str {
     ro tpl_bytes = shell_template()
-    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:281", "emit: shell.tpl.c is not UTF-8")
+    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:296", "emit: shell.tpl.c is not UTF-8")
     consume out = StringBuilder.new()
     mut emitted_lits = false
     mut emitted_body = false
@@ -356,4 +371,3 @@ fn emit_strlit_defs(mut out StringBuilder, lits []str, tag str) -> () {
         i += 1
     }
 }
-

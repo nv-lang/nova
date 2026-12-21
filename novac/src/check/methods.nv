@@ -498,6 +498,9 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
     // SILENT-OK: the door refused the unmet bound by name.
     if !@bounds_hold(kids, row, ids) { return }
     ro fd = @ctx.fns.rows[raw_row(row)]
+    ro slots = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
+    // SILENT-OK: the receiver can fix a slot before a literal is seen. Report a mismatch after substitution.
+    if !@instance_args_fit(kids, row, key, slots, ids) { return }
     // A generic method declared in THIS file is instantiated like a generic
     // function (274.11 E.10 step 4b): the callee is recorded with its type
     // arguments, and mono grows one `(row, subst)` instance per substitution.
@@ -548,8 +551,7 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
         }
     }
     @intern_instance_sig(row, ids)
-    @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), ids,
-        bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key))
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), ids, slots)
     @record(e, ret)
 }
 
@@ -776,7 +778,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     if handler == "" && !@effect_op_head(kids) { return false }
     ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:778",
+        "novac/src/check/methods.nv:780",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -784,7 +786,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:786",
+        "novac/src/check/methods.nv:788",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two

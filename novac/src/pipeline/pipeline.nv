@@ -180,7 +180,7 @@ export type UnitFile value {
 /// real part of the unit and a diagnostic CAN land in it (a malformed import
 /// is a diagnostic about the unit itself). The caller then names the module
 /// rather than a file, and that is a decision, not a hole.
-export fn file_of_offset(files []UnitFile, off int) -> int {
+fn file_of_offset(files []UnitFile, off int) -> int {
     mut best = 0 - 1
     for i in 0..files.len() {
         if files[i].at <= off {

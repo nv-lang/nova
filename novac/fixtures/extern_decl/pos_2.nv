@@ -1,0 +1,8 @@
+module extern_decl.pos_2
+
+// D282: an unused declaration requires no runtime definition at link time.
+extern "nova" fn rt_ticks() -> u64
+
+fn main() {
+    println(1)
+}

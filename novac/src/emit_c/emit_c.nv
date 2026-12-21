@@ -510,7 +510,7 @@ fn Emitter mut @emit_fn(f Node) -> () {
     // by `@emit_extern_c_protos` from the row; a definition here would be a
     // `static` function nobody links, named after a C symbol that already
     // exists (task 131).
-    if @ctx.fns.extern_c(fn_row) { return }
+    if @ctx.fns.extern_c(fn_row) || @ctx.fns.rows[raw_row(fn_row)].extern_nova { return }
     // The TYPES come from the ROW, as a VIEW: the registry decided them while
     // collecting, and asking `defs` again was a second door to one decision
     // that answered DIFFERENTLY for `x T` (found 2026-08-20). `ret_id` is -1
@@ -598,7 +598,7 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
     } else {
         // A callable whose signature is written out: its parameters follow.
     }
-    @body.append("static ")
+    @body.append(if @ctx.fns.rows[raw_row(row)].extern_nova { "extern " } else { "static " })
     @body.append(c_type(@ctx, ret))
     // A fluent `-> @` whose `value` receiver arrived by POINTER returns that
     // pointer (1654): `NovaValue_X*`, the oracle's shape -- the body returns

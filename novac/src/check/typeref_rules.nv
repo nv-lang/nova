@@ -34,6 +34,7 @@
 
 module novac.check
 
+import ../builtins.{UNINIT_WORD}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{SELF_TYPE, SUM_MARKER, ALIAS_MARKER, VALUE_MARKER, PROTOCOL_MARKER}
@@ -138,6 +139,7 @@ fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Nod
             Leaf(t) => {
                 if t.kind == TokenKind.Assign { return None }
                 if t.kind == TokenKind.Ident {
+                    if uninit_pointer_mode(kids, i) { continue }
                     if @hidden_type_spelling(c) { return Some(c) }
                     ro last = type_path_end(kids, i)
                     if last > i {
@@ -153,7 +155,7 @@ fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Nod
                 }
             }
             Branch { kind, .. } => {
-                if kind == NodeKind.Generics {
+                if kind == NodeKind.Generics || kind == NodeKind.PayloadType {
                     ro inner = @undeclared_in_type_ref(branch_children(c), 0, tps)
                     if inner.is_some() { return inner }
                 } else {
@@ -276,7 +278,9 @@ fn param_shape_is_plain(pk []Node) -> bool {
     if leaf_kind(pk[n]) != TokenKind.Ident { return false }
     mut idents = 0
     mut depth = 0
-    for c in pk {
+    for pos in 0..pk.len() {
+        ro c = pk[pos]
+        if uninit_pointer_mode(pk, pos) { continue }
         match c {
             Leaf(t) => match t.kind {
                 Assign => { return idents <= 2 }
@@ -523,3 +527,8 @@ fn Checker mut @check_forbid_names(kids []Node, decl []Node) -> () {
             DiagKind.UnknownForbid)
     }
 }
+
+/// The contextual word following a pointer star is a mode, not a second type name.
+fn uninit_pointer_mode(nodes []Node, i int) -> bool =>
+    i > 0 && nodes[i].is_ident() && leaf_text(nodes[i]) == UNINIT_WORD &&
+    nodes[i - 1].kind_of() == NodeKind.LeafNode && leaf_kind(nodes[i - 1]) == TokenKind.Star

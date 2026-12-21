@@ -147,9 +147,9 @@ test "the COLLECTOR gives a type parameter a type, so an instance can be named" 
             assert(ctx.fns.rows[raw_row(row)].ret_id == pt)
             // And the instance is nameable: the substitution decides both the
             // parameter and the return in the emitted name.
-            ro at_int = c_callable(ctx, FnRow(row), []TyId.of(ctx.prims.int_id))
+            ro at_int = c_callable(ctx, row, []TyId.of(ctx.prims.int_id))
             assert(at_int == "novac_fn_id__nova_int__to_nova_int__nova_int")
-            ro at_str = c_callable(ctx, FnRow(row), []TyId.of(ctx.prims.str_id))
+            ro at_str = c_callable(ctx, row, []TyId.of(ctx.prims.str_id))
             assert(at_str == "novac_fn_id__nova_str__to_nova_str__nova_str")
         }
     }
@@ -252,6 +252,34 @@ test "an INSTANCE is spelled the oracle's way -- interop named, measured off the
     assert(c_struct(ctx, of_p) == "Nova_Vec____Nova_P_p")
     ro of_of = ctx.tys.app(vec, []TyId.of(of_int))
     assert(c_struct(ctx, of_of) == "Nova_Vec____Nova_Vec____nova_int_p")
+}
+
+test "a pointer, and a newtype over one, spell inside an instance name (D214)" {
+    mut ctx = collect_types(empty_file())
+    ro vec = ctx.seed_head("Vec", 1)
+    ro mi = ctx.tys.ptr(ctx.prims.int_id, true)
+    ro ri = ctx.tys.ptr(ctx.prims.int_id, false)
+    // The oracle's rule: the C type with its star as `_p` (`nova_int*`,
+    // `const nova_int*`), the pointee spelled first.
+    assert(instance_arg_spelling(ctx, mi) == "nova_int_p")
+    assert(instance_arg_spelling(ctx, ri) == "const_nova_int_p")
+    assert(instance_arg_spelling(ctx, ctx.tys.ptr(mi, true)) == "nova_int_p_p")
+    assert(c_struct(ctx, ctx.tys.app(vec, []TyId.of(mi))) == "Nova_Vec____nova_int_p")
+    // A NEWTYPE is its representation (274.7 B7, #940) -- over a pointer too:
+    // `type Cell(*mut int)` is `nova_int_p` inside a name, not an ice.
+    ro cell = ctx.seed_head("Cell", 0)
+    ro c = ctx.tys.newtype(cell, mi)
+    assert(instance_arg_spelling(ctx, c) == "nova_int_p")
+    assert(instance_arg_spelling(ctx, c) == instance_arg_spelling(ctx, mi))
+    assert(c_struct(ctx, ctx.tys.app(vec, []TyId.of(c))) == "Nova_Vec____nova_int_p")
+    ro opaque = ctx.tys.ptr(ctx.prims.unit_id, false)
+    ro view = ctx.tys.newtype(cell, ri)
+    assert(c_in_name(ctx, view) == "const_nova_int_p")
+    assert(instance_arg_spelling(ctx, opaque) == "void_p")
+    assert(c_in_name(ctx, ri) == instance_arg_spelling(ctx, ri))
+    assert(c_in_name(ctx, ctx.tys.ptr(ri, true)) == "const_nova_int_p_p")
+    // CONTROL: the two pointers of one pointee stay two names.
+    assert(instance_arg_spelling(ctx, mi) != instance_arg_spelling(ctx, ri))
 }
 
 test "a literal's line continuation eats the break AND the next line's indentation (D467 section 3, registry 1324)" {

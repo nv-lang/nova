@@ -128,3 +128,24 @@ test "D55 applies to both local modes of let and leaves a consume declaration to
     assert(ok.len() == 0, messages(ok))
     assert(emitted != "")
 }
+
+test "sum payloads retain each vector as one positional slot" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro head = "type View enum\n | Row(int, []int)\n | Text(str)\n"
+    ro main = "fn main() {\n ro v = Row(1, [2, 3])\n println(1)\n}"
+    ro (ok, good) = compile_to_c("${head}${main}", std)
+    assert(ok.len() == 0 && good != "", messages(ok))
+    ro bad = compile("${head}fn main() {\n ro v = Row(1, 2)\n}", std)
+    assert(bad.len() > 0, messages(bad))
+    ro missing = compile("type View enum Row(int, []Absent)\nfn main() { println(0) }", std)
+    assert(messages(missing).contains("undeclared type name"), messages(missing))
+}
+
+test "a vector of the enclosing sum has one payload position" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro head = "export type View enum\n    | Row(int, []View)\n    | Text(str)\n"
+    ro d = compile("${head}fn main() { println(0) }", std)
+    assert(d.len() == 0, messages(d))
+}

@@ -80,3 +80,12 @@ test "CONTROL: the same call written in `main` grows its instance from the file'
     assert(before == 1, "a call written in `main` was not found by the file's walk")
     assert(after == 1, "the instance walk duplicated an instance the file's walk had")
 }
+
+test "D499, a receiver fixes the element type before a literal is admitted" {
+    ro head = "fn main() {\n mut data = [\"abc\"]\n"
+    ro (bad, c) = compile_to_c("${head} data.push(1)\n}", body_std())
+    assert(bad.len() == 1 && c == "", messages(bad))
+    assert(messages(bad).contains("E7301"), messages(bad))
+    ro (ok, good) = compile_to_c("${head} data.push(\"def\")\n}", body_std())
+    assert(ok.len() == 0 && good != "", messages(ok))
+}

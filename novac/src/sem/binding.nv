@@ -474,6 +474,7 @@ export fn type_admits(tys Interner, want TyId, got TyId) -> bool {
         // still takes only a `*mut`.
         TkPtr => {
             if tys.kind_of(got) != TypeKind.TkPtr { return false }
+            if tys.ptr_is_uninit(want) != tys.ptr_is_uninit(got) { return false }
             if tys.ptr_is_mut(want) && !tys.ptr_is_mut(got) { return false }
             return type_admits(tys, tys.arg(want, 0), tys.arg(got, 0))
         }
@@ -538,6 +539,7 @@ export fn slot_binding_in(tys Interner, want TyId, got TyId, slot int) -> TyId {
         // fixes `T = int` (std's `Vec[T]` field `data *mut T`).
         TkPtr => {
             if tys.kind_of(got) != TypeKind.TkPtr { return no_ty() }
+            if tys.ptr_is_uninit(want) != tys.ptr_is_uninit(got) { return no_ty() }
             if tys.ptr_is_mut(want) != tys.ptr_is_mut(got) { return no_ty() }
             return slot_binding_in(tys, tys.arg(want, 0), tys.arg(got, 0), slot)
         }

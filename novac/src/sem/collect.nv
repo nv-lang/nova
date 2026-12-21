@@ -62,6 +62,9 @@ fn chain_head(variant_names NameTable, vname str) -> int => variant_names.find(v
 /// in the layout either way: the field's place is its index, so the sum's
 /// emission is the paren form's exactly.
 fn payload_type_of(pj Node, tps []str, prow []TyId, types []TypeDef, defs DefTable, mut tys Interner) -> TyId {
+    if pj.kind_of() == NodeKind.PayloadType {
+        return ty_of_type_ref(branch_children(pj), 0, no_ty(), tps, prow, types, defs, tys)
+    }
     if pj.kind_of() == NodeKind.Field {
         ro fk = branch_children(pj)
         ro fnat = field_name_at(fk) ?? -1
@@ -78,13 +81,14 @@ fn payload_type_of(pj Node, tps []str, prow []TyId, types []TypeDef, defs DefTab
 /// `Field` (parse/type_decl.nv); the variant's name, its pipe, the parens and
 /// the commas are the rest.
 fn is_payload_position(pj Node) -> bool {
-    if pj.kind_of() == NodeKind.Field { return true }
+    if pj.kind_of() == NodeKind.Field || pj.kind_of() == NodeKind.PayloadType { return true }
     pj.kind_of() == NodeKind.LeafNode && leaf_kind(pj) == TokenKind.Ident
 }
 
 /// The TYPE NAME a payload position is written with, for the refusal that
 /// names it: the leaf itself, or the first identifier of a field's type.
 fn payload_type_text(pj Node) -> str {
+    if pj.kind_of() == NodeKind.PayloadType { return first_ident_text(pj) }
     if pj.kind_of() != NodeKind.Field { return leaf_text(pj) }
     ro fk = branch_children(pj)
     ro ftat = field_type_at(fk) ?? -1
@@ -740,10 +744,9 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
                     target_unknown_mask: target_unknown_mask)
             // An `extern "C" fn` of THIS file: the row is the FFI declaration's,
             // and the mark is the one fact every later reader asks (D282, task 131).
-            if is_extern_c(fk) {
-                fns.mark_extern_c()
-            } else {
-                // A bodied declaration, or an extern of another ABI: no mark.
+            match extern_abi_at(fk) {
+                Some(abi) => fns.mark_extern_c(nova: abi == "nova")
+                None => {}
             }
             fns.mark_linear(generic_linear(fk))
             fns.unsafe_call[fns.rows.len() - 1] = decl_is_unsafe(fk)

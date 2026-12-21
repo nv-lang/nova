@@ -32,6 +32,10 @@ NAME=check-novac-mangle-fixed-point
 . "$(dirname "$0")/lib/novac.sh"
 NOVAC="$(novac_bin "$ROOT")"
 SHELL_TPL="$ROOT/novac/src/emit_c/shell.tpl.c"
+# Check the embedded interface before compiling any probe against it.
+python3 -IB "$ROOT/scripts/tools/novac-shell-headers.py" --template "$SHELL_TPL" \
+    --include-root "$ROOT/compiler-codegen" --sync "$ROOT/std/src/runtime/sync.nv" \
+    --check "$ROOT/novac/src/emit_c/shell_headers.txt" || exit 1
 novac_require_bin "$NAME" "$ROOT" "$NOVAC"
 [ -f "$SHELL_TPL" ] || { echo "$NAME: FAIL — нет $SHELL_TPL" >&2; exit 1; }
 T="${TMPDIR:-/tmp}/novac-mangle.$$"; mkdir -p "$T"; trap 'rm -rf "$T"' 0

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29, D78 and the existing explicit program input graph.
+// Role: choose a program root or a folder unit from one direct input.
+// Used by: main.nv before selecting program declarations.
+// Guarded by: acceptance tests for direct inputs and program_inputs_test.nv.
+module novac
+
+import ./sem.{InteropTable, module_dotted, embed_dir_of}
+import ./pipeline.{cfg_file_active, target_peer_active, parse_decls, folder_member, imports_own_package}
+import std.fs.{read}
+
+/// D29 and D78: a file that declares its directory shares the bodies
+/// of its peers. An unowned script or a single-file module stands alone.
+fn input_root(explicit Option[str], files []str, target str, mut peers []str) Fs -> Option[str] {
+    if Some(root) = explicit { return Some(root) }
+    if files.len() != 1 { return None }
+    ro entry = files[0]
+    if entry.ends_with("_test.nv") || !target_peer_active(entry, target) { return None }
+    ro real = canon_text(entry) ?? ""
+    if real == "" { return None }
+    ro dir = embed_dir_of(real)
+    ro text = match read(real.to_path()) {
+        Ok(bytes) => bytes.to_str() ?? ""
+        Err(_) => ""
+    }
+    if text == "" || !cfg_file_active(text, target) { return None }
+    ro tree = parse_decls([]str.of(text), target_os: target)[0]
+    ro name = module_dotted(tree)
+    if name == "" { return None }
+    mut link = InteropTable.new()
+    describe_package(dir, link)
+    if imports_own_package(tree, link) { return Some(link.package_root) }
+    if !folder_member(dir, link, name, name) { return None }
+    mut paths = []str.new()
+    ro texts = read_decls(dir, paths, target, recursive: false)
+    ro trees = parse_decls(texts, target_os: target)
+    mut active = []str.new()
+    for i in 0..paths.len() {
+        if !folder_member(dir, link, name, module_dotted(trees[i])) { continue }
+        // Resolve the entry once. Its real peer already represents any
+        // directory alias, and a symlink outside this directory is not a peer.
+        if (canon_text(paths[i]) ?? "") != paths[i] { continue }
+        if imports_own_package(trees[i], link) { return Some(link.package_root) }
+        // nova:allow W_MANUAL_SLICE_COPY -- peers need not be adjacent
+        active.push(paths[i])
+    }
+    if entry_file(real, active) >= 0 {
+        peers.append(active)
+    } else {
+        // Never install peers without the entry itself.
+    }
+    None
+}

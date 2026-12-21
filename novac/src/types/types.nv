@@ -159,7 +159,7 @@ fn Interner @args_equal(r TyId, want []TyId) -> bool {
 ///
 /// Arguments are copied into the pool ONLY when a new row is created — a
 /// lookup that hits allocates nothing beyond what the caller already built.
-export fn Interner mut @intern(kind TypeKind, head_id int, args []TyId) -> TyId {
+fn Interner mut @intern(kind TypeKind, head_id int, args []TyId) -> TyId {
     ro b = bucket_of(kind, head_id)
     mut r = @head_of_bucket(b)
     while is_ty(r) {
@@ -226,8 +226,14 @@ export fn Interner mut @tuple(components []TyId) -> TyId =>
 /// A raw POINTER to `pointee` (D216): `*mut T` when `is_mut`, `*T` otherwise.
 /// Structural like a tuple -- no declaration; the head carries the mutability,
 /// so `*T` and `*mut T` are two types, and the pointee rides in the args.
-export fn Interner mut @ptr(pointee TyId, is_mut bool) -> TyId =>
-    @intern(TypeKind.TkPtr, if is_mut { 1 } else { 0 }, []TyId.of(pointee))
+export fn Interner mut @ptr(pointee TyId, is_mut bool, possibly_uninit bool = false) -> TyId {
+    ro mode = if possibly_uninit { 2 } else { if is_mut { 1 } else { 0 } }
+    @intern(TypeKind.TkPtr, mode, []TyId.of(pointee))
+}
+
+/// D216 keeps the possibly uninitialized pointee separate from both ordinary pointer modes.
+export fn Interner @ptr_is_uninit(t TyId) -> bool =>
+    @kind_of(t) == TypeKind.TkPtr && @head_of(t) == 2
 
 /// A FUNCTION type `fn(T1, .., Tn) -> R` (D43, task 134): structural like
 /// a tuple -- no declaration; the head is the ARITY (the parameter count),
@@ -299,20 +305,20 @@ export fn Interner @prim_ordinal_of(t TyId) -> int
         // is a declaration too -- the nominal refusal is the honest one.
         TkRecord | TkSum | TkApp | TkNewtype | TkEffect =>
             ice_at(
-                "novac/src/types/types.nv:301",
+                "novac/src/types/types.nv:307",
                 "types: the prim ordinal of a NOMINAL term -- its head is a declaration")
         TkParam => ice_at(
-            "novac/src/types/types.nv:304",
+            "novac/src/types/types.nv:310",
             "types: the prim ordinal of a type PARAMETER -- its head is a slot index")
         TkInfer => ice_at(
-            "novac/src/types/types.nv:307",
+            "novac/src/types/types.nv:313",
             "types: the prim ordinal of an inference variable -- its head is a vid")
-        TkTuple => ice_at("novac/src/types/types.nv:310", "types: the prim ordinal of a TUPLE -- its head is an arity")
+        TkTuple => ice_at("novac/src/types/types.nv:316", "types: the prim ordinal of a TUPLE -- its head is an arity")
         TkPtr => ice_at(
-            "novac/src/types/types.nv:311",
+            "novac/src/types/types.nv:317",
             "types: the prim ordinal of a POINTER -- its head is a mutability")
         TkFn => ice_at(
-            "novac/src/types/types.nv:314",
+            "novac/src/types/types.nv:320",
             "types: the prim ordinal of a FUNCTION type -- its head is an arity")
     }
 }
@@ -327,25 +333,25 @@ export fn Interner @param_slot_of(t TyId) -> int
     match row.kind {
         TkParam => row.head_id
         TkPrim => ice_at(
-            "novac/src/types/types.nv:329",
+            "novac/src/types/types.nv:335",
             "types: the parameter slot of a PRIMITIVE -- its head is a universe ordinal")
         // TkEffect: the term reuses the Record interning (E4 wave), so its head
         // is a declaration, not a slot index.
         TkRecord | TkSum | TkApp | TkNewtype | TkEffect =>
             ice_at(
-                "novac/src/types/types.nv:335",
+                "novac/src/types/types.nv:341",
                 "types: the parameter slot of a NOMINAL term -- its head is a declaration")
         TkInfer => ice_at(
-            "novac/src/types/types.nv:338",
+            "novac/src/types/types.nv:344",
             "types: the parameter slot of an inference variable -- its head is a vid")
         TkTuple => ice_at(
-            "novac/src/types/types.nv:341",
+            "novac/src/types/types.nv:347",
             "types: the parameter slot of a structural term -- its head is an arity")
         TkPtr => ice_at(
-            "novac/src/types/types.nv:344",
+            "novac/src/types/types.nv:350",
             "types: the parameter slot of a POINTER -- its head is a mutability")
         TkFn => ice_at(
-            "novac/src/types/types.nv:347",
+            "novac/src/types/types.nv:353",
             "types: the parameter slot of a FUNCTION type -- its head is an arity")
     }
 }
@@ -370,20 +376,20 @@ export fn Interner @decl_head_of(t TyId) -> DeclId
         // The other four are four DIFFERENT things, so they stay four arms:
         // the refusal names WHAT was found instead of a declaration.
         TkPrim => ice_at(
-            "novac/src/types/types.nv:372",
+            "novac/src/types/types.nv:378",
             "types: a PRIMITIVE names no declaration -- its head is a universe ordinal")
-        TkTuple => ice_at("novac/src/types/types.nv:375", "types: a TUPLE names no declaration -- its head is an arity")
+        TkTuple => ice_at("novac/src/types/types.nv:381", "types: a TUPLE names no declaration -- its head is an arity")
         TkParam => ice_at(
-            "novac/src/types/types.nv:376",
+            "novac/src/types/types.nv:382",
             "types: a type PARAMETER names no declaration -- its head is a slot index")
         TkInfer => ice_at(
-            "novac/src/types/types.nv:379",
+            "novac/src/types/types.nv:385",
             "types: an inference variable names no declaration -- its head is a vid")
         TkPtr => ice_at(
-            "novac/src/types/types.nv:382",
+            "novac/src/types/types.nv:388",
             "types: a POINTER names no declaration -- its head is a mutability")
         TkFn => ice_at(
-            "novac/src/types/types.nv:385",
+            "novac/src/types/types.nv:391",
             "types: a FUNCTION type names no declaration -- its head is an arity")
     }
 }
@@ -528,7 +534,7 @@ export fn Interner mut @subst(t TyId, args []TyId) -> TyId {
         TkParam => {
             if row.head_id < 0 || row.head_id >= args.len() {
                 ice_at(
-                    "novac/src/types/types.nv:530",
+                    "novac/src/types/types.nv:536",
                     "types: subst with a partial argument vector — a Param has no argument")
             }
             return args[row.head_id]
@@ -573,7 +579,7 @@ export fn Interner @subst_known(t TyId, args []TyId) -> TyId {
     if row.kind == TypeKind.TkParam {
         if row.head_id < 0 || row.head_id >= args.len() {
             ice_at(
-                "novac/src/types/types.nv:575",
+                "novac/src/types/types.nv:581",
                 "types: subst with a partial argument vector -- a Param has no argument")
         }
         return args[row.head_id]

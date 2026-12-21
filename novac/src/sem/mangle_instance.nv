@@ -287,7 +287,7 @@ fn overload_param_spelling(ctx Ctx, t TyId) -> Option[str] {
         // `*mut T` is the oracle's `T*`, `*const T` its `const T*` -- read off
         // the shell (`..._static_new__const_nova_byte_p_nova_int`).
         ro el = overload_param_spelling(ctx, ctx.tys.arg(t, 0))?
-        return Some(if ctx.tys.ptr_is_mut(t) { "${el}_p" } else { "const_${el}_p" })
+        return Some(pointer_component(ctx, t, el))
     } else if k == TypeKind.TkApp {
         if decl_of_ty(ctx, t).kind != TypeKind.TkSum { return Some(instance_arg_spelling(ctx, t)) }
         ro fam = family_instance_name(ctx, t)
@@ -385,9 +385,9 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // Tuple values use their structural C name, including arity and
         // length-prefixed component names, inside specializations as well.
         TkTuple => mono_tuple_name(ctx, a)
-        TkPtr => ice_at(
-            "novac/src/sem/mangle_instance.nv:388",
-            "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
+        // A raw pointer, including a newtype representation, has the
+        // same identifier spelling inside sums and ordinary instances.
+        TkPtr => c_in_name(ctx, a)
         // A closure travels as NovaClosBase*, but that layout erases both
         // parameter and result types. This case previously iced (#2504).
         // Use the callable tag for the new Carina-only specialization.

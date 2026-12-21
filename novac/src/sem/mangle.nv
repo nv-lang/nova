@@ -34,7 +34,7 @@
 module novac.sem
 
 import ../diag.{ice_at}
-import ../builtins.{prim_c_name, is_runtime_abi_sum, prim_name}
+import ../builtins.{prim_c_name, is_runtime_abi_sum, prim_row}
 import ../builtins.{PAREN_RECORD_C_PREFIX, HANDLER_CTOR, TypeKind, EMPTY_CTOR}
 import ../builtins.{HOST_OS_C_FN, CANCEL_TOKEN_TYPE, CANCEL_TOKEN_C_TYPE}
 import ../types.{TyId, is_ty}
@@ -144,7 +144,7 @@ export fn is_payload_free_sum(ctx Ctx, t TyId) -> bool {
 export fn ty_source_name(ctx Ctx, t TyId) -> str {
     if !is_ty(t) { return "an unreadable type" }
     match ctx.tys.kind_of(t) {
-        TkPrim => prim_name(ctx.tys.prim_ordinal_of(t))
+        TkPrim => prim_row(ctx.tys.prim_ordinal_of(t)).name
         // TkEffect: the term reuses the Record interning (E4 wave), so the head
         // IS a declaration and the name answers through it like any nominal's.
         TkEffect => decl_of_ty(ctx, t).name
@@ -158,6 +158,7 @@ export fn ty_source_name(ctx Ctx, t TyId) -> str {
         // A POINTER reads as written: `*mut T` / `*T`.
         TkPtr => {
             ro under = ty_source_name(ctx, ctx.tys.arg(t, 0))
+            if ctx.tys.ptr_is_uninit(t) { return "*uninit ${under}" }
             if ctx.tys.ptr_is_mut(t) { "*mut ${under}" } else { "*${under}" }
         }
         // A FUNCTION type reads as written too (task 134): `fn(int, str) ->
@@ -355,16 +356,16 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
                 return CLayout { base: c_struct(ctx, t), by_ptr: true }
             }
             TkParam => { ice_at(
-                "novac/src/sem/mangle.nv:357",
+                "novac/src/sem/mangle.nv:358",
                 "mangle: c_type of a type parameter — layout is asked before substitution") }
             TkInfer => { ice_at(
-                "novac/src/sem/mangle.nv:360",
+                "novac/src/sem/mangle.nv:361",
                 "mangle: c_type of an inference variable — a variable escaped its body") }
             // TkEffect: unreachable while the with-doors refuse non-handler values;
             // ice, not a fallback (E4 wave). Effect types get a C spelling with the
             // Effect-type stage, not by masquerading as a record pointer here.
             TkEffect => { ice_at(
-                "novac/src/sem/mangle.nv:366",
+                "novac/src/sem/mangle.nv:367",
                 "mangle: c_type of an EFFECT type — effect values are typed by with-doors, which are not built yet (E4 wave)") }
             // A tuple is a BY-VALUE mono struct (D123): its C type IS its
             // struct name, no pointer -- the same word `value` means on a
@@ -390,7 +391,7 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             TkFn => { return CLayout { base: "NovaClosBase", by_ptr: true } }
         }
     }
-    ice_at("novac/src/sem/mangle.nv:393", "mangle: type id outside the registry — no silent int default (#652 class)")
+    ice_at("novac/src/sem/mangle.nv:394", "mangle: type id outside the registry — no silent int default (#652 class)")
 }
 
 /// C name of a user type's struct (no pointer): `Nova_<name>`.
@@ -409,15 +410,15 @@ export fn c_struct(ctx Ctx, t TyId) -> str
 /// The SCHEME of a struct's name (c_name_door.nv dispatches here).
 fn struct_scheme(ctx Ctx, t TyId) -> str {
     if !is_ty(t) {
-        ice_at("novac/src/sem/mangle.nv:412", "mangle: struct name asked for `no type`")
+        ice_at("novac/src/sem/mangle.nv:413", "mangle: struct name asked for `no type`")
     }
     match ctx.tys.kind_of(t) {
-        TkPrim => { ice_at("novac/src/sem/mangle.nv:415", "mangle: a primitive has no struct name") }
+        TkPrim => { ice_at("novac/src/sem/mangle.nv:416", "mangle: a primitive has no struct name") }
         TkPtr => { ice_at(
-            "novac/src/sem/mangle.nv:416",
+            "novac/src/sem/mangle.nv:417",
             "mangle: a pointer has no struct name -- it is its pointee's type with a star") }
         TkFn => { ice_at(
-            "novac/src/sem/mangle.nv:419",
+            "novac/src/sem/mangle.nv:420",
             "mangle: a function type has no struct name -- its values are not emitted while closures are refused (task 134)") }
         // THE SHAPE decides the prefix, and all three spellings are the
         // ORACLE's, measured off its own emission (P25 -- the fixed point of
@@ -446,16 +447,16 @@ fn struct_scheme(ctx Ctx, t TyId) -> str {
             return instance_struct_scheme(ctx, t)
         }
         TkParam => { ice_at(
-            "novac/src/sem/mangle.nv:448",
+            "novac/src/sem/mangle.nv:449",
             "mangle: struct name of a type parameter — no layout before substitution") }
         TkInfer => { ice_at(
-            "novac/src/sem/mangle.nv:451",
+            "novac/src/sem/mangle.nv:452",
             "mangle: struct name of an inference variable — a variable escaped its body") }
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect owns operation rows, not a C
         // struct.
         TkEffect => { ice_at(
-            "novac/src/sem/mangle.nv:457",
+            "novac/src/sem/mangle.nv:458",
             "mangle: struct name of an EFFECT type — an effect declares no C struct; with-doors refuse non-handler values (E4 wave)") }
         // The typedef is self-named (`typedef struct X {...} X;`), so the
         // struct name and the C type are the one string.
@@ -540,7 +541,7 @@ export fn vec_op_c(ctx Ctx, vec_t TyId, name str, row FnRow) -> str {
     if ctx.interop.has(shell) { return shell }
     if raw_row(row) < 0 {
         ice_at(
-            "novac/src/sem/mangle.nv:542",
+            "novac/src/sem/mangle.nv:543",
             "mangle: an implicit vector operation the shell lacks reached emission with no row recorded")
     } else {
         // The row the checker recorded for this operation.
@@ -754,6 +755,7 @@ export fn c_callable(ctx Ctx, row FnRow, subst []TyId) -> str
 
 /// The SCHEME of a callable's name (c_name_door.nv dispatches here).
 fn callable_scheme(ctx Ctx, row FnRow, subst []TyId) -> str {
+    if ctx.fns.rows[raw_row(row)].extern_nova { return "nova_fn_${ctx.fns.rows[raw_row(row)].name}" }
     ro fd = ctx.fns.rows[raw_row(row)]
     if is_entry_fn(fd) {
         return ENTRY_C_NAME
@@ -845,7 +847,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
             ro r = ctx.tys.subst_known(t, subst)
             if !is_ty(r) {
                 ice_at(
-                    "novac/src/sem/mangle.nv:847",
+                    "novac/src/sem/mangle.nv:849",
                     "mangle: a substituted type the checker never interned -- the instance was not typed through it")
             } else {
                 // Interned: the one id this term has.

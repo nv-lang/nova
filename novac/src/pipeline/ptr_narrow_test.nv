@@ -30,3 +30,21 @@ test "a `*mut T` returned as `*T` narrows the pointee in a handed instance (D246
     ro (r, _) = compile_to_c(prog, std)
     assert(messages(r).contains("E7301"), messages(r))
 }
+
+test "D216, uninit is a pointer qualifier and does not erase the pointee" {
+    ro head = "type Buffer { length i64 }\nextern \"nova\" fn inspect(p *uninit Buffer) -> int\n"
+    ro text = "${head}fn main() { println(0) }"
+    ro (ok, c) = compile_to_c(text, std_decls())
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro bad = compile("extern \"nova\" fn inspect(p *uninit Absent) -> int\nfn main() {}", std_decls())
+    assert(messages(bad).contains("undeclared type name"), messages(bad))
+}
+
+test "D282, runtime calls use the declared runtime symbol and have no local definition" {
+    ro head = "extern \"nova\" fn sample_runtime(n int) -> int\n"
+    ro (ok, c) = compile_to_c("${head}fn main() Io { println(sample_runtime(21)) }", std_decls())
+    assert(ok.len() == 0, messages(ok))
+    assert(c.contains("extern nova_int nova_fn_sample_runtime(nova_int n);"))
+    ro bad = compile("${head}fn main() Io { println(sample_runtime(true)) }", std_decls())
+    assert(bad.len() == 1, messages(bad))
+}

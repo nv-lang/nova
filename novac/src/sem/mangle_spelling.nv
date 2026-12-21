@@ -152,11 +152,18 @@ export fn c_is_pointer(ctx Ctx, t TyId) -> bool => c_layout(ctx, t).by_ptr
 /// stars of its own, so it is written from the pointee's own in-name spelling
 /// (`const` kept, as `c_type` writes it).
 fn c_in_name(ctx Ctx, t TyId) -> str {
+    if ctx.tys.kind_of(t) == TypeKind.TkNewtype { return c_in_name(ctx, representation_of(ctx, t)) }
     ro l = c_layout(ctx, t)
     if !l.by_ptr { return l.base }
     if ctx.tys.kind_of(t) != TypeKind.TkPtr { return "${l.base}_p" }
-    ro under = c_in_name(ctx, ctx.tys.arg(t, 0))
-    if ctx.tys.ptr_is_mut(t) { "${under}_p" } else { "const ${under}_p" }
+    return pointer_component(ctx, t, c_in_name(ctx, ctx.tys.arg(t, 0)))
+}
+
+/// Encode a star in a C identifier. D214 erases both forms of pointer
+/// to unit to void*, and a qualifier must never introduce whitespace.
+fn pointer_component(ctx Ctx, t TyId, under str) -> str {
+    if is_unit_ty(ctx, ctx.tys.arg(t, 0)) { return "void_p" }
+    if ctx.tys.ptr_is_mut(t) { "${under}_p" } else { "const_${under}_p" }
 }
 
 /// Does a generic-sum FAMILY instance travel behind a pointer: the Result
@@ -255,7 +262,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // what `T` stands for.
         TkParam => type_tag(ctx, subst_type(ctx, t, subst), subst)
         TkInfer => ice_at(
-            "novac/src/sem/mangle_spelling.nv:257",
+            "novac/src/sem/mangle_spelling.nv:264",
             "mangle: type_tag of an inference variable — inference arrives at E2-b3")
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). A callable named BY an effect type is a
@@ -268,7 +275,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // tag -- pieces, never a name, exactly as `_of_` and `_ptr_` are.
         TkFn => fn_tag(ctx, t, subst)
         TkEffect => ice_at(
-            "novac/src/sem/mangle_spelling.nv:270",
+            "novac/src/sem/mangle_spelling.nv:277",
             "mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
     }
 }

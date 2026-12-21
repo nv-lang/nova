@@ -192,12 +192,7 @@ fn Cursor mut @type_decl() -> Node {
                 // Not a record-form variant: the paren form below answers.
             }
             if @peek() == TokenKind.LParen {
-                vk.push(@take())
-                while @peek() == TokenKind.Ident {
-                    vk.push(@take())
-                    @push_if(vk, TokenKind.Comma)
-                }
-                @push_expected(vk, TokenKind.RParen)
+                @variant_payload(vk)
             } else {
                 // A variant without a payload is whole as its name alone.
             }
@@ -222,12 +217,7 @@ fn Cursor mut @type_decl() -> Node {
                 // Not a record-form variant: the paren form below answers.
             }
             if @peek() == TokenKind.LParen {
-                vk.push(@take())
-                while @peek() == TokenKind.Ident {
-                    vk.push(@take()) // payload type name
-                    @push_if(vk, TokenKind.Comma)
-                }
-                @push_expected(vk, TokenKind.RParen)
+                @variant_payload(vk)
             } else {
                 // `| Red` carries no payload; an empty paren pair would be a
                 // shape the source never wrote, so nothing is added.
@@ -512,4 +502,22 @@ fn Cursor @single_repr_name() -> bool {
     ro word = @peek_text(skip: 1)
     word != ALIAS_MARKER && word != PROTOCOL_MARKER && word != VALUE_MARKER &&
         word != SUM_MARKER && word != EFFECT_MARKER
+}
+
+/// A positional variant carries one type per slot. Keep simple names as
+/// leaves and group compound references so nested commas never add slots.
+fn Cursor mut @variant_payload(mut vk []Node) -> () {
+    vk.push(@take())
+    while @peek() == TokenKind.Ident || @peek() == TokenKind.EmptyBrackets {
+        ro plain = @peek() == TokenKind.Ident
+        ro parts = @type_ref(qualified: true)
+        if plain && parts.len() == 1 {
+            vk.push(parts[0])
+        } else {
+            vk.push(@node(NodeKind.PayloadType, parts))
+        }
+        if @peek() != TokenKind.Comma { break }
+        vk.push(@take())
+    }
+    @push_expected(vk, TokenKind.RParen)
 }

@@ -186,3 +186,15 @@ export fn select_program(mut link InteropTable, trees []Node, paths []str, texts
     mark_program(link, chosen)
     keep
 }
+
+/// A package-qualified import needs program bodies even when only the
+/// entry path was provided. Resolution and diagnostics stay in @target.
+export fn imports_own_package(tree Node, link InteropTable) -> bool {
+    if link.package_name == "" || link.package_root == "" { return false }
+    for imp in file_decls(tree) {
+        if imp.kind_of() != NodeKind.ImportDecl { continue }
+        ro path = module_path_of(imp)
+        if path == link.package_name || path.starts_with("${link.package_name}.") { return true }
+    }
+    false
+}

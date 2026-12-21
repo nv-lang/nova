@@ -75,8 +75,12 @@ test "an extern declaration outside the class is refused by name, once per form 
     ro nova_abi = "module extern_c.neg1\nextern \"nova\" fn rt_read() -> int\nfn main() { }"
     ro d1 = front(nova_abi, []Node.new(), InteropTable.new(), EmbedTable.new())
     ro (nova_diags, _) = check(d1.tree, d1.src, d1.ctx)
-    assert(nova_diags.len() == 1, messages(nova_diags))
-    assert(messages(nova_diags).contains("only the C ABI is compiled yet"), messages(nova_diags))
+    assert(nova_diags.len() == 0, messages(nova_diags))
+    ro invalid = "module extern_c.neg1\nextern \"nova\" fn rt_read() -> int { 1 }\nfn main() { }"
+    ro bad = front(invalid, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro (body_errors, _) = check(bad.tree, bad.src, bad.ctx)
+    assert(body_errors.len() == 1, messages(body_errors))
+    assert(messages(body_errors).contains("an extern declaration with a body"), messages(body_errors))
 
     ro unsafe_lead = "module extern_c.neg2\nextern \"C\" unsafe fn raw(p *u8) -> int\nfn main() { }"
     ro d2 = front(unsafe_lead, []Node.new(), InteropTable.new(), EmbedTable.new())

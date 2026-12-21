@@ -55,9 +55,9 @@ fn Checker mut @report_if_extern_decl(kids []Node, row FnRow) -> bool {
                 Some(kw) => kw
                 None => return false
             }
-            if abi != "C" {
+            if abi != "C" && abi != "nova" {
                 @refuse(t,
-                    "outside the subset: an extern ${abi} fn declaration -- only the C ABI is compiled yet, by the declaration's literal name; the registry-spelled runtime symbol arrives with the shell wave (D282, E2-b2)")
+                    "outside the subset: an extern ${abi} fn declaration -- expected the C or nova ABI (D282)")
                 return true
             } else {
                 // The C ABI: the minimal class below is what the measured
@@ -66,7 +66,7 @@ fn Checker mut @report_if_extern_decl(kids []Node, row FnRow) -> bool {
             }
             if has_unsafe_lead(kids) {
                 @refuse(t,
-                    "outside the subset: an extern C unsafe fn declaration -- novac reads the unsafe leaf but compiles no unsafe-call door yet (D424, E4)")
+                    "outside the subset: an extern ${abi} unsafe fn declaration -- novac reads the unsafe leaf but compiles no unsafe-call door yet (D424, E4)")
                 return true
             } else {
                 // No `unsafe` leaf: the measured layers declare none either.
@@ -92,7 +92,7 @@ fn Checker mut @report_if_extern_decl(kids []Node, row FnRow) -> bool {
             } else {
                 // Bodyless, as the language writes it.
             }
-            if !@extern_sig_is_c_abi(row) {
+            if abi == "C" && !@extern_sig_is_c_abi(row) {
                 @refuse(t,
                     "outside the subset: this extern C fn signature names a type whose C ABI novac does not emit yet (E2): the compiled class is integer, float, bool, char and str scalars, raw pointers, a newtype over one of those, and the unit as the return (D282 rule 2)")
                 return true

@@ -22,6 +22,7 @@
 
 module novac.sem
 
+import ../builtins.{UNINIT_WORD}
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID, HANDLER_CTOR}
@@ -105,10 +106,11 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     // (type_ref.nv), and the pointee is read by THIS door (274.11 E.10 step 3b).
     if leaf_kind(head) == TokenKind.Star {
         ro is_mut = at + 1 < pk.len() && is_leaf_kind(pk[at + 1], TokenKind.KwMut)
-        ro under = ty_of_type_ref(pk, if is_mut { at + 2 } else { at + 1 }, recv_t, tps,
+        ro uninit_ptr = at + 1 < pk.len() && pk[at + 1].is_ident() && leaf_text(pk[at + 1]) == UNINIT_WORD
+        ro under = ty_of_type_ref(pk, if is_mut || uninit_ptr { at + 2 } else { at + 1 }, recv_t, tps,
                                   param_rows, types, defs, tys)
         if !is_ty(under) { return no_ty() }
-        return tys.ptr(under, is_mut)
+        return tys.ptr(under, is_mut, possibly_uninit: uninit_ptr)
     } else {
         // Not a pointer: the shapes below answer.
     }

@@ -772,6 +772,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // found in its text and named here.
                     @report_if_interpolated(children)
                 }
+                // The enclosing variant checks the names of all positional type arguments.
+                PayloadType => {}
                 Variant => {
                     // Nothing of its own to judge: a record-form variant's
                     // fields are `Field` nodes (2026-10-01), collected as
