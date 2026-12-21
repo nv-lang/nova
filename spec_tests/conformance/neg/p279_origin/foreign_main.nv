@@ -11,6 +11,7 @@ extern "C" fn raw(x i32) -> i32
 extern "C" fn getchar() SameThread -> i32
 
 fn relay(x i32) -> i32 => x
+// nova:expect E_OWNER_PROOF -- the wrapper must also declare the direct thread requirement
 fn helper() -> i32 => toupper(1)
 #thread(new)
 fn job() -> () {
