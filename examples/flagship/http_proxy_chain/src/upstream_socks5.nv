@@ -6,7 +6,7 @@
 // `upstream.nv`'s `Upstream` effect doc comment for why a protocol switch
 // is a handler switch (plan 249 §9).
 
-module main
+module http_proxy_chain
 
 import socks.{socks5_connect}
 

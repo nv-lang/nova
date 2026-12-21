@@ -9,7 +9,7 @@
 // from `src/app` (which needs `std.net`) — this avoids a codegen collision
 // between two unrelated sum types that both name a variant `UnexpectedEof`.
 
-module api
+module aggregator.api
 
 import ../domain.{Report, TaskResult, TaskStatus, SourceData, Source}
 import std.collections.vec_seq.{map}

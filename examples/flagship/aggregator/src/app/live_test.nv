@@ -7,7 +7,7 @@
 // is verified. The weather path uses the real TLS pipeline; under mock_net
 // lanes fail at the TLS layer (mock TCP can't handshake).
 
-module app
+module aggregator.app
 
 import ../domain.{Source}
 import std.net.{mock_net}

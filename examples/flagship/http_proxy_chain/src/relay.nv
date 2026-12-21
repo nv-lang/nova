@@ -3,7 +3,7 @@
 // the tunnel stage both the CONNECT and plain-HTTP paths hand off to once
 // upstream is dialed.
 
-module main
+module http_proxy_chain
 
 import std.net.{TcpStream, TcpReadHalf, TcpWriteHalf}
 

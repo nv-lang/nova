@@ -52,14 +52,14 @@ fn Db.open(path str) Fail[DbError] -> Db {
 }
 
 fn Db @exec(sql str) Fail[DbError] -> () {
-    ro rc = unsafe { mini_sqlite_exec(self.value, sql) }
+    ro rc = unsafe { mini_sqlite_exec(@value, sql) }
     if rc != SQLITE_OK {
         throw DbError.ExecFailed(rc)
     }
 }
 
 fn Db @prepare(sql str) Fail[DbError] -> Stmt {
-    ro (raw, rc) = unsafe { mini_sqlite_prepare(self.value, sql) }
+    ro (raw, rc) = unsafe { mini_sqlite_prepare(@value, sql) }
     if rc != SQLITE_OK {
         throw DbError.PrepareFailed(rc)
     }
@@ -67,21 +67,21 @@ fn Db @prepare(sql str) Fail[DbError] -> Stmt {
 }
 
 fn Db consume @close() -> () {
-    unsafe { mini_sqlite_close(self.value) }
+    unsafe { mini_sqlite_close(@value) }
 }
 
 // Stmt methods.
 
 fn Stmt @step_to_int(col int) Fail[DbError] -> int {
-    ro rc = unsafe { mini_sqlite_step(self.value) }
+    ro rc = unsafe { mini_sqlite_step(@value) }
     if rc != SQLITE_ROW && rc != SQLITE_DONE {
         throw DbError.StepFailed(rc)
     }
-    unsafe { mini_sqlite_column_int(self.value, col) }
+    unsafe { mini_sqlite_column_int(@value, col) }
 }
 
 fn Stmt consume @close() -> () {
-    unsafe { mini_sqlite_finalize(self.value) }
+    unsafe { mini_sqlite_finalize(@value) }
 }
 
 // Example usage. Would actually exercise libsqlite3 if shim is wired up

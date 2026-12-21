@@ -1,0 +1,119 @@
+key	path	sha256	baseline	module	expected	modern
+L001	examples/basics/arithmetic.nv	ab6af6707dd1971ceb9f80f4242c04e3bfcb1391df02eca239f9b9f31581931f	C	-	-	C
+L002	examples/basics/array_lit_positions.nv	d820042ea89fef4c718255bc07d75ddaf2a93c40937642934f30683982327ed5	C	-	-	C
+L003	examples/basics/assign_door.nv	a5497c92be3ae3440e48581eba74c7f898ec936132f1add796b6ecef64dec375	C	-	-	C
+L004	examples/basics/char_literal.nv	3c61aaba71946ec2166152e4d76a4088f6832c5e1e407ad74f063e53a9236d38	C	-	-	C
+L005	examples/basics/char_non_ascii.nv	cb06352a7e12221b55f6be1d9f1b2d26f7f2b077c2226cde771f92ca46c31627	C	-	-	C
+L006	examples/basics/coalesce.nv	8dd64ab863eb882bcc3afb3ee36903a558e20e54c749873a6eeed5a480572b9a	C	-	-	C
+L007	examples/basics/ctor_nested_effect_once.nv	de06b7db780944f6dfd13948698088bc44c890f7adba9ee74f5136d01fa7c4f2	C	-	-	C
+L008	examples/basics/demo.nv	0b0a541996d2483d87dfc84b3f5f7a308cdd6e2e1c1c5ead737f2af866774dff	C	-	-	C
+L009	examples/basics/destructure_record.nv	6760e4da93443479f4f92234540b7fa86bd6feda0d915887a2011b57c8e2f568	C	-	-	C
+L010	examples/basics/enum_value.nv	b7544c9a4557e5356939ac2011af96f7f3fc1bb632becb397428073f768118f6	C	-	-	C
+L011	examples/basics/for_call_effect_once.nv	4e554c29a0b343fa710699dbae9f742d3a0de18bc4dd60b723185380a54433ae	C	-	-	C
+L012	examples/basics/for_call_head.nv	df59122ef98012855824b416c674d5c9b1a58d1c00ff8804206f3e7bdae11ec9	C	-	-	C
+L013	examples/basics/for_name_head.nv	43e3716e2ad80c5b13208516073cd2a5ac1356e5aeefef0d067c2847b201cbcb	C	-	-	C
+L014	examples/basics/forward_type_ref.nv	5fc79abba5f202bd3945c9eccb59f659451af35aef185cc905c8f551ec9fc471	C	-	-	C
+L015	examples/basics/handed_free_fn.nv	c2118d7922234d178a624ce51cbbeffcdcb83677d307a75c896510147ed8514c	C	-	-	C
+L016	examples/basics/hello.nv	5831db2932089ca8069490853a9e3e40f5a3471b5b454ea4ab1cacd9c2dc4e8c	C	-	-	C
+L017	examples/basics/hex_bytes.nv	9365d4895536b3474944214b4ddbe26c8b5ad06e5779235b103d7fe111818ce6	C	-	-	C
+L018	examples/basics/if_let_some.nv	bc69018d2b3aa990f845b563c1522e97b0a3566def9ef8df390a9f94261b158b	C	-	-	C
+L019	examples/basics/iflet_else.nv	f97d5ceb30747a35e4b54e75289765910827f2b3eaaee278f52f8b547f31a466	C	-	-	C
+L020	examples/basics/interp_display.nv	97e3290c1620e064a7f2c5aa592b931885bc2243e876aadb3c6a2d031b8df9c7	C	-	-	C
+L021	examples/basics/interp_expr.nv	f8233f5a0c4188fc29a77dd482a9328b4c563ab7bdf415f9ceb9a8c4591976ee	C	-	-	C
+L022	examples/basics/interp_families.nv	a52179f73e792607e4ea539690acc21804f2ef566bc02a83eb7ed9bcf7684d4a	C	-	-	C
+L023	examples/basics/interp_name.nv	49ee5e400f9be09810a2da6183a7909f3076a0ed99812b68f88db5dde5db97d7	C	-	-	C
+L024	examples/basics/leading_zero_literal.nv	727041b0530d8af3826fd70528b594fcbdbd1bc354fb0a6e5e96c2aac13ea3fc	C	-	-	C
+L025	examples/basics/match_block_arm.nv	5d7e8225366bc70e781e293d696545873377e5d1daf6c05242c9108765375efa	C	-	-	C
+L026	examples/basics/match_demo.nv	302decbb4e7e8ede3485632d0a322614cfd4c1f16a114d0b08355e402a080c91	C	-	-	C
+L027	examples/basics/match_disj_alternative_path.nv	2b7700b7e58ab682004f4d4b948bc4732e1ed73dadf39a8f748f21eeb966490a	C	-	-	C
+L028	examples/basics/match_disj_payload.nv	a9fd841e8e9745d8123abcd9248a015386faf8260691d439cc216cac6b13cc16	C	-	-	C
+L029	examples/basics/match_stmt.nv	39d49e14ce7ac8decbfad5d90e394e190a0545932ea85d29b4c8f25f2a64f891	C	-	-	C
+L030	examples/basics/method_overload_pick.nv	f65dae0dd29f19b1c8db3061414a7fc1c3b6e201753840695f63740c12b76721	C	-	-	C
+L031	examples/basics/module_const.nv	ea27e0f5164fb115816285de858961770499041da6714a7c0605c5533c38fc76	C	-	-	C
+L032	examples/basics/named_tuple.nv	09cbac5d15f9f2777a039711b68d3d74b217d26333d80ef528e73cbef2159dd2	C	-	-	C
+L033	examples/basics/neg_overflow_panics.nv	96d16ff1f875c06085a85adb1bd64508006ec312f93263ba252bd41f7e360a14	C	-	-	C
+L034	examples/basics/newtype_compound_carrier.nv	6f30abd017d09c0e92551f1c49d81ceeffb1aff5f6969c006bda3ff6eb2decc2	C	-	-	C
+L035	examples/basics/option_ctor.nv	e75861f528c17953f81f3b6949bec060cc7a49d1be0ab15d23809f9aaafbace4	C	-	-	C
+L036	examples/basics/prims_widths.nv	6b7bb2757f0620d1c25e8e447bf27300c1db50eced5e86db7dfa3eab1103460a	C	-	-	C
+L037	examples/basics/println_arg_effect_order.nv	cbfc3191672b234f8de8a3032077c6b00c500048d4c01d8f777c0e2751aef787	C	-	-	C
+L038	examples/basics/priv_type.nv	ae813f3e98a177b1cd57312629d6fb055124e9de512415e5c7fd2da9d8fa7737	C	-	-	C
+L039	examples/basics/realtime_attr.nv	b6cb7a96abeddb47221331890e854d1d2b68090e1ef22dcaff0dd69a8b884d0e	C	-	-	C
+L040	examples/basics/record_slice_field.nv	9d08eda1e5f262dede1ada59a3119937c1bcbfea26006fb0b4f544c59fe6be22	C	-	-	C
+L041	examples/basics/records.nv	0d37c8f42a65019ea1c54da64bbe356f62cc25724770048e77fde89eaa15fe12	C	-	-	C
+L042	examples/basics/requires_gate.nv	613b7ebf2be3471439243f94bd5bb3e039d90352c67c1d1d8dfd8c949ff611df	C	-	-	C
+L043	examples/basics/requires_string_guard.nv	a246733a0f76141a647051a48d1bfbb048eb5f0032f8a1e18d8350d4bfba3276	C	-	-	C
+L044	examples/basics/requires_violation_names_line.nv	32dd4d1856eb353484c0c301941e795d35f5feb9c26f9d740f56d6d697d880b2	C	-	-	C
+L045	examples/basics/self_match.nv	95312cc811423b72dceb0ce905637ad4724c08338673ec67196ed2a1dfa94262	C	-	-	C
+L046	examples/basics/shared_variant.nv	2fe479fe1acfb56c113d48eb69444e2724f4a4540ca3c66f1547d2311c846bf9	C	-	-	C
+L047	examples/basics/str_eq.nv	dd9b75a0636a72c18ef61ee2e847ec1367b575b86ffc852aff22b39b0080a6b8	C	-	-	C
+L048	examples/basics/string_literals.nv	cff97168b59576402a801ece06cb79896dbf3cd64a4f008d97e9612d311b431a	C	-	-	C
+L049	examples/basics/strings.nv	d10d2482fda6586a6a1b59168204dd442b95cda8553fce6a6e0b0b3ce10ff66a	C	-	-	C
+L050	examples/basics/tail_call.nv	89c01a8dd40b8171ac2512591872aea9db3c03500b6449713bbc0d84f77846bd	C	-	-	C
+L051	examples/basics/target_row.nv	27bb7e93f006b6710a56a8684ed96bfa771314ee370624f82be2ef785d59bab6	C	-	-	C
+L052	examples/basics/tuple_ctor_effect_order.nv	1969cb7c2dc118ac01eca2149dfeb6f29e88baa580431ff5dc14896f1dcd7cca	C	-	-	C
+L053	examples/basics/tuple_destructure_call.nv	5dd1ac911845c719f1eca49829db5d5cc04cce1fdce91407dcbcc3890b4d53c1	C	-	-	C
+L054	examples/basics/tuple_forward_component.nv	93d81f3da7394aaff33195ccbd5a47317901165d8da2c88765cba7d0f9374f59	C	-	-	C
+L055	examples/basics/tuple_mixed_pair_typedef.nv	9fc3ba739f5028fbbc046df7b9d244e595c1ee703794b8687af9182ff41fa170	C	-	-	C
+L056	examples/basics/tuple_pair_projection.nv	d6b8f087babb00a197693563f689336baa04e040808b2480f2f98271388c6e9a	C	-	-	C
+L057	examples/basics/tuple_return_projection.nv	38c8a6b5a32040b90ad34feb93be63064c86375c86713cca819b27359582d5ac	C	-	-	C
+L058	examples/basics/tuple_stmt_dropped.nv	11eccb981fb7267522733c4118b01ad85f7d9746238133f06453fa03b5133f9a	C	-	-	C
+L059	examples/basics/variant_qualified_ctor.nv	27c00d099fc28013c0ff0436d8e683e0746e52086d48ca8975347434dae7c942	C	-	-	C
+L060	examples/basics/vec_cap.nv	80f5e72d5bfbb01379fcaa96db01f16b6afa202c0d5ac2a857ef138260dc4ba8	C	-	-	C
+L061	examples/basics/vec_len.nv	a96d4a86b5fcd65528566bca3a47862df5fe026703417861beda95b6c9ae3d9e	C	-	-	C
+L062	examples/effects/effects.nv	92e7a78879b8ca2a0b32543b9ac80090397c46464faca1fcfeebf370960c14ad	C	-	-	C
+L063	examples/effects/effects_d61.nv	7d971eda99ed2d7c9aae2cef76c3ea775f643ecfe228cc4a69c856cbb17283c4	C	-	-	C
+L064	examples/effects/serde_fs_build.nv	e505f0f45f2528ed7398b1a5383ea83d51eed892b8a63894f9a15167b5bf243e	C	-	-	C
+L065	examples/effects/spawn_demo.nv	c10d0b97df0379dcf8ba82a770395264ed25d41d691c5257faca68c470bcd491	C	-	-	C
+L066	examples/ffi/ptr_basics.nv	affac30cea39e2cb4539f549963c0277cfeae344fa3b58aac937e91c5e00aab9	C	-	-	C
+L067	examples/ffi/sqlite_mini.nv	7f536f7c85c6a4a652d24c00e7d144419b326a8b83a240502b73f870973d11a9	other refusal	-	-	reject
+L068	examples/flagship/aggregator/regressions/const_receiver_generic_ext_ice/const_receiver_generic_ext_ice.nv	406bdd06b6018215ed552c04eac9916921b52f635b059d31a89fc7084caa47dd	C	-	-	C
+L069	examples/flagship/aggregator/regressions/errorkind_variant_arity_collision/errorkind_variant_arity_collision.nv	4c3a776137ff06c2d256220f1618e91126ba8544b46db50331923c603b1eff88	other refusal	-	-	reject
+L070	examples/flagship/aggregator/regressions/interp_to_str_fallback_valuerecord_recv/interp_to_str_fallback_valuerecord_recv.nv	379a0bd0722c912bd531bb04bbf5408b8e75f077a32290f30e171466f5800617	C	-	-	C
+L071	examples/flagship/aggregator/regressions/monotonic_now_bare_binding/monotonic_now_bare_binding.nv	637d9ff8bee256b10fbc5e79d69be0741189d0f7f14c5755d158d7a53239351e	C	-	-	C
+L072	examples/flagship/aggregator/regressions/nested_spawn_scope_var/nested_spawn_scope_var.nv	cddf84584b369e5a51a9b78ae98f4863f47c548c71070c79204645420d64f9fc	C	-	-	C
+L073	examples/flagship/aggregator/regressions/serde_encode_pointer_op/serde_encode_pointer_op.nv	c3c0447907f0a7111a1a2850b8b1d6c99be3ccfd90b4adc7178f13ad40049c37	other refusal	-	-	C
+L074	examples/flagship/aggregator/regressions/spawn_capture_value_struct/spawn_capture_value_struct.nv	a20cec27ee4a6674ff53969613627120270514f179c98cb857fdaea04f489eec	other refusal	-	-	reject
+L075	examples/flagship/aggregator/regressions/spawn_throw_multifield_payload/spawn_throw_multifield_payload.nv	c003b26e9e4d78edda5c699b1c94bf4f0101fe5c2eb537c2c12c484ad7a6a8d7	other refusal	-	-	reject
+L076	examples/flagship/aggregator/src/api/report_json.nv	0f961b1fe666249a98c0886bfef708c63af3c20fda0c7108285eabf12cb63514	D78	api	aggregator.api	C
+L077	examples/flagship/aggregator/src/api/report_json_test.nv	256c62cf7351d5778028cc3c2b9118e33c0a730a7c8ff9de7edc06528e2b7282	D78	api	aggregator.api	reject
+L078	examples/flagship/aggregator/src/app/aggregate.nv	fb85dd6eab575ac0db04b9b61134143edee88fb36bf6a175f41fb93ced9505ee	D78	app	aggregator.app	reject
+L079	examples/flagship/aggregator/src/app/aggregate_test.nv	5e1b0bdd618903c06b7f03bc82d764295051d035acef9c7e6e898be7db68d05f	D78	app	aggregator.app	reject
+L080	examples/flagship/aggregator/src/app/emit.nv	d9f526155e801d255a082a887d0d8b01aea77ea3ce45dd7551719d716644b1a8	D78	app	aggregator.app	reject
+L081	examples/flagship/aggregator/src/app/live.nv	a6b810b6de46a0579f2c9ed857c51dcf0d15536920f21c6bf1f6534a6a8a93f6	D78	app	aggregator.app	reject
+L082	examples/flagship/aggregator/src/app/live_test.nv	f5964ec3b041e852194aa72697efb0fc65a3c2c731c211e2aef44c67fd711bf0	D78	app	aggregator.app	C
+L083	examples/flagship/aggregator/src/app/scenarios.nv	2d82e657e3c0d753c64d2059fa3e512c93758139e3b7102da9405f6a333dfcdb	D78	app	aggregator.app	reject
+L084	examples/flagship/aggregator/src/domain/domain.nv	b63c45d384d8ed3e86c5f84e97e1187f65b7a136dd403477479ea406d1bab26a	D78	domain	aggregator.domain	C
+L085	examples/flagship/aggregator/src/main.nv	4d35253b43b956caf885492c34b2627b2cc27a34db9363f7bbf8edc1c308883e	D78	main	aggregator	reject
+L086	examples/flagship/http_proxy_chain/src/config.nv	61bb961ced0e2915635f0a56f4b6d8bc0382fdb299dac9039edccf732713e893	D78	main	http_proxy_chain	reject
+L087	examples/flagship/http_proxy_chain/src/http.nv	ea10de27a945af3126344e6e01807980c87aa6847513c2fc10f518fc24d9ae14	D78	main	http_proxy_chain	reject
+L088	examples/flagship/http_proxy_chain/src/main.nv	30f206e3f396a6d6c5e6cd3dbed80f48bffe968d498cc5cb9d87892da850583b	D78	main	http_proxy_chain	reject
+L089	examples/flagship/http_proxy_chain/src/relay.nv	95f6534efc5cf82cdb92f041d2d88db60539ad848ab556bec2776f5f2d527e60	D78	main	http_proxy_chain	reject
+L090	examples/flagship/http_proxy_chain/src/upstream.nv	b809bf25fed65ae8c9643d246ac176dab2e27cb19a3e7dff3d4958598ed924cd	D78	main	http_proxy_chain	reject
+L091	examples/flagship/http_proxy_chain/src/upstream_socks5.nv	f8ea7f86f3505323e7d2ef90e44a7ce1651ea4453bc7bdbde4e1f5fa6920e71d	D78	main	http_proxy_chain	reject
+L092	examples/getting_started.nv	2ebac862c6f79852afcb9c20b41cbecdc9a452e35580b14848764db288cbdb31	C	-	-	C
+L093	examples/mini_aggregator.nv	e8f7eef7776e139eaad15243f3e727a14b60e30868e0a04d310d091306c6cbe1	other refusal	-	-	reject
+L094	examples/net/echo_client.nv	68e1487008d32ec5a0cebd0cc3802b6563ec784909769dc0431344bee4811ac6	other refusal	-	-	reject
+L095	examples/net/echo_server.nv	ba731b301c2acb48c7bdff34c412c5048e9268726d7d663b4b0245d696c956d0	other refusal	-	-	reject
+L096	examples/os/agent_runner.nv	926d784c53648186068b95be4481c1963251022c311227955d1b3aeb12974cbe	other refusal	-	-	reject
+L097	examples/os/pty_session.nv	ca9049e0ae4d5569548d644d9109107613805619a805d650e0a7c1369f20b0cf	other refusal	-	-	C
+L098	examples/plan110/ffi_sqlite_consumable.nv	5deb0a6dc52e63c97e131ea2c5a73d150c26b0859aa8eca44137386c46f625a1	C	-	-	C
+L099	examples/real_world/orm_decorators.nv	c2c68f6ff10e9422f83da5488179cd344cfddae9ff46d0b132033516f1da9529	other refusal	-	-	reject
+L100	examples/real_world/orm_demo.nv	4bf32464db40b0f62bfd7fdabb11c474a1d9f29393f012bcfc993cc3a02c3330	other refusal	-	-	reject
+L101	examples/tls/echo_client.nv	6a871ffde0976f9c116c690cebfce240d8170ce09776354770c2f937cfc6181e	other refusal	-	-	reject
+L102	examples/tls/echo_server.nv	b9dd0a93901b82ec3d352c43fb14220f391ae2d4d8dfb3e2808b728660b8a8e5	other refusal	-	-	reject
+L103	examples/tour/collections_tour.nv	11060d53e3a37cfef7f85038149efc06db4e79c8b6091e7cddc075fd886472ee	other refusal	-	-	reject
+L104	examples/tour/concurrency.nv	61f54edce5b647a4e09c8609112d90bc10b7b958bd183b3680b3a1ff8dfadab0	other refusal	-	-	reject
+L105	examples/tour/consume_tour.nv	09a20f24aed56f30665a93457d25e4197be7d01263e3eac15675306676dd943a	C	-	-	C
+L106	examples/tour/effects_tour.nv	00fdb5548323c4d8fec20e300d6422b5a837bc0629502f2adb1f9d93232d63e1	C	-	-	C
+L107	examples/tour/errors.nv	7203bd5cba9133bb6adf27cd9f25b1e9c5e1be457c10fa52affb7716a482a300	C	-	-	C
+L108	examples/tour/ffi_tour.nv	c20deb7399b56be4f79e21a0aebd051fb0e0dd1cb7b94b72be9ed003e77daf64	C	-	-	C
+L109	examples/tour/greeter/core.nv	d5fa4f91901bc4c99a547ce9040d25bac4c093a98321146ae2d8191874e68590	C	-	-	C
+L110	examples/tour/greeter/loud.nv	507e3301c3d7098571032f03e6c7183dbb9757acaa048f3162745b5805e5fdb8	C	-	-	C
+L111	examples/tour/hello.nv	34e1a32560d6791509eb9f622c4eb23969fb94f2481fe3688d765ac6a2e3a886	C	-	-	C
+L112	examples/tour/methods.nv	50184d4a4cd8922265e4c0423cb26452d0b450dd0a501702bcc010cc8b06f8db	C	-	-	C
+L113	examples/tour/modules_tour.nv	86dc09ec2d57ae2fb35167d0fd26a9666a0b15a6f6c2d26390d61051d9dc248c	other refusal	-	-	reject
+L114	examples/tour/patterns.nv	ee41965b600ae0870474e6506c600ea7b3bc02b0e0a0d752f99562bc4a6dea8f	C	-	-	C
+L115	examples/tour/strings_tour.nv	37cbac60ff93a7b8eed25c8dcb674a1d7c6fc58331326a7ec3589ff94a5fe2af	C	-	-	C
+L116	examples/tour/types.nv	1a34e27419af2511b15ccc333b883133a173d30a2570c6f5976fa1300354bb0e	C	-	-	C
+L117	examples/typed_pointers/basic_pointer.nv	f630e1a1627bc1a8cf03c1e384b7577c187111422f1f3b6c9f8bc4f569cda2e3	C	-	-	C
+L118	examples/typed_pointers/unsafe_fn_keyword.nv	8ee5fa0740e470783d7622e9f95a9ce807ab6c9185b3e3d33684b92ccb67932e	C	-	-	C

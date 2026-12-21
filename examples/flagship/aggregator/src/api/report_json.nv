@@ -7,7 +7,7 @@
 // run legend/mode/seed/budget, leak-accounting, handler info) and needs
 // a fixed tag shape for `TaskStatus` rather than the auto-derived enum form.
 
-module api
+module aggregator.api
 
 import ../domain.{Report, TaskResult, TaskStatus, Source}
 import std.encoding.serde.{Serialize, json_encode, json_encode_pretty}

@@ -7,7 +7,7 @@
 // stays fast. Tests that verify `Emit` events use an inline handler literal
 // draining a `Channel` (since `lane_*` ops fire from worker fibers).
 
-module app
+module aggregator.app
 
 import ../domain.{Source, TaskResult, TaskStatus, Report}
 import std.net.{mock_net}

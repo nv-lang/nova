@@ -14,7 +14,7 @@
 // whole machine may already have set for other tools (curl, git, docker) —
 // same "argv beats env, explicit beats shared" shape as the listen port.
 
-module main
+module http_proxy_chain
 
 import std.os.{args, env}
 

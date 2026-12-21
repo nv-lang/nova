@@ -4,7 +4,7 @@
 // and the `all_proxy`-compatible URL form it can be configured from
 // (plan 249 §8/§9).
 
-module main
+module http_proxy_chain
 
 import std.net.{TcpStream}
 

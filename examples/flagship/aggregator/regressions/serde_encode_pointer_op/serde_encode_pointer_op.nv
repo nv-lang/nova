@@ -20,7 +20,7 @@ test "M-187 serde json_encode на скалярном #impl(Serialize) record н
     assert(s != "")
 }
 
-// Прямой корень бага — индексированный массив-литерал + to_str + `+`.
+// Прямой корень бага — индексированный массив-литерал и to_str при сборке строки.
 // Тест обязан жить в ОДНОМ CU с serde-импортом выше — красная форма
 // требует со-присутствия `[]u8 @to_str() -> Result[...]` (втянут serde)
 // с примитивным blanket-`to_str()`.
@@ -28,12 +28,13 @@ fn m187_hex_pair(n int) -> str {
     ro digits = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
     ro h0 = digits[(n / 16) % 16]
     ro h1 = digits[n % 16]
-    h0.to_str() + h1.to_str()
+    "${h0.to_str()}${h1.to_str()}"
 }
 
-test "M-187 arr[i].to_str() + arr[j].to_str() (unannotated array literal) не падает E_POINTER_OP" {
+test "M-187 interpolated arr[i].to_str() and arr[j].to_str() (unannotated array literal) не падает E_POINTER_OP" {
     ro s = m187_hex_pair(0xAB)
     assert(s.byte_len() == 2)
+    assert(s == "ab")
 }
 
 // Попутная регрессия: `Type[A,B].new(позиционные)` — generic-static через

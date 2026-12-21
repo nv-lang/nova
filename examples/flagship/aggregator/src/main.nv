@@ -14,7 +14,7 @@
 // `EXPECT_TIMEOUT_MS 5000` because `fn main` is a long-running server
 // (accept loop) — `nova test` would hang without this marker.
 
-module main
+module aggregator
 
 import ./domain.{Source, Report}
 import ./app.{Emit, null_emit}

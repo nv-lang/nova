@@ -12,7 +12,7 @@
 // + early `Result::Err` return (not `throw` — see the workaround note
 // below).
 
-module app
+module aggregator.app
 import std.runtime.sync.{AtomicBool}
 
 import ../domain.{Source, SourceData, AggError, TaskStatus, TaskResult, Report}

@@ -8,7 +8,7 @@
 // narration for a live UI, optional for the caller (`null_emit()` is the
 // no-op default).
 
-module app
+module aggregator.app
 
 /// Progress events for the aggregator's live visualization (waterfall UI /
 /// SSE bridge). Per-lane lifecycle (`lane_*`, fired from whichever fiber is

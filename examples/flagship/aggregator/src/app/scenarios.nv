@@ -7,7 +7,7 @@
 // A pure-value generator is used (not the `Random` effect) since scenario-
 // building is not an I/O concern.
 
-module app
+module aggregator.app
 
 import ../domain.{Source}
 

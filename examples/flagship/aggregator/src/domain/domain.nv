@@ -7,7 +7,7 @@
 // `std.net` (transitively via `src/app`), avoiding a codegen collision
 // between two unrelated sum types that both name a variant `UnexpectedEof`.
 
-module domain
+module aggregator.domain
 
 // ── Source ───────────────────────────────────────────────────────────────
 

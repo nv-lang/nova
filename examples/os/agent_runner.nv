@@ -20,15 +20,15 @@ import std.time.duration
 
 const BUDGET_SECONDS = 30
 
-fn pipe_in(o Option[ChildStdin]) -> ChildStdin {
-    match o {
+fn pipe_in(consume o Option[ChildStdin]) -> ChildStdin {
+    match consume o {
         Some(consume s) => s
         None => panic("stdin was asked to be piped")
     }
 }
 
-fn pipe_out(o Option[ChildStdout]) -> ChildStdout {
-    match o {
+fn pipe_out(consume o Option[ChildStdout]) -> ChildStdout {
+    match consume o {
         Some(consume s) => s
         None => panic("stdout was asked to be piped")
     }
