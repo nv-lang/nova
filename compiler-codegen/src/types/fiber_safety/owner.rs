@@ -15,6 +15,7 @@ enum Input {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Variant {
+    Snapshot,
     Ok,
     Err,
 }
@@ -31,6 +32,9 @@ impl Variant {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
+    // The instance itself is bound. A primitive field may be free, but a
+    // trusted opaque handle stored in the same field remains Current.
+    Instance,
     Current,
     Callable(Span),
     Free,
@@ -44,6 +48,13 @@ type Flow = HashSet<(Source, Option<Variant>)>;
 
 fn project(flow: Flow, variant: Option<Variant>) -> Flow {
     let Some(want) = variant else { return flow };
+    if want == Variant::Snapshot {
+        return flow.into_iter().map(|(source, _)| (match source {
+            Source::Instance => Source::Free,
+            Source::Argument(input, None) => Source::Argument(input, Some(want)),
+            other => other,
+        }, None)).collect();
+    }
     flow.into_iter()
         .filter_map(|(source, tag)| match (source, tag) {
             (_, Some(actual)) if actual != want => None,
@@ -462,7 +473,7 @@ impl Pass<'_> {
                     .is_some_and(|td| thread_type(td).is_some())
                     || resolved_type_named_ref(self.cx.resolved_types.get(&e.id))
                         .is_some_and(|ty| thread_policy(&ty, self.cx.type_decls).is_some()) {
-                    out.insert((Source::Current, None));
+                    out.insert((Source::Instance, None));
                 }
                 for f in fields {
                     out.extend(match &f.value {
@@ -533,6 +544,10 @@ impl Pass<'_> {
                 out.extend(self.flow(x));
                 out.extend(self.flow(y));
             }
+            ExprKind::Member { obj: x, .. } if self.cx.resolved_types.get(&e.id)
+                .and_then(rt_to_typeref).as_ref().and_then(named_base)
+                .is_some_and(is_primitive_name) =>
+                return project(self.flow(x), Some(Variant::Snapshot)),
             ExprKind::Member { obj: x, .. }
             | ExprKind::Index { obj: x, .. }
             | ExprKind::Unary {
@@ -727,7 +742,7 @@ impl Pass<'_> {
                     Source::Argument(i, tag) => {
                         result.local.insert((i, tag));
                     }
-                    Source::Current => bad |= crossing,
+                    Source::Current | Source::Instance => bad |= crossing,
                     Source::Callable(_) => bad = true,
                     Source::Free => bad |= !crossing,
                 }
