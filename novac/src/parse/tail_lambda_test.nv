@@ -8,6 +8,9 @@
 
 module novac.parse
 
+import ../lex.{lex, TokenKind}
+import ../tree.{Node, NodeKind}
+
 /// Every source is one function body around `src`; the shape questions are
 /// asked of the tree that comes back.
 fn around(src str) -> str => "fn f(b Box, c Box, xs []int) -> int {\n    ro v = ${src}\n    v\n}\n"

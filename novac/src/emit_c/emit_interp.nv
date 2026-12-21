@@ -23,7 +23,7 @@ module novac.emit_c
 import ../sem.{Ctx, CheckOut, branch_children, leaf_text, leaf_kind, escaped_byte_len}
 import ../sem.{quoted_fragment_c_text, is_expr_kind, prim_row_of, debug_spec_at}
 import ../builtins.{BuiltinType, FMT_BARE_C}
-import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, is_value_record}
+import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, raw_row, is_value_record}
 import ../sem.{c_method_symbol}
 import ../sem.{c_ident}
 import ../sem.{c_shell_display}

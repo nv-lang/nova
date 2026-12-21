@@ -529,6 +529,10 @@ fn Checker mut @check_forbid_names(kids []Node, decl []Node) -> () {
 }
 
 /// The contextual word following a pointer star is a mode, not a second type name.
-fn uninit_pointer_mode(nodes []Node, i int) -> bool =>
-    i > 0 && nodes[i].is_ident() && leaf_text(nodes[i]) == UNINIT_WORD &&
-    nodes[i - 1].kind_of() == NodeKind.LeafNode && leaf_kind(nodes[i - 1]) == TokenKind.Star
+fn uninit_pointer_mode(nodes []Node, i int) -> bool {
+    if i <= 0 || i >= nodes.len() { return false }
+    ro word = nodes[i]
+    ro prev = nodes[i - 1]
+    word.is_ident() && leaf_text(word) == UNINIT_WORD &&
+        prev.kind_of() == NodeKind.LeafNode && leaf_kind(prev) == TokenKind.Star
+}

@@ -28,7 +28,7 @@ test "Debug slot `:?`: every primitive family is clean, in order, beside plain s
     ro src = slot_src("a\${s:?}|\${n:?}|\${true:?}|\${'x':?}|\${1.5:?}|\${s}|\${s:?}|end")
     assert(diagnose(src) == 0, "a Debug slot on a primitive is compiled -- got: ${diagnose_first_msg(src)}")
     // A Debug slot is the same route when the expression is not a name.
-    ro call = "module m\n\nfn g(n int) -> int {\n    n + 1\n}\n\nfn f(n int) -> str {\n    \\"\${g(n):?}\\"\n}\n"
+    ro call = "module m\n\nfn g(n int) -> int {\n    n + 1\n}\n\nfn f(n int) -> str {\n    \"\${g(n):?}\"\n}\n"
     assert(diagnose(call) == 0, "a Debug slot on a call is compiled -- got: ${diagnose_first_msg(call)}")
 }
 

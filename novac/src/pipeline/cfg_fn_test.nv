@@ -125,7 +125,7 @@ test "cfg function inactive bodies skip semantic refusals but retain syntax erro
 }
 
 test "cfg function target controls must-consume body flow" {
-    ro text = "type Tx consume { n int }\nfn Tx consume @drop() -> () {}\n#cfg(target_os = \"windows\")\nfn hidden(consume tx Tx) -> () {}\nfn main() {}"
+    ro text = "type Tx consume { n int }\nfn Tx consume @drop() -> () { consume @ }\n#cfg(target_os = \"windows\")\nfn hidden(consume tx Tx) -> () {}\nfn main() {}"
     ro linux = cfg_test_front(text, "linux")
     ro (linux_diags, _) = check(linux.tree, linux.src, linux.ctx)
     assert(linux_diags.len() == 0, messages(linux_diags))

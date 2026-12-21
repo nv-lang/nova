@@ -324,15 +324,11 @@ fn main() { println(A) }", std)
     assert(d3.len() == 0)
 }
 
-test "a `mut` parameter of a value record is refused by name (hunt H4)" {
-    // The fixed point lowers `mut x V` to `V*` (plan 184, P10 ABI); novac
-    // passes a value record BY VALUE, so the callee wrote to a copy and the
-    // caller never saw it: the oracle prints 2, novac printed 1 in silence
-    // (hunt emit_c x K1, H4). A form accepted and then mis-compiled is the
-    // class a named refusal exists to prevent -- the receiver case one floor
-    // up said it first.
+test "D32 and D488: a mut parameter updates the caller's value record (hunt H4)" {
+    // The former refusal protected against writing a private copy. Now
+    // verify both ends of the ABI and the actual write through the pointer.
     ro std = std_decls()
-    ro (d, _) = compile_to_c("type Pt value { n int }\n\
+    ro (d, c) = compile_to_c("type Pt value { n int }\n\
 fn bump(mut p Pt) -> () {\n\
  p.n = p.n + 1\n\
 }\n\
@@ -341,12 +337,10 @@ fn main() {\n\
  bump(a)\n\
  println(a.n)\n\
 }", std)
-    assert(d.len() >= 1)
-    for g in d {
-        // Named as ITSELF: the message must say it is the parameter's mode,
-        // not the receiver rule it shares a floor with.
-        assert(g.message.contains("`mut` parameter"))
-    }
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("* p) {"), c)
+    assert(c.contains("((*p).n) ="), c)
+    assert(c.contains("((&(a)));"), c)
 
     // The heap record keeps the pointer path: the same program without
     // `value` is the control the hunt shipped (ctl_gcrec_mut_param).

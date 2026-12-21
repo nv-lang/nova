@@ -21,6 +21,7 @@
 module novac.pipeline
 
 import ../tree.{Node, NodeKind}
+import ../parse.{parse}
 import ../sem.{Ctx, FnRow, InteropTable, c_callable, decl_fn_row, file_decls, raw_row}
 import ../types.{TyId}
 import ../diag.{ice_at}
