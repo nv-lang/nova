@@ -2496,6 +2496,9 @@ typedef struct {
 
 void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
 void nova_owner_leave(void);
+int nova_owner_reserve(bool main_thread);
+void nova_owner_pump(void);
+void nova_placed_call(int target, void (*body)(void *), void *args);
 void nova_os_thread_call(void (*body)(void *), void *args);
 void nova_owner_assert_current(int generation);
 NovaOwnerTicket nova_owner_arm(int generation);
@@ -3571,6 +3574,7 @@ static void _nova_resume_save_step_tls(void* vctx) {
  * never cross fiber boundaries.
  */
 static inline int nova_supervised_step(NovaFiberQueue* q) {
+    nova_owner_pump();
     int alive = 0;
     /* Plan 22 Ф.3/Ф.4: lookup sched-state (если есть parked fiber'ы).
      * NULL значит никто не park'ился — старая логика unchanged. */

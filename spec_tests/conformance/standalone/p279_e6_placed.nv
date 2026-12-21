@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_placed
+
+fn main() Io -> () {
+    ro answer = 42
+    supervised {
+        #thread(new)
+        spawn { print("${answer}") }
+    }
+    supervised {
+        #thread(pool)
+        spawn { if answer != 42 { panic("lost capture") } }
+    }
+}

@@ -42407,7 +42407,11 @@ impl<'a> CapabilityCtx<'a> {
                 // walking (so the check sees only OUTER scopes, not body's
                 // own locals — `walk_expr`/`walk_block` push body's frames).
                 self.check_spawn_capture(body, state, errors);
+                let prev = state.blocking_body_active;
+                state.blocking_body_active |= matches!(&body.kind, ExprKind::Block(b)
+                    if b.placement == Some(crate::ast::TaskPlacement::Pool));
                 self.walk_expr(body, state, errors);
+                state.blocking_body_active = prev;
             }
             ExprKind::Detach(body) => {
                 // Plan 173.3 addendum ([M-const-init-concurrency-gate]).
@@ -42446,7 +42450,10 @@ impl<'a> CapabilityCtx<'a> {
                 // with, or migrate across threads from, the orphan) and was a
                 // silent gap. Same capture-check boundary as `spawn`.
                 self.check_capture_boundary(body, state, errors);
+                let prev = state.blocking_body_active;
+                state.blocking_body_active |= body.placement == Some(crate::ast::TaskPlacement::Pool);
                 self.walk_block(body, state, errors);
+                state.blocking_body_active = prev;
             }
             ExprKind::Blocking(body) => {
                 // Plan 91.15 (D172): the `blocking { }` block-form was retracted

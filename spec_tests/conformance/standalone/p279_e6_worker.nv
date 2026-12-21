@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_worker
+import std.time.duration
+
+#thread(local)
+mut e6_local int = 0
+
+fn main() Io Time -> () {
+    supervised {
+        spawn {
+            e6_local = 42
+            supervised {
+                #thread(same)
+                spawn {
+                    2.to_millis().sleep()
+                    print("${e6_local}")
+                }
+            }
+        }
+    }
+}

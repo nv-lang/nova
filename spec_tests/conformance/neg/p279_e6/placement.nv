@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_PLACEMENT]
+module p279_e6.placement
+
+fn main() Detach -> () {
+    // nova:expect E_THREAD_PLACEMENT -- storage is not a task target
+    #thread(local)
+    detach { }
+}

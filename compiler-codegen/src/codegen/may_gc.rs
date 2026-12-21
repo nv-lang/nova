@@ -1366,7 +1366,7 @@ mod tests {
             stmts,
             trailing: trailing.map(Box::new),
             span: sp(),
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         });
         f
     }

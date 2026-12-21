@@ -2377,6 +2377,8 @@ impl TypeRef {
 /// Блок: список statement'ов + опциональное финальное выражение.
 #[derive(Debug, Clone)]
 pub struct Block {
+    /// D517: set only on the outer block of a placed spawn or detach.
+    pub placement: Option<TaskPlacement>,
     pub stmts: Vec<Stmt>,
     pub trailing: Option<Box<Expr>>,
     pub span: Span,
@@ -2387,6 +2389,15 @@ pub struct Block {
     /// set true by parser для KwUnsafe-prefixed blocks (parse_primary
     /// KwUnsafe arm).
     pub is_unsafe: bool,
+}
+
+/// D517: scheduler target for the body of a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPlacement {
+    Main,
+    Same,
+    New,
+    Pool,
 }
 
 /// Plan 201 (D188-амендмент 2026-07-13): приёмник значения

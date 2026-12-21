@@ -683,7 +683,7 @@ fn build_chain_block(chain: FluentChain, counter: &mut ChainCounter) -> Expr {
             stmts,
             trailing,
             span,
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         }),
         span, id: crate::ast::ExprId::UNSET, debug_only: false,
     }

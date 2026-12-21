@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_detach
+import std.time.duration
+
+#thread(local)
+mut e6_slot int = 0
+
+#thread(new)
+fn start() Detach Time Io -> () {
+    e6_slot = 42
+    #thread(same)
+    detach {
+        2.to_millis().sleep()
+        print("${e6_slot}")
+    }
+}
+
+fn main() Detach Time Io -> () {
+    start()
+    if e6_slot != 0 { panic("wrong slot") }
+}

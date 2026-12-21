@@ -403,7 +403,7 @@ mod tests {
         assert!(!may_write_statements(&call("f", vec![id("x"), e(ExprKind::IntLit(1))])));
         assert!(!may_write_statements(&id("x")));
         // A kind the predicate does not name answers "yes" (over-approximation).
-        assert!(may_write_statements(&e(ExprKind::Block(crate::ast::Block { stmts: vec![], trailing: None, span: Span::default(), is_unsafe: false }))));
+        assert!(may_write_statements(&e(ExprKind::Block(crate::ast::Block { stmts: vec![], trailing: None, span: Span::default(), placement: None, is_unsafe: false }))));
     }
 
     #[test]

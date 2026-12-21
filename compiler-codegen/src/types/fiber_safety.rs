@@ -5019,6 +5019,20 @@ impl<'a> Collector<'a> {
 
     /// A fiber boundary is entered: the handlers of every `with` block open
     /// around it are judged, once each.
+    fn task_boundary(&self, mode: Option<crate::ast::TaskPlacement>, plain: &'static str) -> &'static str {
+        use crate::ast::TaskPlacement::*;
+        match mode {
+            None => plain,
+            Some(Main) => "#thread(main)",
+            Some(Same) if self.bd == Some("#thread(main)") || (self.bd.is_none()
+                && self.fd.is_some_and(|fd| owner::main_thread(fd)
+                    || (fd.name == "main" && fd.receiver.is_none()))) => "#thread(main)",
+            Some(Same) => "#thread(same)",
+            Some(New) => "#thread(new)",
+            Some(Pool) => "#thread(pool)",
+        }
+    }
+
     fn enter_boundary(&mut self, span: Span) {
         self.frame.boundaries.push(span);
         self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
@@ -5263,14 +5277,18 @@ impl<'a> Collector<'a> {
             ExprKind::Spawn(inner) => {
                 self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some("spawn");
+                let mode = match &inner.kind {
+                    ExprKind::Block(b) => b.placement,
+                    _ => None,
+                };
+                self.bd = Some(self.task_boundary(mode, "spawn"));
                 self.expr(inner, Role::Read, ic + 1);
                 self.bd = saved;
             }
             ExprKind::Detach(b) => {
                 self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some("detach");
+                self.bd = Some(self.task_boundary(b.placement, "detach"));
                 self.block(b, ic + 1);
                 self.bd = saved;
             }
@@ -6831,6 +6849,12 @@ fn returned_row(&self) -> RetVerdict {
                                     marked.exclusive = false;
                                 }
                             }
+                            if let Row::Exact { marked } = &mut row {
+                                if *bd == "#thread(main)" {
+                                    marked.same_thread = false;
+                                    marked.main_thread = false;
+                                }
+                            }
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
                     }
@@ -7004,7 +7028,8 @@ pub fn check_exclusive(
                 (owner::main_thread(fd) || (fd.name == "main" && fd.receiver.is_none())));
             for u in &col.frame.uses {
                 if !main_slots.contains(u.name.as_str()) { continue; }
-                if main && u.boundary.is_none() && !col.frame.closures.iter().any(|c|
+                if owner::binding(&col.frame, &u.name, u.span.start).is_some() { continue; }
+                if (u.boundary == Some("#thread(main)") || (main && u.boundary.is_none())) && !col.frame.closures.iter().any(|c|
                     c.span.start <= u.span.start && u.span.end <= c.span.end) {
                     continue;
                 }

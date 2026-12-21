@@ -6584,7 +6584,7 @@ impl Parser {
                 Some(Block {
                     stmts: vec![],
                     trailing: Some(Box::new(expr)),
-                    span, is_unsafe: false
+                    span, placement: None, is_unsafe: false
                 })
             } else if matches!(self.peek().kind, TokenKind::LBrace) {
                 Some(self.parse_block()?)
@@ -7067,7 +7067,7 @@ impl Parser {
                 stmts: vec![scope_stmt],
                 trailing: None,
                 span: scope_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
         }
         // После цикла `inner_body` — Block с ровно ОДНИМ stmt: самый
@@ -7699,7 +7699,7 @@ impl Parser {
                 name,
                 setup: Vec::new(),
                 // Placeholder — never used когда groups непустой.
-                measure_body: Block { stmts: Vec::new(), trailing: None, span: brace_open.merge(brace_close), is_unsafe: false },
+                measure_body: Block { stmts: Vec::new(), trailing: None, span: brace_open.merge(brace_close), placement: None, is_unsafe: false },
                 teardown: Vec::new(),
                 params,
                 groups,
@@ -10390,6 +10390,40 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.peek().span;
         match self.peek().kind.clone() {
+            TokenKind::Hash if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread") => {
+                self.bump();
+                self.bump();
+                self.expect(&TokenKind::LParen)?;
+                let (mode, _) = self.parse_ident()?;
+                self.expect(&TokenKind::RParen)?;
+                self.skip_newlines();
+                let placement = match mode.as_str() {
+                    "main" => TaskPlacement::Main,
+                    "same" => TaskPlacement::Same,
+                    "new" => TaskPlacement::New,
+                    "pool" => TaskPlacement::Pool,
+                    _ => return Err(Diagnostic::new(
+                        "[E_THREAD_PLACEMENT] expected main, same, new or pool", start)),
+                };
+                let mut task = match self.peek().kind {
+                    TokenKind::KwSpawn => self.parse_spawn()?,
+                    TokenKind::KwDetach => self.parse_detach()?,
+                    _ => return Err(Diagnostic::new(
+                        "[E_THREAD_PLACEMENT] expected spawn or detach", start)),
+                };
+                let block = match &mut task.kind {
+                    ExprKind::Spawn(inner) => match &mut inner.kind {
+                        ExprKind::Block(block) => block,
+                        _ => return Err(Diagnostic::new(
+                            "[E_THREAD_PLACEMENT] placed spawn requires a block", start)),
+                    },
+                    ExprKind::Detach(block) => block,
+                    _ => unreachable!(),
+                };
+                block.placement = Some(placement);
+                task.span = start.merge(task.span);
+                Ok(task)
+            }
             TokenKind::Int(n) => {
                 self.bump();
                 Ok(Expr::new(ExprKind::IntLit(n), start))
@@ -10803,7 +10837,7 @@ impl Parser {
                     _ => unreachable!(),
                 };
                 Ok(Expr::new(ExprKind::Block(Block {
-                    stmts: vec![stmt], trailing: None, span, is_unsafe: false,
+                    stmts: vec![stmt], trailing: None, span, placement: None, is_unsafe: false,
                 }), span))
             }
             TokenKind::KwWith => self.parse_with(),
@@ -12036,7 +12070,7 @@ impl Parser {
                 MatchArmBody::Block(Block {
                     stmts,
                     trailing: None,
-                    span: pattern.span().merge(last_span), is_unsafe: false
+                    span: pattern.span().merge(last_span), placement: None, is_unsafe: false
                 })
             } else if matches!(self.peek().kind, TokenKind::LBrace) {
                 let saved = self.pos;
@@ -12378,7 +12412,7 @@ impl Parser {
         let block = Block {
             stmts,
             trailing: Some(Box::new(loop_expr)),
-            span, is_unsafe: false
+            span, placement: None, is_unsafe: false
         };
         Expr::new(ExprKind::Block(block), span)
     }
@@ -12787,7 +12821,7 @@ impl Parser {
                 }],
                 trailing: None,
                 span: cs_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             let body_expr = Expr::new(ExprKind::Block(wrapped), cs_span);
             return Ok(Expr::new(ExprKind::Spawn(Box::new(body_expr)), cs_span));
@@ -12998,7 +13032,7 @@ impl Parser {
                 }],
                 trailing: None,
                 span: cs_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             return Ok(Expr::new(ExprKind::Detach(wrapped), cs_span));
         }
@@ -13099,7 +13133,7 @@ impl Parser {
                 stmts: vec![scope_stmt],
                 trailing: None,
                 span: scope_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
         }
         // `inner_body` now: a Block with exactly ONE stmt, the OUTERMOST
@@ -13316,7 +13350,7 @@ impl Parser {
         Ok(Block {
             stmts,
             trailing,
-            span: start.merge(end), is_unsafe: false
+            span: start.merge(end), placement: None, is_unsafe: false
         })
     }
 
@@ -13731,7 +13765,7 @@ impl Parser {
                 stmts,
                 trailing,
                 span: start.merge(end),
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             },
             span: start.merge(end),
         })

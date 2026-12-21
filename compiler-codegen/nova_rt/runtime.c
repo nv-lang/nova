@@ -999,11 +999,23 @@ static __thread int _current_worker_id = -1;
  * across a yield: it never enters runnext, a worker ring or global overflow.
  * The registry guards only publication of the doorbell. A ticket contains
  * no dereferenceable reference to a coroutine, a loop or a suspended frame. */
+typedef struct NovaOwnerWait {
+    struct NovaOwnerWait *next;
+    uint64_t id;
+} NovaOwnerWait;
+typedef struct NovaPlacement NovaPlacement;
+static bool _worker_wake_send(NovaWorker *w);
+static int _nova_exit_grace_ms(void);
+static void owner_drain(void);
 typedef struct NovaOwnerSlot {
     struct NovaOwnerSlot *next;
     int generation;
     uint64_t wait;
-    bool armed;
+    NovaOwnerWait *waits;
+    bool main_thread, pumping;
+    NovaWorker *worker;
+    int reservations;
+    NovaPlacement *inbox, *active;
     uv_async_t *bell;
 } NovaOwnerSlot;
 
@@ -1039,6 +1051,7 @@ void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread) {
     if (owner_serial == INT32_MAX) abort(); /* never recycle an identity */
     slot->generation = ++owner_serial;
     slot->wait = 0;
+    slot->main_thread = main_thread;
     slot->next = owners;
     owners = slot;
     nova_owner_publish_generation(root, slot->generation);
@@ -1049,7 +1062,7 @@ void nova_owner_leave(void) {
     NovaOwnerSlot *slot = &local_owner;
     if (!slot->generation || mco_running()) abort();
     uv_mutex_lock(&owner_mu);
-    if (slot->armed) abort();
+    if (slot->waits || slot->reservations) abort();
     NovaOwnerSlot **link = &owners;
     while (*link != slot) link = &(*link)->next;
     *link = slot->next;
@@ -1074,8 +1087,11 @@ NovaOwnerTicket nova_owner_arm(int generation) {
     nova_owner_assert_current(generation);
     NovaOwnerSlot *slot = &local_owner;
     uv_mutex_lock(&owner_mu);
-    if (slot->armed || slot->wait == UINT64_MAX) abort();
-    slot->armed = true;
+    if (slot->wait == UINT64_MAX) abort();
+    NovaOwnerWait *wait = malloc(sizeof(*wait));
+    if (!wait) abort();
+    *wait = (NovaOwnerWait){slot->waits, slot->wait + 1};
+    slot->waits = wait;
     NovaOwnerTicket ticket = {(uintptr_t)slot, generation, ++slot->wait};
     uv_mutex_unlock(&owner_mu);
     return ticket;
@@ -1085,8 +1101,12 @@ void nova_owner_disarm(NovaOwnerTicket ticket) {
     if (!ticket.generation) return;
     nova_owner_assert_current(ticket.generation);
     uv_mutex_lock(&owner_mu);
-    if (!local_owner.armed || local_owner.wait != ticket.wait) abort();
-    local_owner.armed = false;
+    NovaOwnerWait **link = &local_owner.waits;
+    while (*link && (*link)->id != ticket.wait) link = &(*link)->next;
+    if (!*link || ticket.slot != (uintptr_t)&local_owner) abort();
+    NovaOwnerWait *wait = *link;
+    *link = wait->next;
+    free(wait);
     uv_mutex_unlock(&owner_mu);
 }
 
@@ -1100,12 +1120,16 @@ static bool owner_wake(NovaOwnerTicket ticket, mco_coro *co, NovaSpawnCtxBase *b
     uv_mutex_lock(&owner_mu);
     for (NovaOwnerSlot *slot = owners; slot; slot = slot->next) {
         if (slot->generation != ticket.generation) continue;
-        if (ticket.wait && (ticket.slot != (uintptr_t)slot || !slot->armed ||
-                            ticket.wait != slot->wait)) break;
+        if (ticket.wait) {
+            NovaOwnerWait *wait = slot->waits;
+            while (wait && ticket.wait != wait->id) wait = wait->next;
+            if (ticket.slot != (uintptr_t)slot || !wait) break;
+        }
         if (base && !nova_published_elect(co, base)) break;
         if (slot->bell) {
             if (nova_wake_signal(slot->bell)) abort();
-        } else nova_runtime_poke_bootstrap_driver();
+        } else if (slot->worker) _worker_wake_send(slot->worker);
+        else nova_runtime_poke_bootstrap_driver();
         found = true;
         break;
     }
@@ -1168,6 +1192,113 @@ static NovaStopMode dedicated_stop(void *arg) {
     return NOVA_STOP_ASYNC;
 }
 
+/* Reserve before publishing the proxy, including detached tasks whose
+ * creator can return before a worker picks up the proxy. */
+int nova_owner_reserve(bool main_thread) {
+    uv_once(&owner_once, owner_mutex_init);
+    uv_mutex_lock(&owner_mu);
+    NovaOwnerSlot *slot = &local_owner;
+    if (main_thread) {
+        slot = owners;
+        while (slot && !slot->main_thread) slot = slot->next;
+        if (!slot) abort();
+    } else if (!slot->generation) {
+        if (_current_worker_id < 0 || owner_serial == INT32_MAX) abort();
+        slot->generation = ++owner_serial;
+        slot->worker = &_workers[_current_worker_id];
+        slot->next = owners;
+        owners = slot;
+    }
+    if (slot->reservations == INT32_MAX) abort();
+    ++slot->reservations;
+    int id = slot->generation;
+    uv_mutex_unlock(&owner_mu);
+    return id;
+}
+
+struct NovaPlacement {
+    NovaPlacement *next;
+    NovaDedicatedCall *call;
+    NovaFiberQueue q;
+};
+
+static void owner_submit(int target, NovaDedicatedCall *call) {
+    NovaPlacement *req = nova_alloc_uncollectable(sizeof(*req));
+    req->call = call;
+    uv_mutex_lock(&owner_mu);
+    NovaOwnerSlot *slot = owners;
+    while (slot && slot->generation != target) slot = slot->next;
+    if (!slot || !slot->reservations) abort();
+    req->next = slot->inbox;
+    slot->inbox = req;
+    uv_mutex_unlock(&owner_mu);
+    nova_owner_notify((NovaOwnerTicket){0, target, 0});
+}
+
+/* Only the physical owner touches active queues. Never hold owner_mu
+ * across user code or a cancellation callback. */
+void nova_owner_pump(void) {
+    NovaOwnerSlot *slot = &local_owner;
+    if (!slot->generation || slot->pumping || nova_fiber_has_resumer()) return;
+    slot->pumping = true;
+    uv_mutex_lock(&owner_mu);
+    NovaPlacement *batch = slot->inbox;
+    slot->inbox = NULL;
+    uv_mutex_unlock(&owner_mu);
+    while (batch) {
+        NovaPlacement *req = batch;
+        batch = req->next;
+        req->next = slot->active;
+        slot->active = req;
+        NovaDedicatedCall *call = req->call;
+        nova_scope_init(&req->q);
+        nova_owner_publish_generation(&call->root, slot->generation);
+        nova_cancel_token_bind(call->token, &req->q);
+        nova_fiber_spawn_into(&req->q, dedicated_entry, call);
+        *req->q.fiber_effect_snapshot[0] = call->effects;
+    }
+    NovaPlacement **link = &slot->active;
+    while (*link) {
+        NovaPlacement *req = *link;
+        NovaFiberQueue *q = &req->q;
+        if (nova_supervised_step(q) || nova_aint_load(&q->pending_remote) ||
+            nova_aint_load(&q->pending_sweeps)) {
+            link = &req->next;
+            continue;
+        }
+        NovaDedicatedCall *call = req->call;
+        nova_cancel_token_unbind(call->token);
+        nova_scope_drain_driver_jobs(q);
+        nova_sched_drop_state(q);
+        nova_scope_release_pre_cancel(q);
+        if (q->ctx_pins) nova_free_uncollectable(q->ctx_pins);
+        *link = req->next;
+        uv_mutex_lock(&owner_mu);
+        --slot->reservations;
+        uv_mutex_unlock(&owner_mu);
+        nova_goready_publish_to(call->ticket, call->caller, dedicated_publish, call);
+        nova_free_uncollectable(req);
+    }
+    slot->pumping = false;
+}
+
+static void owner_drain(void) {
+    uint64_t start = uv_hrtime();
+    int grace = _nova_exit_grace_ms();
+    for (;;) {
+        uv_mutex_lock(&owner_mu);
+        int left = local_owner.reservations;
+        uv_mutex_unlock(&owner_mu);
+        if (!left) return;
+        nova_owner_pump();
+        if (grace >= 0 && (uv_hrtime() - start) / 1000000 >= (uint64_t)grace)
+            for (NovaPlacement *r = local_owner.active; r; r = r->next)
+                nova_cancel_token_cancel(r->call->token);
+        uv_run(nova_current_loop(), UV_RUN_NOWAIT);
+        uv_sleep(1);
+    }
+}
+
 static void dedicated_run(void *arg) {
     NovaDedicatedCall *call = arg;
     nova_gc_register_my_thread();
@@ -1190,6 +1321,7 @@ static void dedicated_run(void *arg) {
     nova_cancel_token_bind(call->token, &q);
     nova_fiber_spawn_into(&q, dedicated_entry, call);
     nova_supervised_run_cancel(&q, call->token);
+    owner_drain();
     nova_owner_leave();
     uv_run(&loop, UV_RUN_DEFAULT);
     if (uv_loop_close(&loop)) abort();
@@ -1215,6 +1347,9 @@ static void dedicated_join(void *arg) {
 }
 
 void nova_os_thread_call(void (*body)(void *), void *args) {
+    nova_placed_call(0, body, args);
+}
+void nova_placed_call(int target, void (*body)(void *), void *args) {
     NovaFiberQueue *scope = _nova_active_scope;
     int slot = _nova_active_slot;
     mco_coro *caller = mco_running();
@@ -1233,7 +1368,11 @@ void nova_os_thread_call(void (*body)(void *), void *args) {
         nova_sched_register_pending(scope, slot, call->token, dedicated_stop);
     }
     NovaDedicatedJoin join = {0};
-    int rc = uv_thread_create(&join.thread, dedicated_run, call);
+    int rc = 0;
+    if (target) {
+        if (!caller) abort();
+        owner_submit(target, call);
+    } else rc = uv_thread_create(&join.thread, dedicated_run, call);
     if (caller) {
         if (!rc) nova_sched_park_until(scope, slot, dedicated_done, call);
         nova_sched_unregister_pending(scope, slot);
@@ -1243,7 +1382,8 @@ void nova_os_thread_call(void (*body)(void *), void *args) {
     /* Submit only after the child has drained its loop. Joining a live
      * body in the pool could starve nested offloads. A queued join must
      * survive cancellation, unlike an ordinary blocking operation. */
-    if (caller && nova_runtime_current_worker_id() >= 0) {
+    if (target) join.joined = true;
+    else if (caller && nova_runtime_current_worker_id() >= 0) {
         nova_blocking_offload_impl(_nova_active_scope, _nova_active_slot,
                                     dedicated_join, &join, false);
     } else {
@@ -1964,6 +2104,7 @@ static void _worker_main(void* arg) {
          * UV_RUN_NOWAIT processes whatever is ready and returns at once;
          * with nothing ready it is a cheap poll(0). */
         uv_run(&w->loop, UV_RUN_NOWAIT);
+        nova_owner_pump();
 
         /* (1) Drain cross-thread wake queue (fibers re-queued after park).
          * Done after uv_run so same-thread timer dispatches (which push
@@ -2210,6 +2351,7 @@ static void _worker_main(void* arg) {
      * and its TLS are alive. nova_runtime_shutdown runs this worker's loop
      * once more after the join; a timer handle left in the dead TLS block
      * made that run read freed memory (fibers.h, _nova_idledump_thread_exit). */
+    if (local_owner.generation) nova_owner_leave();
     _nova_idledump_thread_exit();
     /* Plan 44.7: worker thread exiting — its preempt_flag (in NovaWorker,
      * freed by shutdown) must not be dereferenced again. */

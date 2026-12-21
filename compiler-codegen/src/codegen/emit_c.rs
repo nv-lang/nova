@@ -15585,6 +15585,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .unwrap_or_else(|| self.infer_lambda_return_type_with_params(&e, &[], &[])))
     }
 
+    /// Keep capture layout, lifetime, failure propagation and join accounting
+    /// in the generated task entry. Only its user body crosses the boundary.
+    fn place_task_body(&mut self, placement: Option<TaskPlacement>, name: &str,
+                       context: &str, offset: usize) -> Result<(), String> {
+        let Some(mode) = placement else { return Ok(()) };
+        let dispatch = match mode {
+            TaskPlacement::New => "nova_os_thread_call(",
+            TaskPlacement::Pool => "nova_blocking_offload(_nova_active_scope, _nova_active_slot, ",
+            TaskPlacement::Main | TaskPlacement::Same => "nova_placed_call(_c->_nova_target_owner, ",
+        };
+        let body = self.out.split_off(offset);
+        let storage = self.top_level_storage();
+        let entry = format!("{name}_placed");
+        self.deferred_impls.push_str(&format!(
+            "{storage}void {entry}(void *arg) {{\n    {context} *_c = ({context}*)arg; (void)_c;\n{body}}}\n"));
+        self.line(&format!("{dispatch}{entry}, _c);"));
+        Ok(())
+    }
+
     fn emit_spawn(&mut self, body: &Expr) -> Result<String, String> {
         // D50/D71: spawn разрешён только внутри structured-scope.
         // В bootstrap-codegen — только supervised. Вне scope — compile error.
@@ -15714,6 +15733,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!(
             "{ty}* {var} = ({ty}*)(_nova_is_init_{ctr} ? nova_spawn_pool_acquire(sizeof({ty})) : nova_alloc(sizeof({ty})));",
             ty = ctx_ty, var = ctx_var, ctr = self.spawn_counter - 1));
+        let placement = match &body.kind { ExprKind::Block(b) => b.placement, _ => None };
+        if matches!(placement, Some(TaskPlacement::Main | TaskPlacement::Same)) {
+            self.line(&format!("{ctx_var}->_nova_target_owner = nova_owner_reserve({});",
+                               placement == Some(TaskPlacement::Main)));
+        }
 
         for (cap, _, by_value) in &captures {
             // If cap is itself a capture of the *enclosing* fiber, the outer ctx field
@@ -15959,6 +15983,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // _nova_select_pool (the LAST base field) — same FATAL-if-omitted
         // property as schedlink above.
         self.emit_spawn_ctx_anchor_field();
+        if matches!(match &body.kind { ExprKind::Block(b) => b.placement, _ => None }, Some(TaskPlacement::Main | TaskPlacement::Same)) {
+            self.lambda_forward_decls.push_str("    int _nova_target_owner;\n");
+        }
         // User capture fields follow base fields.
         for (cap, ty, by_value) in &captures {
             if *by_value {
@@ -16091,6 +16118,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Inside the spawn body, the parfor-send mode belongs to THIS spawn — but
         // any *nested* spawn must not inherit it. Temporarily disable while
         // emitting the body.
+        let placement_offset = self.out.len();
         let saved_parfor = self.current_parfor_send.take();
         // №1437: `return` in the body leaves THIS fiber through the epilogue below (fail-pop, slot free,
         // pending_remote--), never by a bare C `return` -- and never to the enclosing fn's ensures label.
@@ -16209,6 +16237,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // it after the for-loop body has run.
         self.current_parfor_send = saved_parfor;
         self.line(&format!("{}:;", spawn_ret_label));
+        if let ExprKind::Block(block) = &body.kind {
+            self.place_task_body(block.placement, &spawn_id, &ctx_ty, placement_offset)?;
+        }
         self.contracts_post_label = saved_spawn_post;
         self.current_fn_return_ty = saved_spawn_ret_ty;
 
@@ -17218,13 +17249,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let for_body = Block {
                         stmts: vec![Stmt::Expr(spawn_expr)],
                         trailing: None,
-                        span, is_unsafe: false
+                        span, placement: None, is_unsafe: false
                     };
                     let for_expr = Expr::new(
                         ExprKind::For { pattern: pattern.clone(), iter: Box::new(iter.clone()), body: for_body, elem_type: None, invariants: vec![], decreases: None, iter_consume: false },
                         span,
                     );
-                    let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
+                    let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, placement: None, is_unsafe: false };
                     self.emit_supervised(&supervised_block, None, None, None)?;
                     self.indent -= 1;
                     self.line("}");
@@ -17239,13 +17270,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let for_body = Block {
                 stmts: vec![Stmt::Expr(spawn_expr)],
                 trailing: None,
-                span, is_unsafe: false
+                span, placement: None, is_unsafe: false
             };
             let for_expr = Expr::new(
                 ExprKind::For { pattern: pattern.clone(), iter: Box::new(iter.clone()), body: for_body, elem_type: None, invariants: vec![], decreases: None, iter_consume: false },
                 span,
             );
-            let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, is_unsafe: false };
+            let supervised_block = Block { stmts: vec![Stmt::Expr(for_expr)], trailing: None, span, placement: None, is_unsafe: false };
             return self.emit_supervised(&supervised_block, None, None, None);
         }
 
@@ -17408,7 +17439,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let for_body = Block {
             stmts: vec![Stmt::Expr(spawn_expr)],
             trailing: None,
-            span, is_unsafe: false,
+            span, placement: None, is_unsafe: false,
         };
         let for_expr = Expr::new(
             ExprKind::For {
@@ -32458,7 +32489,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("nova_owner_enter(_nova_main_ctx, true);");
         self.line("nova_fiber_spawn_into(&_nova_main_scope, _nova_main_fiber_entry, _nova_main_ctx);");
         self.line("nova_supervised_run(&_nova_main_scope);");
-        self.line("nova_owner_leave();");
         self.indent -= 1;
         self.line("}");
         // D92: drain implicit main-scope до quiescence перед exit.
@@ -32506,6 +32536,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`nova_runtime_drain_orphans` returns immediately when `!_nova_
         // orphan_scope_inited`).
         self.line("nova_runtime_drain_orphans();");
+        self.line("nova_owner_leave();");
         // Plan 83.4.5.7 Ф.4 (2026-05-23): explicit runtime.shutdown ДО
         // evloop.close. Под armed M:N worker'ы могут быть ещё активны после
         // drain (e.g. pending uv_async_send в полёте). evloop.close → close
@@ -42882,7 +42913,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 stmts: vec![],
                                 trailing: Some(Box::new(inner.clone())),
                                 span,
-                                is_unsafe: false,
+                                placement: None, is_unsafe: false,
                             }),
                             span,
                         )
@@ -55005,7 +55036,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.var_types.insert(which.clone(), "nova_int".into());
         self.line(&format!("volatile nova_int {which} = -1;"));
         let block = |stmts| crate::ast::Block {
-            stmts, trailing: None, span, is_unsafe: false,
+            stmts, trailing: None, span, placement: None, is_unsafe: false,
         };
         let mut leave = Vec::new();
         for (i, input) in inputs.iter().enumerate() {
@@ -58723,7 +58754,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         };
         Some(Expr::new(
-            ExprKind::Block(Block { stmts, trailing: Some(Box::new(trailing)), span: sp, is_unsafe: false }),
+            ExprKind::Block(Block { stmts, trailing: Some(Box::new(trailing)), span: sp, placement: None, is_unsafe: false }),
             sp,
         ))
     }
@@ -63066,7 +63097,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 stmts: vec![],
                                 trailing: Some(Box::new(inner.clone())),
                                 span,
-                                is_unsafe: false,
+                                placement: None, is_unsafe: false,
                             }),
                             span,
                         )
