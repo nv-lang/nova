@@ -28,7 +28,7 @@
 module novac.sem
 
 import ../tree.{Node, NodeId, NodeKind}
-import ../builtins.{COERCE_ATTR, IMPL_ATTR, SHARE_ATTR, TypeKind}
+import ../builtins.{COERCE_ATTR, IMPL_ATTR, SHARE_ATTR, THREAD_NEW_PLACEMENT, TypeKind}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
 
@@ -428,4 +428,4 @@ export fn coerce_shell_symbol(ctx Ctx, via FnRow) -> str {
 /// distinct from other placements such as thread(pool) and thread(main).
 export fn dedicated_entry_attr(kids []Node) -> bool =>
     attr_kids_name(kids, "os_thread") ||
-    (attr_kids_name(kids, "thread") && attr_args_all(kids, "new"))
+    (attr_kids_name(kids, "thread") && attr_args_all(kids, THREAD_NEW_PLACEMENT))

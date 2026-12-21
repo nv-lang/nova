@@ -837,6 +837,8 @@ export const FORBID = "forbid"
 export const EFFECTS_WORD = "effects"
 /// D493 marker for exclusive access.
 export const EXCLUSIVE_EFFECT = "Exclusive"
+/// D517 placement for a dedicated task owner.
+export const THREAD_NEW_PLACEMENT = "new"
 /// D493 marker for thread affinity.
 export const SAME_THREAD_EFFECT = "SameThread"
 /// Effect required by a detached task.

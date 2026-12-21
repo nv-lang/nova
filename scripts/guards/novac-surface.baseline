@@ -423,7 +423,8 @@
 # STRING_BUILDER_APPEND_C for literal fragments and full-width unsigned
 # values. The shell supplies this symbol even in units with no StringBuilder
 # declaration, so the emitter cannot derive it from a local type ID.
-builtins 136
+# D517: sem reads THREAD_NEW_PLACEMENT from builtins. check shares dedicated_entry_attr with sem.
+builtins 137
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
@@ -1365,7 +1366,7 @@ resolve 29
 # D455: the checker and emitter share the shell Outcome ABI predicate.
 # Program ownership of nominal Fail ids: c_name_of_program_type is read by emit_c/emit_flow.
 # Consume receivers: receiver_in_defining_module is read by check/consume_receiver for D432.
-sem 442
+sem 443
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в
