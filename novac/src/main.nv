@@ -369,6 +369,7 @@ fn describe_package(dir str, mut link InteropTable) Fs -> () {
                     if owner != "" && owner != "." {
                         link.package_name = owner
                         link.package_root = nested
+                        link.nested_root = true
                         return
                     } else {
                         // A bare relative src/ has no enclosing name here.
@@ -752,7 +753,15 @@ fn run(a []str) -> int {
         mut self_texts = []str.new()
         mut in_program = false
         mut peers = []str.new()
-        match input_root(env("NOVAC_SELF_PATH"), files, target_os, peers) {
+        mut input_errors = []Diagnostic.new()
+        ro root = input_root(env("NOVAC_SELF_PATH"), files, target_os, peers, input_errors)
+        if input_errors.len() > 0 {
+            println(to_json(input_errors[0], 0, input_errors[0].file))
+            return Verdict.Refused.code()
+        } else {
+            // The input can participate in module selection.
+        }
+        match root {
             Some(self_dir) => {
                 // THE PROGRAM's modules are marked on the link surface: their
                 // bodies are the program's, so a call into one is judged by its

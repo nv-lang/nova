@@ -189,7 +189,7 @@ export fn select_program(mut link InteropTable, trees []Node, paths []str, texts
 
 /// A package-qualified import needs program bodies even when only the
 /// entry path was provided. Resolution and diagnostics stay in @target.
-export fn imports_own_package(tree Node, link InteropTable) -> bool {
+fn imports_own_package(tree Node, link InteropTable) -> bool {
     if link.package_name == "" || link.package_root == "" { return false }
     for imp in file_decls(tree) {
         if imp.kind_of() != NodeKind.ImportDecl { continue }
@@ -197,4 +197,40 @@ export fn imports_own_package(tree Node, link InteropTable) -> bool {
         if path == link.package_name || path.starts_with("${link.package_name}.") { return true }
     }
     false
+}
+
+/// Check a direct entry before narrowing its peers. An application under
+/// a nested src owns every folder name, including the entry's (D78 rev-6).
+export fn inspect_input(tree Node, link InteropTable, path str, text str, mut errors []Diagnostic) -> bool {
+    if !link.nested_root { return imports_own_package(tree, link) }
+    ro wanted = expected_module(embed_dir_of(path), link.package_root, link.package_name)
+    if module_dotted(tree) != wanted {
+        ro src = SourceText { text }
+        mut start = 0
+        mut end = 0
+        for c in file_decls(tree) {
+            if c.kind_of() != NodeKind.ModuleDecl { continue }
+            for part in branch_children(c) {
+                if !part.is_ident() || !src.holds(leaf_text(part)) { continue }
+                ro at = src.offset_of(leaf_text(part))
+                if end == 0 {
+                    start = at
+                } else {
+                    // Extend the same dotted path.
+                }
+                end = at + leaf_text(part).byte_len()
+            }
+        }
+        errors.push(Diagnostic { code: "E_D78_MODULE_PATH_MISMATCH", severity: Severity.ErrorSev, lo: start, hi: end,
+            message: "module declaration does not match import path (E_D78_MODULE_PATH_MISMATCH), expected `module ${wanted}` (D78)", file: path })
+        return false
+    } else {
+        // The current unit agrees with its directory. Follow local imports.
+    }
+    for imp in file_decls(tree) {
+        if imp.kind_of() != NodeKind.ImportDecl { continue }
+        ro target = module_path_of(imp)
+        if target.starts_with("./") || target.starts_with("../") { return true }
+    }
+    imports_own_package(tree, link)
 }

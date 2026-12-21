@@ -6,30 +6,34 @@
 module novac
 
 import ./sem.{InteropTable, module_dotted, embed_dir_of}
-import ./pipeline.{cfg_file_active, target_peer_active, parse_decls, folder_member, imports_own_package}
+import ./pipeline.{cfg_file_active, target_peer_active, parse_decls, folder_member, inspect_input}
 import std.fs.{read}
+import ./diag.{Diagnostic}
 
 /// D29 and D78: a file that declares its directory shares the bodies
 /// of its peers. An unowned script or a single-file module stands alone.
-fn input_root(explicit Option[str], files []str, target str, mut peers []str) Fs -> Option[str] {
-    if Some(root) = explicit { return Some(root) }
-    if files.len() != 1 { return None }
+fn input_root(explicit Option[str], files []str, target str, mut peers []str,
+              mut errors []Diagnostic) Fs -> Option[str] {
+    if files.len() != 1 { return explicit_root(explicit) }
     ro entry = files[0]
-    if entry.ends_with("_test.nv") || !target_peer_active(entry, target) { return None }
+    if !target_peer_active(entry, target) { return explicit_root(explicit) }
     ro real = canon_text(entry) ?? ""
-    if real == "" { return None }
+    if real == "" { return explicit_root(explicit) }
     ro dir = embed_dir_of(real)
     ro text = match read(real.to_path()) {
         Ok(bytes) => bytes.to_str() ?? ""
         Err(_) => ""
     }
-    if text == "" || !cfg_file_active(text, target) { return None }
+    if text == "" || !cfg_file_active(text, target) { return explicit_root(explicit) }
     ro tree = parse_decls([]str.of(text), target_os: target)[0]
     ro name = module_dotted(tree)
-    if name == "" { return None }
     mut link = InteropTable.new()
     describe_package(dir, link)
-    if imports_own_package(tree, link) { return Some(link.package_root) }
+    ro needs_graph = inspect_input(tree, link, real, text, errors)
+    if errors.len() > 0 || explicit.is_some() || entry.ends_with("_test.nv") || name == "" {
+        return explicit_root(explicit)
+    }
+    if needs_graph { return Some(link.package_root) }
     if !folder_member(dir, link, name, name) { return None }
     mut paths = []str.new()
     ro texts = read_decls(dir, paths, target, recursive: false)
@@ -40,7 +44,7 @@ fn input_root(explicit Option[str], files []str, target str, mut peers []str) Fs
         // Resolve the entry once. Its real peer already represents any
         // directory alias, and a symlink outside this directory is not a peer.
         if (canon_text(paths[i]) ?? "") != paths[i] { continue }
-        if imports_own_package(trees[i], link) { return Some(link.package_root) }
+        if inspect_input(trees[i], link, paths[i], texts[i], errors) { return Some(link.package_root) }
         // nova:allow W_MANUAL_SLICE_COPY -- peers need not be adjacent
         active.push(paths[i])
     }
@@ -49,5 +53,11 @@ fn input_root(explicit Option[str], files []str, target str, mut peers []str) Fs
     } else {
         // Never install peers without the entry itself.
     }
+    None
+}
+
+/// Carry the path into the result without lending the parameter's Option cell.
+fn explicit_root(value Option[str]) -> Option[str] {
+    if Some(path) = value { return Some(path) }
     None
 }

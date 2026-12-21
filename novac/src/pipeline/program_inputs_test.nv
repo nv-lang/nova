@@ -110,3 +110,26 @@ test "D29: only an actual import from the owning package requests its program gr
     link.package_name = ""
     assert(!imports_own_package(trees[0], link))
 }
+
+test "D78 rev-6 validates nested entries even without imports" {
+    mut link = InteropTable.new()
+    link.package_root = "examples/app/src"
+    link.package_name = "app"
+    link.nested_root = true
+    ro cases = []str.of("module app\n", "module main\n", "module app.api\nimport ../model.{A}\n",
+        "module api\n", "module app.api\n", "module bad.api\n")
+    ro trees = parse_decls(cases)
+    for i in 0..cases.len() {
+        mut errors = []Diagnostic.new()
+        ro path = if i < 2 { "examples/app/src/main.nv" } else { "examples/app/src/api/core.nv" }
+        ro graph = inspect_input(trees[i], link, path, cases[i], errors)
+        assert(graph == (i == 2))
+        if i % 2 == 0 {
+            assert(errors.len() == 0)
+        } else {
+            assert(errors.len() == 1)
+            assert(errors[0].lo == 7 && errors[0].hi == cases[i].byte_len() - 1)
+            assert(errors[0].message.contains("E_D78_MODULE_PATH_MISMATCH"))
+        }
+    }
+}

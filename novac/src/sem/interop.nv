@@ -36,6 +36,7 @@ export type InteropTable {
     names NameTable /// identifier -> insertion index; presence is the fact, the index is incidental (NsInterop namespace)
     sym_cnt int /// how many identifiers were lifted; printed by the gate so a shell that lost its symbols is loud
     invalid_manifest str /// Unsupported source directory in the nearest D78 manifest.
+    nested_root bool /// A src directory below the manifest source root resets the module identity (D78 rev-6).
     package_name str /// D78 name of the manifest owning the program root.
     package_root str /// Normalized source directory from the same manifest.
     std_cnt int /// Prefix of declaration trees read from NOVA_STD_PATH, before program files.
@@ -86,7 +87,7 @@ export fn CNames @has(name str) -> bool => @names.find(name) >= 0
 export fn InteropTable.new() -> InteropTable =>
     { names: NameTable.new(NamespaceId.NsInterop), sym_cnt: 0,
       import_from: []str.new(), import_to: []str.new(),
-      invalid_manifest: "", package_name: "", package_root: "",
+      invalid_manifest: "", nested_root: false, package_name: "", package_root: "",
       public_owners: NameTable.new(NamespaceId.NsInterop),
       std_cnt: 0, public_names: NameTable.new(NamespaceId.NsInterop),
       public_modules: []int.new(), public_prev: []int.new(), module_cnt: 0,
