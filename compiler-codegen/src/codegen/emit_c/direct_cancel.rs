@@ -175,6 +175,13 @@ impl CEmitter {
         // pointer. Waits return scalars and pointers: those are the calls
         // the temporary is for.
         if let Some(c_ty) = resolved.filter(|c_ty| *c_ty == inferred) {
+            // Unit can be C void at an ABI boundary. Evaluate once before
+            // delivery and materialize the Nova value only on continuation.
+            if c_ty == "nova_unit" {
+                self.line(&format!("(void)({call});"));
+                self.line("NOVA_DIRECT_AFTER();");
+                return Ok("NOVA_UNIT".to_owned());
+            }
             if !c_ty.is_empty() && c_ty != "void" && !c_ty.starts_with("NovaValue_") {
                 let tmp = self.fresh_tmp();
                 self.line(&format!("{} {} = {};", c_ty, tmp, call));

@@ -1198,8 +1198,14 @@ int nova_owner_join_target(void) {
     return local_owner.bell ? local_owner.generation : 0;
 }
 
+/* A callback registration site does not prove the thread of invocation.
+ * Foreign code can reject an unknown/stale entry before touching a handle. */
+bool nova_owner_is_current(int generation) {
+    return generation > 0 && generation == local_owner.generation;
+}
+
 void nova_owner_assert_current(int generation) {
-    if (generation != local_owner.generation) abort();
+    if (!nova_owner_is_current(generation)) abort();
 }
 
 NovaOwnerTicket nova_owner_arm(int generation) {
@@ -1363,7 +1369,9 @@ static NovaPin *owner_find_pin(mco_coro *co) {
 void nova_pin_current(bool constructing) {
     if (_current_worker_id < 0) return;
     mco_coro *co = mco_running();
-    if (!co) abort();
+    // Thread storage is also destroyed from the native worker epilogue.
+    // That stack cannot migrate and has no coroutine to pin.
+    if (!co) return;
     NovaSpawnCtxBase *base = mco_get_user_data(co);
     if (nova_owner_generation(base)) {
         if (constructing) {
@@ -4489,21 +4497,21 @@ struct NovaFiberQueue* nova_runtime_orphan_scope(void) {
 #define NOVA_EXIT_GRACE_DEFAULT_MS 1000
 
 
+static uv_once_t exit_grace_once = UV_ONCE_INIT;
+static int exit_grace_ms = NOVA_EXIT_GRACE_DEFAULT_MS;
+
+static void exit_grace_init(void) {
+    const char *env = getenv("NOVA_EXIT_GRACE_MS");
+    if (!env || !*env) return;
+    char *end = NULL;
+    long parsed = strtol(env, &end, 10);
+    if (*end == '\0' && parsed >= 0 && parsed <= INT_MAX / 4)
+        exit_grace_ms = (int)parsed;
+}
+
 static int _nova_exit_grace_ms(void) {
-    static int cached = -1;
-    if (cached < 0) {
-        const char* env = getenv("NOVA_EXIT_GRACE_MS");
-        int v = NOVA_EXIT_GRACE_DEFAULT_MS;
-        if (env && env[0]) {
-            char* end = NULL;
-            long parsed = strtol(env, &end, 10);
-            /* Anything that is not a non-negative number is the default. */
-            if (end != env && *end == '\0' && parsed >= 0 && parsed <= INT_MAX / 4)
-                v = (int)parsed;
-        }
-        cached = v;
-    }
-    return cached;
+    uv_once(&exit_grace_once, exit_grace_init);
+    return exit_grace_ms;
 }
 
 /* Called from the epilogue of main (fibers.h, nova_supervised_drain_main_scope

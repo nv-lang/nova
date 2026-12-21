@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_grace
+import std.time.duration
+
+#thread(local)
+mut e6_late int = 0
+
+#thread(new)
+fn parent() Detach Io Time -> () {
+    e6_late = 42
+    #thread(same)
+    detach {
+        defer { print("${e6_late}") }
+        60000.to_millis().sleep()
+        panic("late child ran past its grace period")
+    }
+}
+
+fn main() Io Detach Time -> () { parent() }

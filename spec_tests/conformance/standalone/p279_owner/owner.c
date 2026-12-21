@@ -253,6 +253,56 @@ static void probe_slots(void) {
     assert(close_order == 12);
 }
 
+// Real C callbacks. uv_walk is synchronous, work has no usable owner
+// proof, and after_work runs on the native thread driving this loop.
+typedef struct {
+    uv_loop_t loop;
+    uv_timer_t timer;
+    uv_work_t work;
+    int generation;
+    int visits;
+} CallbackProbe;
+
+static void inspect_handle(uv_handle_t *handle, void *arg) {
+    CallbackProbe *test = arg;
+    assert(nova_owner_is_current(test->generation));
+    assert(uv_handle_get_loop(handle) == &test->loop);
+    ++test->visits;
+}
+
+static void foreign_work(uv_work_t *work) {
+    CallbackProbe *test = work->data;
+    assert(!nova_owner_is_current(test->generation));
+    assert(!nova_owner_is_current(0));
+    assert(syscall(SYS_gettid) != origin);
+}
+
+static void work_completed(uv_work_t *work, int status) {
+    CallbackProbe *test = work->data;
+    assert(!status && nova_owner_is_current(test->generation));
+    assert(syscall(SYS_gettid) == origin);
+    ++test->visits;
+    uv_close((uv_handle_t *)&test->timer, NULL);
+}
+
+static void probe_callbacks(void) {
+    CallbackProbe test = {0};
+    NovaSpawnCtxBase root = {0};
+    nova_owner_enter(&root, true);
+    test.generation = nova_owner_generation(&root);
+    assert(!uv_loop_init(&test.loop));
+    assert(!uv_timer_init(&test.loop, &test.timer));
+    uv_walk(&test.loop, inspect_handle, &test);
+    assert(test.visits == 1);
+    test.work.data = &test;
+    assert(!uv_queue_work(&test.loop, &test.work, foreign_work, work_completed));
+    uv_run(&test.loop, UV_RUN_DEFAULT);
+    assert(test.visits == 2);
+    assert(!uv_loop_close(&test.loop));
+    nova_owner_leave();
+    assert(!nova_owner_is_current(test.generation));
+}
+
 static void owner_test(void) {
     origin = owner_tid = syscall(SYS_gettid);
     run_probe(true);
@@ -263,6 +313,7 @@ static void owner_test(void) {
     assert(visits == 4 && cancels == 4);
     probe_pins();
     probe_slots();
+    probe_callbacks();
     fprintf(stderr,"main=%ld owner=%ld visits=%d\n",origin,owner_tid,visits);
 }
 static void register_effects(void) {}

@@ -1,0 +1,26 @@
+// EXPECT_STDOUT 32
+module standalone.p279_e6_cancel_many
+import std.time.duration
+
+#thread(local)
+mut e6_cancelled int = 0
+
+fn main() Io Time -> () {
+    for _i in 0..16 {
+        ro caught = supervised(timeout: 80.to_millis(), on_timeout: |_e| true) {
+            #thread(main)
+            spawn {
+                defer { e6_cancelled += 1 }
+                10000.to_millis().sleep()
+            }
+            #thread(same)
+            spawn {
+                defer { e6_cancelled += 1 }
+                10000.to_millis().sleep()
+            }
+            false
+        }
+        assert(caught)
+    }
+    print("${e6_cancelled}")
+}

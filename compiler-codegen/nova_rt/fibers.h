@@ -2514,6 +2514,7 @@ void nova_owner_pump(void);
 bool nova_owner_in_step(void);
 void nova_placed_call(int target, void (*body)(void *), void *args);
 void nova_os_thread_call(void (*body)(void *), void *args);
+bool nova_owner_is_current(int generation);
 void nova_owner_assert_current(int generation);
 NovaOwnerTicket nova_owner_arm(int generation);
 void nova_owner_disarm(NovaOwnerTicket ticket);

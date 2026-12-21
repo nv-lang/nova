@@ -1,0 +1,16 @@
+// EXPECT_EXIT_CODE 0
+module standalone.p279_e6_stuck
+import std.concurrency.nvchan.{Chan}
+
+extern "C" fn uv_sleep(ms u32) -> ()
+
+fn main() Detach -> () {
+    ro ack = Chan[int].new(1)
+    #thread(new)
+    detach {
+        assert(ack.tx.send(1))
+        uv_sleep(60000)
+        panic("process waited for an uninterruptible call")
+    }
+    assert(ack.rx.recv().unwrap() == 1)
+}
