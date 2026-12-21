@@ -456,7 +456,14 @@ impl Pass<'_> {
                     }
                 }
             }
-            ExprKind::RecordLit { fields, .. } => {
+            ExprKind::RecordLit { type_name, fields, .. } => {
+                if type_name.as_ref().and_then(|path| path.last())
+                    .and_then(|name| self.cx.type_decls.get(name))
+                    .is_some_and(|td| thread_type(td).is_some())
+                    || resolved_type_named_ref(self.cx.resolved_types.get(&e.id))
+                        .is_some_and(|ty| thread_policy(&ty, self.cx.type_decls).is_some()) {
+                    out.insert((Source::Current, None));
+                }
                 for f in fields {
                     out.extend(match &f.value {
                         Some(v) => self.flow(v),
@@ -602,6 +609,16 @@ impl Pass<'_> {
             .filter(|fd| matches!(fd.body, FnBody::External))
         {
             result.same_thread = marked(fd);
+            if let Some(main) = fd.return_type.as_ref().and_then(|ty| thread_policy(ty, self.cx.type_decls)) {
+                result.result.insert((Source::Current, None));
+                result.main_only = main;
+            }
+            for (i, param) in fd.params.iter().enumerate() {
+                if let Some(main) = thread_policy(&param.ty, self.cx.type_decls) {
+                    result.local.insert((Input::Param(i), None));
+                    result.main_only |= main;
+                }
+            }
             match &fd.owner_contract {
                 Some(OwnerContract::CreateMain | OwnerContract::CreateCurrent) => {
                     result.main_only = matches!(fd.owner_contract, Some(OwnerContract::CreateMain));
@@ -615,7 +632,7 @@ impl Pass<'_> {
                             .map(|i| (Input::Param(i), None)),
                     );
                 }
-                _ => result.main_only = marked(fd),
+                _ => result.main_only |= main_thread(fd) || (marked(fd) && result.local.is_empty() && result.result.is_empty()),
             }
             return result;
         }
@@ -747,6 +764,12 @@ impl Pass<'_> {
         }
         for u in &f.uses {
             if u.boundary.is_some() {
+                // Walk every launch between the binding and this use. A nested
+                // same-owner launch cannot repair an earlier transfer.
+                let declaration = binding(f, &u.name, u.span.start).map(|i| f.decls[i].span.start);
+                if f.boundaries.iter().filter(|b| b.start <= u.span.start && u.span.end <= b.end)
+                    .all(|b| declaration.is_some_and(|pos| b.start <= pos)
+                        || f.same_owner_edges.contains(b)) { continue; }
                 require(self.read(&u.name, u.span.start), u.span, true, diagnostics);
             }
         }
@@ -771,7 +794,7 @@ impl Pass<'_> {
                 }
             }
             let Site::Call {
-                call, member, func, ..
+                call, member, func, bd, ..
             } = site
             else {
                 continue;
@@ -792,11 +815,27 @@ impl Pass<'_> {
                 ));
             }
             if let Some((fd, summary)) = target {
+                if summary.main_only && !dedicated(fd)
+                    && matches!(bd, Some("#thread(new)" | "#thread(same)")) {
+                    diagnostics.push(Diagnostic::new(
+                        "[E_OWNER_PROOF] main thread required by this call, including through wrappers (D493)", func.span));
+                }
                 if summary.same_thread && !dedicated(fd) && self.reaches_here(site) {
                     result.same_thread = true;
+                    // Only a direct named call imposes a spelling at this
+                    // declaration. Callback requirements stay per instance.
+                    if !entry && !main_thread(fd) && marked(fd)
+                        && self.cx.resolved.get(&call.id) == Some(&fd.span)
+                        && self.item.fd.is_some_and(|caller|
+                            !(caller.name == "main" && caller.receiver.is_none()) && !marked(caller)) {
+                        diagnostics.push(Diagnostic::new(
+                            "[E_OWNER_PROOF] declare SameThread on this caller or provide a stable owner (D493)",
+                            func.span));
+                    }
                 }
                 if summary.main_only && !dedicated(fd) && self.reaches_here(site) {
-                    if !entry && main_thread(fd) && self.item.fd.is_some_and(|caller|
+                    if !entry && main_thread(fd) && self.cx.resolved.get(&call.id) == Some(&fd.span)
+                        && self.item.fd.is_some_and(|caller|
                         !(caller.name == "main" && caller.receiver.is_none()) && !main_thread(caller)) {
                         diagnostics.push(Diagnostic::new(
                             "[E_MAIN_THREAD_REQUIRED] declare MainThread on this caller or place the task on the main thread (D493)",
@@ -853,7 +892,8 @@ pub(super) fn check(
     cx: &JudgeCtx<'_>,
     errors: &mut Vec<Diagnostic>,
 ) -> (HashSet<ExprId>, CallMarks, HashSet<Span>) {
-    if cx.affine.is_empty() && !cx.by_span.values().any(|fd| dedicated(fd)) {
+    if cx.affine.is_empty() && !cx.by_span.values().any(|fd| dedicated(fd))
+        && !cx.type_decls.values().any(|td| thread_type(td).is_some()) {
         return (HashSet::new(), CallMarks::default(), HashSet::new());
     }
     let mut instances: Vec<_> = (0..cx.all.len())

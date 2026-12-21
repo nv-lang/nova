@@ -378,6 +378,7 @@ impl CEmitter {
         self.indent += 1;
 
         let placement_offset = self.out.len();
+        let outer_owner = std::mem::take(&mut self.task_needs_owner);
         let block_id = self.enter_defer_scope(body, false);
         // Registry 221.1 No.2146: a detached body owns its scope the way a
         // spawned child does -- an interrupted wait in it returns by its
@@ -390,6 +391,7 @@ impl CEmitter {
         self.leave_defer_scope(block_id);
 
         self.place_task_body(body.placement, &detach_id, &ctx_ty, placement_offset)?;
+        self.task_needs_owner = outer_owner;
         self.line("nova_fail_pop();");
         self.indent -= 1;
         self.line("} else {");

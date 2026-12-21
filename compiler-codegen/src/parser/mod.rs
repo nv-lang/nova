@@ -858,6 +858,35 @@ impl Parser {
                     "redundant-module-doc: module description repeats its summary", doc.span));
             }
         }
+        let main_types: std::collections::HashSet<_> = items.iter().filter_map(|item| {
+            match item {
+                Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadMain) => Some(td.name.clone()),
+                _ => None,
+            }
+        }).collect();
+        for item in &mut items {
+            let Item::Let(binding) = item else { continue };
+            if !binding.mutable || binding.thread_storage.is_some() { continue; }
+            let name = match (&binding.ty, &binding.value.kind) {
+                (Some(TypeRef::Named { path, .. }), _) => path.last(),
+                (None, ExprKind::RecordLit { type_name: Some(path), .. }) => path.last(),
+                _ => None,
+            };
+            if name.is_some_and(|n| main_types.contains(n))
+                && matches!(binding.pattern, Pattern::Ident { .. })
+            {
+                binding.thread_storage = Some(ThreadStorage::Main);
+            } else {
+                return Err(Diagnostic::new(
+                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
+                     module level — module-level mutable globals are an \
+                     anti-pattern. Use `ro X = …` for runtime constants, \
+                     `const X = …` for compile-time, or wrap mutable state in \
+                     a record type (Plan 114 D184).".to_string(),
+                    binding.span,
+                ));
+            }
+        }
         Ok(Module {
             name: module_name,
             imports,
@@ -2471,18 +2500,8 @@ impl Parser {
                     Item::Let(self.parse_ro_mut_binding(false)?)
                 }
             }
-            // Plan 114 (D184): `mut X = expr` запрещён на module-level
-            // (module-level mutable global — anti-pattern).
-            TokenKind::KwMut => {
-                return Err(Diagnostic::new(
-                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
-                     module level — module-level mutable globals are an \
-                     anti-pattern. Use `ro X = …` for runtime constants, \
-                     `const X = …` for compile-time, or wrap mutable state in \
-                     a record type (Plan 114 D184).".to_string(),
-                    self.peek().span,
-                ));
-            }
+            // D518: the declared type may be defined later in this module.
+            TokenKind::KwMut => Item::Let(self.parse_ro_mut_binding(true)?),
             // Plan 114 (D184): `consume X = expr` запрещён на module-level
             // (consume-obligation требует scope-exit; module-level scope
             // никогда не выходит — ill-formed).
@@ -4437,6 +4456,16 @@ impl Parser {
         };
         // Plan 51 Ф.2: `=>`-тело — record-литерал ⇒ тип ровно один раз.
         Self::check_record_lit_type_once(&return_type, receiver.as_ref(), &body)?;
+        if blocking_attr || matches!(&owner, Some((OwnerContract::OsThread, _))) {
+            for effect in &effects {
+                if let TypeRef::Named { path, span, .. } = effect {
+                    if path.len() == 1 && path[0] == "MainThread" {
+                        return Err(Diagnostic::new(
+                            "[E_OWNER_CONTRACT] MainThread conflicts with a pool or new thread entry", *span));
+                    }
+                }
+            }
+        }
         if let Some((contract, span)) = &owner {
             let invalid = |reason: &str| Diagnostic::new(format!("[E_OWNER_CONTRACT] {reason}"), *span);
             if matches!(contract, OwnerContract::OsThread) {

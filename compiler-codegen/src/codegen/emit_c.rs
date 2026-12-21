@@ -1196,6 +1196,8 @@ pub struct CEmitter {
     /// bug (`Option`'s inner-type check in `resolved_named_to_c`) passes
     /// `full=false`.
     being_defined_record_types: HashSet<String>,
+    same_thread_types: HashSet<String>,
+    task_needs_owner: bool,
     /// Concrete heap records are known before their field schemas are emitted.
     declared_heap_records: HashSet<String>,
     /// Maps effect name → method name → (param_types, return_type)
@@ -3176,6 +3178,8 @@ impl CEmitter {
             file_priv_type_c_names: HashMap::new(),
             being_defined_sum_types: HashSet::new(),
             being_defined_record_types: HashSet::new(),
+            same_thread_types: HashSet::new(),
+            task_needs_owner: false,
             declared_heap_records: HashSet::new(),
             effect_schemas: HashMap::new(),
             method_receivers: HashMap::new(),
@@ -6131,6 +6135,10 @@ impl CEmitter {
     }
 
     fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.same_thread_types = module.items.iter().filter_map(|item| match item {
+            Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadSame) => Some(td.name.clone()),
+            _ => None,
+        }).collect();
         // [M-consume-rebind-nested-block-shadow] (Plan 172.13): copy the
         // alpha_rename-computed span set so `Stmt::Let` can look up its own
         // span below.
@@ -10036,7 +10044,11 @@ impl CEmitter {
                 self.lazy_consts.insert(key.clone());
                 self.lazy_const_syms.insert(c_name.clone());
                 self.note_module_value(key, &ty_c);
-                let init = self.emit_expr(&l.value)?;
+                let init = match &l.value.kind {
+                    ExprKind::RecordLit { type_name, fields, .. } =>
+                        self.emit_const_record_lit(type_name.as_deref(), fields, Some(&ty_c))?,
+                    _ => self.emit_expr(&l.value)?,
+                };
                 let storage = self.top_level_storage();
                 self.line("#ifdef _MSC_VER");
                 self.line(&format!("{storage}__declspec(thread) {ty_c} _nova_const_{c_name}_value = {init};"));
@@ -15589,11 +15601,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// in the generated task entry. Only its user body crosses the boundary.
     fn place_task_body(&mut self, placement: Option<TaskPlacement>, name: &str,
                        context: &str, offset: usize) -> Result<(), String> {
-        let Some(mode) = placement else { return Ok(()) };
-        let dispatch = match mode {
-            TaskPlacement::New => "nova_os_thread_call(",
-            TaskPlacement::Pool => "nova_blocking_offload(_nova_active_scope, _nova_active_slot, ",
-            TaskPlacement::Main | TaskPlacement::Same => "nova_placed_call(_c->_nova_target_owner, ",
+        // An unplaced child acquires its own worker only after dispatch.
+        // Never reserve the spawning parent's thread for an inferred owner.
+        let dispatch = match placement {
+            None if self.task_needs_owner => "nova_placed_call(nova_owner_reserve(false), ",
+            None => return Ok(()),
+            Some(TaskPlacement::New) => "nova_os_thread_call(",
+            Some(TaskPlacement::Pool) => "nova_blocking_offload(_nova_active_scope, _nova_active_slot, ",
+            Some(TaskPlacement::Main | TaskPlacement::Same) => "nova_placed_call(_c->_nova_target_owner, ",
         };
         let body = self.out.split_off(offset);
         let storage = self.top_level_storage();
@@ -16119,6 +16134,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // any *nested* spawn must not inherit it. Temporarily disable while
         // emitting the body.
         let placement_offset = self.out.len();
+        let outer_owner = std::mem::take(&mut self.task_needs_owner);
         let saved_parfor = self.current_parfor_send.take();
         // №1437: `return` in the body leaves THIS fiber through the epilogue below (fail-pop, slot free,
         // pending_remote--), never by a bare C `return` -- and never to the enclosing fn's ensures label.
@@ -16240,6 +16256,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let ExprKind::Block(block) = &body.kind {
             self.place_task_body(block.placement, &spawn_id, &ctx_ty, placement_offset)?;
         }
+        self.task_needs_owner = outer_owner;
         self.contracts_post_label = saved_spawn_post;
         self.current_fn_return_ty = saved_spawn_ret_ty;
 
@@ -38196,6 +38213,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `disarm_auto_cleanup_receiver_call` already fired it for the same
     /// node).
     fn emit_expr(&mut self, expr: &Expr) -> Result<String, String> {
+        if !self.same_thread_types.is_empty() && !self.task_needs_owner {
+            self.task_needs_owner = match (&expr.kind, self.resolved_types.get(&expr.id)) {
+                (ExprKind::RecordLit { type_name: Some(path), .. }, _) =>
+                    path.last().is_some_and(|n| self.same_thread_types.contains(n)),
+                (_, Some(crate::types::ResolvedType::Named { name, .. })) =>
+                    self.same_thread_types.contains(name),
+                _ => false,
+            };
+        }
         self.disarm_auto_cleanup_receiver_call(expr);
         // №2593 (D489): a computed constant the checker proved for an `int`/`i64`
         // position is its value wherever it is emitted -- a call argument, a

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_STORAGE]
+module p279_e6.local_main
+
+#thread(main)
+type E6State value { ro number int }
+
+#thread(local)
+// nova:expect E_THREAD_STORAGE -- main-only type cannot have one instance per worker
+mut tls_state E6State = { number: 21 }

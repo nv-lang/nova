@@ -4085,6 +4085,8 @@ enum ValueKind {
 /// closure literal written in it, every use of a name. Lookups are positional
 /// — a use resolves to the latest declaration of that name before it.
 struct Frame<'a> {
+    same_owner_edges: HashSet<Span>,
+    thread_sites: Vec<(&'a Expr, Option<&'static str>)>,
     decls: Vec<Decl<'a>>,
     closures: Vec<ClosureInfo>,
     boundaries: Vec<Span>,
@@ -4780,6 +4782,8 @@ impl<'a> Collector<'a> {
         };
         Collector {
             frame: Frame {
+                same_owner_edges: HashSet::new(),
+                thread_sites: Vec::new(),
                 decls,
                 closures: Vec::new(),
                 boundaries: Vec::new(),
@@ -5033,12 +5037,28 @@ impl<'a> Collector<'a> {
         }
     }
 
+    fn placed_boundary(&mut self, span: Span, mode: Option<crate::ast::TaskPlacement>,
+                       plain: &'static str) -> &'static str {
+        use crate::ast::TaskPlacement::*;
+        let target = self.task_boundary(mode, plain);
+        if mode == Some(Same) || (mode == Some(Main)
+            && self.task_boundary(Some(Same), plain) == "#thread(main)") {
+            self.frame.same_owner_edges.insert(span);
+        }
+        target
+    }
+
     fn enter_boundary(&mut self, span: Span) {
         self.frame.boundaries.push(span);
         self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
     }
 
     fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        if matches!(e.kind, ExprKind::RecordLit { .. } | ExprKind::Call { .. } | ExprKind::Ident(_)
+            | ExprKind::Unary { op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf, .. }
+            | ExprKind::RefArg(_)) {
+            self.frame.thread_sites.push((e, self.bd));
+        }
         match &e.kind {
             ExprKind::For { .. } | ExprKind::Loop { .. } | ExprKind::While { .. }
             | ExprKind::WhileLet { .. } => self.frame.loops.push(e.span),
@@ -5281,14 +5301,14 @@ impl<'a> Collector<'a> {
                     ExprKind::Block(b) => b.placement,
                     _ => None,
                 };
-                self.bd = Some(self.task_boundary(mode, "spawn"));
+                self.bd = Some(self.placed_boundary(e.span, mode, "spawn"));
                 self.expr(inner, Role::Read, ic + 1);
                 self.bd = saved;
             }
             ExprKind::Detach(b) => {
                 self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some(self.task_boundary(b.placement, "detach"));
+                self.bd = Some(self.placed_boundary(e.span, b.placement, "detach"));
                 self.block(b, ic + 1);
                 self.bd = saved;
             }
@@ -6850,6 +6870,9 @@ fn returned_row(&self) -> RetVerdict {
                                 }
                             }
                             if let Row::Exact { marked } = &mut row {
+                                if matches!(*bd, "#thread(new)" | "#thread(same)") && !marked.main_thread {
+                                    marked.same_thread = false;
+                                }
                                 if *bd == "#thread(main)" {
                                     marked.same_thread = false;
                                     marked.main_thread = false;
@@ -6952,6 +6975,36 @@ fn check_forbid_names(
     }
 }
 
+fn thread_type(td: &TypeDecl) -> Option<bool> {
+    use crate::ast::TypeAttr;
+    if td.attrs.contains(&TypeAttr::ThreadMain) { Some(true) }
+    else if td.attrs.contains(&TypeAttr::ThreadSame) { Some(false) }
+    else { None }
+}
+
+fn thread_policy(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> Option<bool> {
+    thread_type(types.get(named_base(ty)?)?)
+}
+
+// Static TLS templates cannot contain GC pointers. Check the complete
+// declaration, not merely the subset of fields supplied by a literal.
+fn tls_template(binding: &crate::ast::LetDecl, types: &HashMap<String, &TypeDecl>) -> bool {
+    let scalar = |e: &Expr| matches!(e.kind, ExprKind::IntLit(_) | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_) | ExprKind::CharLit(_));
+    if scalar(&binding.value) { return true; }
+    let ExprKind::RecordLit { type_name, fields, .. } = &binding.value.kind else { return false };
+    let name = binding.ty.as_ref().and_then(named_base)
+        .or_else(|| type_name.as_ref()?.last().map(String::as_str));
+    let Some(td) = name.and_then(|n| types.get(n)) else { return false };
+    let TypeDeclKind::Record(schema) = &td.kind else { return false };
+    td.allocation == crate::ast::AllocKind::Value && thread_type(td) != Some(true)
+        && schema.len() == fields.len()
+        && schema.iter().all(|field| matches!(named_base(&field.ty),
+            Some("int" | "i8" | "i16" | "i32" | "i64" | "uint" | "u8" | "u16" | "u32"
+                 | "u64" | "f32" | "f64" | "bool" | "byte" | "char")))
+        && fields.iter().all(|f| !f.is_spread && f.value.as_ref().is_some_and(|e| scalar(e)))
+}
+
 /// Plan 279: the independent D493 markers of one module. Unconditional
 /// (plan 279 П29: the rollout switch is gone).
 pub fn check_exclusive(
@@ -6968,17 +7021,20 @@ pub fn check_exclusive(
 
     let mut collected: Vec<Collected<'_>> = Vec::new();
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
+    let has_thread_types = type_decls.values().any(|td| thread_type(td).is_some());
     let mut main_slots = HashSet::new();
+    let mut thread_slots = HashSet::new();
     for item in &module.items {
         let Item::Let(binding) = item else { continue };
         let Some(storage) = &binding.thread_storage else { continue };
         let Pattern::Ident { name, .. } = &binding.pattern else { continue };
+        thread_slots.insert(name.as_str());
         match storage {
             crate::ast::ThreadStorage::Main => { main_slots.insert(name.as_str()); }
             crate::ast::ThreadStorage::Local => {
-                if !matches!(binding.value.kind, ExprKind::IntLit(_) | ExprKind::FloatLit(_) | ExprKind::BoolLit(_)) {
+                if !tls_template(binding, &type_decls) {
                     errors.push(crate::diag::Diagnostic::new(
-                        "[E_THREAD_STORAGE] thread-local storage requires a scalar constant initializer",
+                        "[E_THREAD_STORAGE] thread-local storage requires a scalar or a value record of scalar literals without main affinity",
                         binding.span));
                 }
             }
@@ -7023,6 +7079,64 @@ pub fn check_exclusive(
             }
             _ => continue,
         };
+        if has_thread_types {
+            let fd = col.fd;
+            let main = fd.is_some_and(|f| !owner::dedicated(f) && !f.blocking_attr &&
+                (owner::main_thread(f) || (f.name == "main" && f.receiver.is_none())));
+            let stable = main || fd.is_some_and(|f| owner::dedicated(f) || owner::marked(f));
+            let check = |requires_main: bool, bd: Option<&str>, span, errors: &mut Vec<crate::diag::Diagnostic>| {
+                let valid = match bd {
+                    Some("#thread(main)") => true,
+                    Some("#thread(same)" | "#thread(new)" | "spawn" | "detach") => !requires_main,
+                    Some(_) => false,
+                    None => if requires_main { main } else { stable },
+                };
+                if !valid {
+                    errors.push(crate::diag::Diagnostic::new(if requires_main {
+                        "[E_MAIN_THREAD_REQUIRED] this resource type requires MainThread (D517)"
+                    } else {
+                        "[E_OWNER_PROOF] this resource type requires SameThread or a stable placement (D517)"
+                    }, span));
+                }
+            };
+            if let Some(fd) = fd {
+                for ty in fd.params.iter().map(|p| &p.ty).chain(fd.return_type.iter()) {
+                    if let Some(policy) = thread_policy(ty, &type_decls) {
+                        check(policy, None, fd.span, errors);
+                    }
+                }
+            }
+            for &(e, bd) in &col.frame.thread_sites {
+                let ty = resolved_type_named_ref(resolved_types.get(&e.id));
+                let policy = ty.as_ref().and_then(|ty| thread_policy(ty, &type_decls))
+                    .or_else(|| match &e.kind {
+                        ExprKind::RecordLit { type_name: Some(path), .. } =>
+                            thread_type(type_decls.get(path.last()?)?),
+                        _ => None,
+                    });
+                if let Some(policy) = policy {
+                    check(policy, bd, e.span, errors);
+                }
+            }
+        }
+        if !thread_slots.is_empty() {
+            for &(e, _) in &col.frame.thread_sites {
+                let mut place = match &e.kind {
+                    ExprKind::Unary { operand, .. } | ExprKind::RefArg(operand) => operand.as_ref(),
+                    _ => continue,
+                };
+                while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &place.kind {
+                    place = obj;
+                }
+                if let ExprKind::Ident(name) = &place.kind {
+                    if thread_slots.contains(name.as_str())
+                        && owner::binding(&col.frame, name, place.span.start).is_none() {
+                        errors.push(crate::diag::Diagnostic::new(
+                            "[E_THREAD_STORAGE] cannot export the address of a thread slot (D518)", e.span));
+                    }
+                }
+            }
+        }
         if !main_slots.is_empty() {
             let main = col.fd.is_some_and(|fd| !owner::dedicated(fd) &&
                 (owner::main_thread(fd) || (fd.name == "main" && fd.receiver.is_none())));
