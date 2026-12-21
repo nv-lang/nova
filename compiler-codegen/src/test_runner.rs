@@ -773,13 +773,18 @@ fn compile_translation_units(
                         Some(j) => j,
                         None => break,
                     };
-                    let mut job_flags: Vec<String> = flags_ref.clone();
-                    if needs_gnu {
-                        #[cfg(not(target_os = "windows"))]
-                        job_flags.push("-D_GNU_SOURCE".to_string());
-                        #[cfg(target_os = "windows")]
-                        let _ = needs_gnu;
-                    }
+                    #[cfg(target_os = "windows")]
+                    let job_flags = flags_ref.clone();
+                    #[cfg(not(target_os = "windows"))]
+                    let job_flags = {
+                        let mut flags = flags_ref.clone();
+                        if needs_gnu {
+                            flags.push("-D_GNU_SOURCE".to_string());
+                        }
+                        flags
+                    };
+                    #[cfg(target_os = "windows")]
+                    let _ = needs_gnu;
                     let mut cmd = if is_gcc {
                         gcc_compile_obj_cmd(compiler_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
                     } else {

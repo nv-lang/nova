@@ -40507,11 +40507,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
             _ => return,
         };
-        let callee_params = callee.params.as_slice();
-        // Plan 46 Ф.3: trailing-форма (D43) связывает ПОСЛЕДНРЙ
-        // функциональный параметр. Bind'аем против params без него.
-        // Также: если named-arg назван как trailing-bound param — это
-        // double-bind (ловится ниже отдельно).
+        // D43 binds a trailing block only to the final parameter.
         let callee_params = callee.params.as_slice();
         let trailing_present = trailing.is_some();
         let count = callee_params.len().saturating_sub(usize::from(trailing_present));
