@@ -24,9 +24,9 @@ commit = "ccc480a454bd7a875d7cd332daef9fe72838fe00"
 name = "polaris"
 source = "git"
 git = "https://github.com/nv-lang/nova-polaris"
-pin = "version:>=0.3.1, <0.4.0"
-version = "0.3.1"
-commit = "f03236a6541e0bfc20bd9df2759aec3c132b65e5"
+pin = "version:>=0.3.2, <0.4.0"
+version = "0.3.2"
+commit = "ca88ef923f6817ef42345b1348406a83913f83f2"
 
 [[package]]
 name = "socks"

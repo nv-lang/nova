@@ -147,8 +147,8 @@ Run `nova update` in your package and review the resolved commits.
 Older locks can still select sources with the previous syntax. The
 examples pin [compress](https://github.com/nv-lang/nova-compress) 0.3.0,
 [tls](https://github.com/nv-lang/nova-tls) 0.4.0,
-[http](https://github.com/nv-lang/nova-http) 0.4.0,
-[polaris](https://github.com/nv-lang/nova-polaris) 0.3.0 and
+[http](https://github.com/nv-lang/nova-http) 0.4.1,
+[polaris](https://github.com/nv-lang/nova-polaris) 0.3.2 and
 [socks](https://github.com/nv-lang/nova-socks) 0.1.3.
 
 Check stacked `#cfg` attributes together. All must hold. Check that folder
