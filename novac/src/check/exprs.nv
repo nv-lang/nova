@@ -456,6 +456,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
         // and the I1 judge's form rule refuses these.
         @judge_interp_lit(e)
         @judge_char_lit(e)
+        @judge_hex_blob(e)
     } else if k == NodeKind.Name {
         // FIRST FLOOR. An unbound name is a USER mistake, and check is where a
         // user mistake becomes a diagnostic with a position. Before this, the
@@ -513,7 +514,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
                             @chan.record_const(e.id_of(), row)
                         }
                         None => ice_at(
-                            "novac/src/check/exprs.nv:515",
+                            "novac/src/check/exprs.nv:516",
                             "check: a constant typed by name that the registry does not carry")
                     }
                 } else {

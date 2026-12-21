@@ -60,6 +60,7 @@ export fn spelling_of(k TokenKind) -> Option[str] => match k {
     FloatLit => Some("a float literal")
     StrLit => Some("a string literal")
     CharLit => Some("a char literal")
+    HexBlobLit => Some("a hex-blob literal")
     StrFrag => Some("a string fragment")
     InterpOpen => Some("a slot opener")
     InterpClose => Some("a slot closer")

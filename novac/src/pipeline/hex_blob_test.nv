@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D412 literal examples. NOT taken: compiler-specific diagnostic codes.
+// Role: malformed byte constants must stop before the scalar type reader.
+// Used by: the pipeline module test suite.
+// Guarded by: nova test novac/src/pipeline.
+module novac.pipeline
+
+test "D412 validates a written byte constant before asking for its type" {
+    mut decls = std_decls()
+    decls.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro head = "const K []u8 = x\""
+    ro tail = "\"\nfn main() { println(42) }\n"
+    ro (odd, c) = compile_to_c("${head}F${tail}", decls)
+    assert(odd.len() == 1, messages(odd))
+    assert(odd[0].message.contains("E_HEX_BLOB_ODD"), messages(odd))
+    assert(c == "")
+    ro (bad, out) = compile_to_c("${head}0Z${tail}", decls)
+    assert(bad.len() == 1, messages(bad))
+    assert(bad[0].message.contains("E_HEX_BLOB_CHAR"), messages(bad))
+    assert(out == "")
+}

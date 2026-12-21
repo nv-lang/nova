@@ -179,19 +179,29 @@ fn Checker @embed_home() -> str {
     embed_dir_of(@ctx.interop.decl_name(@ctx.handed.tree_of(@inst_row)))
 }
 
-/// A `mut` or `consume` binding of an `embed` COPIES the blob into the heap
-/// (D412 "materialisation"): the value is then an ordinary writable vector,
-/// while a `ro` binding is a view of the static bytes, which nothing may write.
+/// WHERE A BLOB COPIES (D412 "materialisation"): the value of a `mut` or
+/// `consume` binding is an ordinary writable vector, a copy in the heap; a
+/// `ro` binding is the zero-copy view of the static bytes, which nothing may
+/// write. Two shapes reach here, and neither is judged twice: an `embed`
+/// call is a view until this door notes its copy; a hex-blob literal is a
+/// COPY in every expression position (check/hex_blob.nv) and this door takes
+/// the copy off for the one zero-copy case, a `ro` binding whose initializer
+/// is the literal itself.
 fn Checker mut @note_embed_copy(st Node) -> () {
     ro kids = branch_children(st)
     if kids.len() < 2 { return }
     ro init = kids[kids.len() - 1]
-    if init.kind_of() != NodeKind.Call || @chan.embed_row_at(init.id_of()) < 0 { return }
+    ro row = @chan.embed_row_at(init.id_of())
+    if row < 0 { return }
+    if init.kind_of() != NodeKind.Call && init.kind_of() != NodeKind.Lit { return }
     if kids[0].kind_of() != NodeKind.LeafNode { return }
     ro mode = leaf_kind(kids[0])
     if mode == TokenKind.KwMut || mode == TokenKind.KwConsume {
         @chan.record_embed_copy(init.id_of())
+    } else if mode == TokenKind.KwRo && init.kind_of() == NodeKind.Lit {
+        // `ro v []u8 = x"..": the literal's own bytes, the VIEW, read-only.
+        @note_blob_view(st, init, row)
     } else {
-        // A `ro` binding: the view of the static blob.
+        // An `embed` under `ro`: the view of the static blob, recorded so.
     }
 }

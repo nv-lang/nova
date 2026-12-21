@@ -614,7 +614,7 @@ fn Cursor mut @atom() -> Node {
         return @supervised_form()
     }
     if @peek() == TokenKind.IntLit || @peek() == TokenKind.FloatLit || @peek() == TokenKind.StrLit ||
-       @peek() == TokenKind.CharLit {
+       @peek() == TokenKind.CharLit || @peek() == TokenKind.HexBlobLit {
         return @node(NodeKind.Lit, []Node.of(@take()))
     }
     if @peek() == TokenKind.Minus {

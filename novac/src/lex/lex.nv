@@ -80,6 +80,7 @@ export type TokenKind enum
     | FloatLit
     | StrLit
     | CharLit /// one char literal: a single codepoint or one escape between single quotes, kept verbatim
+    | HexBlobLit /// one D412 hex-blob literal `x"48 69"`: the bytes between the quotes, separators kept verbatim
     | StrFrag /// one literal fragment of an interpolated string: the first carries the opening quote, the last the closing one
     | InterpOpen /// the `${` that opens one interpolation slot inside a string
     | InterpClose /// the `}` that closes the slot (only the lexer's interp mode makes one)
@@ -283,7 +284,7 @@ export fn paren_delta(k TokenKind) -> int {
         RParen => -1
         KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
         KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
-        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
+        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | HexBlobLit | StrFrag | InterpOpen |
         InterpClose |
         StrLit | LBrace | RBrace | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
         Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
@@ -301,7 +302,7 @@ export fn bracket_delta(k TokenKind) -> int {
         RBracket => -1
         KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
         KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
-        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
+        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | HexBlobLit | StrFrag | InterpOpen |
         InterpClose |
         StrLit | LParen | RParen | LBrace | RBrace | EmptyBrackets | Dot | Comma | Semicolon | Plus | Minus |
         Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
@@ -320,7 +321,7 @@ export fn brace_delta(k TokenKind) -> int {
         RBrace => -1
         KwModule | KwFn | KwIf | KwReturn | KwFor | KwIn | KwMut | KwRo | KwConsume | KwWhile | KwLoop | KwType |
         KwMatch | KwAs | KwImport | KwUse | KwExport | KwTest | KwConst | KwElse | KwExtern | KwUnsafe | KwDefer |
-        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | StrFrag | InterpOpen |
+        Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | HexBlobLit | StrFrag | InterpOpen |
         InterpClose |
         StrLit | LParen | RParen | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
         Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
@@ -614,7 +615,20 @@ export fn lex(src str) -> []Token {
         ro start = i
         ro c = b[i]
         mut kind = TokenKind.ErrorTok
-        if is_ident_start(c) {
+        if c == ('x' as u8) && byte_at(b, n, i + 1) == ('"' as u8) {
+            // D412: `x"48 69"` is ONE token, a hex-blob literal. The head is
+            // read before any identifier, as the oracle reads it: the quote
+            // must be the VERY NEXT byte, so a name that merely starts with
+            // `x` (`xs`, `x2`) and a name followed by a string (`x "s"`) stay
+            // what they were. The separators stay in the text (the tree is
+            // lossless); the digits are the checker's question. A run that
+            // never closed is no literal -- it is one ErrorTok to the end,
+            // and `x"` as the last two bytes of a file is one of those: the
+            // opening quote cannot close it (`hex_blob_closed`), while `x""`
+            // in the same place is the legal empty literal.
+            i = hex_blob_end(b, n, i)
+            kind = if hex_blob_closed(b, i, start) { TokenKind.HexBlobLit } else { TokenKind.ErrorTok }
+        } else if is_ident_start(c) {
             while i < n && is_ident_byte(b[i]) { i += 1 }
             kind = keyword_kind(src[start..i])
         } else if is_digit(c) {

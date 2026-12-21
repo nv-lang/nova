@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D `x"48 69"` (hex strings) -- the head `x` with the quote as the
+//   very next byte, and the run that ends at the next quote whatever stands
+//   between; NOT taken: decoding here -- a novac token keeps its source bytes
+//   verbatim (the tree is lossless), so the digits are read by the checker
+//   (check/hex_blob.nv), apart from the scanning.
+// Role: layer 1 (lex) -- where a D412 hex-blob literal ends and whether it
+//   closed. Nothing is exported: the one reader is lex/lex.nv, this module.
+// Used by: lex/lex.nv (the token's end and kind).
+// Guarded by: check-novac-surface.py, check-novac-line-length.py; nova test
+//   spec_tests (standalone/d412_hex_slice.nv, pos_eof_empty_no_lf).
+// novac/src/lex/hex_blob.nv -- the `x"48 69"` literal (D412): its end.
+
+module novac.lex
+
+/// The index just past the run a hex-blob head `x"` at `i` opens: up to the
+/// next quote, how far ever it stands -- a line break is a SEPARATOR here
+/// (D412), not the end of the search the way it is for a string. With no
+/// closing quote the answer is `n`; `hex_blob_closed` alone says whether it
+/// closed.
+fn hex_blob_end(b []u8, n int, i int) -> int {
+    mut k = i + 2
+    while k < n && b[k] != ('"' as u8) { k += 1 }
+    if k < n {
+        k += 1
+    } else {
+        // No closing quote: the run is the rest of the file.
+    }
+    k
+}
+
+/// Did the run that `hex_blob_end` ended at `end` CLOSE? Its last byte must be
+/// a quote that is not the OPENING one. `x""` closes at `i + 3` (the empty
+/// literal is legal, D412). A file that ENDS in `x"` (no line feed after it)
+/// ends at `i + 2` with the opening quote last: a head the writer never
+/// finished, no literal -- the distance tells it from the empty one.
+fn hex_blob_closed(b []u8, end int, i int) -> bool =>
+    end - 1 > i + 1 && b[end - 1] == ('"' as u8)

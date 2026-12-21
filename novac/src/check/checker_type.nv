@@ -84,6 +84,7 @@ type Checker {
     /// The body being typed returns its receiver (`-> @`, D409): a bare
     /// `return` is `return @`, and the tail is a statement.
     ret_self bool
+    blob_views []BlobView /// D412 local views awaiting the binding-use pass
     /// The file's own must-consume types (`type X consume`, D133), read before typing:
     /// a fresh value of one handed to a `mut` parameter is judged by D476 where P14
     /// would refuse its class (consume_shapes.nv, `@judge_fresh_in_view`).

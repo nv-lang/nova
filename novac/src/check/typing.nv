@@ -836,7 +836,7 @@ fn Checker mut @type_call_stmt(call Node) -> () {
     }
     for c in kids {
         ro ck = c.kind_of()
-        if ck == NodeKind.Lit {
+        if ck == NodeKind.Lit && leaf_kind(branch_children(c)[0]) != TokenKind.HexBlobLit {
             // A string literal argument goes to the literal pool by SHAPE, not
             // by type; the emitter never asks its type, and the channel holds
             // answers, not decoration. A numeric literal does get asked, so

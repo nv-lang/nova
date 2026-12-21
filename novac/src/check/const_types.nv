@@ -24,7 +24,7 @@ module novac.check
 import ../tree.{Node, NodeKind, is_node}
 import ../lex.{TokenKind}
 import ../sem.{ConstRow, raw_crow, const_init_at, const_type_at, ty_of_type_ref, leaf_kind, ty_source_name}
-import ../sem.{is_const_int_expr}
+import ../sem.{is_const_int_expr, branch_children}
 import ../types.{TyId, no_ty, is_ty}
 
 /// The TYPE of a module constant, or `no_ty()` when the name is not one.
@@ -85,7 +85,11 @@ fn Checker mut @type_const_decl(kids []Node) -> () {
     // SILENT-OK: no initializer -- the parser already refused the declaration.
     if at < 0 { return }
     ro init = kids[at]
-    ro is_lit = init.kind_of() == NodeKind.Lit
+    // A D412 literal needs the expression walk to decode and register
+    // its bytes. A rejected token must never reach the scalar type reader.
+    ro lk = branch_children(init)
+    ro blob = init.kind_of() == NodeKind.Lit && lk.len() > 0 && leaf_kind(lk[lk.len() - 1]) == TokenKind.HexBlobLit
+    ro is_lit = init.kind_of() == NodeKind.Lit && !blob
     // The WRITTEN type is read BEFORE the initializer is typed, and is the
     // initializer's EXPECTATION (D478's "a binding with a declared type"):
     // an anonymous record construction (`const StatusCode.OK StatusCode =

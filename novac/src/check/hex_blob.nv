@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D `x"48 69"` (hex strings, typed as a byte array) and C23 `#embed`
+//   (file bytes as an initializer of static data) -- the digits read in pairs,
+//   `_`/space/newline as separators, an odd count and a foreign byte as
+//   errors; NOT taken: D's run-time array -- here the bytes are a compile-time
+//   row of the embed table (sem/embeds.nv), printed once as a static array.
+// Role: layer 7 (check) -- the D412 judge of one hex-blob literal: the two
+//   refusals, the type `[]u8`, the row of its static bytes, and its copy note.
+// Used by: check/exprs.nv (the Lit arm); emit_c/emit_expr.nv prints the node
+//   through the blob door of `embed` (emit_c/emit_embed.nv).
+// Guarded by: check-novac-branch-complete.py, check-novac-type-field-docs.py;
+//   nova test spec_tests (standalone/d412_hex_slice.nv and the
+//   E_HEX_BLOB_CHAR / E_HEX_BLOB_ODD negatives).
+// novac/src/check/hex_blob.nv -- what one `x"48 69"` literal is refused for.
+
+module novac.check
+
+import ../lex.{TokenKind}
+import ../tree.{Node, NodeKind, NodeId, is_node}
+import ../sem.{branch_children, leaf_text, leaf_kind, slice_term_of}
+import ../sem.{EMBED_READ, slice_shape_of}
+import ../builtins.{BYTE_TYPE, VEC_LEN_METHOD}
+import ../types.{TyId, no_ty, is_ty}
+
+/// What one CLOSED hex-blob token's text names.
+type HexBlob {
+    bytes []u8 /// the bytes its digit pairs name, in the written order; an unpaired last digit names none
+    digits int /// how many hex digits stand inside the quotes
+    bad_at int /// the offset, in the token's text, of the first byte that is neither a digit nor a separator; -1 when there is none
+}
+
+/// The refusal text of a byte that is no hex digit and no separator (D412:
+/// E_HEX_BLOB_CHAR). `b` is the byte's number.
+fn hex_blob_char_msg(b int) -> str =>
+    "invalid byte ${b} in a hex-blob literal (E_HEX_BLOB_CHAR, D412): only hex digits and `_`/space/newline separators are allowed inside the quotes"
+
+/// The refusal text of an odd count of digits (D412: E_HEX_BLOB_ODD).
+fn hex_blob_odd_msg(digits int) -> str =>
+    "a hex-blob literal has an odd number of hex digits (${digits}) -- D412 requires an even count, each byte being two digits (E_HEX_BLOB_ODD)"
+
+/// The value of one hex digit, either case; -1 for any other byte.
+fn hex_digit_value(c u8) -> int {
+    if c >= ('0' as u8) && c <= ('9' as u8) { return (c as int) - ('0' as int) }
+    if c >= ('a' as u8) && c <= ('f' as u8) { return (c as int) - ('a' as int) + 10 }
+    if c >= ('A' as u8) && c <= ('F' as u8) { return (c as int) - ('A' as int) + 10 }
+    0 - 1
+}
+
+/// Is `b[k]` a SEPARATOR of a hex blob -- `_`, the space, or the line break,
+/// which D412 spells as one LF or as the CRLF pair? A lone TAB and a lone CR
+/// are bytes to refuse: the norm names neither, and the norm wins over the
+/// current compiler, which takes both.
+fn hex_blob_separator(b []u8, k int, end int) -> bool {
+    ro c = b[k]
+    if c == ('_' as u8) || c == (' ' as u8) || c == 0x0A { return true }
+    c == 0x0D && k + 1 < end && b[k + 1] == 0x0A
+}
+
+/// The digits of a closed hex-blob token `text` (`x"…"`): the bytes, their
+/// count, and where the first byte that is no digit stands. Leading zeros are
+/// bytes (D412: this is no number), and the case of a letter is irrelevant.
+/// The refused byte itself is read from the text at `bad_at` by the caller.
+fn hex_blob_of(text str) -> HexBlob {
+    ro b = text.bytes()
+    mut out = []u8.new()
+    mut digits = 0
+    mut bad_at = 0 - 1
+    mut hi = 0 - 1
+    mut k = 2
+    ro end = b.len() - 1
+    while k < end {
+        ro c = b[k]
+        ro v = hex_digit_value(c)
+        if v >= 0 {
+            digits += 1
+            if hi < 0 {
+                hi = v
+            } else {
+                out.push(((hi * 16) + v) as u8)
+                hi = 0 - 1
+            }
+        } else if bad_at >= 0 || hex_blob_separator(b, k, end) {
+            // A separator, or a byte after one already refused: neither is read.
+        } else {
+            bad_at = k
+        }
+        k += 1
+    }
+    HexBlob { bytes: out, digits, bad_at }
+}
+
+/// The judge of a `Lit` whose last leaf is a hex-blob literal (D412); any
+/// other literal is not this door's. A byte that is neither a digit nor a
+/// separator is refused before the count is asked (the current compiler's
+/// order): `x"4G"` is E_HEX_BLOB_CHAR, never ODD. An empty `x""` is legal and
+/// is the empty `[]u8`.
+///
+/// THE BYTES ARE A COPY BY DEFAULT (D412 "materialisation"): the literal is
+/// noted ONCE per (directory, spelling) in the embed table -- under a key an
+/// `embed("path")` literal can never share, a path literal beginning with a
+/// quote -- and the node is recorded as COPYING, an ordinary writable vector.
+/// One door takes the copy off again for the zero-copy VIEW, the binding door
+/// (`note_embed_copy`, check/embed_call.nv): a `ro` binding whose initializer
+/// is the literal itself; `mut` and `consume` keep the copy.
+fn Checker mut @judge_hex_blob(e Node) -> () {
+    ro kids = branch_children(e)
+    if kids.len() == 0 { return }
+    ro t = kids[kids.len() - 1]
+    if leaf_kind(t) != TokenKind.HexBlobLit { return }
+    ro lit = leaf_text(t)
+    ro blob = hex_blob_of(lit)
+    if blob.bad_at >= 0 {
+        @reject_first_leaf_of(kids, hex_blob_char_msg(lit.bytes()[blob.bad_at] as int))
+        return
+    }
+    if blob.digits % 2 != 0 {
+        @reject_first_leaf_of(kids, hex_blob_odd_msg(blob.digits))
+        return
+    }
+    ro vec_t = @blob_vector_type()
+    if !is_ty(vec_t) {
+        @report_first_leaf_of(kids, no_slice_head_msg())
+        return
+    }
+    ro home = @embed_home()
+    @ctx.embeds.note(home, lit, EMBED_READ, lit, blob.bytes)
+    ro row = @ctx.embeds.find(home, lit)
+    assert(row >= 0, "check: a hex-blob literal its own note did not keep (sem/embeds.nv)")
+    @chan.record_embed(e.id_of(), row)
+    @chan.record_embed_copy(e.id_of())
+    @record(e, vec_t)
+}
+
+/// Local declaration identity and its literal. Equal spellings may have
+/// different lifetimes and must never share the materialisation decision.
+type BlobView {
+    site NodeId /// declaration recorded by the scope
+    row int /// pooled bytes for a use that requires writable storage
+}
+
+/// D412 starts a read-only local on the static bytes.
+fn Checker mut @note_blob_view(st Node, init Node, row int) -> () {
+    @chan.record_embed(init.id_of(), row)
+    @blob_views.push(BlobView { site: st.id_of(), row })
+}
+
+/// A byte load and a length query cannot hand out the buffer. Materialise
+/// a private buffer if another use could let the value escape (D176).
+/// The binding identity comes from typing, so shadowing does not cause
+/// the wrong literal to be copied.
+fn Checker mut @finish_blob_views(root Node) -> () {
+    if @blob_views.len() == 0 || @out.len() != 0 { return }
+    @walk_blob_uses(root, false)
+}
+
+/// Only the receiver of an observation is safe. A slice can alias the
+/// buffer even if its own receiver was read-only.
+fn Checker mut @walk_blob_uses(n Node, observed bool) -> () {
+    if !is_node(n.id_of()) { return }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 && !observed && n.kind_of() == NodeKind.Name {
+        ro site = @chan.binding_def(id).site
+        for view in @blob_views {
+            if view.site != site { continue }
+            // Copy at the use, never at the source. A later observation
+            // of the original binding must still see the static bytes.
+            @chan.record_embed(n.id_of(), view.row)
+            @chan.record_embed_copy(n.id_of())
+            @record(n, @blob_vector_type())
+        }
+    } else {
+        // No local value escapes here.
+    }
+    ro kids = branch_children(n)
+    ro load = n.kind_of() == NodeKind.Index && kids.len() > 2 && !slice_shape_of(kids[2]).is_some()
+    ro length = n.kind_of() == NodeKind.MethodCall && kids.len() > 2 && leaf_text(kids[2]) == VEC_LEN_METHOD
+    for i in 0..kids.len() {
+        @walk_blob_uses(kids[i], i == 0 && (load || length))
+    }
+}
+
+/// Every materialisation of this literal has the same vector type.
+fn Checker mut @blob_vector_type() -> TyId {
+    ro u8_t = @ctx.ty_of_name(BYTE_TYPE) ?? no_ty()
+    if is_ty(u8_t) { return slice_term_of(u8_t, @ctx.types, @ctx.defs, @ctx.tys) }
+    no_ty()
+}

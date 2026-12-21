@@ -385,3 +385,14 @@ test "an unterminated slot is no hang and no lost byte -- with a tail lambda too
     assert(reserialize(c) == "f(\"\${xs.filter{|x| { ro y = x")
     assert(c[c.len() - 1].kind == TokenKind.Eof)
 }
+
+test "D412 preserves hex blob boundaries, line breaks and missing terminators" {
+    ro src = "x\"00_fF\n 09\" x\"\" x \"a\" x\""
+    ro tokens = lex(src)
+    assert(reserialize(tokens) == src)
+    assert(tokens[0].kind == TokenKind.HexBlobLit)
+    assert(tokens[1].kind == TokenKind.HexBlobLit)
+    assert(tokens[2].kind == TokenKind.Ident)
+    assert(tokens[3].kind == TokenKind.StrLit)
+    assert(tokens[4].kind == TokenKind.ErrorTok)
+}
