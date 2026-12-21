@@ -1,0 +1,2 @@
+module hunt.old
+fn[T] T @echo() -> T => @
