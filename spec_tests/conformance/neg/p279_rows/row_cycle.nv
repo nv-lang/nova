@@ -4,6 +4,7 @@ module p279_rows.row_cycle
 fn first() -> () { second() }
 fn second() -> () {
     first()
+    // nova:expect E_OWNER_PROOF -- declare the direct SameThread dependency
     affine()
 }
 fn affine() SameThread -> () {}
