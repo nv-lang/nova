@@ -189,12 +189,11 @@ impl FnSummary {
 struct Info {
     inherited: Inheritance,
     /// marked record name -> builder name (`None`: form 1, the type builds itself)
-    marked: Vec<(String, Option<String>)>,
+    marked: Vec<(String, Option<String>, Span)>,
     /// marked records whose contract holds; the others keep ordinary bodies
     valid: Vec<String>,
     consume_types: Vec<String>,
     fns: Vec<FnSummary>,
-    spans: Vec<(String, Span)>,
 }
 
 impl Info {
@@ -208,8 +207,7 @@ impl Info {
                     }
                     for attr in &t.attrs {
                         if let TypeAttr::FromItems(builder) = attr {
-                            info.marked.push((t.name.clone(), builder.clone()));
-                            info.spans.push((t.name.clone(), t.span));
+                            info.marked.push((t.name.clone(), builder.clone(), t.span));
                         }
                     }
                 }
@@ -246,16 +244,22 @@ impl Info {
         let mut errors = Vec::new();
         let type_names: Vec<&str> = module.items.iter().filter_map(|i| match i {
             Item::Type(t) => Some(t.name.as_str()), _ => None }).collect();
-        let is_record = |name: &str| module.items.iter().any(|i| matches!(i,
-            Item::Type(t) if t.name == name && matches!(t.kind, TypeDeclKind::Record(_))));
-        for (r, builder) in self.marked.clone() {
+        // #2634: peers in a folder share a declaration namespace. A second
+        // module may independently implement the same builder spelling.
+        let owner = |span: Span| module.peer_files.iter()
+            .find(|p| p.file_id == span.file_id)
+            .map_or(module.name.as_slice(), |p| p.module_name.as_slice());
+        for (r, builder, span) in self.marked.clone() {
             let b = builder.clone().unwrap_or_else(|| r.clone());
-            let span = self.spans.iter().find(|(n, _)| *n == r).map_or(Span::new(0, 0), |(_, s)| *s);
+            let local_builder = module.items.iter().any(|i| matches!(i,
+                Item::Type(t) if t.name == b && owner(t.span) == owner(span)));
             let fail = |code: &str, msg: String| Some(Diagnostic::new(format!("[{code}] {msg}"), span));
             let members = |name: &str| self.fns.iter()
-                .filter(|f| f.owner.as_deref() == Some(b.as_str()) && f.name == name).collect::<Vec<_>>();
+                .filter(|f| f.owner.as_deref() == Some(b.as_str()) && f.name == name)
+                .filter(|f| !local_builder || owner(f.span) == owner(span)).collect::<Vec<_>>();
             let error: Option<Diagnostic> = (|| {
-                if !is_record(r.as_str()) {
+                if !module.items.iter().any(|i| matches!(i, Item::Type(t)
+                    if t.span == span && matches!(t.kind, TypeDeclKind::Record(_)))) {
                     return Some(target_error(span));
                 }
                 if let Some(bn) = &builder {
@@ -301,7 +305,7 @@ impl Info {
         if !self.valid.iter().any(|v| v == name) {
             return None;
         }
-        let (_, builder) = self.marked.iter().find(|(r, _)| r == name)?;
+        let (_, builder, _) = self.marked.iter().find(|(r, _, _)| r == name)?;
         Some((name.to_string(), builder.clone().unwrap_or_else(|| name.to_string())))
     }
 
@@ -314,7 +318,7 @@ impl Info {
             return false;
         }
         self.inherited.contract_types.contains(&recv.type_name)
-            || self.marked.iter().any(|(r, b)| *r == recv.type_name || b.as_deref() == Some(recv.type_name.as_str()))
+            || self.marked.iter().any(|(r, b, _)| *r == recv.type_name || b.as_deref() == Some(recv.type_name.as_str()))
     }
 
     fn is_consume(&self, name: &str) -> bool {
@@ -493,7 +497,7 @@ impl<'a> Mark<'a> {
         let Some((r, builder)) = self.info.builder_of(result) else { return false };
         // Form 2 is what the attribute says -- `#from_items(R)` on `R`
         // itself included: then `R` has `consume @finish() -> R`.
-        let form2 = self.info.marked.iter().find(|(n, _)| *n == r).and_then(|(_, b)| b.as_ref()).is_some();
+        let form2 = self.info.marked.iter().find(|(n, _, _)| *n == r).and_then(|(_, b, _)| b.as_ref()).is_some();
         self.collect_region(block, r, builder, (!form2).then_some(result))
     }
 

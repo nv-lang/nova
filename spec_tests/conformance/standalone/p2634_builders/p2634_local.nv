@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT local=3 imported=30
+module p2634_builders.p2634_local
+import peer as library
+
+#from_items
+type Basket { mut count int }
+fn Basket.new(cap int = 0) -> Self => { count: 0 }
+fn Basket mut @push(x int) -> @ { @count += x * 1 }
+
+fn collect_items() -> Basket {
+    1
+    2
+}
+
+fn main() Io {
+    ro local = collect_items().count
+    ro imported = library.read_total()
+    println("local=${local} imported=${imported}")
+}

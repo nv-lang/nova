@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Support module for p2634_local.
+module p2634_builders.peer
+
+#from_items
+export type Basket { mut total int }
+export fn Basket.new(cap int = 0) -> Self => { total: 0 }
+export fn Basket mut @push(x int) -> @ { @total += x * 10 }
+
+fn collect_items() -> Basket {
+    1
+    2
+}
+export fn read_total() -> int => collect_items().total

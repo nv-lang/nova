@@ -9117,7 +9117,10 @@ impl CEmitter {
             // every call site, since the collision-aware mangling above
             // gives it its OWN distinct C symbol that then never gets
             // defined). Never skip those via this path.
-            if f.receiver.is_none() && colliding_fn_names_snapshot.contains(&f.name) {
+            // #2634: the entry module shadows an imported declaration only
+            // within the same receiver identity, not an unrelated homonym.
+            if f.receiver.as_ref().is_some_and(|r| colliding_type_names_snapshot.contains(&r.type_name))
+                || (f.receiver.is_none() && colliding_fn_names_snapshot.contains(&f.name)) {
                 return false;
             }
             let key = match &f.receiver {
@@ -9661,7 +9664,7 @@ impl CEmitter {
                     };
                     // №2494: overloads are counted per SYMBOL base -- the same-named
                     // method of the other same-named type is not an overload of this one.
-                    let existing_count = if is_instance && instance_sym_base != safe_recv_name {
+                    let existing_count = if instance_sym_base != safe_recv_name {
                         let prefix = format!("Nova_{instance_sym_base}_");
                         self.method_overloads.get(&key)
                             .map(|v| v.iter().filter(|s| s.c_name.starts_with(&prefix)).count())
@@ -9676,7 +9679,7 @@ impl CEmitter {
                             format!("Nova_{}_method_{}", instance_sym_base, f.name)
                         }
                     } else {
-                        format!("Nova_{}_static_{}", safe_recv_name, f.name)
+                        format!("Nova_{}_static_{}", instance_sym_base, f.name)
                     };
                     // [M-172.1-d174] (U.1.3b sync-inline): merged-через-import
                     // EXTERN-метод — C-имя из РЕЕСТРА деклараций (runtime-схема
@@ -21723,7 +21726,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // defined under its own registration (its symbol base is its type's
                 // module), whether or not the bare name has other overloads.
                 if self.colliding_type_names.contains(recv.type_name.as_str())
-                    && matches!(recv.kind, crate::ast::ReceiverKind::Instance)
                 {
                     if let Some(sig) = overloads.iter().find(|s| s.fn_span == Some(f.span)) {
                         return sig.c_name.clone();
@@ -50673,7 +50675,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                         let mut arg_strs = Vec::new();
                         for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
-                        let safe = Self::sanitize_c_for_ident(parts0);
+                        let safe = self.ref_type_base(parts0, &[]);
                         return Ok(format!(
                             "Nova_{}_static_{}({})",
                             safe, method_name, arg_strs.join(", ")
