@@ -643,6 +643,7 @@ fn build_chain_block(chain: FluentChain, counter: &mut ChainCounter) -> Expr {
         ty: None,
         value: chain.root,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     });

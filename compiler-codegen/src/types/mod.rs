@@ -6784,6 +6784,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // одноимённых типов шло по его импортам. Замер после первой
                     // волны: 150 чтений шли без файла именно отсюда.
                     let _file_scope = self.enter_file(ld.span.file_id);
+                    if ld.thread_storage.is_some() { continue; }
                     if let Some(d) = check_ro_module_partition(
                         ld, &partition_known_consts, &partition_const_fn_names,
                         &partition_named_tuple_names, &|n| self.types_get_here(n),

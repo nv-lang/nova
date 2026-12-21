@@ -1119,6 +1119,10 @@ impl Default for FnBody {
 /// правило. Точка расширения (`OrderedMap`, `BTreeMap`) — позже.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAttr {
+    /// D517: every instance belongs to the process main thread.
+    ThreadMain,
+    /// D517: each instance belongs to its own creating thread.
+    ThreadSame,
     /// D496: allow exact, unique unary payloads to construct this sum.
     Coerce,
     /// `#from_fields` — str-keyed map-тип для D55 map-coercion (D108 / Plan 52).
@@ -1836,7 +1840,15 @@ pub struct EffectAxiom {
 }
 
 #[derive(Debug, Clone)]
+pub enum ThreadStorage {
+    Main,
+    Local,
+}
+
+#[derive(Debug, Clone)]
 pub struct LetDecl {
+    /// D518: present only on mutable module slots.
+    pub thread_storage: Option<ThreadStorage>,
     pub mutable: bool,
     pub pattern: Pattern,
     pub ty: Option<TypeRef>,

@@ -1618,6 +1618,7 @@ fn synth_compare_record_body(fields: &[DerivedField]) -> FnBody {
             ty: Some(type_ref_named("int")),
             value: cmp_call,
             span: span_dummy(),
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         };
@@ -2283,6 +2284,7 @@ fn let_stmt(name: &str, mutable: bool, ty: Option<TypeRef>, value: Expr) -> Stmt
         ty,
         value,
         span: span_dummy(),
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })

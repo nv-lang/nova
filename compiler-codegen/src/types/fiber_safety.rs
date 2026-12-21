@@ -6944,6 +6944,22 @@ pub fn check_exclusive(
 
     let mut collected: Vec<Collected<'_>> = Vec::new();
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
+    let mut main_slots = HashSet::new();
+    for item in &module.items {
+        let Item::Let(binding) = item else { continue };
+        let Some(storage) = &binding.thread_storage else { continue };
+        let Pattern::Ident { name, .. } = &binding.pattern else { continue };
+        match storage {
+            crate::ast::ThreadStorage::Main => { main_slots.insert(name.as_str()); }
+            crate::ast::ThreadStorage::Local => {
+                if !matches!(binding.value.kind, ExprKind::IntLit(_) | ExprKind::FloatLit(_) | ExprKind::BoolLit(_)) {
+                    errors.push(crate::diag::Diagnostic::new(
+                        "[E_THREAD_STORAGE] thread-local storage requires a scalar constant initializer",
+                        binding.span));
+                }
+            }
+        }
+    }
     // The values the row refused in this module, by the site of the refusal.
     let mut refused_sites: HashSet<Span> = HashSet::new();
     let mut row_exclusive_sites: HashSet<Span> = HashSet::new();
@@ -6983,6 +6999,20 @@ pub fn check_exclusive(
             }
             _ => continue,
         };
+        if !main_slots.is_empty() {
+            let main = col.fd.is_some_and(|fd| !owner::dedicated(fd) &&
+                (owner::main_thread(fd) || (fd.name == "main" && fd.receiver.is_none())));
+            for u in &col.frame.uses {
+                if !main_slots.contains(u.name.as_str()) { continue; }
+                if main && u.boundary.is_none() && !col.frame.closures.iter().any(|c|
+                    c.span.start <= u.span.start && u.span.end <= c.span.end) {
+                    continue;
+                }
+                errors.push(crate::diag::Diagnostic::new(
+                    format!("[E_MAIN_THREAD_REQUIRED] module slot `{}` requires MainThread (D518)", u.name),
+                    u.span));
+            }
+        }
         forbids_of.push((col.fd, std::mem::take(&mut col.forbids)));
         collected.push(Collected { fd: col.fd, frame: col.frame, sites: col.sites });
     }

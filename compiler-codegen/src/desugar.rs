@@ -293,6 +293,7 @@ impl DesugarCtx {
             ty: None,
             value: new_call,
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         }));
@@ -466,6 +467,7 @@ impl DesugarCtx {
             ty: None,
             value: new_call,
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         }));
@@ -503,6 +505,7 @@ impl DesugarCtx {
                         ty: None,
                         value: k,
                         span,
+                        thread_storage: None,
                         is_ghost: false,
                         consume: false,
                     }));
@@ -512,6 +515,7 @@ impl DesugarCtx {
                         ty: None,
                         value: v,
                         span,
+                        thread_storage: None,
                         is_ghost: false,
                         consume: false,
                     }));
@@ -561,6 +565,7 @@ impl DesugarCtx {
                         ty: None,
                         value: src_map,
                         span,
+                        thread_storage: None,
                         is_ghost: false,
                         consume: false,
                     }));
@@ -615,6 +620,7 @@ impl DesugarCtx {
                         ty: None,
                         value: unwrap_call,
                         span,
+                        thread_storage: None,
                         is_ghost: false,
                         consume: false,
                     });
@@ -679,6 +685,7 @@ impl DesugarCtx {
                 }),
                 value: Expr::new(ExprKind::Ident(tmp), span),
                 span,
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             }));

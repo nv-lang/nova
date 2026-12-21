@@ -1990,7 +1990,40 @@ impl Parser {
         // Помечает str-keyed map-тип для D55 map-coercion (`{field: v}`).
         // Парсится ПЕРЕД `export` (консистентно с `#cfg`) и только перед
         // `type`. Контекстный разбор после `#` (не keyword).
-        let (type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr) = self.parse_type_attrs()?;
+        let (mut type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr) = self.parse_type_attrs()?;
+        // D518: storage attributes share a prefix with type attributes. Consume
+        // one only if the following declaration actually binds a module slot.
+        if matches!(self.peek().kind, TokenKind::Hash)
+            && matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread")
+            && matches!(self.peek_at(2).kind, TokenKind::LParen)
+            && matches!(&self.peek_at(3).kind, TokenKind::Ident(n) if matches!(n.as_str(), "main" | "same" | "local"))
+        {
+            let span = self.bump().span;
+            self.bump();
+            self.bump();
+            let (mode, _) = self.parse_ident()?;
+            self.expect(&TokenKind::RParen)?;
+            self.skip_newlines();
+            if matches!(self.peek().kind, TokenKind::KwMut)
+                && matches!(mode.as_str(), "main" | "local") && type_attrs.is_empty()
+            {
+                let mut binding = self.parse_ro_mut_binding(true)?;
+                binding.thread_storage = Some(if mode == "main" {
+                    ThreadStorage::Main
+                } else {
+                    ThreadStorage::Local
+                });
+                if !matches!(binding.pattern, Pattern::Ident { .. }) {
+                    return Err(Diagnostic::new("[E_THREAD_STORAGE] a thread slot requires a single name", span));
+                }
+                return Ok(Some(Item::Let(binding)));
+            }
+            match mode.as_str() {
+                "main" => type_attrs.push(TypeAttr::ThreadMain),
+                "same" => type_attrs.push(TypeAttr::ThreadSame),
+                _ => return Err(Diagnostic::new("[E_THREAD_STORAGE] #thread(local) requires a module variable", span)),
+            }
+        }
 
         // Plan 110.7.3.a: pre-parse #cancel_safe здесь чтобы canonical
         // form `#cancel_safe\nexternal fn ...` работала (attribute может
@@ -6800,6 +6833,7 @@ impl Parser {
             ty,
             value,
             span,
+            thread_storage: None,
             is_ghost,
             consume: false,
         })
@@ -6957,6 +6991,7 @@ impl Parser {
             ty,
             value,
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: true,
         }))
@@ -7275,6 +7310,7 @@ impl Parser {
             ty,
             value,
             span,
+            thread_storage: None,
             is_ghost,
             consume: false,
         })
@@ -12294,6 +12330,7 @@ impl Parser {
             ty: None,
             value: d.clone(),
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         });

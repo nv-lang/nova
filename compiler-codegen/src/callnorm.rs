@@ -1040,6 +1040,7 @@ fn let_stmt(name: &str, value: Expr, span: Span) -> Stmt {
         ty: None,
         value,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })
@@ -1053,6 +1054,7 @@ fn let_stmt_typed(name: &str, value: Expr, ty: Option<crate::ast::TypeRef>, span
         ty,
         value,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })

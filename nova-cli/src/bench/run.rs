@@ -781,6 +781,7 @@ pub fn expand_bench_sweeps(module: &mut nova_codegen::ast::Module) {
                         ty: None,
                         value: int_lit,
                         span: params.span,
+                        thread_storage: None,
                         is_ghost: false,
                         consume: false,
                     });

@@ -10030,7 +10030,22 @@ impl CEmitter {
             if let Some(units) = &mut self.program_units {
                 units.mark_private(format!("_nova_const_{c_name}_value"));
             }
-            self.emit_lazy_const(key, &c_name, &ty_c, &l.value)?;
+            if matches!(l.thread_storage, Some(ThreadStorage::Local)) {
+                // The OS copies the static template into every thread's TLS.
+                // Never run a process-wide initializer for a thread slot.
+                self.lazy_consts.insert(key.clone());
+                self.lazy_const_syms.insert(c_name.clone());
+                self.note_module_value(key, &ty_c);
+                let init = self.emit_expr(&l.value)?;
+                let storage = self.top_level_storage();
+                self.line("#ifdef _MSC_VER");
+                self.line(&format!("{storage}__declspec(thread) {ty_c} _nova_const_{c_name}_value = {init};"));
+                self.line("#else");
+                self.line(&format!("{storage}__thread {ty_c} _nova_const_{c_name}_value = {init};"));
+                self.line("#endif");
+            } else {
+                self.emit_lazy_const(key, &c_name, &ty_c, &l.value)?;
+            }
         }
 
         // Plan 172.14 Ф.1: классификация больших (>16Б C-ABI) read-only
@@ -10959,6 +10974,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ty: None,
             value: int_lit,
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         })
@@ -58605,6 +58621,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ty: None,
             value,
             span: sp,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         });
