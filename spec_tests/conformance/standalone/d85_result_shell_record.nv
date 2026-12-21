@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+
+module standalone.d85_result_shell_record
+
+import std.time.duration.{Duration}
+
+fn duration_result(ok bool) -> Result[Duration, ()] {
+    if ok { return Ok(42.to_millis()) }
+    Err(())
+}
+fn read_duration(ok bool) -> int => match duration_result(ok) {
+    Ok(value_ms) => value_ms.millis() as int
+    Err(_) => 7
+}
+fn main() Io -> () {
+    println(read_duration(true))
+    println(read_duration(false))
+}

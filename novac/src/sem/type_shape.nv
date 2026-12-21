@@ -337,7 +337,7 @@ export fn is_never_ty(tys Interner, t TyId) -> bool {
     }
 }
 
-/// D85. A Result over a program declaration needs a struct and both
+/// D85. A Result over a known declaration needs a struct and both
 /// constructors in the unit. Its payloads can be primitives or named
 /// records and sums, including an Option of a program record or sum.
 /// A boxed error or an open term still needs another ABI.
@@ -357,9 +357,16 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
         }
         if kind != TypeKind.TkRecord && kind != TypeKind.TkSum { return false }
         if decl_of_ty(ctx, part).tparam_cnt != 0 { return false }
-        local = local || c_name_of_program_type(ctx, part)
+        if c_name_of_program_type(ctx, part) {
+            local = true
+        } else {
+            // A handed declaration alone proves no layout. The shell must
+            // supply the complete record, not just a forward declaration.
+            if kind != TypeKind.TkRecord || !ctx.c_name_body_defined(c_struct(ctx, part)) { return false }
+            local = true
+        }
     }
-    local
+    local && !ctx.c_name_body_defined(c_struct(ctx, t))
 }
 
 /// D85 throws Err's own payload or the prelude's absence marker for None.
