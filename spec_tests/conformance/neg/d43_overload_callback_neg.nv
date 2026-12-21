@@ -11,6 +11,6 @@ fn rows43() -> Rows[int] => { item: 7 }
 
 fn main() Io -> () {
     ro items = rows43()
-    // nova:expect E_NO_MATCHING_OVERLOAD
+    // nova:expect E_NO_MATCHING_OVERLOAD -- Rows requires a callback taking one item, not a zero-argument block.
     println(choose(items) { 42 })
 }

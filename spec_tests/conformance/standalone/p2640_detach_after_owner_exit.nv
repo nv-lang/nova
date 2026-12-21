@@ -10,12 +10,14 @@ import std.concurrency.nvchan.{Chan, ChanPair}
 fn launch(gate ChanPair[int], done ChanPair[int]) Detach {
     detach {
         if Some(x) = gate.rx.recv() {
-            ro _ = done.tx.send(x)
+            ro sent = done.tx.send(x)
+            assert(sent)
         }
     }
     detach {
         if Some(x) = gate.rx.recv() {
-            ro _ = done.tx.send(x)
+            ro sent = done.tx.send(x)
+            assert(sent)
         }
     }
 }
@@ -24,8 +26,10 @@ fn main() Io Detach {
     ro gate = Chan[int].new(2)
     ro done = Chan[int].new(2)
     launch(gate, done)
-    ro _ = gate.tx.send(17)
-    ro _ = gate.tx.send(25)
+    ro first_sent = gate.tx.send(17)
+    assert(first_sent)
+    ro second_sent = gate.tx.send(25)
+    assert(second_sent)
     ro a = done.rx.recv() ?? 0
     ro b = done.rx.recv() ?? 0
     println("survived=${a + b}")
