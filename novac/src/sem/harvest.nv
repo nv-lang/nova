@@ -520,10 +520,11 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     // of std was dropped (`T` unknown), and `v.len()` on `Vec[int]` was refused
     // as "no such method" about a method std declares.
     mut tps = if is_free { []str.new() } else { recv_type_params(recv_kids, recv_at) }
-    ro recv_tp_cnt = tps.len()
     tps.append(generic_names(kids))
     mut bounds = []str.new()
-    for _ in 0..recv_tp_cnt { bounds.push("") }
+    // A `gen[Bound]` receiver carries its own bound (D514); a plain or named
+    // receiver's slots stay unbounded, as before.
+    bounds.append(recv_bounds(recv_kids, recv_at))
     bounds.append(generic_bounds(kids))
     mut linear = if is_free { []bool.new() } else { recv_type_linear(recv_kids, recv_at) }
     linear.append(generic_linear(kids))
@@ -737,36 +738,50 @@ fn free_fn_name(kids []Node) -> str {
     }
 }
 
-/// The type-parameter NAMES a receiver group binds, in SLOT order: the
-/// arguments of its head (`Vec[T]` -- the Generics right after the name) first,
-/// then the method's own (`fn[U] ...` -- a Generics before the name).
+/// The type-parameter NAMES a receiver group binds, in SLOT order: a `fn[T]`
+/// prefix first, then the parameters the receiver type declares in place
+/// (D514: `gen[T]`, `[]gen[T]`, `(gen[T], gen[U])`) in written order; the
+/// head's own arguments (`Vec[T]` -- the Generics right after the name) when
+/// it declares none. The method's own (`fn[U] ...`) follow after.
+///
+/// Until D514 came to std, a `gen[Ints] @to_millis()` read its receiver as a
+/// TYPE named `gen`, found none, and the whole signature was dropped: the call
+/// site then said "no such method" about a method std declares.
 fn recv_type_params(rk []Node, at int) -> []str {
-    mut out = head_type_args(rk, at)
-    for i in 0..at {
-        // Slice brackets or the mode keyword are not a parameter list; the
-        // `continue` is the other branch (P31 form 2).
-        ro c = rk[i]
-        if c.kind_of() != NodeKind.Generics { continue }
-        out.append(names_of_generics(branch_children(c)))
+    mut out = []str.new()
+    for i in 0..recv_type_start(rk) {
+        if rk[i].kind_of() != NodeKind.Generics { continue }
+        out.append(names_of_generics(branch_children(rk[i])))
     }
-    out
+    for item in recv_inline_params(rk) { out.push(item.name) }
+    if out.len() > 0 { return out }
+    head_type_args(rk, at)
 }
 
-/// The linearity of the receiver's type parameters, in `recv_type_params`'
+/// The linearity of the receiver's type parameters, in `recv_type_params'`
 /// order: `Vec[T consume]` -> [true], `Vec[T]` -> [false].
 fn recv_type_linear(rk []Node, at int) -> []bool {
     mut out = []bool.new()
-    if at + 1 < rk.len() && rk[at + 1].kind_of() == NodeKind.Generics {
-        out.append(linear_of_generics(branch_children(rk[at + 1])))
-    } else {
-        // A plain receiver (`Cel`, `[]u8`): no parameters of its head.
-    }
-    for i in 0..at {
-        // Slice brackets or the mode keyword are not a parameter list.
+    for i in 0..recv_type_start(rk) {
         if rk[i].kind_of() != NodeKind.Generics { continue }
         out.append(linear_of_generics(branch_children(rk[i])))
     }
-    out
+    ro (_, slots) = recv_inline_walk(rk)
+    for slot in slots {
+        ro tokens = inline_tokens(rk, slot + 1)
+        out.append(linear_of_generics(tokens))
+    }
+    if out.len() > 0 { return out }
+    head_linear(rk, at)
+}
+
+/// The linearity of the head's own arguments (`Vec[T consume]`), none for a
+/// plain receiver (`Cel`, `[]u8`).
+fn head_linear(rk []Node, at int) -> []bool {
+    if at + 1 >= rk.len() { return []bool.new() }
+    ro nxt = rk[at + 1]
+    if nxt.kind_of() != NodeKind.Generics { return []bool.new() }
+    linear_of_generics(branch_children(nxt))
 }
 
 /// The head's own type arguments (`Vec[T]`): the Generics right after the
@@ -782,10 +797,8 @@ fn head_type_args(rk []Node, at int) -> []str {
 /// or one earlier when slice brackets precede it (`[]u8 @m` is a method of
 /// `Vec[u8]`, D239) -- the type door reads the brackets and the element.
 fn recv_head_at(rk []Node, at int) -> int {
-    if at <= 0 { return at }
-    ro prev = rk[at - 1]
-    if prev.kind_of() == NodeKind.LeafNode && leaf_kind(prev) == TokenKind.EmptyBrackets { return at - 1 }
-    at
+    if at > 0 && is_leaf_kind(rk[at - 1], TokenKind.EmptyBrackets) { return at - 1 }
+    recv_type_start(rk)
 }
 
 /// Is this node a binding-mode keyword (`ro`/`mut`) standing before a type?

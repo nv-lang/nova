@@ -25,6 +25,7 @@ module novac.sem
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../names.{NameTable, NamespaceId}
 import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
 import ../diag.{ice_at}
 
 /// ONE required signature of a protocol: `@size() -> int`.
@@ -46,6 +47,77 @@ export type ProtoDef value {
     name str /// the protocol's spelling as declared
     sig_off int /// first signature in ProtoTable.sigs
     sig_cnt int /// how many signatures the contract requires
+}
+
+/// A TYPE SET as std declares it: `type Ints set i8 | i16 | ...` (D72). A
+/// bound naming a set is a membership question, not a method set: the
+/// substituted type must BE one of the members.
+export type SetDef value {
+    name str /// the set's spelling as declared
+    members []str /// member type names as written
+    plain bool /// false when the declaration was not read whole: nothing is a member then
+}
+
+/// The `set` marker stands right after the declared name.
+const SET_MARKER = "set"
+
+/// Type-set declarations and their index in declaration order.
+export type SetTable {
+    names NameTable /// source name to row, independent of value layouts
+    rows []SetDef /// the member lists used to check bound substitutions
+}
+
+/// Collect type sets from the supplied declarations. A non-flat member
+/// list cannot establish membership from the names alone.
+fn harvest_sets(decls []Node) -> SetTable {
+    mut names = NameTable.new(NamespaceId.NsDefs)
+    mut out = []SetDef.new()
+    for d in decls {
+        for c in file_decls(d) {
+            if c.kind_of() != NodeKind.TypeDecl { continue }
+            ro nk = branch_children(c)
+            if nk.len() < 3 || !nk[1].is_ident() || !nk[2].is_ident() || leaf_text(nk[2]) != SET_MARKER { continue }
+            ro tname = leaf_text(nk[1])
+            if set_row(names, tname) >= 0 { continue }
+            // The parser keeps type references and separators in declaration
+            // order. Only a flat sequence of names and pipes is supported.
+            // Its flat names are the members; a leaf that is neither a name nor
+            // the `|` between two, a nested application, a qualified path, or a
+            // second tail node, is a form this reader does not judge: the row
+            // is kept UNREAD (plain = false), never replaced by the names it
+            // did recognise.
+            mut members = []str.new()
+            mut plain = true
+            mut expect_member = true
+            for i in 3..nk.len() {
+                ro n = nk[i]
+                if expect_member && n.is_ident() {
+                    members.push(leaf_text(n))
+                    expect_member = false
+                } else if !expect_member && is_leaf_kind(n, TokenKind.Pipe) {
+                    expect_member = true
+                } else {
+                    plain = false
+                }
+            }
+            plain = plain && !expect_member && members.len() >= 2
+            names.put(tname, out.len())
+            out.push(SetDef { name: tname, members, plain })
+        }
+    }
+    SetTable { names, rows: out }
+}
+
+/// Return the row for lookup and duplicate detection during collection.
+#realtime nogc
+fn set_row(index NameTable, name str) -> int => index.find(name)
+
+/// Look up a declaration in its module's name index.
+#realtime nogc
+export fn sets_def_of(sets SetTable, name str) -> Option[SetDef] {
+    ro i = set_row(sets.names, name)
+    if i < 0 { return None }
+    Some(sets.rows[i])
 }
 
 /// THE protocol registry: contracts by name, their required signatures, and the
@@ -176,7 +248,7 @@ export fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
     if Some(pd) = protos.def_of(tname) {
         si = pd.sig_off
     } else {
-        ice_at("novac/src/sem/protocols.nv:179", "sem: pass 2 sees a protocol pass 1 did not register")
+        ice_at("novac/src/sem/protocols.nv:251", "sem: pass 2 sees a protocol pass 1 did not register")
     }
     for m in branch_children(decl) {
         if m.kind_of() != NodeKind.ProtoMethod { continue }

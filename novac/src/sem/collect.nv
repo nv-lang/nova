@@ -773,6 +773,8 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     // #14 a protocol of std was a fieldless RECORD and nothing else, so a bound
     // on it (`[S Serializer]`) was refused as unknown (D122).
     harvest_protocols(protos, decls, types, defs, tys)
+    // THE HANDED SETS, the same moment and for the same reason.
+    ro sets = harvest_sets(decls)
     // THE E2-b1 INVARIANT LIVED HERE AND IS GONE BY DESIGN, not by neglect.
     // It asserted `types[i].ty_id == i` -- that the interner hands out ids in
     // exactly the order declaration rows are pushed -- and its own comment said
@@ -798,7 +800,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
           payload_names, gates,
           fn_decl_rows, fns: own,
           module_path: module_dotted(file), shared_types: CNames.new(),
-          module_c: module_path_c(file), builtin_names, coerces, protos, effects: fx, consts,
+          module_c: module_path_c(file), builtin_names, coerces, protos, sets, effects: fx, consts,
           interop: InteropTable.new(), handed: HandedBodies.new(), embeds: EmbedTable.new(), fences: CNames.new() }
 }
 

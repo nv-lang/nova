@@ -25,7 +25,7 @@ import ../builtins.{CALLER_LOC_FN, is_bool_literal, is_ptr_method, is_reserved_w
 import ../builtins.{is_field_visibility_word}
 import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics_have_protocol_bound, param_type_at}
 // The tree question that decides what a hoist must order (F65).
-import ../sem.{contains_call}
+import ../sem.{contains_call, inline_head}
 import ../sem.{decl_of_ty, decl_name_at, DeclShape, RecordShape, shape_of_decl, shape_of_record_decl}
 import ../sem.{branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind, expr_leaf_name}
 import ../sem.{generic_bounds, effect_marker_of, is_int_prim, c_ident, effect_op_dispatcher_c}
@@ -689,6 +689,13 @@ fn Checker mut @report_if_generic_decl(kids []Node) -> () {
     }
     for c in kids {
         if c.kind_of() != NodeKind.Recv { continue }
+        // A contextual `gen[Bound]` (D514) is the receiver's own declaration
+        // of a parameter. report_if_bad_gen checks its shape. It is not a list the
+        // subset refuses. The old `fn[T]` prefix still is.
+        if inline_head(c) >= 0 {
+            @report_if_bad_gen(branch_children(c))
+            return
+        }
         for r in branch_children(c) {
             if r.kind_of() == NodeKind.Generics {
                 @report_first_leaf_of([]Node.of(r), GENERIC_MSG)

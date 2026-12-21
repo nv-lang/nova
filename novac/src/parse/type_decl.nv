@@ -25,6 +25,9 @@ import ../builtins.{ALIAS_MARKER, PROTOCOL_MARKER, VALUE_MARKER, PRIV_MARKER, SU
 import ../builtins.{is_field_visibility_word}
 import ../tree.{Node, NodeKind}
 
+/// The `set` marker of a type set (`type Ints set i8 | ..`), read by its spelling.
+const SET_MARKER = "set"
+
 /// `type Name { field type ... }` — fields are pairs of idents, separated by
 /// a newline, a comma, or both (registry #1227: the comma used to be
 /// refused, contradicting the spec and the oracle). `type Name` followed by
@@ -64,6 +67,22 @@ fn Cursor mut @type_decl() -> Node {
     // wave (dispatch is wave 3b). `sem` sees the marker and refuses BY NAME,
     // which is the whole point -- a named subset refusal instead of calling a
     // legal form a non-language.
+    // A TYPE SET -- `type Ints set i8 | i16 | ..` (D72). The word is a marker
+    // like `protocol`, and the member run belongs to the declaration: read as
+    // type references separated by `|` and kept here, so a bound naming the
+    // set can be judged against its members. Until this the run fell out of
+    // the declaration as top-level junk and the set had no members to ask.
+    if @peek_ident(SET_MARKER) {
+        kids.push(@take())
+        kids.append(@type_ref(qualified: true))
+        while @peek() == TokenKind.Pipe {
+            kids.push(@take())
+            kids.append(@type_ref(qualified: true))
+        }
+        return @node(NodeKind.TypeDecl, kids)
+    } else {
+        // Not a type set: a protocol, an effect or a record follow.
+    }
     if @peek_ident(PROTOCOL_MARKER) {
         kids.push(@take())
         if @peek() == TokenKind.LBrace {

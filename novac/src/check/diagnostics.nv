@@ -44,6 +44,7 @@ export type DiagKind enum
     | ConcurrentCapture
     | UnsafeCall
     | UnsafeArg
+    | TypeNotInSet /// D72: the substituted type is not a member of the type set a bound names
     | UnknownForbid
     | ThrowMismatch /// D25 requires a payload of exactly the declared type.
     | SubsetDebt /// legal form, not compiled yet -- owes a stage
@@ -98,6 +99,7 @@ fn Checker mut @refuse_span_kind(lo int, hi int, msg str, kind DiagKind) -> ()
         DiagKind.ConcurrentCapture => "E_CONCURRENT_MUT_CAPTURE"
         DiagKind.UnsafeCall => "E_FIBER_UNSAFE_CALL"
         DiagKind.UnsafeArg => "E_FIBER_UNSAFE_ARG"
+        DiagKind.TypeNotInSet => "E_TYPE_NOT_IN_SET"
         DiagKind.ThrowMismatch => "E_THROW_TYPE_MISMATCH"
         DiagKind.UnknownForbid => "E_FORBID_UNKNOWN_EFFECT"
     }

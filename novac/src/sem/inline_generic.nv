@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/sem/inline_generic.nv - the contextual `gen` of D514: a type
+// parameter declared at its first use inside a method's receiver type.
+//
+// Donor: none. D514 binds a type at a signature position.
+// Role: decode contextual gen without changing the lossless tree.
+// Used by: signature collection (harvest.nv), the type door (typeref.nv) and
+//       the declaration rules of check (rules.nv, typeref_rules.nv).
+// Guarded by: check-novac-differential.sh, novac/fixtures/coalesce_nested, serde_encode,
+//       supervised_cancel (a std method with a `gen` receiver was dropped
+//       from the table and every call to it was "no such method").
+//
+// Scope of this file: the RECEIVER only -- the bare `gen[Bound]`, the slice
+// element of `[]gen[T]` and the component of a tuple `(gen[T], gen[U])`. The
+// applied bounds, the hidden result and the variables a bound introduces are
+// not read here.
+
+module novac.sem
+
+import ../tree.{Node, NodeKind, raw_node}
+import ../lex.{TokenKind}
+
+/// A single ASCII capital introduces a name even if a type is in scope.
+export fn generic_letter(name str) -> bool {
+    ro b = name.bytes()
+    b.len() == 1 && b[0] >= 0x41 && b[0] <= 0x5A
+}
+
+/// Slot names beginning with # cannot be written in source. The identity
+/// belongs to the bracket node, so two equal bounds never share a slot.
+export type InlineParam {
+    name str /// Written parameter or internal name for an anonymous slot.
+    bound str /// Protocol name, empty for an unconstrained input.
+    named bool /// Whether callers can supply this type explicitly.
+}
+
+/// The bracket after a contextual `gen`: a Generics branch, or the flat
+/// `[ .. ]` leaves a paren run keeps (parse/type_ref.nv). None when neither
+/// follows, so one reader serves a parameter, a slice element and a tuple
+/// component (D514).
+fn inline_bracket(pk []Node, at int) -> Option[[]Node] {
+    if at < 0 || at >= pk.len() { return None }
+    ro n = pk[at]
+    if n.kind_of() == NodeKind.Generics { return Some(branch_children(n)) }
+    if !is_leaf_kind(n, TokenKind.LBracket) { return None }
+    mut depth = 0
+    for i in at..pk.len() {
+        if is_leaf_kind(pk[i], TokenKind.LBracket) {
+            depth += 1
+        } else if is_leaf_kind(pk[i], TokenKind.RBracket) {
+            depth -= 1
+            if depth == 0 { return Some(pk[at..i + 1]) }
+        } else {
+            // Inside the bracket: the caller reads the entries.
+        }
+    }
+    None
+}
+
+/// The same bracket as a plain sequence: empty when none follows, for the
+/// readers that only index into it.
+export fn inline_tokens(pk []Node, at int) -> []Node {
+    match inline_bracket(pk, at) {
+        Some(g) => g
+        None => []Node.new()
+    }
+}
+
+/// Read a contextual gen only at the type head, never in an expression.
+fn inline_at(pk []Node, at int) -> Option[InlineParam] {
+    if at < 0 || at >= pk.len() || !pk[at].is_ident() || leaf_text(pk[at]) != "gen" { return None }
+    if inline_bracket(pk, at + 1).is_none() { return None }
+    ro g = inline_tokens(pk, at + 1)
+    ro first = if g.len() > 2 && g[1].is_ident() { leaf_text(g[1]) } else { "" }
+    ro second = g.len() > 3 && g[2].is_ident()
+    ro named = generic_letter(first) || second
+    // The anonymous slot keeps the bracket's identity: the Generics branch
+    // when there is one; inside a paren run the bracket is loose leaves,
+    // so the word's own position tells two such slots apart.
+    ro id = raw_node(pk[at + 1].id_of())
+    ro flat = pk[at + 1].kind_of() != NodeKind.Generics
+    ro name = if named { first } else if flat { "#gen${id}_${at}" } else { "#gen${id}" }
+    ro bound = if second { leaf_text(g[2]) } else if named { "" } else { first }
+    Some(InlineParam { name, bound, named })
+}
+
+/// The position of the first contextual gen in a receiver type, or -1: a
+/// receiver answers for any gen its type declares (D514: bare, slice, tuple).
+export fn inline_head(n Node) -> int {
+    if n.kind_of() != NodeKind.Recv { return -1 }
+    ro (_, slots) = recv_inline_walk(branch_children(n))
+    if slots.len() == 0 { return -1 }
+    slots[0]
+}
+
+/// Where the receiver's TYPE starts among its group's children: after a
+/// `fn[T]` prefix list, when one is written.
+fn recv_type_start(rk []Node) -> int {
+    if rk.len() > 0 && rk[0].kind_of() == NodeKind.Generics { return 1 }
+    0
+}
+
+/// Every contextual gen a receiver type declares, in written order: the
+/// bare receiver, a slice's element (`[]gen[T]`, at any nesting) and each
+/// component of a tuple (`(gen[T], gen[U])`).
+fn recv_inline_params(rk []Node) -> []InlineParam {
+    ro (items, _) = recv_inline_walk(rk)
+    items
+}
+
+/// A receiver's declarations and their matching source slots, in order.
+export fn recv_inline_walk(rk []Node) -> ([]InlineParam, []int) {
+    mut items = []InlineParam.new()
+    mut slots = []int.new()
+    inline_in_type(rk, recv_type_start(rk), items, slots)
+    (items, slots)
+}
+
+/// The contextual gens of the type written at `pk[at]`, depth first, with
+/// the position of each `gen` leaf.
+fn inline_in_type(pk []Node, at int, mut out []InlineParam, mut slots []int) -> () {
+    if at < 0 || at >= pk.len() { return }
+    if Some(item) = inline_at(pk, at) {
+        out.push(item)
+        slots.push(at)
+        return
+    }
+    if pk[at].kind_of() != NodeKind.LeafNode { return }
+    ro k = leaf_kind(pk[at])
+    if k == TokenKind.EmptyBrackets {
+        inline_in_type(pk, at + 1, out, slots)
+        return
+    }
+    if k != TokenKind.LParen { return }
+    // A component starts after the opener and after every depth-one comma.
+    mut depth = 0
+    for i in at..pk.len() {
+        ro c = leaf_kind(pk[i])
+        if c == TokenKind.LParen || c == TokenKind.LBracket {
+            depth += 1
+            if depth == 1 && c == TokenKind.LParen && !(i + 1 < pk.len() && is_leaf_kind(pk[i + 1], TokenKind.RParen)) {
+                inline_in_type(pk, i + 1, out, slots)
+            } else {
+                // A nested opener belongs to the component it is in.
+            }
+        } else if c == TokenKind.RParen || c == TokenKind.RBracket {
+            depth -= 1
+            if depth == 0 { return }
+        } else if depth == 1 && c == TokenKind.Comma {
+            inline_in_type(pk, i + 1, out, slots)
+        } else {
+            // Inside a component: its own read covers it.
+        }
+    }
+}
+
+/// The BOUNDS of those names, "" for an unconstrained slot.
+fn recv_bounds(rk []Node, at int) -> []str {
+    mut out = []str.new()
+    if recv_type_start(rk) > 0 {
+        out.append(bounds_of_generics(branch_children(rk[0])))
+    } else {
+        // No prefix: a plain receiver has no prefix bounds.
+    }
+    for item in recv_inline_params(rk) { out.push(item.bound) }
+    if out.len() > 0 { return out }
+    while out.len() < head_type_args(rk, at).len() { out.push("") }
+    out
+}

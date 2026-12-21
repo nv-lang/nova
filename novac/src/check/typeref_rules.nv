@@ -38,7 +38,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{SELF_TYPE, SUM_MARKER, ALIAS_MARKER, VALUE_MARKER, PROTOCOL_MARKER}
 import ../builtins.{HANDLER_CTOR, FORBID, is_safety_effect}
-import ../sem.{FnRow, raw_row}
+import ../sem.{FnRow, raw_row, inline_head, recv_inline_walk}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
 import ../sem.{param_name_at, names_of_generics}
 import ../sem.{expr_leaf_name, type_path_end, qualified_type_decl}
@@ -344,7 +344,16 @@ fn decl_type_params(fk []Node) -> []str {
     mut out = generic_names(fk)
     for c in fk {
         if c.kind_of() != NodeKind.Recv { continue }
-        out.append(generic_names(branch_children(c)))
+        ro rk = branch_children(c)
+        out.append(generic_names(rk))
+        // A gen inside a receiver type (`fn gen[T] @id()`, `(gen[T], gen[U])`)
+        // has no Generics branch of its own when it sits in a paren run: its
+        // name is read here (D514), in the order the harvest binds the slots.
+        ro (items, _) = recv_inline_walk(rk)
+        for item in items {
+            if tparam_slot(item.name, out).is_some() { continue }
+            out.push(item.name)
+        }
     }
     out
 }
@@ -383,6 +392,9 @@ fn Checker mut @report_if_decl_types_undeclared(kids []Node) -> () {
                 } else {
                     // Other declaration parts have no negative effect rows.
                 }
+                // The receiver's gen bracket is a declaration, not a use of a
+                // type named `gen` (D514); the names it binds are in `tps`.
+                if kind == NodeKind.Recv && inline_head(c) >= 0 { continue }
                 if kind == NodeKind.Recv {
                     // The receiver's type stands first in the group; its
                     // generics are the declaration's own parameters, read above.

@@ -258,6 +258,13 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     // `@` is the receiver's type spelled as a sign (`-> @`); it reaches the
     // leaf door with `Self`, and every other non-identifier is no type.
     if leaf_kind(head) != TokenKind.Ident && leaf_kind(head) != TokenKind.At { return no_ty() }
+    // A contextual `gen[Bound]` (D514) IS the slot it declares: the receiver
+    // of `fn gen[Ints] @to_millis()` is the parameter itself, so the call
+    // fixes it the way `Vec[T]` against `Vec[int]` fixes T.
+    if Some(item) = inline_at(pk, at) {
+        if Some(slot) = tparam_slot(item.name, tps) { return param_rows[slot] }
+        return no_ty()
+    }
     ro last = type_path_end(pk, at)
     if last > at {
         ro found = qualified_type_decl(pk, at, last, types, defs)

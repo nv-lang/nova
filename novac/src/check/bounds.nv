@@ -14,8 +14,10 @@
 module novac.check
 
 import ../tree.{Node}
-import ../sem.{FnRow, raw_row, ty_source_name}
-import ../types.{TyId}
+import ../lex.{TokenKind}
+import ../sem.{Ctx, SetDef, recv_inline_walk, inline_tokens, generic_letter, leaf_kind, leaf_text}
+import ../sem.{FnRow, raw_row, ty_source_name, sets_def_of}
+import ../types.{TyId, is_ty}
 import ../resolve.{missing_sig_of}
 
 /// Does every bound of `row`'s type parameters hold for the substitution
@@ -30,9 +32,31 @@ import ../resolve.{missing_sig_of}
 fn Checker mut @bounds_hold(kids []Node, row FnRow, ids []TyId) -> bool {
     ro fd = @ctx.fns.rows[raw_row(row)]
     for slot in 0..fd.tparam_cnt {
-        if slot >= ids.len() { break }
         ro bound = @ctx.fns.tbounds[fd.tparam_off + slot]
         if bound == "" { continue }
+        // A bounded slot with no decided type behind it is not a met bound:
+        // both callers hand a complete substitution today, and the day one
+        // does not, this refuses instead of skipping the slot in silence.
+        if slot >= ids.len() || !is_ty(ids[slot]) {
+            @reject_first_leaf_of(kids,
+                "cannot infer type parameter `${@ctx.fns.tparams[fd.tparam_off + slot]}` with bound `${bound}` from the call arguments")
+            return false
+        }
+        // A TYPE SET as a bound (`gen[Ints]`, `[T SignedInts]`, D72): the
+        // substituted type must be one of its members. Judged on the
+        // substituted type of THIS slot, whatever callable and parameter carry
+        // the bound. A type not decided yet lifts nothing: refused the same way.
+        if Some(set) = sets_def_of(@ctx.sets, bound) {
+            if !@set_holds(kids, set, ids[slot], fd.name, @ctx.fns.tparams[fd.tparam_off + slot]) { return false }
+            continue
+        }
+        // A bound that names no protocol and no set the registry holds is
+        // not a met bound either: nothing checked it.
+        if !@ctx.protos.def_of(bound).is_some() {
+            @reject_first_leaf_of(kids,
+                "expected a protocol or a type set as the bound on `${@ctx.fns.tparams[fd.tparam_off + slot]}`, found `${bound}`")
+            return false
+        }
         if Some(missing) = missing_sig_of(@ctx, @res, ids[slot], bound) {
             ro tp = @ctx.fns.tparams[fd.tparam_off + slot]
             @reject_first_leaf_of(kids, unmet_bound_msg(ty_source_name(@ctx, ids[slot]), bound, fd.name, tp, missing))
@@ -48,3 +72,108 @@ fn Checker mut @bounds_hold(kids []Node, row FnRow, ids []TyId) -> bool {
 /// door asks tables; a door that asks tables does not allocate, P18/P14).
 fn unmet_bound_msg(ty str, bound str, callee str, tp str, missing str) -> str =>
     "type `${ty}` does not satisfy `${bound}` bound (in call to `${callee}[${tp} ${bound}]`) -- `${ty}` is missing: ${missing} (E_BOUND_NOT_SATISFIED, D72)"
+
+/// The members of a set bound, as written: `{i8, i16}`.
+fn set_members_text(set SetDef) -> str {
+    consume sb = StringBuilder.new()
+    for i in 0..set.members.len() {
+        if i > 0 {
+            sb.append(", ")
+        } else {
+            // The first member has no separator.
+        }
+        sb.append(set.members[i])
+    }
+    "{${sb.into_str()}}"
+}
+
+/// Is `actual` a member of `set`? Decided by the member's TYPE, so a name that
+/// resolves to nothing is not a member, and a type the registry has not
+/// decided (`no_ty`) is not one either -- the oracle's own code, E_TYPE_NOT_IN_SET.
+fn set_admits(ctx Ctx, set SetDef, actual TyId) -> bool {
+    if !is_ty(actual) { return false }
+    for m in set.members {
+        match ctx.ty_of_name(m) {
+            Some(t) => { if t == actual { return true } }
+            None => {}
+        }
+    }
+    false
+}
+
+/// Refuse a call whose substituted type is outside the set its parameter is
+/// bounded by. Says whether the bound holds.
+fn Checker mut @set_holds(kids []Node, set SetDef, actual TyId, callee str, tp str) -> bool {
+    if !set.plain {
+        // The declaration was not read whole: an empty member list would
+        // refuse by accident and name members there are none of.
+        @report_first_leaf_kind(kids,
+            "outside the subset: the type set `${set.name}` uses composite members outside the generic subset (E2-b2), so the bound `${tp} ${set.name}` is not judged",
+            DiagKind.SubsetDebt)
+        return false
+    }
+    if set_admits(@ctx, set, actual) { return true }
+    ro ty = if is_ty(actual) { ty_source_name(@ctx, actual) } else { "an undecided type" }
+    @report_first_leaf_kind(kids,
+        "type `${ty}` is not a member of type-set `${set.name}` (bound `${tp} ${set.name}` on `${callee}`). Allowed members: ${set_members_text(set)}",
+        DiagKind.TypeNotInSet)
+    false
+}
+
+/// A contextual `gen` in a receiver type takes ONE parameter and, at most,
+/// its constraint (D514): `gen[Ints]`, `gen[T]`, `gen[T Ints]`. The bracket of
+/// a slice element or tuple component follows the same rule here.
+///
+/// At the bracket's own depth only names stand: a comma, a `+` or any other
+/// sign is refused (`gen[A,B]`, `gen[A,]`, `gen[A Ints +]`). The constraint is
+/// the LAST name when there are two, and the only one when the first is not a
+/// single capital. It names a protocol the registry holds, or a type handed
+/// to novac -- std writes its numeric sets (`Ints`) as types. A name nothing
+/// declares is refused here rather than read as a parameter.
+fn Checker mut @report_if_bad_gen(rk []Node) -> () {
+    ro (_, slots) = recv_inline_walk(rk)
+    for slot in slots {
+        ro g = inline_tokens(rk, slot + 1)
+        mut depth = 0
+        mut names = []str.new()
+        mut closed = false
+        mut plain = true
+        for j in 0..g.len() {
+            ro k = leaf_kind(g[j])
+            if k == TokenKind.LBracket {
+                depth += 1
+            } else if k == TokenKind.RBracket {
+                depth -= 1
+                if depth == 0 {
+                    closed = true
+                } else {
+                    // Only the outer closing bracket ends this slot.
+                }
+            } else if depth == 1 {
+                // The bracket's own depth: a name, or something that is not.
+                if g[j].is_ident() { names.push(leaf_text(g[j])) } else { plain = false }
+            } else {
+                // Inside an applied constraint (`gen[Iter[I]]`): its own read.
+            }
+        }
+        if !closed || !plain || names.len() < 1 || names.len() > 2 {
+            @reject_first_leaf_of([]Node.of(rk[slot]),
+                "expected one generic parameter and its constraint after `gen` (D514)")
+            return
+        }
+        ro named = names.len() == 2 || generic_letter(names[0])
+        // `gen[U]`: this slot is fine; the NEXT one is still its own question.
+        if named && names.len() == 1 { continue }
+        ro bound = if named { names[1] } else { names[0] }
+        if named && !generic_letter(names[0]) {
+            @reject_first_leaf_of([]Node.of(g[1]),
+                "generic parameter `${names[0]}` must be a single uppercase Latin letter, e.g. `T` (D30)")
+            return
+        }
+        if !@ctx.protos.def_of(bound).is_some() && !@ctx.ty_of_name(bound).is_some() {
+            @reject_first_leaf_of([]Node.of(rk[slot]),
+                "expected a protocol constraint in `gen` (D514): `${bound}` names no protocol")
+            return
+        }
+    }
+}
