@@ -141,3 +141,29 @@ test "`is` on an applied sum: the match's test with the operand as an expression
     assert(d5.len() == 1, messages(d5))
     assert(messages(d5).contains("not a variant of the tested sum"), messages(d5))
 }
+
+test "D157 consuming match selects the operand after the modifier and leaves ordinary matches unchanged" {
+    ro decl = "fn get() -> Option[int] => Some(42)\n"
+    ro arms = "get() { Some(v) => v\n None => 0 }\n"
+    ro end = "fn main() { println(pick()) }\n"
+    for mode in []str.of("consume ", "") {
+        ro source = "${decl}fn pick() -> int => match ${mode}${arms}${end}"
+        ro (ds, c) = compile_to_c(source, applied_sum_decls())
+        assert(ds.len() == 0, messages(ds))
+        assert(c.contains(".value;"), c)
+    }
+}
+
+test "D85 nested option layouts are available for both Result payloads and operation signatures" {
+    ro item = "type Item value { code int }\n"
+    ro opt = "ro item = Item { code: 9 }\n ro v = Some(item)\n"
+    for pair in []str.of("Option[Item], str", "int, Option[Item]") {
+        ro decl = "type Fetch effect { fn get() -> Result[${pair}] }\n"
+        ro (only, _) = compile_to_c("${decl}${item}fn main() { println(42) }", applied_sum_decls())
+        assert(only.len() == 0, messages(only))
+        ro ctor = if pair.starts_with("int") { "Err" } else { "Ok" }
+        ro source = "${item}fn get() -> Result[${pair}] {\n ${opt} ${ctor}(v)\n}\nfn main() { ro r = get() }"
+        ro (ds, _) = compile_to_c(source, applied_sum_decls())
+        assert(ds.len() == 0, messages(ds))
+    }
+}

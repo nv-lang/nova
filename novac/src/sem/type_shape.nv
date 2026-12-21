@@ -339,13 +339,17 @@ export fn is_never_ty(tys Interner, t TyId) -> bool {
 
 /// D85. A Result over a program declaration needs a struct and both
 /// constructors in the unit. Its payloads can be primitives or named
-/// records and sums. A boxed error or an open term still needs another ABI.
+/// records and sums, including an Option of a program record or sum.
+/// A boxed error or an open term still needs another ABI.
 export fn program_result(ctx Ctx, t TyId) -> bool {
     if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp { return false }
     if !is_ty(result_error(ctx, t)) || !ctx.tys.is_concrete(t) { return false }
     mut local = false
     for i in 0..2 {
-        ro part = ctx.tys.arg(t, i)
+        ro arg = ctx.tys.arg(t, i)
+        ro payload = option_payload(ctx, arg)
+        if is_ty(payload) && !c_name_of_program_type(ctx, payload) { return false }
+        ro part = if is_ty(payload) { payload } else { arg }
         ro kind = ctx.tys.kind_of(part)
         if kind == TypeKind.TkPrim {
             if is_any_ty(ctx.tys, part) || is_never_ty(ctx.tys, part) { return false }

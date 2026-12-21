@@ -67,7 +67,7 @@ L065	examples/effects/spawn_demo.nv	c10d0b97df0379dcf8ba82a770395264ed25d41d691c
 L066	examples/ffi/ptr_basics.nv	affac30cea39e2cb4539f549963c0277cfeae344fa3b58aac937e91c5e00aab9	C	-	-	C
 L067	examples/ffi/sqlite_mini.nv	7f536f7c85c6a4a652d24c00e7d144419b326a8b83a240502b73f870973d11a9	other refusal	-	-	reject
 L068	examples/flagship/aggregator/regressions/const_receiver_generic_ext_ice/const_receiver_generic_ext_ice.nv	406bdd06b6018215ed552c04eac9916921b52f635b059d31a89fc7084caa47dd	C	-	-	C
-L069	examples/flagship/aggregator/regressions/errorkind_variant_arity_collision/errorkind_variant_arity_collision.nv	4c3a776137ff06c2d256220f1618e91126ba8544b46db50331923c603b1eff88	other refusal	-	-	reject
+L069	examples/flagship/aggregator/regressions/errorkind_variant_arity_collision/errorkind_variant_arity_collision.nv	4c3a776137ff06c2d256220f1618e91126ba8544b46db50331923c603b1eff88	other refusal	-	-	C
 L070	examples/flagship/aggregator/regressions/interp_to_str_fallback_valuerecord_recv/interp_to_str_fallback_valuerecord_recv.nv	379a0bd0722c912bd531bb04bbf5408b8e75f077a32290f30e171466f5800617	C	-	-	C
 L071	examples/flagship/aggregator/regressions/monotonic_now_bare_binding/monotonic_now_bare_binding.nv	637d9ff8bee256b10fbc5e79d69be0741189d0f7f14c5755d158d7a53239351e	C	-	-	C
 L072	examples/flagship/aggregator/regressions/nested_spawn_scope_var/nested_spawn_scope_var.nv	cddf84584b369e5a51a9b78ae98f4863f47c548c71070c79204645420d64f9fc	C	-	-	C
@@ -94,7 +94,7 @@ L092	examples/getting_started.nv	2ebac862c6f79852afcb9c20b41cbecdc9a452e35580b14
 L093	examples/mini_aggregator.nv	e8f7eef7776e139eaad15243f3e727a14b60e30868e0a04d310d091306c6cbe1	other refusal	-	-	reject
 L094	examples/net/echo_client.nv	68e1487008d32ec5a0cebd0cc3802b6563ec784909769dc0431344bee4811ac6	other refusal	-	-	reject
 L095	examples/net/echo_server.nv	ba731b301c2acb48c7bdff34c412c5048e9268726d7d663b4b0245d696c956d0	other refusal	-	-	reject
-L096	examples/os/agent_runner.nv	926d784c53648186068b95be4481c1963251022c311227955d1b3aeb12974cbe	other refusal	-	-	reject
+L096	examples/os/agent_runner.nv	926d784c53648186068b95be4481c1963251022c311227955d1b3aeb12974cbe	other refusal	-	-	C
 L097	examples/os/pty_session.nv	ca9049e0ae4d5569548d644d9109107613805619a805d650e0a7c1369f20b0cf	other refusal	-	-	C
 L098	examples/plan110/ffi_sqlite_consumable.nv	5deb0a6dc52e63c97e131ea2c5a73d150c26b0859aa8eca44137386c46f625a1	C	-	-	C
 L099	examples/real_world/orm_decorators.nv	c2c68f6ff10e9422f83da5488179cd344cfddae9ff46d0b132033516f1da9529	other refusal	-	-	reject

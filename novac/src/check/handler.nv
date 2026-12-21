@@ -41,7 +41,7 @@ import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{param_type_at, ty_of_type_ref, call_callee_text}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of, is_scalar_prim, decl_index_of_ty}
-import ../sem.{applied_args, subst_type, is_never_ty}
+import ../sem.{applied_args, subst_type, is_never_ty, program_result, option_payload}
 import ../types.{TyId, no_ty, is_ty}
 
 const FAIL_RETURN_MSG = "a Fail handler cannot return normally. Use `interrupt` or rethrow the error (D31, E_FAIL_HANDLER_RETURN)"
@@ -683,4 +683,19 @@ fn Checker @effect_record(t TyId) -> bool {
     if i < 0 { return false }
     ro td = @ctx.types[i]
     !td.must_consume && !td.copy_pinned
+}
+
+/// A program Result has a pointer ABI, but its payload still carries the
+/// ownership of both alternatives. Do not copy a pinned or owned payload
+/// through the dispatcher. D133 follows generic arguments transitively.
+fn Checker @effect_result(t TyId) -> bool {
+    if !program_result(@ctx, t) { return false }
+    if @is_owned_kind(@consume_kinds, t) { return false }
+    for i in 0..@ctx.tys.arg_count(t) {
+        ro part = @ctx.tys.arg(t, i)
+        ro payload = option_payload(@ctx, part)
+        ro d = decl_index_of_ty(@ctx, if is_ty(payload) { payload } else { part })
+        if d >= 0 && @ctx.types[d].copy_pinned { return false }
+    }
+    true
 }

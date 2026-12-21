@@ -59,3 +59,23 @@ test "D87: a scalar interrupt cannot become a record" {
     assert(ds[0].message.contains("E_INTERRUPT_WITH_TYPE"), messages(ds))
     assert(c == "")
 }
+
+test "D61 local operation returns a Result with a program payload declared later" {
+    ro head = "type LookupProbe effect { fn get(n int) -> Result[int, FailureCode] }\n"
+    ro item = "type FailureCode { code int }\n"
+    ro start = "fn main() {\n ro h = effect LookupProbe {\n get(n int) -> Result[int, FailureCode] => Ok("
+    ro tail = ")\n }\n match h.get(42) { Ok(x) => println(x)\n Err(p) => println(p.code) }\n}\n"
+    ro (ds, _) = compile_to_c("${head}${item}${start}n${tail}", applied_sum_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro (bad, _) = compile_to_c("${head}${item}${start}true${tail}", applied_sum_decls())
+    assert(bad.len() == 1, messages(bad))
+    assert(bad[0].message.contains("cannot return value"), messages(bad))
+}
+
+test "D61 local operation carries a string across a direct interrupt" {
+    ro decl = "type Label effect { fn get() -> str }\n"
+    ro body = "fn main() {\n ro h = effect Label { get() -> str { interrupt \"hello\" } }\n println(h.get())\n}\n"
+    ro (ds, c) = compile_to_c("${decl}${body}", std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("nova_interrupt_ptr("))
+}

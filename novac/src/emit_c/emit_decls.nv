@@ -413,6 +413,19 @@ fn Emitter @container_typedef_ids(insts []Instantiation, mut results []TyId) -> 
     }
     for d in @ctx.foreign_types_cnt..@ctx.types.len() {
         ro td = @ctx.types[d]
+        // A dispatcher can be the only user of a Result. Its pointer
+        // typedef precedes the vtable even if no operation is called.
+        if td.kind == TypeKind.TkEffect {
+            if Some(schema) = @ctx.effects.def_of(td.name) {
+                for i in schema.op_off..schema.op_off + schema.op_cnt {
+                    @note_signature_container(@ctx.effects.ops[i].ret_id, cands)
+                }
+            } else {
+                // No operation signatures were collected for this declaration.
+            }
+        } else {
+            // Fields and variants below supply the ordinary type dependencies.
+        }
         ro frange = field_range_of(td) ?? (no_frow(), 0)
         for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
             cands.push(@ctx.fields.rows[j].type_id)
@@ -426,12 +439,19 @@ fn Emitter @container_typedef_ids(insts []Instantiation, mut results []TyId) -> 
         }
     }
     mut result_seen = []bool.new()
+    for t in cands {
+        if program_result(@ctx, t) { @note_result_layout(t, result_seen, results) } else { continue }
+    }
+    // A Result embeds each payload by value. A nested Option needs its
+    // own typedef even when no expression ever constructs it (D85).
+    for t in results {
+        for i in 0..2 {
+            ro part = @ctx.tys.arg(t, i)
+            if @is_option_inst(part) { cands.push(part) } else { continue }
+        }
+    }
     mut ids = []int.new()
     for t in cands {
-        if program_result(@ctx, t) {
-            @note_result_layout(t, result_seen, results)
-            continue
-        }
         if !@is_option_inst(t) { continue }
         // A parameter-bearing instance (a generic declaration's own field) has
         // no C name yet.
@@ -618,7 +638,7 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
         TkRecord => { if fwd_only { @emit_type_fwd(t) } else { @emit_record_decl(t) } }
         TkSum => { if fwd_only { @emit_type_fwd(t) } else { @emit_sum_decl(t) } }
         TkApp => ice_at(
-            "novac/src/emit_c/emit_decls.nv:620",
+            "novac/src/emit_c/emit_decls.nv:640",
             "emit_c: declaration of an applied type — instances are emitted by mono, E2-b2")
             // A type parameter DECLARES nothing: it has no layout until a
             // substitution names one, and the instance that carries the
@@ -634,19 +654,19 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
             // unreferenced typedef would be text nobody reads.
         TkNewtype => {}
         TkInfer => ice_at(
-            "novac/src/emit_c/emit_decls.nv:636",
+            "novac/src/emit_c/emit_decls.nv:656",
             "emit_c: declaration of an inference variable — a variable escaped its body")
         TkPtr => ice_at(
-            "novac/src/emit_c/emit_decls.nv:639",
+            "novac/src/emit_c/emit_decls.nv:659",
             "emit_c: declaration of a POINTER type — a pointer is a structural term, nothing declares one")
         TkFn => ice_at(
-            "novac/src/emit_c/emit_decls.nv:642",
+            "novac/src/emit_c/emit_decls.nv:662",
             "emit_c: declaration of a FUNCTION type — a fn type is a structural term, nothing declares one (task 134)")
         TkEffect => { if !fwd_only { @emit_local_effect(td.name) } }
             // A tuple is a structural TERM: nothing ever declares one, so a
             // registry row with this kind is a harvest bug, not a decl to emit.
         TkTuple => ice_at(
-            "novac/src/emit_c/emit_decls.nv:648",
+            "novac/src/emit_c/emit_decls.nv:668",
             "emit_c: a structural term among declarations — a structural term declares nothing")
     }
 }

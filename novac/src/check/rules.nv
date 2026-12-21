@@ -607,7 +607,8 @@ fn Checker @native_effect(name str) -> bool {
             if !@effect_param_carried(@ctx.effects.op_params[op.param_off + j]) { return false }
         }
         if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
-            !is_int_prim(@ctx.tys, op.ret_id) && !@effect_record(op.ret_id) { return false }
+            op.ret_id != @ctx.prims.str_id && !is_int_prim(@ctx.tys, op.ret_id) &&
+            !@effect_record(op.ret_id) && !@effect_result(op.ret_id) { return false }
         if op.name == "ctx" || c_ident(op.name) != op.name { return false }
         if @ctx.interop.carries(effect_op_dispatcher_c(name, op.name)) { return false }
         for j in schema.op_off..i {
