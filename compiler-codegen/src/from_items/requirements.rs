@@ -45,16 +45,16 @@ impl Rule {
         let fail = |code: &str, message: &str| {
             Diagnostic::new(
                 format!(
-                    "[E_FROM_ITEMS_{code}] `#from_items({b})` on requirement `{origin}`: {message}"
+                    "[{code}] `#from_items({b})` on requirement `{origin}`: {message}"
                 ),
                 attr.span,
             )
         };
         let Some(builder) = types.get(b.as_str()) else {
-            return Err(fail("NO_BUILDER", "unknown builder type"));
+            return Err(fail("E_FROM_ITEMS_NO_BUILDER", "unknown builder type"));
         };
         if !builder.generics.is_empty() {
-            return Err(fail("TARGET", "the builder must be a non-generic type"));
+            return Err(fail("E_FROM_ITEMS_TARGET", "the builder must be a non-generic type"));
         }
         let members = |name: &str| {
             info.fns
@@ -66,13 +66,13 @@ impl Rule {
             && f.return_type.as_ref().is_some_and(|ty| result_name(ty, b) == *b))
         {
             return Err(fail(
-                "NO_CTOR",
+                "E_FROM_ITEMS_NO_CTOR",
                 "expected one static `new(cap int = ...)` returning the builder",
             ));
         }
         if !members("push").iter().any(|f| f.is_push()) {
             return Err(fail(
-                "NO_PUSH",
+                "E_FROM_ITEMS_NO_PUSH",
                 "expected `mut @push(x T)` with one positional parameter",
             ));
         }
@@ -83,7 +83,7 @@ impl Rule {
         };
         let (Some(ty), Some(expected)) = (finish, method.return_type.as_ref()) else {
             return Err(fail(
-                "NO_FINISH",
+                "E_FROM_ITEMS_NO_FINISH",
                 "expected one `consume @finish() -> R` and a declared requirement result",
             ));
         };
@@ -102,7 +102,7 @@ impl Rule {
             && render_type_ref(expected) != result
         {
             return Err(fail(
-                "NO_FINISH",
+                "E_FROM_ITEMS_NO_FINISH",
                 &format!(
                     "expected `consume @finish() -> {}`, found `{result}`",
                     render_type_ref(expected)

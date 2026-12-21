@@ -355,7 +355,7 @@ pub(super) fn prepare(
     };
     ctx.record_expr_types = record_expr_types;
     let bounds = BoundCtx::build(&public, &sig);
-    bounds.check_module(&public, errors);
+    bounds.check_declared_bounds(&public, errors);
     ctx.gen_method_results = bounds.gen_method_results.take();
     let _module_guard = CurrentModuleGuard::set(&ctx, module.name.clone());
     for pf in &module.peer_files {

@@ -1844,7 +1844,7 @@ fn check_module_impl(
     }
 
     let bound_ctx = BoundCtx::build(module, &sig);
-    bound_ctx.check_module(module, &mut errors);
+    bound_ctx.check_declared_bounds(module, &mut errors);
     let gen_method_results = bound_ctx.gen_method_results.into_inner();
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
     let trailing_results = bound_ctx.trailing_results;
@@ -38149,7 +38149,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         method_modules.iter().any(|m| m == type_module)
     }
 
-    fn check_module(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
+    fn check_declared_bounds(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
         // Plan 56 Ф.2.7 reverted (2026-05-20, D122 amended): эффекты в
         // protocol-методах РАЗРЕШЕНЫ. Под mono-dispatch (bootstrap) эффект
         // protocol-метода пробрасывается как у любой effectful-функции;
