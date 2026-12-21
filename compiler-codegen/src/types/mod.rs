@@ -26219,6 +26219,13 @@ impl<'a> TypeCheckCtx<'a> {
                 // №2151: a bare `Ok`/`Err`/`Some` read by the expected builtin sum
                 // behind a name several sums share is judged by its payload too
                 // (`is_builtin_ctor_read_by_expected`), as the single-owner door is.
+                // D43 already diagnosed this unit exit as a missing callback
+                // result. Preserve other return errors, including other arms.
+                if matches!(value.kind, ExprKind::UnitLit)
+                    && errors.iter().any(|d| d.span == value.span && d.message.starts_with("[E_MISSING_RETURN]"))
+                {
+                    return;
+                }
                 if self.return_bad_not_judged(value, &found, ret, gs, scope) {
                     return;
                 }
