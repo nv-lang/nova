@@ -51,7 +51,10 @@ fn session(mut pty PtyChild) Proc Io -> Result[int, IoError] {
 fn run(program str, extra []str) Proc Io -> Result[int, IoError] {
     ro size = PtySize { rows: 24, cols: 80 }
     match Command.new(program).args(extra).start_pty(size) {
-        Ok(consume pty) => session(pty)      // owns the terminal: leaving this scope closes it
+        Ok(consume started) => {
+            consume pty = started   // A bare binding arms cleanup on both success and error.
+            session(pty)
+        }
         Err(e) => Err(e)
     }
 }

@@ -44,7 +44,7 @@ import ../lower.{HandlerSwap, CleanupCall, Local, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
 import ../sem.{c_type, effect_slot_c, effect_vtable_c, is_any_ty, is_int_prim, c_is_pointer}
-import ../sem.{c_ident, c_name_of_program_type}
+import ../sem.{c_ident, c_name_of_program_type, raw_row, row_recv_by_pointer, c_overload_symbol}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, TypeKind}
 
@@ -588,7 +588,15 @@ fn Emitter mut @emit_cleanup(c CleanupCall) -> () {
     }
     // Behind a drop flag (D432 s5): only while no move of the binding set it.
     ro guard = if raw_local(c.gone) >= 0 { "if (!${@lo.ir.decl_of(c.gone).name}) " } else { "" }
-    @body.append("    ${guard}(void)(${c_callable(@ctx, c.row, []TyId.new())}(${target}, ${arg}));\n")
+    // Implicit D432 calls use the same receiver ABI and symbol as explicit method calls.
+    ro recv = if row_recv_by_pointer(@ctx, c.row) { "(&${target})" } else { target }
+    ro sym = if @ctx.in_program(c.row) {
+        c_callable(@ctx, c.row, []TyId.new())
+    } else {
+        ro fd = @ctx.fns.rows[raw_row(c.row)]
+        c_overload_symbol(@ctx, c.row, @ctx.fns.params[fd.param_off].type_id, []TyId.new())
+    }
+    @body.append("    ${guard}(void)(${sym}(${recv}, ${arg}));\n")
 }
 
 /// The C that boxes the value of the local `name`, of type `t`, into `any` (D53):
