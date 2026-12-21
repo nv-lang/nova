@@ -79,8 +79,8 @@
 /* Plan 82.2: arena struct — heap-allocated (раньше __thread embedded).
  *
  * Структура переживает thread exit — живёт в глобальном append-only
- * списке для cross-thread dealloc routing. Только на retire (thread
- * exit) `base` атомарно зануляется; munmap освобождает виртуальную
+ * списке для cross-thread dealloc routing. Только на retire (last
+ * release) `base` атомарно зануляется; munmap освобождает виртуальную
  * память, но struct sам не free'ится (другие потоки могут быть в
  * середине list traversal).
  *
@@ -89,7 +89,7 @@
  *  - virtual_size       : write-once в init под release-store base'а;
  *                         read-only после init.
  *  - slot_size, slot_count : immutable после init.
- *  - slots_active       : atomic add/sub. Owner increments на alloc,
+ *  - mapping_refs       : owner plus slots. Owner increments на alloc,
  *                         любой поток decrements на dealloc. Read для
  *                         MADV gate — atomic load (best-effort).
  *  - high_water         : owner-only write (alloc bumps); plain read OK.
@@ -102,7 +102,7 @@ struct NovaFiberArena {
     size_t   virtual_size;
     size_t   slot_size;
     size_t   slot_count;
-    size_t   slots_active;     /* atomic add/sub */
+    size_t   mapping_refs;     /* atomic add/sub */
     size_t   high_water;       /* owner-only mutation */
     uint64_t free_bits[NOVA_FIBER_BITMAP_WORDS];  /* atomic ops */
     /* Plan 82.2: link в глобальный append-only список арен. */
@@ -154,31 +154,20 @@ static void _nova_arena_list_add(struct NovaFiberArena* a) {
 
 /* ── Cleanup at thread exit (P41-12) ───────────────────────────── */
 
+/* D517: a freely detached fiber can still run on another worker after
+ * its allocating OS thread exits. One reference belongs to the allocator
+ * and one to each live slot. The last release alone retires the mapping.
+ * Keep the append-only descriptor and its dimensions for registry readers. */
+static void _arena_release_mapping(struct NovaFiberArena* a) {
+    if (__atomic_sub_fetch(&a->mapping_refs, 1, __ATOMIC_ACQ_REL) != 0) return;
+    char* base = __atomic_exchange_n(&a->base, NULL, __ATOMIC_ACQ_REL);
+    munmap(base, a->virtual_size);
+}
+
 static void _arena_thread_exit_cleanup(void* arg) {
     struct NovaFiberArena* a = (struct NovaFiberArena*)arg;
-    if (!a || !a->base) return;
-
-    /* [M-187-docker-linux-runtime-hang] Ф.2: раньше здесь был явный
-     * GC_remove_roots — рудимент плоской GC_add_roots-регистрации.
-     * Теперь GC roots читаются live колбэком _nova_gc_push_other_roots
-     * (см. ниже); retire arena'ы он и так пропускает по `base == NULL`
-     * (симметрия с Windows _nova_fw_gc_push_other_roots). Явного
-     * unregister не нужно — RELEASE-store base=NULL ниже это и есть
-     * unregister. */
-
-    munmap(a->base, a->virtual_size);
-
-    /* Plan 82.2: atomic NULL base — marker retired для _nova_find_arena_for.
-     * Структура НЕ free'ится — остаётся в глобальном списке (другие
-     * потоки могут быть в середине list traversal). Memset selective —
-     * НЕ трогать next_arena (link в живой список). */
-    __atomic_store_n(&a->base, NULL, __ATOMIC_RELEASE);
-    a->virtual_size = 0;
-    a->slots_active = 0;
-    a->high_water = 0;
-    memset(a->free_bits, 0, sizeof(a->free_bits));
-    /* slot_size / slot_count / next_arena — оставлены: первые два immutable
-     * post-init и больше не читаются (base==NULL), next_arena — link. */
+    _t_arena = NULL;
+    if (a) _arena_release_mapping(a);
 }
 
 static void _arena_register_pthread_key(void) {
@@ -1082,7 +1071,7 @@ void nova_fiber_arena_init(void) {
     a->virtual_size = virtual_size;
     a->slot_size = slot_size;
     a->slot_count = slot_count;
-    a->slots_active = 0;
+    a->mapping_refs = 1; /* allocator thread */
     a->high_water = 0;
     /* free_bits, next_arena уже zero'd calloc'ом. */
 
@@ -1146,7 +1135,7 @@ static void _arena_mark_slot_used(struct NovaFiberArena* a, size_t slot) {
 
 /* Plan 82.2: atomic AND — cross-thread safe (owner thread И любой
  * worker, выполнивший mco_destroy для work-stolen fiber'а).
- * RELEASE — clear visible перед slots_active decrement. */
+ * RELEASE — clear visible перед mapping_refs decrement. */
 static void _arena_mark_slot_free(struct NovaFiberArena* a, size_t slot) {
     size_t w = slot / 64;
     size_t b = slot % 64;
@@ -1175,7 +1164,7 @@ void* nova_fiber_alloc(size_t size, void* allocator_data) {
     size_t slot = _arena_find_free_slot(a);
     if (slot == SIZE_MAX) {
         fprintf(stderr, "nova: fiber_arena exhausted (%zu slots used)\n",
-                __atomic_load_n(&a->slots_active, __ATOMIC_RELAXED));
+                __atomic_load_n(&a->mapping_refs, __ATOMIC_RELAXED) - 1);
         abort();
     }
 
@@ -1207,7 +1196,7 @@ void* nova_fiber_alloc(size_t size, void* allocator_data) {
     }
 
     _arena_mark_slot_used(a, slot);
-    __atomic_add_fetch(&a->slots_active, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&a->mapping_refs, 1, __ATOMIC_RELAXED);
     if (slot + 1 > a->high_water) {
         a->high_water = slot + 1;
         /* [M-187-docker-linux-runtime-hang] Ф.2: раньше здесь звали
@@ -1263,7 +1252,7 @@ void nova_fiber_dealloc(void* ptr, size_t size, void* allocator_data) {
     }
 
     _arena_mark_slot_free(a, slot);
-    __atomic_sub_fetch(&a->slots_active, 1, __ATOMIC_RELAXED);
+    _arena_release_mapping(a);
 
     /* Plan 44.2 P41-3 (R8, 2026-05-13): MADV_DONTNEED только на idle.
      *
@@ -1271,7 +1260,7 @@ void nova_fiber_dealloc(void* ptr, size_t size, void* allocator_data) {
      * lock → serialize все VM ops в процессе. Под 100k fiber/sec churn —
      * deadlock-grade.
      *
-     * Теперь: при `slots_active == 0` (idle = весь scope завершился)
+     * Теперь: при `mapping_refs == 1` (idle = весь scope завершился)
      * выполняем ОДИН madvise на весь used range [base+guard, high_water*slot].
      *
      * Plan 82.2: MADV_DONTNEED только когда dealloc на own thread
@@ -1279,7 +1268,7 @@ void nova_fiber_dealloc(void* ptr, size_t size, void* allocator_data) {
      * сам сделает на следующем idle (free_bits cleared cross-thread'ом
      * виден ACQUIRE-load'у в _arena_find_free_slot). */
     if (a == _t_arena &&
-        __atomic_load_n(&a->slots_active, __ATOMIC_ACQUIRE) == 0 &&
+        __atomic_load_n(&a->mapping_refs, __ATOMIC_ACQUIRE) == 1 &&
         a->high_water > 0) {
 #ifdef MADV_DONTNEED
         char* range_base = a->base + NOVA_FIBER_GUARD_SIZE;
@@ -1434,8 +1423,7 @@ NovaFiberArenaStats nova_fiber_arena_stats(void) {
     if (_t_arena && _t_arena->base) {
         s.virtual_reserved = _t_arena->virtual_size;
         s.slot_count       = _t_arena->slot_count;
-        s.slots_active     = __atomic_load_n(&_t_arena->slots_active,
-                                              __ATOMIC_RELAXED);
+        s.slots_active     = __atomic_load_n(&_t_arena->mapping_refs, __ATOMIC_RELAXED) - 1;
         s.high_water       = _t_arena->high_water;
     }
     return s;
