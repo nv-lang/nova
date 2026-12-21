@@ -391,6 +391,11 @@ fn Cursor mut @primary() -> Node {
 /// run to the closing brace, lossless either way.
 fn Cursor mut @match_expr() -> Node {
     mut kids = []Node.of(@take()) // KwMatch
+    if @peek() == TokenKind.KwConsume {
+        kids.push(@take())
+    } else {
+        // A view match, unless its pattern takes ownership.
+    }
     kids.push(@head_expr())       // scrutinee: `match s {` — brace is the body
     @push_expected(kids, TokenKind.LBrace)
     while !@at_eof() && @peek() != TokenKind.RBrace {

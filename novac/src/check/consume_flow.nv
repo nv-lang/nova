@@ -369,7 +369,7 @@ fn Checker mut @flow_record_cleanups(mut fl ConsumeFlow, mark int, site Node) ->
     while i >= mark {
         ro a = fl.auto_at[i]
         if a >= 0 && fl.state[i].status != VarState.VsConsumed {
-            @chan.record_cleanup(site.id_of(), fl.origin[i].id_of(), fl.nm[i], fl.autos.rows[a],
+            @note_cleanup_call(site, fl.origin[i], fl.nm[i], fl.autos.rows[a],
                                  fl.state[i].status == VarState.VsMaybe)
         } else {
             // Consumed, or strictly linear: nothing to clean here.
@@ -956,7 +956,7 @@ fn Checker mut @flow_record_temp(call Node, arg Node, row FnRow) -> () {
     } else {
         // The call's first temporary.
     }
-    @chan.record_cleanup(call.id_of(), arg.id_of(), "", row, false)
+    @note_cleanup_call(call, arg, "", row, false)
 }
 
 /// Without a callable row, a must-consume argument moves (#55). Only

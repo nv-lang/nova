@@ -594,3 +594,15 @@ fn Checker mut @flow_close_fields(at Node, when str, mut fl ConsumeFlow) -> () {
         }
     }
 }
+
+/// D432 and D476 insert a method call without a call node. Request the
+/// handed implementation just as an explicit receiver call would. A row
+/// already provided by the program or shell needs no new instance.
+fn Checker mut @note_cleanup_call(site Node, binder Node, name str, row FnRow, cond bool) -> () {
+    if @ctx.instantiates(row, []TyId.new()) {
+        @chan.record_wanted(row, []TyId.new())
+    } else {
+        // The ordinary cleanup root in mono already reaches this row.
+    }
+    @chan.record_cleanup(site.id_of(), binder.id_of(), name, row, cond)
+}

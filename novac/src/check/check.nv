@@ -49,7 +49,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, NodeId, bin_op_of, un_op_of}
 import ../diag.{Diagnostic, ice_at}
 import ../sem.{Ctx, CheckOut, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind}
-import ../sem.{expr_leaf_name, is_value_record}
+import ../sem.{match_scrutinee_at, expr_leaf_name, is_value_record}
 import ../sem.{file_decls, sole_expr_of_unsafe}
 import ../sem.{slice_shape_of}
 // Where an arm keeps its body -- the door the lowering has read for waves.
@@ -944,7 +944,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       handler_pos: kind == NodeKind.WithStmt || (kind == NodeKind.Paren && handler_pos),
                       if_branch: value_if && c.kind_of() == NodeKind.Block,
                       if_tail: at == if_tail_at || (kind == NodeKind.Paren && if_tail),
-                      scrut_pos: kind == NodeKind.MatchExpr && at == 1,
+                      scrut_pos: kind == NodeKind.MatchExpr && at == match_scrutinee_at(children),
                       // THE `on_timeout:` CLOSURE SLOT (supervised-value wave):
                       // the NamedArg NAMED `on_timeout` hands its value child
                       // (slot 2) the closure position -- the HandlerLit/WithStmt

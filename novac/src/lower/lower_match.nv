@@ -15,7 +15,7 @@
 
 module novac.lower
 
-import ../sem.{arm_body_at}
+import ../sem.{arm_body_at, match_scrutinee_at}
 import ../sem.{variant_in_sum, is_vrow, no_vrow, VariantRow}
 import ../diag.{ice_at}
 import ../sem.{branch_children, pattern_lit_leaf}
@@ -61,7 +61,7 @@ import ../types.{is_ty}
 /// implied by the mark. [INV-TODO: 274.3 F30 -- nothing checks it]
 fn Lowerer mut @lower_match(m Node, dest Local) -> () {
     ro kids = branch_children(m)
-    ro scr = kids[1]
+    ro scr = kids[match_scrutinee_at(kids)]
     ro scr_t = @out.type_of(scr.id_of())
     // The scrutinee lands in a binding ONCE through the one door: every arm
     // tests the same value, and a call in the scrutinee runs one time.

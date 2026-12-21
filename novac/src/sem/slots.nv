@@ -690,3 +690,12 @@ export fn closure_param_count(n Node) -> int {
     }
     cnt
 }
+
+/// D157. An explicit transfer is a modifier of the match, not its operand.
+/// The parser keeps the keyword in the tree even during error recovery.
+export fn match_scrutinee_at(kids []Node) -> int {
+    if kids.len() > 1 && kids[1].kind_of() == NodeKind.LeafNode && leaf_kind(kids[1]) == TokenKind.KwConsume {
+        return 2
+    }
+    1
+}

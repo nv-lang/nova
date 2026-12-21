@@ -23,7 +23,7 @@ import ../diag.{ice_at}
 import ../builtins.{is_bool_literal, is_true_literal}
 import ../names.{NameTable, NamespaceId}
 import ../sem.{decl_of_ty, decl_fn_row, arm_body_at, Ctx, CheckOut, param_name_at, param_type_at}
-import ../sem.{ty_source_name, is_never_ty}
+import ../sem.{match_scrutinee_at, ty_source_name, is_never_ty}
 // The ONE list of applied sums whose tags the shell spells -- asked here and by
 // the emitter's tag test (emit_applied_sum.nv), so the two cannot part.
 import ../sem.{is_shell_applied_sum}
@@ -111,11 +111,11 @@ fn Checker mut @report_applied_sum(kids []Node, form str, sum_t TyId) -> () {
 /// earns -- an applied sum (said once, at the match) and no arms at all (a
 /// match with none covers no case, in either position). None = refused.
 fn Checker mut @match_head(kids []Node) -> Option[TyId] {
-    if kids.len() < 2 {
+    if kids.len() <= match_scrutinee_at(kids) {
         @report_first_leaf_of(kids, "outside the subset: a match needs a scrutinee")
         return None
     }
-    ro scr = kids[1]
+    ro scr = kids[match_scrutinee_at(kids)]
     // RELATIVE to THIS call, not absolute (registry #1242, found by a peer
     // window's instrumented trap): `Checker.out` accumulates for the whole
     // FILE, not per-match, so a bare `@out.len() > 0` is true the moment
@@ -160,7 +160,7 @@ fn Checker mut @type_match_stmt(m Node) -> () {
         @type_arm_stmt(c, scr_t)
     }
     if @out.len() > before_arms { return }
-    @report_if_not_exhaustive(kids, scr_t)
+    @finish_match(kids, scr_t)
 }
 
 /// One statement-position arm: the value path minus the value -- binders and
@@ -273,7 +273,7 @@ fn Checker mut @type_match(m Node) -> () {
     // body whose binders are gone.
     if Some(t) = first_t { @record(m, t) } else { // No arm yields a value: nothing to record.
     }
-    @report_if_not_exhaustive(kids, scr_t)
+    @finish_match(kids, scr_t)
 }
 
 /// (rule lives in @type_match now) Every arm of a match must produce the SAME type -- and until 2026-08-17
@@ -956,3 +956,22 @@ const WRONG_SUM_ARM_MSG = "this arm names a variant of a different sum than the 
 
 /// A match arm missing its pattern or its value -- one refusal, asked at two doors.
 const ARM_PATTERN_VALUE_MSG = "outside the subset: a match arm needs a pattern and a value"
+
+/// D157. An explicit transfer must not discharge a live obligation
+/// without an arm accepting it. At this point all binders are typed.
+/// A final wildcard after Some(consume x) may cover just None.
+fn Checker mut @finish_match(kids []Node, scr_t TyId) -> () {
+    @report_if_not_exhaustive(kids, scr_t)
+    if match_scrutinee_at(kids) == 1 || !@is_owned_kind(@consume_kinds, scr_t) { return }
+    for a in kids {
+        if a.kind_of() != NodeKind.MatchArm { continue }
+        ro ak = branch_children(a)
+        if @pattern_owns(ak[0], @consume_kinds) { return }
+        if pattern_shape(ak[0]) == PatShape.Wild {
+            @reject_first_leaf_of(ak, discarded_by_wildcard_msg(ty_source_name(@ctx, scr_t)))
+            return
+        } else {
+            // A payload-free alternative carries no obligation.
+        }
+    }
+}

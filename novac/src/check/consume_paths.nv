@@ -19,7 +19,7 @@ module novac.check
 
 import ../tree.{Node, NodeKind, is_node}
 import ../sem.{branch_children, expr_leaf_name, ty_source_name, leaf_kind, is_coalesce_return}
-import ../sem.{iflet_body_at, iflet_else_at, arm_body_at, loop_ctl_is_break}
+import ../sem.{match_scrutinee_at, iflet_body_at, iflet_else_at, arm_body_at, loop_ctl_is_break}
 import ../builtins.{is_true_literal}
 import ../lex.{TokenKind}
 import ../sem.{pattern_mode_word, is_frow}
@@ -140,13 +140,15 @@ fn Checker mut @flow_branch(n Node, mut fl ConsumeFlow, moved bool) -> () {
     mut paths = 0
     mut entry = []MoveFact.new()
     if k == NodeKind.MatchExpr {
-        if kids.len() < 2 { return }
+        ro at = match_scrutinee_at(kids)
+        if kids.len() <= at { return }
+        ro scr = kids[at]
         mut owns = false
         for a in kids {
             if a.kind_of() != NodeKind.MatchArm { continue }
             if @pattern_owns(branch_children(a)[0], fl.kinds) { owns = true } else { continue }
         }
-        @flow_expr(kids[1], fl, owns)
+        @flow_expr(scr, fl, owns || at > 1)
         // A scrutinee that never returns: no arm is reached, and the path has left.
         if fl.stopped || fl.dead { return }
         entry = flow_states_copy(fl.state)

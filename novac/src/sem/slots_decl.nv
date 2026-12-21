@@ -371,7 +371,7 @@ export fn const_type_at(kids []Node) -> int {
 /// The TERMINATOR is the branch (P21), as in `field_name_at`: a node that is
 /// not a leaf simply is not the name, and saying that with a `continue` keeps
 /// the closed set of node kinds out of an `else` that would swallow a new one.
-export fn const_name_at(kids []Node) -> int {
+fn const_name_at(kids []Node) -> int {
     mut i = 0
     for c in kids {
         if c.kind_of() != NodeKind.LeafNode {

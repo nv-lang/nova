@@ -8,6 +8,7 @@ module novac.check
 import ../builtins.{RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
 import ../tree.{Node, NodeKind}
 import ../sem.{PatShape, pattern_shape, pattern_subpatterns, pattern_head_text, arm_body_at, branch_children}
+import ../sem.{match_scrutinee_at}
 
 /// Constructor heads with a single Result payload.
 fn is_result_head(name str) -> bool => name == RESULT_OK_VARIANT || name == RESULT_ERR_VARIANT
@@ -70,7 +71,7 @@ fn OwnerFlow mut @bind_result_arm(pat Node, scr OwnerValue) -> () {
 /// Evaluate the scrutinee once. Each arm sees the same incoming locals.
 /// Join both the arm values and writes to outer bindings before continuing.
 fn Checker mut @owner_match(kids []Node, mut fl OwnerFlow, base int, worker bool) -> OwnerValue {
-    ro scr = @owner_expr(kids[1], fl, base, worker)
+    ro scr = @owner_expr(kids[match_scrutinee_at(kids)], fl, base, worker)
     fl.complete = fl.complete && has_result(scr)
     mut saved = []OwnerValue.new()
     saved.append(fl.vals)

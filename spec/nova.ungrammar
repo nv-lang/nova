@@ -326,7 +326,7 @@ IfExpr =
   'if' cond:Expr (Block | Err) ('else' (Block | IfExpr | Err))?
 
 MatchExpr =
-  'match' scrutinee:Expr '{' MatchArm* '}'
+  'match' 'consume'? scrutinee:Expr '{' MatchArm* '}'
 
 MatchArm =
   Pattern Guard? '=>' (Block | Expr) ','?
