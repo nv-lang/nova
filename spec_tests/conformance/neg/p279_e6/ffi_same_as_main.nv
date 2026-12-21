@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR [E_MAIN_THREAD_REQUIRED]
+module p279_e6.ffi_same_as_main
+
+#thread(main)
+type E6Native value { ro id i32 }
+
+#thread(create, same)
+// nova:expect E_MAIN_THREAD_REQUIRED -- the resource type requires the main thread
+extern "C" fn create_native() SameThread -> E6Native

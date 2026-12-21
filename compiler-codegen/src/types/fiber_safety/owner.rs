@@ -175,9 +175,13 @@ pub(super) fn binding(f: &Frame, name: &str, pos: usize) -> Option<usize> {
 // calls therefore revisit finite keys instead of expanding a call stack.
 /// Only sites marked in some instance need a caller-specific lookup.
 #[derive(Default)]
-pub(super) struct CallMarks(HashMap<ExprId, HashSet<Instance>>);
+pub(super) struct CallMarks(HashMap<ExprId, HashSet<Instance>>, HashSet<(ExprId, Instance)>);
 
 impl CallMarks {
+    pub(super) fn pinned(&self, site: ExprId, caller: &Instance) -> bool {
+        self.1.contains(&(site, caller.clone()))
+    }
+
     pub(super) fn requires_owner(&self, site: &ExprId, caller: &Instance) -> bool {
         self.0.get(site).is_some_and(|clean| !clean.contains(caller))
     }
@@ -468,18 +472,25 @@ impl Pass<'_> {
                 }
             }
             ExprKind::RecordLit { type_name, fields, .. } => {
-                if type_name.as_ref().and_then(|path| path.last())
+                let bound = type_name.as_ref().and_then(|path| path.last())
                     .and_then(|name| self.cx.type_decls.get(name))
                     .is_some_and(|td| thread_type(td).is_some())
                     || resolved_type_named_ref(self.cx.resolved_types.get(&e.id))
-                        .is_some_and(|ty| thread_policy(&ty, self.cx.type_decls).is_some()) {
+                        .is_some_and(|ty| thread_policy(&ty, self.cx.type_decls).is_some());
+                if bound {
                     out.insert((Source::Instance, None));
                 }
                 for f in fields {
-                    out.extend(match &f.value {
+                    let field = match &f.value {
                         Some(v) => self.flow(v),
                         None => self.read(&f.name, f.span.start),
-                    });
+                    };
+                    // A typed constructor supplies its own owner. Ordinary data
+                    // fields do not provide alternative origins for the record.
+                    // Keep dependencies on other resources and parameters.
+                    out.extend(field.into_iter().filter(|(src, _)| {
+                        !bound || !matches!(src, Source::Free)
+                    }));
                 }
             }
             ExprKind::ClosureFull(_)
@@ -615,7 +626,7 @@ impl Pass<'_> {
         })
     }
 
-    fn run(&mut self, diagnostics: &mut Vec<Diagnostic>) -> Summary {
+    fn run(&mut self, diagnostics: &mut Vec<Diagnostic>, pinned: &mut HashSet<ExprId>) -> Summary {
         let mut result = Summary::default();
         result.launches = self.item.fd.is_some_and(dedicated);
         if let Some(fd) = self
@@ -830,6 +841,23 @@ impl Pass<'_> {
                 ));
             }
             if let Some((fd, summary)) = target {
+                // Only a live typed resource constructed on this execution
+                // path proves stability. Scalars, unknown inputs and mixed
+                // alternatives cannot discharge the requirement. Transfers
+                // across a task boundary are still checked independently.
+                if matches!(bd, Some("spawn" | "detach")) && !summary.main_only
+                    && !dedicated(fd) && !fd.blocking_attr
+                    && Self::actuals(fd, func, args).any(|(_, actual)| {
+                        let ty = resolved_type_named_ref(self.cx.resolved_types.get(&actual.id));
+                        if ty.as_ref().and_then(|t| thread_policy(t, self.cx.type_decls)) != Some(false) {
+                            return false;
+                        }
+                        let flow = self.flow(actual);
+                        !flow.is_empty() && flow.iter().all(|(s, _)| matches!(s, Source::Instance))
+                    })
+                {
+                    pinned.insert(call.id);
+                }
                 if summary.main_only && !dedicated(fd)
                     && matches!(bd, Some("#thread(new)" | "#thread(same)")) {
                     diagnostics.push(Diagnostic::new(
@@ -940,6 +968,7 @@ pub(super) fn check(
     let mut summaries: Vec<_> = (0..n).map(|_| Summary::default()).collect();
     let mut queue: VecDeque<_> = (0..n).collect();
     let mut scheduled = vec![true; n];
+    let mut pinned = vec![HashSet::new(); n];
     let mut reports = vec![Vec::new(); n];
     while let Some(i) = queue.pop_front() {
         scheduled[i] = false;
@@ -955,7 +984,8 @@ pub(super) fn check(
             summaries: &summaries,
             locals: vec![Flow::new(); item.frame.decls.len()],
         };
-        let summary = pass.run(&mut reports[i]);
+        pinned[i].clear();
+        let summary = pass.run(&mut reports[i], &mut pinned[i]);
         for target in pass.indirect.into_inner() {
             if !callers[target].contains(&i) {
                 callers[target].push(i);
@@ -996,6 +1026,9 @@ pub(super) fn check(
     // Only a known edge of the current caller is positive evidence.
     // Unbound or absent cases keep the conservative declaration result.
     let mut same_thread = CallMarks::default();
+    for (caller, sites) in instances.iter().zip(pinned) {
+        same_thread.1.extend(sites.into_iter().map(|id| (id, caller.clone())));
+    }
     for id in marked {
         same_thread.0.insert(id, HashSet::new());
     }

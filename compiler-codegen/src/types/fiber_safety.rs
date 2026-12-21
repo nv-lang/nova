@@ -4959,10 +4959,12 @@ impl<'a> Collector<'a> {
             }
             Stmt::Throw { value, .. } => self.throw_value(value, ic),
             Stmt::Defer { body, .. } => self.expr(body, Role::Read, ic + 1),
-            Stmt::ConsumeScope { binding, init, body, span, .. } => {
+            Stmt::ConsumeScope { binding, init, body, .. } => {
+                // The binding becomes visible at the opening brace, not
+                // after the full statement. Keep its extent in this block.
                 self.frame.decls.push(Decl {
                     name: binding.clone(),
-                    span: *span,
+                    span: Span { end: body.span.start, ..body.span },
                     mutable: true,
                     is_param: false,
                     ty: None,
@@ -6870,7 +6872,8 @@ fn returned_row(&self) -> RetVerdict {
                                 }
                             }
                             if let Row::Exact { marked } = &mut row {
-                                if matches!(*bd, "#thread(new)" | "#thread(same)") && !marked.main_thread {
+                                if !marked.main_thread && (matches!(*bd, "#thread(new)" | "#thread(same)")
+                                    || self.cx.same_thread_calls.pinned(*id, &self.instance)) {
                                     marked.same_thread = false;
                                 }
                                 if *bd == "#thread(main)" {
@@ -6984,6 +6987,67 @@ fn thread_type(td: &TypeDecl) -> Option<bool> {
 
 fn thread_policy(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> Option<bool> {
     thread_type(types.get(named_base(ty)?)?)
+}
+
+// A D326 in-out argument implicitly takes the address of its place.
+// Follow resolved callees rather than spellings (overloads and imports).
+fn slot_borrow_conflicts(cx: &JudgeCtx<'_>, fd: &FnDecl, slot: &str,
+                         visiting: &mut HashSet<Span>) -> bool {
+    if !visiting.insert(fd.span) { return false; }
+    if fd.is_external || owner::dedicated(fd) || fd.blocking_attr
+        || super::direct_suspend_call_in_fn(fd).is_some() { return true; }
+    let Some(&index) = cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) else {
+        return true;
+    };
+    let body = &cx.all[index];
+    let frame = &body.frame;
+    if !frame.boundaries.is_empty() || frame.uses.iter().any(|u|
+        u.name == slot && owner::binding(frame, slot, u.span.start).is_none()) {
+        return true;
+    }
+    for &(expr, _) in &frame.thread_sites {
+        if let ExprKind::Unary { op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf, operand } = &expr.kind {
+            if let ExprKind::Ident(name) = &operand.kind {
+                if fd.params.iter().any(|p| p.is_mut && p.name == *name) { return true; }
+            }
+        }
+    }
+    body.sites.iter().any(|site| {
+        let Site::Call { func, .. } = site else { return false };
+        cx.targets.get(&func.id).is_none_or(|callee|
+            slot_borrow_conflicts(cx, callee, slot, visiting))
+    })
+}
+
+fn check_slot_arguments(cx: &JudgeCtx<'_>, slots: &HashSet<&str>,
+                        errors: &mut Vec<crate::diag::Diagnostic>) {
+    if slots.is_empty() { return; }
+    for body in cx.all {
+        for site in &body.sites {
+            let Site::Call { func, call, .. } = site else { continue };
+            let Some(fd) = cx.targets.get(&func.id) else { continue };
+            let ExprKind::Call { args, .. } = &call.kind else { continue };
+            let mut borrowed = HashSet::new();
+            for (i, arg) in args.iter().enumerate() {
+                let Some(param) = Judge::parameter_index(fd, i, arg).and_then(|i| fd.params.get(i))
+                    else { continue };
+                if !param.is_mut { continue; }
+                let mut root = arg.expr();
+                while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &root.kind {
+                    root = obj;
+                }
+                let ExprKind::Ident(name) = &root.kind else { continue };
+                if !slots.contains(name.as_str()) ||
+                    owner::binding(&body.frame, name, root.span.start).is_some() { continue; }
+                if !borrowed.insert(name) ||
+                    slot_borrow_conflicts(cx, fd, name, &mut HashSet::new()) {
+                    errors.push(crate::diag::Diagnostic::new(
+                        "[E_THREAD_STORAGE] mutable thread slot borrow may overlap re-entry, escape or suspension (D518)",
+                        arg.expr().span));
+                }
+            }
+        }
+    }
 }
 
 /// Plan 279: the independent D493 markers of one module. Unconditional
@@ -7216,6 +7280,7 @@ pub fn check_exclusive(
         verdicts: std::cell::RefCell::new(HashMap::new()),
         judging: std::cell::RefCell::new(Vec::new()),
     };
+    check_slot_arguments(&cx, &thread_slots, errors);
     (cx.launches, cx.same_thread_calls, cx.same_thread_decls) = owner::check(&cx, errors);
     let mut contexts = HashMap::new();
     let inherited = callbacks::inherited(&cx, &mut contexts);

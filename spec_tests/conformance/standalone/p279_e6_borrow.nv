@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_borrow
+
+#thread(main)
+mut borrowed_counter int = 41
+
+fn increase(mut n int) -> () { n += 1 }
+
+fn main() Io -> () {
+    increase(borrowed_counter)
+    print("${borrowed_counter}")
+}

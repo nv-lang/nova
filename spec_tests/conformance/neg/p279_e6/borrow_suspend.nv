@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_STORAGE]
+module p279_e6.borrow_suspend
+import std.time.duration
+
+#thread(main)
+mut e6_count int = 0
+
+fn change(mut n int) Time -> () {
+    1.to_millis().sleep()
+    n += 1
+}
+
+fn main() Time -> () {
+    // nova:expect E_THREAD_STORAGE -- the slot remains borrowed
+    change(e6_count)
+}
