@@ -17,7 +17,7 @@ const CFG_TRUE = 1
 /// Parse and filter a file before it reaches semantic collection or checking.
 /// Active target_os attributes are consumed; unsupported feature predicates
 /// remain in the tree so the checker refuses them instead of guessing.
-export fn filter_cfg(tree Node, target str) -> Node {
+fn filter_cfg(tree Node, target str) -> Node {
     match tree {
         Branch { id, kind, children } => {
             if kind != NodeKind.File { return branch(id, kind, children) }

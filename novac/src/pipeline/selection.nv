@@ -75,6 +75,7 @@ fn program_owner(path str, base str, decls []Node, link InteropTable) -> (str, s
 /// D78 accepts the full package identity and the parent.target declaration
 /// of a single-file or folder module. Both are anchored to the same path.
 fn declares_target(target str, root str, pkg str, owner str) -> bool {
+    if pkg == "" { return owner == "${path_base(embed_dir_of(target))}.${path_base(target)}" }
     if owner == expected_module(target, root, pkg) { return true }
     if target == root { return false }
     ro parent = embed_dir_of(target)
@@ -308,4 +309,11 @@ fn register_public(mut link InteropTable, home str, name str) -> () {
     link.public_names.put(name, link.public_modules.len())
     link.public_modules.push(owner)
     link.public_prev.push(prior)
+}
+
+/// D29: two files share a folder namespace only when their declarations
+/// agree AND designate this directory. A single-file owner is not a peer.
+export fn folder_member(dir str, link InteropTable, entry str, candidate str) -> bool {
+    if entry == "" || candidate != entry { return false }
+    declares_target(dir, link.package_root, link.package_name, entry)
 }

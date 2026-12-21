@@ -80,3 +80,17 @@ test "D78: a foreign declaration at the requested path reports the importer and 
     assert(ds[0].file == paths[0] && ds[0].message.contains("E_D78_MODULE_PATH_MISMATCH"), messages(ds))
     assert(ds[0].message.contains("module app.d.x"), messages(ds))
 }
+
+test "D29: directory peers have one declared identity and exclude single-file namesakes" {
+    mut link = InteropTable.new()
+    link.package_root = "repo/src"
+    link.package_name = "demo"
+    assert(folder_member("repo/src", link, "demo", "demo"))
+    assert(!folder_member("repo/src", link, "demo", "demo.util"))
+    assert(!folder_member("repo/src", link, "demo.util", "demo.util"))
+    assert(folder_member("repo/src/lib", link, "demo.lib", "demo.lib"))
+    assert(!folder_member("repo/src/lib", link, "", ""))
+    ro flat = InteropTable.new()
+    assert(folder_member("x/y", flat, "x.y", "x.y"))
+    assert(!folder_member("x/y", flat, "y.main", "y.main"))
+}

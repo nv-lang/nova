@@ -31,7 +31,7 @@ import ./sem.{EmbedTable, embed_literals, embed_lit_path, embed_dir_of, embed_jo
 import ./sem.{embed_inside, embed_is_absolute, EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE}
 import ./pipeline.{compile_with_embeds, compile_to_c_with_embeds, parse_decls, interop_surface, select_program}
 import ./pipeline.{cfg_file_active, target_peer_active, mark_standard}
-import ./pipeline.{Unit, unit_of, same_dir, path_base}
+import ./pipeline.{Unit, unit_of, same_dir, path_base, folder_member}
 import ./pipeline.{compile_program_to_c, named_by_file}
 import ./diag.{to_json, json_escape, Diagnostic, Severity}
 import std.fs.{read, read_dir, real_fs, canonicalize}
@@ -190,14 +190,27 @@ fn compile_one(text str, file str, decls []Node, interop InteropTable, embeds Em
 /// and a real position. Nothing in the tree or the channel knows about
 /// several files -- only this door does.
 fn compile_unit(u Unit, decls []Node, interop InteropTable, mut embeds EmbedTable,
-                target_os str) -> Verdict {
+                target_os str, emit bool = false) -> Verdict {
     embeds.file_starts = []int.new()
     embeds.file_paths = []str.new()
     for file in u.files {
         embeds.file_starts.push(file.at)
         embeds.file_paths.push(file.path)
     }
-    ro diags = compile_with_embeds(u.text, decls, interop, embeds, target_os: target_os)
+    if emit {
+        ro (errors, code) = compile_to_c_with_embeds(u.text, decls, interop, path_base(u.files[0].path),
+                                                   embeds, target_os: target_os)
+        if errors.len() == 0 {
+            println(code)
+            return Verdict.Clean
+        }
+        return report_unit(u, errors)
+    }
+    report_unit(u, compile_with_embeds(u.text, decls, interop, embeds, target_os: target_os))
+}
+
+/// Map both checking and emission failures to the original peer.
+fn report_unit(u Unit, diags []Diagnostic) -> Verdict {
     mut i = 0
     for d in diags {
         // A table that covers every byte answers for every span; `<unit>` is for
@@ -214,7 +227,7 @@ fn compile_unit(u Unit, decls []Node, interop InteropTable, mut embeds EmbedTabl
 
 /// Read a module's files and compile them as one unit.
 fn check_unit(paths []str, decls []Node, interop InteropTable, mut embeds EmbedTable,
-              target_os str) Fs -> Verdict {
+              target_os str, emit bool = false) Fs -> Verdict {
     mut texts = []str.new()
     mut kept = []str.new()
     for p in paths {
@@ -253,7 +266,7 @@ fn check_unit(paths []str, decls []Node, interop InteropTable, mut embeds EmbedT
         return worse(v, Verdict.DoorError)
     }
     ro u = unit_of(kept, texts)
-    compile_unit(u, decls, interop, embeds, target_os)
+    compile_unit(u, decls, interop, embeds, target_os, emit: emit)
 }
 
 /// THE DOOR READS WHAT `embed("path")` NAMES (D412) -- the compiler reads nothing
@@ -452,17 +465,42 @@ fn project_root_of(dir str) Fs -> str {
     if top == "" { dir } else { top }
 }
 
-/// Read the declaration texts of a directory (`--std <dir>`): every *.nv,
-/// no recursion. THIS IS THE DOOR: filesystem walking lives here and the
-/// compiler is handed texts (architecture §1 — the compiler reads nothing
-/// itself). A missing or unreadable directory yields an empty list: then no
-/// method is known and every method call gets an honest subset refusal
-/// instead of a quiet guess.
-///
-/// `names` gets the FILE NAME of every text returned, in the same order: a
-/// contract in a std body novac instantiates prints the file it was written in
-/// (274.11 E.10 step 4c), and only this door knows it.
-fn read_decls(dir str, mut names []str, target_os str) Fs -> []str {
+/// D29 and D78: a file that declares its directory shares the bodies
+/// of its peers. An unowned script or a single-file module stands alone.
+fn sibling_paths(entry str, target str) Fs -> []str {
+    mut peers = []str.new()
+    if entry.ends_with("_test.nv") || !target_peer_active(entry, target) { return peers }
+    ro real = canon_text(entry) ?? ""
+    if real == "" { return peers }
+    ro dir = embed_dir_of(real)
+    ro text = match read(real.to_path()) {
+        Ok(bytes) => bytes.to_str() ?? ""
+        Err(_) => ""
+    }
+    if text == "" || !cfg_file_active(text, target) { return peers }
+    ro name = module_dotted(parse_decls([]str.of(text), target_os: target)[0])
+    if name == "" { return peers }
+    mut link = InteropTable.new()
+    describe_package(dir, link)
+    if !folder_member(dir, link, name, name) { return peers }
+    mut paths = []str.new()
+    ro texts = read_decls(dir, paths, target, recursive: false)
+    ro trees = parse_decls(texts, target_os: target)
+    for i in 0..paths.len() {
+        if !folder_member(dir, link, name, module_dotted(trees[i])) { continue }
+        // Resolve the entry once. Its real peer already represents any
+        // directory alias, and a symlink outside this directory is not a peer.
+        if (canon_text(paths[i]) ?? "") != paths[i] { continue }
+        // nova:allow W_MANUAL_SLICE_COPY -- peers need not be adjacent
+        peers.push(paths[i])
+    }
+    if entry_file(real, peers) < 0 { return []str.new() }
+    peers
+}
+
+/// Read active declaration texts in path order. Standard and explicit
+/// program roots recurse. A folder module never includes a child directory.
+fn read_decls(dir str, mut names []str, target_os str, recursive bool = true) Fs -> []str {
     mut out = []str.new()
     if dir == "" { return out }
     match read_dir(dir.to_path()) {
@@ -496,15 +534,8 @@ fn read_decls(dir str, mut names []str, target_os str) Fs -> []str {
             }
             for i in 0..entry_names.len() {
                 ro nm = entry_names[i]
-                // RECURSIVE since 2026-08-26, and the boundary decision is in
-                // the plan: novac reads the WHOLE std interface, because any
-                // narrower line is arbitrary and hand-maintained (today
-                // runtime/string, tomorrow collections/vec, the third one gets
-                // forgotten). The cost is measured, not assumed: the corpus
-                // batch pays 2.6s at the full interface after the parse-once
-                // fix -- and paid 17.5s before it, which is why the order of
-                // these two steps was the other way around.
                 if entry_dirs[i] {
+                    if !recursive { continue }
                     out.append(read_decls("${dir}/${nm}", names, target_os))
                     continue
                 } else {
@@ -739,19 +770,7 @@ fn run(a []str) -> int {
         // std interface novac READS instead of knowing by heart (П5); an
         // unreadable dir gives an empty table and honest subset refusals.
         ro std_dir = env("NOVA_STD_PATH") ?? "std/src"
-                // PARSED ONCE, not per file. The texts used to be re-parsed inside every
-        // `compile`, and with six declaration files that hid in the noise; the
-        // measurement that found it handed novac the whole std interface and the
-        // corpus batch went from 1308ms to 17548ms, thirteen times, while a
-        // single file only doubled. Sixty-one files times a hundred and
-        // eighty-four declarations is a quadratic nobody wrote down.
-        // THE PROJECT'S OWN INTERFACE, beside std (wave: sibling modules;
-        // plan 274.5 3-pred33/34). The same shape as NOVA_STD_PATH -- an env
-        // root read recursively -- and the same boundary reasoning: any
-        // narrower line is arbitrary. Unset = the old behaviour, so corpus
-        // smokes are untouched. The read file itself lands in the decls too:
-        // the registry's last-put-wins shadowing hands its names back to the
-        // file (measured before this wave, plan entry names the probe).
+        // Parse the standard declarations once for all files.
         mut decl_names = []str.new()
         mut decl_texts = read_decls(std_dir, decl_names, target_os)
         mut decls = parse_decls(decl_texts, target_os: target_os)
@@ -765,6 +784,7 @@ fn run(a []str) -> int {
         mut self_paths = []str.new()
         mut self_texts = []str.new()
         mut in_program = false
+        mut peers = []str.new()
         match env("NOVAC_SELF_PATH") {
             Some(self_dir) => {
                 // THE PROGRAM's modules are marked on the link surface: their
@@ -809,7 +829,13 @@ fn run(a []str) -> int {
                 decl_names.append(self_paths)
                 decl_texts.append(self_texts)
             }
-            None => {}
+            None => {
+                if files.len() == 1 {
+                    peers = sibling_paths(files[0], target_os)
+                } else {
+                    // Batch inputs define their own groups.
+                }
+            }
         }
         // Which file each declaration tree came from and its text, in the decls' order.
         interop.describe_decls(decl_names, decl_texts)
@@ -819,18 +845,14 @@ fn run(a []str) -> int {
         for i in 0..decl_texts.len() {
             embeds_of(decl_texts[i], decl_names[i], embed_dir_of(decl_names[i]), embeds)
         }
+        if peers.len() > 1 {
+            return check_unit(peers, decls, interop, embeds, target_os, emit: a[1] == "emit").code()
+        } else {
+            // Single-file and explicit-root paths below.
+        }
         if a[1] == "check" {
             mut worst = Verdict.Clean
-            // THE UNIT PATH IS BEHIND A SWITCH, and deliberately so. Handing
-            // a module in as one text changes what a batch MEANS, and the
-            // corpus runner and the differential both read this batch; turning
-            // it on by default would move their numbers in the same commit
-            // that introduces it, and nobody could then say which change did
-            // what. `NOVAC_UNIT=1` turns it on for the measurement; the
-            // default stays file by file until the numbers are taken.
-            //
-            // The same shape as `NOVAC_SELF_PATH` beside it: an env root,
-            // unset meaning the old behaviour.
+            // NOVAC_UNIT groups explicit batches by directory.
             ro unit_mode = env("NOVAC_UNIT") ?? ""
             if unit_mode == "" {
                 for path in files {
