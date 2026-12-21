@@ -103,7 +103,7 @@ static inline void nova_contract_fail(char* msg)
          * a recoverable Failure(msg). Without this it defaulted to
          * NOVA_THROW_USER and was indistinguishable from a normal throw. */
         _nova_land680->error_kind = NOVA_THROW_PANIC;
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     if (_nova_test_frame) {
         _nova_test_frame->fail_msg = msg_heap;  /* №679: копия одна на все ветки */

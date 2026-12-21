@@ -346,7 +346,7 @@ void nova_interrupt(nova_int value) {
             _nova_land680->error_msg = nova_str_of(
                  "__nova_interrupt__",  18
             );
-            longjmp(_nova_land680->jmp, 1);
+            nova_fail_jump(_nova_land680);
             /* unreachable */
         }
         /* No fail-frame either — should not happen (spawn-entry always
@@ -408,7 +408,7 @@ void nova_interrupt_ptr(void* value) {
             _nova_land680->error_msg = nova_str_of(
                  "__nova_interrupt__",  18
             );
-            longjmp(_nova_land680->jmp, 1);
+            nova_fail_jump(_nova_land680);
             /* unreachable */
         }
     }

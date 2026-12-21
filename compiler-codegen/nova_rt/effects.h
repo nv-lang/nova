@@ -224,6 +224,25 @@ static inline void nova_fail_pop(void) {
     }
 }
 
+/* #680: the jump half of `nova_fail_landing()`, which stays a pure lookup.
+ *
+ * `land` may lie further out than `_nova_fail_top` because the frames between
+ * run their own handler arm and are shielded. Their owners' epilogues are
+ * jumped over by the longjmp, so this is the only place that takes them off
+ * the chain -- and it must do so BEFORE the jump: here their storage is still
+ * live (the throw is a callee of theirs), so `nova_fail_pop()` reads real
+ * `pending_pins` and runs the real D517 rollback. Left on the chain, the
+ * landing frame's own `nova_fail_pop()` popped a dead frame instead and read
+ * those fields out of storage the throw had already reused.
+ *
+ * With nothing skipped this is the plain longjmp, as before. */
+static inline void nova_fail_jump(NovaFailFrame* land) {
+    while (_nova_fail_top && _nova_fail_top != land) {
+        nova_fail_pop();
+    }
+    longjmp(land->jmp, 1);
+}
+
 /* ──────────────────────────────────────────────────────────────────
  * Plan 173 Ф.4 #5 (D188/D190): STABLE error snapshot (type only —
  * storage moved per-fiber by Plan 201 trace-per-fiber, see combined
@@ -821,7 +840,7 @@ static inline void nova_throw_ex(nova_str msg, NovaErrorChain* suppressed) {
          * frame so it survives further rethrow-hops (nova_scope_exit ->
          * nova_rethrow_with_suppressed mirrors the frame). */
         _nova_land680->error_suppressed = suppressed;
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     /* No handler: abort. Plan 20 Ф.8 follow-up: flush stdout перед
      * abort'ом, чтобы defer cleanup print'ы (буферизованные) попали
@@ -860,7 +879,7 @@ static inline void nova_throw_cancel(nova_str msg) {
         _nova_land680->error_user_payload = NULL;
         _nova_land680->error_user_type_id = NOVA_TID_NONE;
         _nova_land680->error_suppressed = NULL;  /* D158 */
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     /* [221.1 №431] No handler = the addressee scope already unwound
      * (D75 no-op) — quietly retire this fiber instead of abort()ing the
@@ -882,7 +901,7 @@ static inline void nova_throw_cancel_reason(nova_str msg, void* reason_ptr) {
         _nova_land680->error_user_payload = NULL;
         _nova_land680->error_user_type_id = NOVA_TID_NONE;
         _nova_land680->error_suppressed = NULL;  /* D158 */
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     /* [221.1 №431] Same "addressee already gone" case as nova_throw_cancel
      * above — `reason_ptr` needs no special handling here: nobody is left
@@ -984,7 +1003,7 @@ static inline void nova_rethrow_with_suppressed(NovaFailFrame* frame) {
         _nova_land680->error_user_payload = frame->error_user_payload;
         _nova_land680->error_user_type_id = frame->error_user_type_id;
         _nova_land680->error_suppressed   = frame->error_suppressed;
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     /* No outer fail-frame — abort с dump (primary + chain). */
     fflush(stdout);
@@ -1447,7 +1466,7 @@ static inline void nova_assert_fail(char* msg)
          * classify the caught error as Panic(msg), not a recoverable
          * Failure(msg). */
         _nova_land680->error_kind = NOVA_THROW_PANIC;
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     if (_nova_test_frame) {
         /* №679: копия уже сделана выше — ОДНА на все ветки,
@@ -1641,7 +1660,7 @@ static inline void nv_panic_payload_ex(nova_str msg, void* boxed_payload,
             _nova_land680->error_reason_ptr = NULL;
             _nova_land680->error_suppressed = suppressed;
         }
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     if (_nova_test_frame) {
         /* Аллоцируем буфер, чтобы сообщение пережило stack frame caller'а.
@@ -2260,7 +2279,7 @@ static inline nova_unit nova_throw_typed_ex(nova_str msg_repr,
     /* Step 4: unwind. fail-frame уже заполнен наверху. */
     NovaFailFrame* _nova_land680 = nova_fail_landing();  /* #680 */
     if (_nova_land680) {
-        longjmp(_nova_land680->jmp, 1);
+        nova_fail_jump(_nova_land680);
     }
     /* No fail-frame at all — abort с diagnostic. */
     fflush(stdout);
