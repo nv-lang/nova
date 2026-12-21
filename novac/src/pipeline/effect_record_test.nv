@@ -35,3 +35,27 @@ test "D61, a direct call checks the same operation signature" {
     ro m = bad[0].message
     assert(m.contains("argument 1") && m.contains("`Other`") && m.contains("`Point`"), m)
 }
+
+test "D61: directly called and dynamically scoped operations carry record results across an interrupt" {
+    ro head = "type Tap effect { fn make() -> Boxed }\n"
+    ro intro = "fn main() Io {\n    ro h = effect Tap {\n        make() -> Boxed {\n"
+    ro arm = "            ro early = Boxed { hits: 17 }\n            interrupt early\n        }\n    }\n"
+    for mode in []str.of(" value", "") {
+        ro decl = "type Boxed${mode} { hits int }\n"
+        for expr in []str.of("h.make()", "with Tap = h { Tap.make() }") {
+            ro body = "    ro v = ${expr}\n    println(v.hits)\n}\n"
+            ro (ds, c) = compile_to_c("${head}${decl}${intro}${arm}${body}", std_decls())
+            assert(ds.len() == 0, messages(ds))
+            assert(c.contains("nova_interrupt_ptr(_novac_box"))
+        }
+    }
+}
+
+test "D87: a scalar interrupt cannot become a record" {
+    ro start = "type Geo effect { fn make() -> Spot }\ntype Spot value { x int }\nfn main() Io {\n"
+    ro handler = "    ro r = with Geo = effect Geo { make() -> Spot { interrupt 5 } } { Geo.make() }\n"
+    ro (ds, c) = compile_to_c("${start}${handler}    println(r.x)\n}\n", std_decls())
+    assert(ds.len() == 1, messages(ds))
+    assert(ds[0].message.contains("E_INTERRUPT_WITH_TYPE"), messages(ds))
+    assert(c == "")
+}

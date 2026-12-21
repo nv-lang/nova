@@ -79,7 +79,7 @@ fn Checker mut @type_with_value(st Node) -> () {
         return
     }
     if !@interrupt_abi(w) {
-        @report_with_gap([]Node.of(bk[last_branch_of(bk)]), "a value `with` supports integer types, strings and bool")
+        @report_with_gap([]Node.of(bk[last_branch_of(bk)]), "a value `with` supports integers, strings, bool and copyable records")
         return
     }
     if lambda {
@@ -101,7 +101,7 @@ fn Checker mut @type_with_value(st Node) -> () {
 /// of the normal return type declared by an operation (D61 sections 9-10).
 fn Checker mut @check_arm_interrupt(arm Node, w TyId) -> () {
     if !@interrupt_abi(w) {
-        @report_with_gap([]Node.of(arm), "an interrupt currently returns an integer, string or bool")
+        @report_with_gap([]Node.of(arm), "interrupt supports integers, strings, bool and copyable records")
         return
     }
     // THE ARM'S SHAPE: the block's LAST statement is its only `interrupt`,

@@ -586,7 +586,7 @@ fn Checker mut @report_if_misplaced_generics(kids []Node) -> () {
 
 /// Local operations carry scalars and copyable records in the parameter
 /// positions. Results also travel through the direct interrupt dispatcher,
-/// which currently has scalar and unit result slots.
+/// which boxes records before leaving the handler frame.
 fn Checker @native_effect(name str) -> bool {
     if !@owner_native && @chan.dedicated_rows.len() != 0 { return false }
     ro schema = match @ctx.effects.def_of(name) {
@@ -607,7 +607,7 @@ fn Checker @native_effect(name str) -> bool {
             if !@effect_param_carried(@ctx.effects.op_params[op.param_off + j]) { return false }
         }
         if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
-            !is_int_prim(@ctx.tys, op.ret_id) { return false }
+            !is_int_prim(@ctx.tys, op.ret_id) && !@effect_record(op.ret_id) { return false }
         if op.name == "ctx" || c_ident(op.name) != op.name { return false }
         if @ctx.interop.carries(effect_op_dispatcher_c(name, op.name)) { return false }
         for j in schema.op_off..i {

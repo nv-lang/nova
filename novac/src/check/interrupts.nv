@@ -22,9 +22,9 @@ fn Checker @handler_irt(t TyId) -> TyId {
     @ctx.tys.arg(t, 1)
 }
 
-/// Shapes that the dispatcher can carry in a frame or a boxed string.
+/// Shapes that the dispatcher can carry in a frame or a boxed string or record.
 fn Checker @interrupt_abi(t TyId) -> bool =>
-    t == @ctx.prims.bool_id || t == @ctx.prims.str_id || is_int_prim(@ctx.tys, t)
+    t == @ctx.prims.bool_id || t == @ctx.prims.str_id || is_int_prim(@ctx.tys, t) || @effect_record(t)
 
 /// A name, a copy of it and a factory call all carry the same application.
 fn Checker mut @stored_interrupt(h Node, w TyId) -> bool {
@@ -108,7 +108,7 @@ fn Checker mut @handler_interrupts(lit Node, expected TyId) -> TyId {
         return no_ty()
     }
     if !@interrupt_abi(inferred) {
-        @report_with_gap([]Node.of(exits[0]), "an interrupt currently returns an integer, string or bool")
+        @report_with_gap([]Node.of(exits[0]), "interrupt supports integers, strings, bool and copyable records")
         return no_ty()
     }
     inferred

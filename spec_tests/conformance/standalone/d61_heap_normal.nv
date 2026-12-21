@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 17
+// EXPECT_STDOUT 42
+module standalone.d61_heap_normal
+
+type Tap effect { fn make() -> Boxed }
+type Boxed { hits int }
+
+fn main() Io -> () {
+    ro h = effect Tap {
+        make() -> Boxed {
+            ro current = Boxed { hits: 17 }
+            current
+        }
+    }
+    ro v = with Tap = h { Tap.make() }
+    println(v.hits)
+    println(42)
+}

@@ -672,7 +672,13 @@ fn Checker mut @supervisor_exit(n Node) -> bool {
 fn Checker @effect_param_carried(t TyId) -> bool {
     if !is_ty(t) { return false }
     if is_scalar_prim(@ctx.tys, t) { return true }
-    if @ctx.tys.kind_of(t) != TypeKind.TkRecord { return false }
+    @effect_record(t)
+}
+
+/// Only records with a copyable representation can cross both a direct
+/// operation return and an interrupt that outlives the handler's frame.
+fn Checker @effect_record(t TyId) -> bool {
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkRecord { return false }
     ro i = decl_index_of_ty(@ctx, t)
     if i < 0 { return false }
     ro td = @ctx.types[i]

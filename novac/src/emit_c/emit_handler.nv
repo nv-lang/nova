@@ -506,6 +506,12 @@ fn Emitter mut @emit_operation_body(op EffectOpSig, ret str) -> () {
 /// D61 section 9. Normal completion and an interrupt both leave this call
 /// with its result. An operation invoked inside it still sees the installed
 /// handlers, since a direct call does not rebind the thread's effect slot.
+/// The interrupt's value is read from the slot its type was WRITTEN to
+/// (`interrupt_in_value_slot`, emit_flow.nv): the checker made the handler's
+/// interrupt type equal to the operation's result, so a record arrives as a
+/// heap copy behind `value_ptr`, never as the frame's integer. The push
+/// leaves that slot NULL (`nova_interrupt_push` zeroes nothing), so a value
+/// of another slot is never read through it.
 fn Emitter mut @emit_direct_operation(name str, vt str, op EffectOpSig, ret str) -> () {
     @body.append("static inline ${ret} ${effect_op_dispatcher_c(name, op.name, direct: true)}(${vt} *h")
     for j in 0..op.param_cnt {
@@ -515,14 +521,16 @@ fn Emitter mut @emit_direct_operation(name str, vt str, op EffectOpSig, ret str)
     @print_if_head(false)
     @body.append("!h || !h->${op.name}) { ${RT_DEATH_C}(")
     @body.append("nova_str_from_cstr(\"unhandled direct operation ${name}.${op.name}\")); return (${ret}){0}; }\n")
-    @body.append("    NovaInterruptFrame frame;\n    nova_interrupt_push(&frame);\n")
+    @body.append("    NovaInterruptFrame frame;\n    nova_interrupt_push(&frame);\n    frame.value_ptr = NULL;\n")
     @body.append("    _nova_current_handler_iframe = &frame;\n")
     @print_if_head(false)
     @body.append("setjmp(frame.jmp) != 0) {\n        nova_interrupt_pop();\n")
     if is_unit_ty(@ctx, op.ret_id) {
         @body.append("        return NOVA_UNIT;\n")
-    } else {
+    } else if interrupt_in_value_slot(@ctx, op.ret_id) {
         @body.append("        return (${ret})frame.value;\n")
+    } else {
+        @body.append("        return *(${ret}*)frame.value_ptr;\n")
     }
     @body.append("    }\n")
     @emit_operation_body(op, ret)

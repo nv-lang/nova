@@ -43,7 +43,7 @@ import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block,
 import ../lower.{HandlerSwap, CleanupCall, Local, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
-import ../sem.{c_type, effect_slot_c, effect_vtable_c, is_any_ty}
+import ../sem.{c_type, effect_slot_c, effect_vtable_c, is_any_ty, is_int_prim, c_is_pointer}
 import ../sem.{c_ident, c_name_of_program_type}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, TypeKind}
@@ -296,8 +296,15 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                     @body.append("    return ${RECV_C_NAME};\n")
                 } else if @cur_lit >= 0 && b.stmts.len() > 0 && b.stmts[b.stmts.len() - 1] is InterruptValue {
                     // If the runtime queues a cross-fiber interrupt, the
-                    // operation still returns through its declared C ABI.
-                    @body.append("    return 0;\n")
+                    // operation still returns through its declared C ABI: `0`
+                    // for a scalar or a pointer, an empty value of the C
+                    // struct for a record returned by value.
+                    ro zero = if interrupt_in_value_slot(@ctx, rt) || c_is_pointer(@ctx, rt) {
+                        "0"
+                    } else {
+                        "(${c_type(@ctx, rt)}){0}"
+                    }
+                    @body.append("    return ${zero};\n")
                 } else {
                     // The assignment to the return place already printed the return.
                 }
@@ -368,7 +375,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @body.append("    continue;\n")
                 return
             }
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:371", "emit: an unsealed block reached the printer")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:378", "emit: an unsealed block reached the printer")
         }
     }
 }
@@ -399,10 +406,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
 fn Emitter mut @print_block_stmts(f Fn, b BlockId, mut printed []bool) -> () {
     ro bi = raw_block(b)
     if bi < 0 || bi >= printed.len() {
-        ice_at("novac/src/emit_c/emit_flow.nv:402", "emit: an arm block outside the body's table")
+        ice_at("novac/src/emit_c/emit_flow.nv:409", "emit: an arm block outside the body's table")
     }
     if printed[bi] {
-        ice_at("novac/src/emit_c/emit_flow.nv:405", "emit: the walk entered a block twice (arm statements)")
+        ice_at("novac/src/emit_c/emit_flow.nv:412", "emit: the walk entered a block twice (arm statements)")
     }
     printed[bi] = true
     for s in f.blocks[bi].stmts {
@@ -467,24 +474,24 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
                 b = gt.then
             }
             Raise(_) | Return => ice_at(
-                "novac/src/emit_c/emit_flow.nv:469",
+                "novac/src/emit_c/emit_flow.nv:476",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:472",
+                "novac/src/emit_c/emit_flow.nv:479",
                 "emit: a tested arm whose block gotos instead of branching")
             Loop(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:475",
+                "novac/src/emit_c/emit_flow.nv:482",
                 "emit: a tested arm whose block heads a loop instead of branching")
             Switch(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:478",
+                "novac/src/emit_c/emit_flow.nv:485",
                 "emit: a tested arm whose block switches instead of branching")
             Break => ice_at(
-                "novac/src/emit_c/emit_flow.nv:481",
+                "novac/src/emit_c/emit_flow.nv:488",
                 "emit: a tested arm whose block breaks instead of branching")
             Continue => ice_at(
-                "novac/src/emit_c/emit_flow.nv:484",
+                "novac/src/emit_c/emit_flow.nv:491",
                 "emit: a tested arm whose block continues instead of branching")
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:487", "emit: a tested arm whose block was never sealed")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:494", "emit: a tested arm whose block was never sealed")
         }
     }
     @print_chain(f, b, last_join, false, printed)
@@ -529,13 +536,16 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         Landed(f, dest) => @emit_landed(f, dest)
         InterruptValue(v) => {
             ro value = @lo.ir.decl_of(v)
-            if value.ty == @ctx.prims.str_id {
-                // A pointer into the interrupted handler frame would dangle.
-                @body.append("    nova_str *_novac_box${value.name} = (nova_str*)nova_alloc(sizeof(nova_str));\n")
+            if interrupt_in_value_slot(@ctx, value.ty) {
+                @body.append("    nova_interrupt((nova_int)(${value.name}));\n")
+            } else {
+                // A COPY on the heap (D61 section 6): the handler frame the
+                // value was built in is gone after the longjmp, so its address
+                // would dangle, and an aggregate has no integer spelling.
+                ro ct = c_type(@ctx, value.ty)
+                @body.append("    ${ct} *_novac_box${value.name} = (${ct}*)nova_alloc(sizeof(${ct}));\n")
                 @body.append("    *_novac_box${value.name} = ${value.name};\n")
                 @body.append("    nova_interrupt_ptr(_novac_box${value.name});\n")
-            } else {
-                @body.append("    nova_interrupt((nova_int)(${value.name}));\n")
             }
         }
         ScopeOpen(q) => @emit_scope_open(q)
@@ -735,18 +745,33 @@ fn Emitter mut @emit_caught(f int) -> () {
     @body.append("    nova_scope_exit(&_novac_wff${f}, NOVA_SCOPE_EXIT_CATCH);\n")
 }
 
-/// The interrupt landing of a VALUE `with` (D61 section 10): the frame's
-/// `value` slot -- where the runtime put the arm's `interrupt` operand -- read
-/// into the construct's temporary. An integer or a `bool` rides in the frame's
-/// integer slot, the two types the checker let through; printed in the else
+/// Does an interrupt value of type `t` ride in a frame's INTEGER slot --
+/// `()`, `int` of any width, `bool`? Everything else the checker admits (a
+/// `str`, a record by value or as an object) travels as a HEAP COPY through
+/// `value_ptr` (D61 section 6, D87). The writer (`InterruptValue`) and every
+/// reader (`@emit_landed`, the direct dispatcher) ask this one door, so the
+/// slot a value is put in is the slot it is read from. The runtime zeroes
+/// neither slot of a with-block frame (effects.h `nova_interrupt_push`): the
+/// push empties the pointer slot, so a wrong-slot read is a null one, never
+/// stack garbage -- the checker admits no such program (D87).
+fn interrupt_in_value_slot(ctx Ctx, t TyId) -> bool =>
+    is_unit_ty(ctx, t) || t == ctx.prims.bool_id || is_int_prim(ctx.tys, t)
+
+/// The interrupt landing of a VALUE `with` (D61 section 10): the frame's slot
+/// where the runtime put the arm's `interrupt` operand, read into the
+/// construct's temporary. An integer or a `bool` rides in the integer slot; a
+/// string or a record in the pointer slot, as a heap copy. Printed in the else
 /// branch of the frame's test, so the normal path never runs it.
 fn Emitter mut @emit_landed(frame int, dest Local) -> () {
     ro d = @lo.ir.decl_of(dest)
-    if d.ty == @ctx.prims.str_id {
+    ro ct = c_type(@ctx, d.ty)
+    if interrupt_in_value_slot(@ctx, d.ty) {
+        @body.append("    ${d.name} = (${ct})_novac_f${frame}.value;\n")
+    } else if d.ty == @ctx.prims.str_id {
         @body.append("    ${d.name} = *(nova_str*)_novac_f${frame}.value_ptr;\n")
-        return
+    } else {
+        @body.append("    ${d.name} = *(${ct}*)_novac_f${frame}.value_ptr;\n")
     }
-    @body.append("    ${d.name} = (${c_type(@ctx, d.ty)})_novac_f${frame}.value;\n")
 }
 
 /// The `with`'s interrupt frame, declared and pushed (the runtime's frame
@@ -754,6 +779,8 @@ fn Emitter mut @emit_landed(frame int, dest Local) -> () {
 fn Emitter mut @emit_push_frame(f int, swaps []HandlerSwap) -> () {
     @body.append("    NovaInterruptFrame _novac_f${f};\n")
     @body.append("    nova_interrupt_push(&_novac_f${f});\n")
+    // The pointer slot starts empty: a reader of it tests NULL, never garbage.
+    @body.append("    _novac_f${f}.value_ptr = NULL;\n")
     // A transfer to an outer owner bypasses the normal restore statements.
     // nova_interrupt_leave calls this frame's restorer before unwinding past it.
     // Save values, never thread-local slot addresses. The callback looks each
