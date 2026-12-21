@@ -537,6 +537,26 @@ impl<'a> Mark<'a> {
         true
     }
 
+    // #2637: when the probe lacks a type for factory().method(x), a
+    // free function of the same name cannot establish that method's result.
+    // Require agreement on the factory result and inspect only its methods.
+    fn factory_method_is_unit(&self, obj: &Expr, name: &str) -> Option<bool> {
+        let ExprKind::Call { func, .. } = &obj.kind else { return None };
+        let ExprKind::Ident(factory) = &func.unwrap_turbofish().kind else { return None };
+        let mut factories = self.info.fns.iter().filter(|f| {
+            f.owner.is_none() && &f.name == factory
+        });
+        let owner = factories.next()?.ret.as_ref()?;
+        if !factories.all(|f| f.ret.as_ref() == Some(owner)) { return None }
+        let mut methods = self.info.fns.iter().filter(|f| {
+            f.owner.as_ref() == Some(owner) && !f.static_ && f.name == name.trim_start_matches('@')
+        }).peekable();
+        methods.peek()?;
+        Some(methods.all(|f| {
+            f.return_type.as_ref().is_none_or(|t| matches!(t.strip_modifiers(), TypeRef::Unit(_)))
+        }))
+    }
+
     /// The checker's type channels do not cover every expression in
     /// statement position (a record literal with no expected type, a call
     /// with a trailing block). For those the shape decides: a call whose
@@ -560,7 +580,12 @@ impl<'a> Mark<'a> {
             ExprKind::Path(p) if p.len() == 1 => (p[0].clone(), None),
             ExprKind::Ident(n) => (n.clone(), None),
             // A static call through a type name; an instance call has no owner.
-            ExprKind::Member { obj, name } => (name.clone(), type_of(obj)),
+            ExprKind::Member { obj, name } => {
+                if let Some(unit) = self.factory_method_is_unit(obj, name) {
+                    return unit;
+                }
+                (name.clone(), type_of(obj))
+            }
             _ => return false,
         };
         let name = name.trim_start_matches('@').to_string();
