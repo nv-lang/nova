@@ -1720,12 +1720,11 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         Ok((_, ls, _, _)) => ls.clone(),
         Err(_) => vec![],
     };
-    // [M-runner-testless-units-main-impl]: true когда codegen succeeded И
-    // module имеет ≥1 test-блок или явный `fn main()`. `false` на Err (не
-    // используется в этом случае — codegen-error path возвращает раньше).
-    let has_runnable_entry: bool = match &codegen_result {
+    // [M-runner-testless-units-main-impl]: classify the merged module.
+    // A codegen error is reported before the entry is used.
+    let entry = match &codegen_result {
         Ok((_, _, entry, _)) => *entry,
-        Err(_) => false,
+        Err(_) => TestEntry::Missing,
     };
     // Plan 209 Ф.2: which shape codegen produced (Single = default/pre-209
     // path, Split = multi-TU). Extracted here (borrow) — `codegen_result` is
@@ -1910,7 +1909,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // упадёт `undefined symbol: nova_fn_main_impl` (см. emit_main_wrapper).
     // SKIP здесь — самая дешёвая точка обрыва: НЕ создаём tmp subdir, НЕ
     // компилируем/линкуем C, НЕ запускаем exe.
-    if !has_runnable_entry {
+    if entry == TestEntry::Missing {
         return Outcome::Skipped {
             reason: SkipReason::NoEntryPoint,
             elapsed: start.elapsed(),
@@ -2235,6 +2234,20 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // is single-shot (consumed by `spawn`), so each attempt rebuilds it.
     const RUN_LOCK_RETRIES: u32 = 5;
     const RUN_LOCK_DELAY_MS: u64 = 200;
+    // #2627: tests own the first process. A standalone fixture with explicit
+    // program expectations still exercises main, in a fresh process. A failed
+    // test must never satisfy an expected panic or exit code from the program.
+    let also_program = entry == TestEntry::Mixed
+        && expect.iter().any(|m| {
+            matches!(
+                m,
+                ExpectMarker::RuntimePanic(_)
+                    | ExpectMarker::ExitCode(_)
+                    | ExpectMarker::Stdout(_)
+                    | ExpectMarker::Stderr(_)
+            )
+        });
+    let mut running_program = false;
     let mut run_attempt = 0u32;
     let run_captured = loop {
         let mut run_cmd = Command::new(&exe_file);
@@ -2261,7 +2274,30 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         for (key, val) in &env_vars {
             run_cmd.env(key, val);
         }
+        if entry == TestEntry::Mixed {
+            let selector = crate::codegen::CEmitter::TEST_PROGRAM_ENTRY;
+            if running_program {
+                run_cmd.env(selector, "1");
+            } else {
+                run_cmd.env_remove(selector);
+            }
+        }
         match run_with_timeout(run_cmd, effective_timeout) {
+            Ok(o) if also_program && !running_program => {
+                let Some(status) = o.status else {
+                    return Outcome::Timeout { elapsed: start.elapsed() };
+                };
+                if !status.success() {
+                    let detail = format!("{}\n{}", bytes_to_string(&o.stdout), bytes_to_string(&o.stderr));
+                    return Outcome::Fail {
+                        stage: Stage::Run { error: format!("test blocks ({status}): {}", detail.trim()) },
+                        elapsed: start.elapsed(),
+                    };
+                }
+                running_program = true;
+                run_attempt = 0;
+                continue;
+            }
             Ok(o) => break o,
             Err(e) => {
                 if is_transient_exec_lock_error(&e) && run_attempt < RUN_LOCK_RETRIES {
@@ -3030,6 +3066,14 @@ pub fn multi_tu_capable(tc: &Toolchain) -> bool {
     !matches!(tc, Toolchain::Msvc { .. })
 }
 
+/// Entries in the resolved module, including test-only sibling files.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TestEntry {
+    Missing,
+    Single,
+    Mixed,
+}
+
 /// Plan 209 Ф.2: which shape `codegen_to_c` produced.
 ///
 /// `Single` — the existing/default behavior, UNCHANGED: a single `.c`
@@ -3076,7 +3120,7 @@ fn codegen_to_c(
     // Plan 260 measure 8: can the selected C toolchain compile several
     // units? `false` keeps this CU as one `.c` even with multi-TU on.
     multi_tu_capable: bool,
-) -> Result<(Vec<String>, Vec<String>, bool, CodegenArtifact), String> {
+) -> Result<(Vec<String>, Vec<String>, TestEntry, CodegenArtifact), String> {
     // Plan 57.D.1: PerfTimer wraps вокруг каждого pass. Markers эмитятся
     // если NOVA_PERF_TIMER=1, accumulated если NOVA_PERF_TIMER_AGGREGATE=1.
     let (mut module, parser_warnings) = {
@@ -3385,15 +3429,20 @@ fn codegen_to_c(
     // Checked on `module` (not raw `src`) so folder-module CUs whose tests
     // live in a peer file (not the alphabetically-first entry) are still
     // detected correctly.
-    let has_runnable_entry = module.items.iter().any(|it| match it {
-        ast::Item::Test(_) => true,
-        ast::Item::Fn(f) => f.name == "main",
-        _ => false,
-    });
+    let tests = module.items.iter().any(|it| matches!(it, ast::Item::Test(_)));
+    let main = module.items.iter().any(|it| matches!(it, ast::Item::Fn(f) if f.name == "main"));
+    let entry = match (tests, main) {
+        (true, true) => TestEntry::Mixed,
+        (false, false) => TestEntry::Missing,
+        _ => TestEntry::Single,
+    };
 
     let (emit_output, warnings) = {
         let _t = crate::perf_timer::PerfTimer::new("codegen");
         let mut emitter = CEmitter::new();
+        if entry == TestEntry::Mixed {
+            emitter.set_mixed_test_entry();
+        }
         emitter.set_multi_tu_enabled(crate::codegen::multi_tu_requested(
             multi_tu_capable,
             std::env::var("NOVA_MULTI_TU").ok().as_deref(),
@@ -3475,7 +3524,7 @@ fn codegen_to_c(
             CodegenArtifact::Split { common_h, parts }
         }
     };
-    Ok((warnings, lint_warnings, has_runnable_entry, artifact))
+    Ok((warnings, lint_warnings, entry, artifact))
 }
 
 // ---------- test-all: walk + summary ----------

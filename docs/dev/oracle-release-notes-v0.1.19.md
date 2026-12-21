@@ -158,6 +158,12 @@ target you ship. The migration script only rewrites predicates.
 
 ### Test scripts
 
+When a module contains both `fn main` and test blocks, `nova test` now
+runs the tests even if they live in a separate file in the same module.
+Previously a successful `main` could hide failing tests. If a fixture
+also specifies program output, exit status or a runtime panic, the runner
+starts `main` in a separate process after the tests pass.
+
 `nova test` rejects `--include-slow` and `--slow-only`. Use `--slow` to
 include slow tests in the selected categories. Use `--full` for all
 categories including slow tests. To run only slow tests, narrow the input

@@ -2488,6 +2488,8 @@ pub struct CEmitter {
     /// обычного main или test runner. test items в этом режиме игнорируются.
     /// Активируется set_bench_mode(true) из nova-cli `nova bench`.
     bench_mode: bool,
+    /// Only the test driver selects both entry points for a mixed module (#2627).
+    mixed_test_entry: bool,
 
     /// Plan 61 Ф.1: TypeId registry. `type-name-mangled` → `NovaTypeId`.
     /// Populated по мере встречи user-types в throw/handler-arm/any-cast
@@ -3429,6 +3431,7 @@ impl CEmitter {
             cancel_token_t_map: HashMap::new(),
             emitted_cancel_converters: HashSet::new(),
             bench_mode: false,
+            mixed_test_entry: false,
             /* Plan 61 Ф.1: TypeId registry; starts at USER_BASE = 17
              * (1..16 reserved для primitives). */
             type_id_registry: HashMap::new(),
@@ -3729,6 +3732,14 @@ impl CEmitter {
     /// emit_main_wrapper будет генерить bench main вместо test/main.
     pub fn set_bench_mode(&mut self, enable: bool) {
         self.bench_mode = enable;
+    }
+
+    /// Internal process selector. The driver clears it for tests, even when
+    /// inherited or supplied by a fixture. An ordinary build has no selector.
+    pub(crate) const TEST_PROGRAM_ENTRY: &'static str = "NOVA_INTERNAL_TEST_PROGRAM_ENTRY";
+
+    pub(crate) fn set_mixed_test_entry(&mut self) {
+        self.mixed_test_entry = true;
     }
 
     /// Plan 48 Ф.7.6: CLI override for the monomorphization-worklist drain
@@ -31966,7 +31977,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.line("}");
             self.line("");
         } else
-        if !tests.is_empty() && !has_main {
+        if !tests.is_empty() && (!has_main || self.mixed_test_entry) {
             // [8a-fix] Plan 198 defect #8a: each test used to get a
             // `{ NovaTestFrame _tf; NovaFailFrame _tf_fail; ... }` scope
             // INLINED straight into one giant nova_fn_main_impl. `_tf`'s
@@ -32143,7 +32154,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line("}");
                 self.line("");
             }
-            self.line(&format!("{}nova_unit nova_fn_main_impl(void) {{", self.top_level_storage()));
+            let suite = if self.mixed_test_entry { "nova_run_test_blocks" } else { "nova_fn_main_impl" };
+            self.line(&format!("{}nova_unit {suite}(void) {{", self.top_level_storage()));
             self.indent += 1;
             self.line(&format!("int _nova_tests_total = {};", tests.len()));
             self.line("int _nova_tests_failed = 0;");
@@ -32261,7 +32273,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("nova_fail_push(&_ff);");
         self.line("if (setjmp(_ff.jmp) == 0) {");
         self.indent += 1;
-        self.line("nova_fn_main_impl();");
+        if self.mixed_test_entry {
+            self.line(&format!("if (getenv(\"{}\") != NULL) nova_fn_main_impl(); else nova_run_test_blocks();", Self::TEST_PROGRAM_ENTRY));
+        } else {
+            self.line("nova_fn_main_impl();");
+        }
         self.line("nova_fail_pop();");
         self.indent -= 1;
         self.line("} else {");

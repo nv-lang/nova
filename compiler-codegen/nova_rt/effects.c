@@ -709,7 +709,10 @@ int nova_forbid_blocked(const char* effect_name) {
 }
 
 void nova_forbid_fail(const char* effect_name) {
-    char buf[160];
-    snprintf(buf, sizeof(buf), "effect %s is forbidden in current scope (D63 `forbid`)", effect_name);
+    /* The landing frame reads the borrowed string after longjmp. */
+    static const char format[] = "effect %s is forbidden in current scope (D63 `forbid`)";
+    const size_t capacity = sizeof(format) - 2 + strlen(effect_name);
+    char* buf = (char*)nova_alloc(capacity);
+    snprintf(buf, capacity, format, effect_name);
     nv_panic(nova_str_from_cstr(buf));
 }
