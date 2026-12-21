@@ -20782,6 +20782,22 @@ impl<'a> TypeCheckCtx<'a> {
             )
         {
             if let Some(set_name) = self.blanket_set_bound_violation(rt, method_name) {
+                // D514 can already resolve a bounded receiver in the generic
+                // satisfaction pass. This fallback only diagnoses unresolved
+                // sites. Keep distinct bounds and nested call sites separate.
+                let prefix = format!(
+                    "[E_TYPE_NOT_IN_SET] type `{type_name}` is not a member of type-set `{set_name}`"
+                );
+                // Bounds use the entire call, while this pass receives func.span.
+                // Chained methods share a start, so also match the method name.
+                let owner = format!(" on `{method_name}`).");
+                if errors.iter().any(|d| {
+                    d.span.file_id == span.file_id && d.span.start == span.start
+                        && d.span.end >= span.end && d.message.starts_with(&prefix)
+                        && d.message.contains(&owner)
+                }) {
+                    return;
+                }
                 errors.push(Diagnostic::new(
                     format!(
                         "[E_TYPE_NOT_IN_SET] type `{}` is not a member of type-set `{}` — \
