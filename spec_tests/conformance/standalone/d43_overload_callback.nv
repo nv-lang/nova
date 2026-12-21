@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.d43_overload_callback
+
+type Plain { value int }
+type Rows[T] { item T }
+
+fn choose(x Plain, make fn() -> int) -> int => x.value + make()
+fn[T] choose(x Rows[T], apply fn(T) -> int) -> int => apply(x.item)
+fn rows43() -> Rows[int] => { item: 7 }
+
+fn plain43() -> Plain => { value: 40 }
+fn main() Io -> () {
+    println(choose(plain43()) { 2 })
+}
