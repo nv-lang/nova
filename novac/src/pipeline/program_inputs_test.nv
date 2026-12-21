@@ -133,3 +133,18 @@ test "D78 rev-6 validates nested entries even without imports" {
         }
     }
 }
+
+test "D29 direct package entry follows both relative prefixes without a nested source root" {
+    mut link = InteropTable.new()
+    link.package_name = "desk"
+    link.package_root = "desk/src"
+    ro inputs = []str.of("module desk.app\nimport ../lib.{answer}\n",
+                         "module desk.app\nimport ./detail.{item}\n",
+                         "module desk.app\nimport std.fs.{read}\n")
+    ro trees = parse_decls(inputs)
+    for i in 0..inputs.len() {
+        mut errors = []Diagnostic.new()
+        assert(inspect_input(trees[i], link, "desk/src/app/main.nv", inputs[i], errors) == (i < 2))
+        assert(errors.len() == 0, messages(errors))
+    }
+}
