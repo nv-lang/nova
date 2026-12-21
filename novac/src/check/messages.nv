@@ -535,7 +535,7 @@ const RANGE_MSG = "outside the subset: a range is a `for` head here, not a value
 /// a shared path is POORER than the cases it absorbed -- and the repair is
 /// not a second text beside the first but a question the door can ask:
 /// WHERE does this range stand.
-const SLICE_MSG = "outside the subset: a slice `x[lo..hi]` is read but not compiled yet (E2-b)"
+const SLICE_MSG = "outside the subset: cannot resolve this slice: expected a typed receiver and a half-open range (E2-b)"
 
 /// A newtype over a number mixed with another newtype or with a value of its
 /// representation (check/operators.nv) -- D52's amendment of 2026-09-04, rule 3:

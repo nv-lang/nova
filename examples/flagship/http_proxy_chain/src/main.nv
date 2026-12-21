@@ -107,7 +107,7 @@ fn main() Net Os Time Upstream Io -> () {
                         // binding comes from the match arm and moves straight
                         // into `spawn consume` — an OUTER `consume conn = …`
                         // plus a bare `spawn` gives `E_LINEAR_CAPTURE_IN_FIBER`.
-                        Ok(consume conn) => spawn consume conn { handle_client(conn) }
+                        Ok(consume conn) => { spawn consume conn { handle_client(conn) } }
                         // Plan 249 Ф.2 policy: log and keep serving. One failed
                         // accept (transient EMFILE, a client that vanished during
                         // the handshake) must not take the whole bridge down —
