@@ -17,7 +17,7 @@ pub(super) const VIEW_READ: &str = "unguarded_view_read";
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum Storage {
     StringBytes,
-    FreshRecord,
+    FreshRecord(Option<Span>),
     FreshBuffer,
 }
 
@@ -33,7 +33,7 @@ impl Edge {
             && matches!(
                 (self.proof, tag.reason),
                 (Some(Storage::StringBytes), VIEW_READ)
-                    | (Some(Storage::FreshRecord | Storage::FreshBuffer), "unguarded_mutation")
+                    | (Some(Storage::FreshRecord(_) | Storage::FreshBuffer), "unguarded_mutation")
             )
     }
 }
@@ -61,7 +61,11 @@ impl Results {
                 }
             })
             .filter(|kind| match kind {
-                Storage::FreshRecord => slot_setter(method),
+                Storage::FreshRecord(origin) => slot_setter(method) || origin.is_some_and(|source| {
+                    library.push_fields.get(&method.span).is_some_and(|field| {
+                        library.fresh_buffers.get(&source).is_some_and(|fields| fields.contains(field))
+                    })
+                }),
                 Storage::FreshBuffer => buffer_update(method, module),
                 Storage::StringBytes => true,
             });
@@ -69,12 +73,18 @@ impl Results {
             if proof == Some(Storage::StringBytes) && std_copy(module, method).is_some() {
                 self.0.insert(id, Storage::FreshBuffer);
             } else if library.records.contains(&method.span) {
-                self.0.insert(id, Storage::FreshRecord);
+                self.0.insert(id, Storage::FreshRecord(Some(method.span)));
             } else if string_view(method, module) {
                 self.0.insert(id, Storage::StringBytes);
             } else if method.returns_receiver {
-                if let Some(kind @ (Storage::FreshRecord | Storage::FreshBuffer)) = proof {
-                    self.0.insert(id, kind);
+                if let Some(kind @ (Storage::FreshRecord(_) | Storage::FreshBuffer)) = proof {
+                    // A setter can replace a fresh buffer with an alias.
+                    let next = if matches!(kind, Storage::FreshRecord(_)) && slot_setter(method) {
+                        Storage::FreshRecord(None)
+                    } else {
+                        kind
+                    };
+                    self.0.insert(id, next);
                 }
             }
         }
@@ -91,6 +101,8 @@ pub(super) struct Library<'a> {
     resolved: &'a HashMap<ExprId, Span>,
     allocators: [Option<Span>; 2],
     records: HashSet<Span>,
+    fresh_buffers: HashMap<Span, HashSet<String>>,
+    push_fields: HashMap<Span, String>,
 }
 
 impl<'a> Library<'a> {
@@ -116,7 +128,27 @@ impl<'a> Library<'a> {
                 seen[count] = true;
             }
         }
-        Self { module, resolved, allocators, records: record_factories(functions, resolved) }
+        let records = record_factories(functions, resolved);
+        let mut fresh_buffers = HashMap::new();
+        let mut push_fields = HashMap::new();
+        for fd in functions.values() {
+            if records.contains(&fd.span) {
+                if let FnBody::Expr(Expr { kind: ExprKind::RecordLit { fields, .. }, .. }) = &fd.body {
+                    for field in fields {
+                        if matches!(field.value.as_ref().map(|v| &v.kind), Some(ExprKind::ArrayLit(v)) if v.is_empty()) {
+                            fresh_buffers.entry(fd.span).or_insert_with(HashSet::new).insert(field.name.clone());
+                        }
+                    }
+                }
+            }
+            if let Some((site, field)) = direct_push(fd) {
+                let target = resolved.get(&site).and_then(|span| functions.get(span));
+                if target.is_some_and(|push| buffer_update(push, module)) {
+                    push_fields.insert(fd.span, field.to_owned());
+                }
+            }
+        }
+        Self { module, resolved, allocators, records, fresh_buffers, push_fields }
     }
 
     fn allocated(&self, source: Producer) -> bool {
@@ -323,4 +355,27 @@ fn slot_setter(method: &FnDecl) -> bool {
         matches!(&target.kind, ExprKind::Member { obj, .. } if matches!(obj.kind, ExprKind::SelfAccess))
             && matches!(&value.kind, ExprKind::Ident(n) if method.params.iter().any(|p| p.name == *n))
     })
+}
+
+// Only a single resolved vector operation on a direct field can inherit
+// evidence for the fresh buffer. No user callbacks or nested projections.
+fn direct_push(fd: &FnDecl) -> Option<(ExprId, &str)> {
+    let recv = fd.receiver.as_ref()?;
+    if !recv.mutable || recv.kind != ReceiverKind::Instance {
+        return None;
+    }
+    let FnBody::Block(block) = &fd.body else { return None };
+    let e = match (block.stmts.as_slice(), block.trailing.as_deref()) {
+        ([Stmt::Expr(e)], None) | ([], Some(e)) => e,
+        _ => return None,
+    };
+    let ExprKind::Call { func, args, trailing: None } = &e.kind else { return None };
+    let ExprKind::Member { obj, name } = &func.kind else { return None };
+    if name != "push" || args.len() != 1
+        || !matches!(&args[0], CallArg::Item(v) if matches!(&v.kind, ExprKind::Ident(n) if fd.params.iter().any(|p| p.name == *n)))
+    {
+        return None;
+    }
+    let ExprKind::Member { obj: base, name: field } = &obj.kind else { return None };
+    matches!(base.kind, ExprKind::SelfAccess).then_some((e.id, field))
 }
