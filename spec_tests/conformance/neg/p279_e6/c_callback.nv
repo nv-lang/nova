@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR [E_CALLBACK_THROWS_OVER_C_ABI]
+module p279_e6.c_callback
+
+fn ui_callback(x i64) MainThread -> i64 => x
+
+fn main() -> () {
+    // nova:expect E_CALLBACK_THROWS_OVER_C_ABI -- registration does not establish the C caller's thread
+    ro _cb = ui_callback as *extern "C" fn(i64) -> i64
+}
