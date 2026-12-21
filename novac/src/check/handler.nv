@@ -685,17 +685,19 @@ fn Checker @effect_record(t TyId) -> bool {
     !td.must_consume && !td.copy_pinned
 }
 
-/// A program Result has a pointer ABI, but its payload still carries the
-/// ownership of both alternatives. Do not copy a pinned or owned payload
-/// through the dispatcher. D133 follows generic arguments transitively.
+/// A dispatcher transfers the Result pointer once. D133 follows both
+/// alternatives at the call site. A pinned non-owner still has no move
+/// contract. Nested owners need their own projection analysis.
 fn Checker @effect_result(t TyId) -> bool {
     if !program_result(@ctx, t) { return false }
-    if @is_owned_kind(@consume_kinds, t) { return false }
     for i in 0..@ctx.tys.arg_count(t) {
         ro part = @ctx.tys.arg(t, i)
         ro payload = option_payload(@ctx, part)
         ro d = decl_index_of_ty(@ctx, if is_ty(payload) { payload } else { part })
-        if d >= 0 && @ctx.types[d].copy_pinned { return false }
+        if d < 0 { continue }
+        ro td = @ctx.types[d]
+        if td.must_consume && !is_ty(payload) { continue }
+        if td.copy_pinned || @is_owned_kind(@consume_kinds, part) { return false }
     }
     true
 }

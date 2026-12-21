@@ -79,3 +79,23 @@ test "D61 local operation carries a string across a direct interrupt" {
     assert(ds.len() == 0, messages(ds))
     assert(c.contains("nova_interrupt_ptr("))
 }
+
+test "D61 and D133 transfer an owned operation result and reject its loss after forwarding" {
+    ro item = "type FailureCode consume { code int }\nfn FailureCode consume @close() -> () { consume @ }\n"
+    ro head = "type LookupProbe effect { fn get(n int) -> Result[int, FailureCode] }\n"
+    ro pass = "fn forward(consume r Result[int, FailureCode]) -> Result[int, FailureCode] => r\n"
+    ro open_run = "fn run() LookupProbe -> () {\n"
+    ro main_body = "fn main() {\n with LookupProbe = effect LookupProbe {\n"
+    ro op = " get(n int) -> Result[int, FailureCode] => Err(FailureCode { code: n })\n"
+    ro end = "}\n${main_body}${op} } { run() }\n}\n"
+    ro call = "forward(LookupProbe.get(42))"
+    ro start = "${item}${head}${pass}${open_run}"
+    ro arms = "Ok(n) => println(n)\n Err(consume p) => p.close()"
+    ro (ds, c) = compile_to_c("${start} match ${call} {\n ${arms}\n }\n${end}", applied_sum_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c != "")
+    ro (bad, out) = compile_to_c("${start} ${call}\n${end}", applied_sum_decls())
+    assert(bad.len() == 1, messages(bad))
+    assert(bad[0].message.contains("dropped statement"), messages(bad))
+    assert(out == "")
+}

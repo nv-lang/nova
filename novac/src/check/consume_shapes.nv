@@ -27,6 +27,7 @@ import ../lex.{TokenKind}
 import ../sem.{branch_children, leaf_text, file_decls, ty_source_name, binder_text}
 import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow, FieldRow, pattern_mode_word}
 import ../sem.{decl_index_of_ty, first_ident_of}
+import ../sem.{CalleeTarget, subst_type}
 import ../sem.{FnRow, ParamMode, decl_fn_row, raw_row, no_row}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{TypeKind, CLEANUP_METHOD, SCOPE_OUTCOME_TYPE}
@@ -605,4 +606,18 @@ fn Checker mut @note_cleanup_call(site Node, binder Node, name str, row FnRow, c
         // The ordinary cleanup root in mono already reaches this row.
     }
     @chan.record_cleanup(site.id_of(), binder.id_of(), name, row, cond)
+}
+
+/// A discarded call may only record a selected row. Its ownership still
+/// follows the instantiated result, even if no consumer requested its type.
+fn Checker @flow_value_type(e Node, t TyId) -> TyId {
+    if is_ty(t) || e.kind_of() != NodeKind.Call || !@chan.has_callee(e.id_of()) { return t }
+    match @chan.callee_of(e.id_of()).target {
+        CalleeFn(r) => {
+            ro ret = @ctx.fns.rows[raw_row(r)].ret_id
+            if !is_ty(ret) { return t }
+            subst_type(@ctx, ret, @chan.callee_subst_of(e.id_of()))
+        }
+        CalleeLocal(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) => t
+    }
 }

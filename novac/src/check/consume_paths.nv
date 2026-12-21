@@ -415,10 +415,10 @@ fn Checker mut @flow_arm_body(b Node, moved bool, mut fl ConsumeFlow) -> () {
 
 /// A nested block in straight-line code (a bare one, or the block of an `unsafe { }`,
 /// `unsafe_block_of`): a scope of its own -- what it binds must be consumed by its end.
-fn Checker mut @flow_scope_block(b Node, mut fl ConsumeFlow) -> () {
+fn Checker mut @flow_scope_block(b Node, mut fl ConsumeFlow, carried bool = false) -> () {
     ro mark = fl.owned_ty.len()
     fl.nest += 1
-    @flow_block(b, fl, false)
+    @flow_block(b, fl, carried)
     fl.nest -= 1
     if fl.stopped { return }
     if !fl.dead {
@@ -618,4 +618,13 @@ fn flow_drop_from(mut fl ConsumeFlow, mark int) -> () {
         if is_frow(fl.paths[i].field) { continue }
         fl.names.put(fl.nm[i], i)
     }
+}
+
+/// Keep a handler block's local obligations scoped to that invocation.
+fn Checker mut @flow_handler_result(body Node, mut fl ConsumeFlow) -> () {
+    if body.kind_of() == NodeKind.Block {
+        @flow_scope_block(body, fl, carried: true)
+        return
+    }
+    @flow_arm_body(body, true, fl)
 }

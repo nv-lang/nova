@@ -444,8 +444,15 @@ fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow) -> () {
     ro was_dead = fl.dead
     fl.depth += 1
     mut can_skip = false
-    for c in branch_children(n) {
+    ro kids = branch_children(n)
+    for c in kids {
         if fl.stopped || fl.dead { break }
+        // An operation's result leaves its own function, even inside a literal.
+        if n.kind_of() == NodeKind.HandlerOp && c.id_of() == kids[kids.len() - 1].id_of() &&
+            is_node(c.id_of()) && promises_tail_value(kids) && c.kind_of() != NodeKind.InterruptStmt {
+            @flow_handler_result(c, fl)
+            continue
+        }
         can_skip = can_skip || (n.kind_of() == NodeKind.SupervisedStmt && named_arg_is(c, "cancel"))
         if can_skip && c.kind_of() == NodeKind.Block {
             @flow_cancel_body(c, fl)
@@ -676,7 +683,7 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
     } else {
         // No paths are tracked, or not a field.
     }
-    ro t = if is_node(e.id_of()) { @chan.type_if_known(e.id_of()) } else { no_ty() }
+    ro t = @flow_value_type(e, @chan.type_if_known(e.id_of()))
     ro owned = @is_owned_kind(fl.kinds, t)
     if !owned && fl.owned_ty.len() > 0 && @flow_plain_projection(e, forced, fl) { return }
     // A call of a `-> @` method (D409) answers its RECEIVER: a place, not a fresh value.
