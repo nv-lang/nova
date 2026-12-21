@@ -1200,6 +1200,10 @@ pub struct CEmitter {
     same_thread_types: HashSet<String>,
     /// Concrete heap records are known before their field schemas are emitted.
     declared_heap_records: HashSet<String>,
+    // D120: declaration order mirrors the contract checker when two
+    // different effects publish the same observation.
+    pure_view_ops: Vec<(String, String, String)>,
+    contract_effects: Vec<String>,
     /// Maps effect name → method name → (param_types, return_type)
     effect_schemas: HashMap<String, HashMap<String, (Vec<String>, String)>>,
     /// Maps method name → (type_name, is_instance) for user-defined methods.
@@ -3187,6 +3191,8 @@ impl CEmitter {
             being_defined_record_types: HashSet::new(),
             same_thread_types: HashSet::new(),
             declared_heap_records: HashSet::new(),
+            pure_view_ops: Vec::new(),
+            contract_effects: Vec::new(),
             effect_schemas: HashMap::new(),
             method_receivers: HashMap::new(),
             array_ext_static_c_base: HashMap::new(),
@@ -20420,6 +20426,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let params_sig = param_types_with_ctx.join(", ");
                 self.line(&format!("{} (*{})({}); ", ret, Self::mangle_field_name(&mangled), params_sig));
             }
+            if matches!(m.kind, crate::ast::EffectOpKind::PureView) {
+                self.pure_view_ops.push((name.to_owned(), m.name.clone(), mangled.clone()));
+            }
             schema.insert(mangled.clone(), (param_c_types.clone(), ret));
         }
         if emit_struct_and_slot {
@@ -29130,7 +29139,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. }) {
                         continue;
                     }
-                    let expr_c = self.emit_expr(&c.expr)?;
+                    let expr_c = self.emit_contract_expr(&fn_decl.effects, &c.expr)?;
                     let expr_src = Self::expr_to_display(&c.expr);
                     let (file_lit, line) = self.loc_for_span(c.span);
                     self.emit_contract_check(
@@ -30715,7 +30724,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         for (idx, c) in f.contracts.iter().enumerate() {
             // Plan 194 A2.2 / 33.3 Ф.9.9 / D.1.3 skips — в `ensures_runtime_checked`.
             if self.ensures_runtime_checked(f, idx, c) {
-                let expr_c = self.emit_expr(&c.expr)?;
+                let expr_c = self.emit_contract_expr(&f.effects, &c.expr)?;
                 // Простая подмена идентификатора `result` на `_nova_result`.
                 // Работает для случаев без collision (что справедливо в 33.1).
                 let expr_c_subst = Self::substitute_result_var(&expr_c);
@@ -31760,7 +31769,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. }) {
                         continue;
                     }
-                    let expr_c = self.emit_expr(&c.expr)?;
+                    let expr_c = self.emit_contract_expr(&f.effects, &c.expr)?;
                     let expr_src = Self::expr_to_display(&c.expr);
                     // Plan 140.1 Ф.2 (D24 amend): location-first format
                     // `<file>:<line>: requires failed: [<msg> (]<expr>[)]`.
@@ -43255,6 +43264,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
 
     fn emit_call(&mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId) -> Result<String, String> {
+        if let Some((effect, op, _)) = self.contract_view(func, args) {
+            let mut qualified = func.clone();
+            qualified.kind = ExprKind::Path(vec![effect.to_owned(), op.to_owned()]);
+            return self.emit_call(&qualified, args, call_id);
+        }
         // [M-176-xmod-payload-variant-ctor]: a nullary-variant method chain
         // collapsed by the parser into a flat 3-part Path
         // (`Type.Variant.method()`) — rewrite to the equivalent Member form and
@@ -66524,6 +66538,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
+        if let ExprKind::Call { func, args, .. } = &expr.kind {
+            if let Some((_, _, ret)) = self.contract_view(func, args) {
+                return ret.to_owned();
+            }
+        }
         if let ExprKind::Ident(name) = &expr.kind {
             if let Some(ty) = self.selected_const_type(expr.span, name) {
                 return ty.clone();

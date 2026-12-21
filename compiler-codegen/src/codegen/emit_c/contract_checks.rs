@@ -2,6 +2,39 @@
 use super::*;
 
 impl CEmitter {
+    pub(super) fn emit_contract_expr(&mut self, effects: &[TypeRef], expr: &Expr) -> Result<String, String> {
+        let active = effects.iter().filter_map(|ty| match ty {
+            TypeRef::Named { path, .. } => path.last().cloned(),
+            _ => None,
+        }).collect();
+        let outer = std::mem::replace(&mut self.contract_effects, active);
+        let result = self.emit_expr(expr);
+        self.contract_effects = outer;
+        result
+    }
+
+    // Select only a declared pure observation in this contract's effect
+    // row. Type inference and dispatch must agree before D484 sequences
+    // the operands. Ordinary calls outside a contract keep their target.
+    pub(super) fn contract_view(&self, func: &Expr, args: &[CallArg]) -> Option<(&str, &str, &str)> {
+        if self.contract_effects.is_empty() {
+            return None;
+        }
+        let ExprKind::Ident(name) = &func.kind else { return None };
+        for (effect, view, op) in &self.pure_view_ops {
+            if view != name || !self.contract_effects.contains(effect) {
+                continue;
+            }
+            let (params, ret) = self.effect_schemas.get(effect)?.get(op)?;
+            if params.len() == args.len() && (view == op || args.iter().zip(params).all(|(a, ty)| {
+                self.infer_expr_c_type(a.expr()) == *ty
+            })) {
+                return Some((effect, op, ret));
+            }
+        }
+        None
+    }
+
     /// Plan 140.1 Ф.2 (D24 amend): render the optional contract `user_msg`
     /// argument for `nova_contract_violation`. `None` → `"NULL"` (format A,
     /// no message); `Some(msg)` → a C-escaped string literal `"<msg>"`
