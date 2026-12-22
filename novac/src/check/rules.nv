@@ -29,7 +29,7 @@ import ../sem.{contains_call}
 import ../sem.{decl_of_ty, decl_name_at, DeclShape, RecordShape, shape_of_decl, shape_of_record_decl}
 import ../sem.{branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind, expr_leaf_name}
 import ../sem.{generic_bounds, effect_marker_of, is_int_prim, c_ident, effect_op_dispatcher_c}
-import ../sem.{param_mode_at, ParamMode}
+import ../sem.{is_heap_type, ParamMode}
 import ../sem.{effect_slot_c, effect_vtable_c}
 import ../sem.{is_arg_node, is_collection_head}
 import ../sem.{ret_is_unit, param_default_slot, interp_slices}
@@ -604,7 +604,17 @@ fn Checker @native_effect(name str) -> bool {
         ro op = @ctx.effects.ops[i]
         if !is_ty(op.ret_id) { return false }
         for j in 0..op.param_cnt {
-            if !@effect_param_carried(@ctx.effects.op_params[op.param_off + j]) { return false }
+            ro slot = op.param_off + j
+            ro t = @ctx.effects.op_params[slot]
+            if !@effect_param_carried(t) { return false }
+            // D32: a heap handle already points at the object being changed.
+            // A value needs an extra indirection and consume needs a move.
+            ro mode = @ctx.effects.op_modes[slot]
+            if mode == ParamMode.ModeConsume || (mode == ParamMode.ModeMut && !is_heap_type(@ctx, t)) {
+                return false
+            } else {
+                // Both dispatcher paths carry this representation unchanged.
+            }
         }
         if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
             op.ret_id != @ctx.prims.str_id && !is_int_prim(@ctx.tys, op.ret_id) &&
@@ -616,22 +626,6 @@ fn Checker @native_effect(name str) -> bool {
         }
     }
     true
-}
-
-/// Does an operation of this declaration give a PARAMETER a mode other than
-/// `ro`? The schema keeps a parameter's TYPE, never its mode: a `mut` (or
-/// `consume`) word on an operation parameter promises the caller a write-back
-/// (or a move) the by-value wire of a LOCAL effect does not perform, so the
-/// effect stays outside the subset, under the stage's one refusal (E5).
-fn effect_decl_has_mode(decl Node) -> bool {
-    for m in branch_children(decl) {
-        if m.kind_of() != NodeKind.EffectOp { continue }
-        for pm in branch_children(m) {
-            if pm.kind_of() != NodeKind.Param { continue }
-            if param_mode_at(branch_children(pm)) != ParamMode.ModeRo { return true }
-        }
-    }
-    false
 }
 
 /// Require an available dispatcher for each local effect operation.
@@ -646,7 +640,7 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
             // A MODE on an operation parameter is refused by the same sentence
             // as a missing runtime piece: one refusal for the stage (E5), so
             // the subset debt this door reports does not grow by a wording.
-            if @native_effect(nm) && !effect_decl_has_mode(decl) {
+            if @native_effect(nm) {
                 @chan.local_effects.push(nm)
             } else {
                 @report_first_leaf_of([]Node.of(marker), effect_without_runtime_msg(nm))

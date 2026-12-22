@@ -74,13 +74,14 @@ export type EffectTable {
     names NameTable /// effect name -> row index (NsEffects)
     rows []EffectDef /// one row per declared effect
     ops []EffectOpSig /// operations of every effect, grouped by EffectDef.op_off/cnt
+    op_modes []ParamMode /// access mode at the same offset as each parameter type
     op_params []TyId /// parameter types of every operation, grouped by EffectOpSig.param_off/cnt
 }
 
 /// Empty effect registry with its own namespace.
 fn EffectTable.new() -> EffectTable =>
     { names: NameTable.new(NamespaceId.NsEffects), rows: []EffectDef.new(),
-      ops: []EffectOpSig.new(), op_params: []TyId.new() }
+      ops: []EffectOpSig.new(), op_params: []TyId.new(), op_modes: []ParamMode.new() }
 
 /// Register one effect and return its row index. `op_off` is the CURRENT
 /// `ops.len()` -- the caller appends the placeholder rows, exactly the
@@ -142,6 +143,7 @@ fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str,
                 Some(tat) => ty_of_type_ref(pk, tat, no_ty(), tps, prow, types, defs, tys)
             }
             fx.op_params.push(pt)
+            fx.op_modes.push(param_mode_at(pk))
             pcnt += 1
         }
         fx.ops.push(EffectOpSig { name: leaf_text(mk[1]),
@@ -160,7 +162,7 @@ fn fill_own_effect_ops(mut fx EffectTable, decl Node, tname str,
                               types []TypeDef, defs DefTable, mut tys Interner) -> () {
     mut oi = match fx.def_of(tname) {
         Some(ed) => ed.op_off
-        None => ice_at("novac/src/sem/effects.nv:163", "sem: pass 2 sees an effect pass 1 did not register")
+        None => ice_at("novac/src/sem/effects.nv:165", "sem: pass 2 sees an effect pass 1 did not register")
     }
     // The declaration's own type parameters -- the frame below is the same one
     // the harvested side reads (see `fill_harvested_effect_ops`).
@@ -182,6 +184,7 @@ fn fill_own_effect_ops(mut fx EffectTable, decl Node, tname str,
                 Some(tat) => ty_of_type_ref(pk, tat, no_ty(), tps, prow, types, defs, tys)
             }
             fx.op_params.push(pt)
+            fx.op_modes.push(param_mode_at(pk))
             pcnt += 1
         }
         fx.ops[oi] = EffectOpSig { name: leaf_text(mk[1]),

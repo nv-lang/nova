@@ -25,7 +25,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{Token}
 import ../types.{TyId, is_ty, no_ty}
 import ../builtins.{TypeKind, RESULT_SUM, TO_STR_METHOD}
-import ../sem.{ParamMode}
+import ../sem.{ParamMode, mode_admits, is_heap_type}
 import ../diag.{ice_at}
 import ../names.{raw_decl}
 import ../resolve.{FnLookup}
@@ -883,7 +883,16 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
         if is_ty(want) && !type_admits(@ctx.tys, want, got) {
             @reject_first_leaf_of([]Node.of(args[a]), "effect operation `${head_name}.${opname}` argument ${a + 1} is `${ty_source_name(@ctx, got)}`, but the operation declares `${ty_source_name(@ctx, want)}` -- operation calls must match the effect's declaration exactly. (E4, wave 274.11)")
         } else {
-            // A matching position has no diagnostic.
+            // D32: a fresh heap object can be lent for one operation.
+            ro mode = @ctx.effects.op_modes[sig.param_off + a]
+            ro cls = arg_class(args[a], @scope)
+            if mode == ParamMode.ModeMut && !mode_admits(mode, cls) &&
+                !(cls == ArgClass.ArgOwnedTemp && is_heap_type(@ctx, got)) {
+                @reject_first_leaf_of([]Node.of(args[a]),
+                    "cannot pass a readonly argument to a mutable operation parameter (E_READONLY_COERCE, D246)")
+            } else {
+                // The operation has the access it declares.
+            }
         }
     }
     // Each mismatch belongs to its own argument. Judge all of them before

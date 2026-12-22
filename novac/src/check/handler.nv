@@ -321,13 +321,9 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
             }
             return
         }
-        // (d') THE MODE IS READ-ONLY, for a LOCAL effect. Its parameter is
-        // filled from the caller's argument by value (the wire is a C call
-        // through the table novac emits): a `mut` or `consume` word promises
-        // a write-back or a move nobody performs, and a writable binding
-        // over the copy would accept the body silently. A handed effect's
-        // dispatch is the shell's business and is not judged here.
-        if param_mode_at(pk) != ParamMode.ModeRo && @effect_is_local(eff_name) {
+        // A writable heap handle must be promised by both signatures.
+        // In particular a handler may not upgrade an immutable argument.
+        if @effect_is_local(eff_name) && param_mode_at(pk) != @ctx.effects.op_modes[sig.param_off + pcnt] {
             @scope.release(pmark)
             match onm {
                 Leaf(t) => @refuse(t, effect_without_runtime_msg(eff_name))
@@ -493,7 +489,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
     ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
-        "novac/src/check/handler.nv:495",
+        "novac/src/check/handler.nv:491",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {
         @report_first_leaf_of(branch_children(lit), HANDLER_LAMBDA_MULTI_OP_MSG)
@@ -613,7 +609,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:615",
+                "novac/src/check/handler.nv:611",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
             @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))
