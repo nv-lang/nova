@@ -32,8 +32,13 @@ import std.net.{TcpStream, TcpReadHalf, TcpWriteHalf}
 // owner: whichever way it resolves, this function keeps its `CancelToken`
 // for the EOF-relay reason above, independent of that mechanism's fate.
 fn pipe_bidirectional(consume client TcpStream, consume upstream TcpStream) Net -> () {
-    consume (client_read, client_write) = client.into_split()
-    consume (upstream_read, upstream_write) = upstream.into_split()
+    // D432 gives each single binding cleanup if cancellation skips the transfers to spawn.
+    consume (raw_client_read, raw_client_write) = client.into_split()
+    consume (raw_upstream_read, raw_upstream_write) = upstream.into_split()
+    consume client_read = raw_client_read
+    consume client_write = raw_client_write
+    consume upstream_read = raw_upstream_read
+    consume upstream_write = raw_upstream_write
     ro tok = CancelToken.new()
     supervised(cancel: tok) {
         // One fiber per direction, each owning exactly the two halves it needs:
