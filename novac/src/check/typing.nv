@@ -36,6 +36,7 @@ import ../resolve.{FnLookup}
 import ../names.{NameTable, NamespaceId, raw_decl}
 import ../sem.{CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
 import ../sem.{returns_receiver}
+import ../sem.{effect_vtable_c}
 import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text}
 import ../sem.{is_value_tail_kind}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
@@ -938,11 +939,14 @@ fn Checker @awaits_result(n Node, pending NameTable) -> bool {
     false
 }
 
-/// Only file functions collect the helpers for handler operations.
+/// Each concrete instance emits its own handler helpers and capture layout.
 fn Checker mut @type_handler_result(e Node) -> () {
-    if raw_row(@inst_row) >= 0 {
-        @report_first_leaf_of([]Node.of(e), HANDLER_LIT_POSITION_MSG)
+    ro name = leaf_text(branch_children(e)[1])
+    if raw_row(@inst_row) >= 0 && !@effect_is_local(name) && !@ctx.interop.carries(effect_vtable_c(name)) {
+        @report_first_leaf_of([]Node.of(e), effect_without_runtime_msg(name))
         return
+    } else {
+        // The enclosing unit or the shell supplies the handler layout.
     }
     ro mark = @out.len()
     ro saved = @value_expect

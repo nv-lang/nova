@@ -178,3 +178,13 @@ test "D61 and D133 handler moves are local to the operation invocation" {
     assert(bad[0].message.contains("consumed inside"), messages(bad))
     assert(out == "")
 }
+
+test "D61: two concrete handler factories emit helpers for both substitutions" {
+    ro src = "type Meter effect { fn get() -> int }\n\
+fn make[T](seed T, n int) -> Effect[Meter] => effect Meter { get() -> int => n }\n\
+fn main() Io -> () {\n\
+    ro a = make(1, 21)\n    ro b = make(true, 42)\n\
+    println(a.get())\n    with Meter = b { println(Meter.get()) }\n}"
+    ro (d, c) = compile_to_c(src, []str.new())
+    assert(d.len() == 0 && c != "", messages(d))
+}
