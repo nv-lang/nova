@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 42
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d485_nested_loop_exit
+
+fn nested(n int) -> int {
+    loop {
+        loop { break }
+        return n
+    }
+}
+
+fn nested_while(n int) -> int {
+    while true {
+        loop { break }
+        return n
+    }
+}
+
+fn main() Io -> () {
+    println(nested(40) + nested_while(2))
+}

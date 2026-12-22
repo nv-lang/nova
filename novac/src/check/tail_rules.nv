@@ -60,6 +60,11 @@ fn stmt_terminates(st Node) -> bool {
     // non-literal condition (`while n > 0 { ... }`) is NOT covered: the
     // loop can exit through the condition falling false, which is
     // exactly the fall-through an `if` without `else` already refuses.
+    // D485: a conditionless loop falls through only via a break targeting it.
+    if k == NodeKind.LoopStmt {
+        ro lk = branch_children(st)
+        return lk.len() == 2 && lk[1].kind_of() == NodeKind.Block && !breaks_out(lk[1])
+    }
     if k == NodeKind.WhileStmt {
         ro wk = branch_children(st)
         if wk.len() < 2 { return false }
@@ -123,7 +128,7 @@ fn breaks_out(n Node) -> bool {
         Leaf(_) => false
         Branch { kind, children, .. } => {
             if kind == NodeKind.LoopCtl { return loop_ctl_is_break(n) }
-            if kind == NodeKind.ForStmt || kind == NodeKind.WhileStmt ||
+            if is_loop_kind(kind) ||
                 kind == NodeKind.HandlerOp || kind == NodeKind.ClosureLit {
                 return false
             }
