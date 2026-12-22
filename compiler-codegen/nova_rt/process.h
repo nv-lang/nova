@@ -114,6 +114,10 @@ void*    proc_spawn(const uint8_t* program, nova_int program_len,
 /* The parent end of the child's stdin(0)/stdout(1)/stderr(2) pipe, or NULL.
  * Marks it taken: the caller now owns it and closes it with proc_pipe_close. */
 void*    proc_child_pipe(void* child, nova_int which);
+/* Operations on a pipe transferred to the caller (D453). */
+nova_int proc_pipe_read(void* pipe, uint8_t* buf, nova_int cap);
+nova_int proc_pipe_write(void* pipe, const uint8_t* buf, nova_int len);
+void     proc_pipe_close(void* pipe);
 nova_int proc_child_pid(void* child);
 /* Park until the child exits. 0 = exited (*out_code / *out_signal valid);
  * NOVA_PROCESS_CANCELLED = enclosing scope cancelled (child was killed; see the sentinel). */
