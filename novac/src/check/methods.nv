@@ -902,7 +902,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
         return true
     }
     // Only the owning unit supplies a local dispatcher. A harvested
-    // declaration still requires the shell symbol.
+    // program declaration is emitted by its owning unit before use.
     ro disp = effect_op_dispatcher_c(head_name, opname)
     mut local_dispatch = false
     if raw_decl(edecl) >= @ctx.foreign_types_cnt {
@@ -913,7 +913,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
             }
         }
     } else {
-        // Imported effects rely on the shell dispatcher.
+        local_dispatch = @effect_is_local(head_name)
     }
     if !@owner_proven && !local_dispatch && !@ctx.interop.has(disp) {
         @refuse(onm, effect_without_runtime_msg(head_name))

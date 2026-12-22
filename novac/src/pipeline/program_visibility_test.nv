@@ -89,3 +89,12 @@ test "D286 and D287: inherent methods follow a returned type, extensions need a 
     assert_program_access(paths, []str.of(direct, cell, ext, b), "")
     assert_program_access(paths, []str.of("${h}${e}${tail}", cell, ext, b), "E_EXTENSION_METHOD_NEEDS_IMPORT")
 }
+
+test "D29 and D61: the imported effect dispatches through the declaring program unit" {
+    ro paths = []str.of("p/main.nv", "p/meter/meter.nv")
+    ro entry = "module app\nimport ./meter.{Meter, make}\n\
+fn main() Io -> () {\n    with Meter = make(42) { println(Meter.get()) }\n}"
+    ro owner = "module app.meter\nexport type Meter effect { fn get() -> int }\n\
+export fn make(n int) -> Effect[Meter] => effect Meter { get() -> int => n }"
+    assert_program_access(paths, []str.of(entry, owner), "")
+}

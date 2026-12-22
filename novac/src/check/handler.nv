@@ -39,7 +39,7 @@ import ../diag.{ice_at}
 import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD, SUPERVISOR_EFFECT, SLICE_HEAD}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
-import ../sem.{param_type_at, ty_of_type_ref, call_callee_text}
+import ../sem.{param_type_at, ty_of_type_ref, call_callee_text, c_name_of_program_type}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of, is_scalar_prim, decl_index_of_ty}
 import ../sem.{applied_args, subst_type, is_never_ty, program_result, option_payload, decl_of_ty, c_struct}
 import ../types.{TyId, no_ty, is_ty}
@@ -167,13 +167,13 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     @record(e, @ctx.tys.app(seed, args))
 }
 
-/// Is the effect declared by THIS file (a local effect whose table, slot
-/// and dispatchers novac emits)? A handed declaration -- std's -- is the
-/// shell's: `raw_decl` below `foreign_types_cnt` is a harvested one.
+/// A program unit supplies its own table, slot and dispatchers.
+/// Other units can use the same schema through their imports.
+/// An effect supplied only by the standard library needs shell support.
 fn Checker @effect_is_local(name str) -> bool {
     match @ctx.defs.type_decl(name) {
         None => false
-        Some(d) => raw_decl(d) >= @ctx.foreign_types_cnt
+        Some(d) => c_name_of_program_type(@ctx, @ctx.types[raw_decl(d)].ty_id)
     }
 }
 
