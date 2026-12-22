@@ -60,15 +60,14 @@ fn inline_bracket(pk []Node, at int) -> Option[[]Node] {
 /// The same bracket as a plain sequence: empty when none follows, for the
 /// readers that only index into it.
 export fn inline_tokens(pk []Node, at int) -> []Node {
-    match inline_bracket(pk, at) {
-        Some(g) => g
-        None => []Node.new()
-    }
+    inline_bracket(pk, at) ?? []Node.new()
 }
 
 /// Read a contextual gen only at the type head, never in an expression.
 fn inline_at(pk []Node, at int) -> Option[InlineParam] {
-    if at < 0 || at >= pk.len() || !pk[at].is_ident() || leaf_text(pk[at]) != "gen" { return None }
+    if at < 0 || at >= pk.len() { return None }
+    ro head = pk[at]
+    if !head.is_ident() || leaf_text(head) != "gen" { return None }
     if inline_bracket(pk, at + 1).is_none() { return None }
     ro g = inline_tokens(pk, at + 1)
     ro first = if g.len() > 2 && g[1].is_ident() { leaf_text(g[1]) } else { "" }
@@ -125,8 +124,9 @@ fn inline_in_type(pk []Node, at int, mut out []InlineParam, mut slots []int) -> 
         slots.push(at)
         return
     }
-    if pk[at].kind_of() != NodeKind.LeafNode { return }
-    ro k = leaf_kind(pk[at])
+    ro head = pk[at]
+    if head.kind_of() != NodeKind.LeafNode { return }
+    ro k = leaf_kind(head)
     if k == TokenKind.EmptyBrackets {
         inline_in_type(pk, at + 1, out, slots)
         return
