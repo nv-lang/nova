@@ -34,7 +34,7 @@ module novac.sem
 import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../builtins.{TypeKind, OPTION_SUM, option_variant, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
-import ../builtins.{OUTCOME_TYPE}
+import ../builtins.{OUTCOME_TYPE, SLICE_HEAD}
 import ../builtins.{BuiltinType, prim_row}
 
 /// The ONE type argument of an arity-one instance, or no type: the question
@@ -352,25 +352,37 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
         ro payload = option_payload(ctx, arg)
         if is_ty(payload) && !c_name_of_program_type(ctx, payload) { return false }
         ro part = if is_ty(payload) { payload } else { arg }
-        ro kind = ctx.tys.kind_of(part)
-        if kind == TypeKind.TkPrim {
-            if is_any_ty(ctx.tys, part) || is_never_ty(ctx.tys, part) { return false }
-            continue
-        }
-        if kind != TypeKind.TkRecord && kind != TypeKind.TkSum { return false }
-        if decl_of_ty(ctx, part).tparam_cnt != 0 { return false }
-        if c_name_of_program_type(ctx, part) {
-            local = true
-        } else {
-            // Require a definition in the shell or a complete field graph.
-            if kind != TypeKind.TkRecord { return false }
-            ro i = decl_index_of_ty(ctx, part)
-            if !ctx.c_name_body_defined(c_struct(ctx, part)) &&
-                    (i < 0 || i >= ctx.fields.portable.len() || !ctx.fields.portable[i]) { return false }
-            local = true
-        }
+        if !result_part_ready(ctx, part, false) { return false }
+        if ctx.tys.kind_of(part) != TypeKind.TkPrim { local = true } else { continue }
     }
     local && !ctx.c_name_body_defined(c_struct(ctx, t))
+}
+
+/// A structural payload embeds every component. The shell must provide
+/// actual vector storage. A matching name or a different instance cannot
+/// establish the layout. Nested owners need separate projection tracking.
+fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
+    if !is_ty(t) { return false }
+    ro k = ctx.tys.kind_of(t)
+    if k == TypeKind.TkPrim { return !is_any_ty(ctx.tys, t) && !is_never_ty(ctx.tys, t) }
+    if k == TypeKind.TkTuple {
+        for j in 0..ctx.tys.arg_count(t) {
+            if !result_part_ready(ctx, ctx.tys.arg(t, j), true) { return false } else { continue }
+        }
+        return ctx.tys.arg_count(t) > 0
+    }
+    if k == TypeKind.TkApp {
+        if decl_of_ty(ctx, t).name != SLICE_HEAD || ctx.tys.arg_count(t) != 1 { return false }
+        return result_part_ready(ctx, ctx.tys.arg(t, 0), true) && ctx.c_name_body_defined(c_struct(ctx, t))
+    }
+    if k != TypeKind.TkRecord && k != TypeKind.TkSum { return false }
+    ro td = decl_of_ty(ctx, t)
+    if td.tparam_cnt != 0 || (nested && (td.must_consume || td.copy_pinned)) { return false }
+    if c_name_of_program_type(ctx, t) { return true }
+    if k != TypeKind.TkRecord { return false }
+    ro i = decl_index_of_ty(ctx, t)
+    ctx.c_name_body_defined(c_struct(ctx, t)) ||
+        (i >= 0 && i < ctx.fields.portable.len() && ctx.fields.portable[i])
 }
 
 /// D85 throws Err's own payload or the prelude's absence marker for None.

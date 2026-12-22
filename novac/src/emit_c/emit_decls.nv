@@ -275,7 +275,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     // PASS 3 -- the structural terms, which have no declaration of their own.
     // Last, exactly where the retired door used to run: a term embeds only
     // types the passes above have finished.
-    @emit_structural_typedefs(insts)
+    @emit_structural_typedefs(insts, results)
     // The options no body of pass 2 released (a payload of an instance of a
     // generic the shell lacks), where they all stood before.
     for i in 0..opts.len() {
@@ -311,12 +311,21 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
 /// whole declaration pass; and the shape that would break -- a DECLARED type
 /// embedding a structural term by value -- is refused by name, the subset does
 /// not compile a term as a field type. The gain is one door instead of two.
-fn Emitter mut @emit_structural_typedefs(insts []Instantiation) -> () {
+fn Emitter mut @emit_structural_typedefs(insts []Instantiation, results []TyId) -> () {
     mut ids = []int.new()
-    for t in @unit_types(insts) {
-        if !is_ty(t) { continue }
-        ro k = @ctx.tys.kind_of(t)
-        if k != TypeKind.TkTuple { continue }
+    mut terms = @unit_types(insts)
+    // An unused operation or a signature can be the sole witness to a
+    // tuple. Expand nested payloads before sorting by interned identity.
+    for result in results {
+        for j in 0..2 {
+            terms.push(@ctx.tys.arg(result, j))
+        }
+    }
+    mut cursor = 0
+    while cursor < terms.len() {
+        ro t = terms[cursor]
+        cursor += 1
+        if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkTuple { continue }
         ro rid = raw_ty(t)
         mut dup = false
         for seen in ids {
@@ -327,8 +336,8 @@ fn Emitter mut @emit_structural_typedefs(insts []Instantiation) -> () {
             }
         }
         if dup { continue }
-        // INSERTION into ascending order: the vector is as small as the
-        // file's distinct tuple types, and the order is the contract above.
+        for j in 0..@ctx.tys.arg_count(t) { terms.push(@ctx.tys.arg(t, j)) }
+        // Interned components precede their containing tuple.
         mut at = ids.len()
         for j in 0..ids.len() {
             if ids[j] > rid && at == ids.len() {
@@ -639,7 +648,7 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
         TkRecord => { if fwd_only { @emit_type_fwd(t) } else { @emit_record_decl(t) } }
         TkSum => { if fwd_only { @emit_type_fwd(t) } else { @emit_sum_decl(t) } }
         TkApp => ice_at(
-            "novac/src/emit_c/emit_decls.nv:641",
+            "novac/src/emit_c/emit_decls.nv:650",
             "emit_c: declaration of an applied type — instances are emitted by mono, E2-b2")
             // A type parameter DECLARES nothing: it has no layout until a
             // substitution names one, and the instance that carries the
@@ -655,19 +664,19 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
             // unreferenced typedef would be text nobody reads.
         TkNewtype => {}
         TkInfer => ice_at(
-            "novac/src/emit_c/emit_decls.nv:657",
+            "novac/src/emit_c/emit_decls.nv:666",
             "emit_c: declaration of an inference variable — a variable escaped its body")
         TkPtr => ice_at(
-            "novac/src/emit_c/emit_decls.nv:660",
+            "novac/src/emit_c/emit_decls.nv:669",
             "emit_c: declaration of a POINTER type — a pointer is a structural term, nothing declares one")
         TkFn => ice_at(
-            "novac/src/emit_c/emit_decls.nv:663",
+            "novac/src/emit_c/emit_decls.nv:672",
             "emit_c: declaration of a FUNCTION type — a fn type is a structural term, nothing declares one (task 134)")
         TkEffect => { if !fwd_only { @emit_local_effect(td.name) } }
             // A tuple is a structural TERM: nothing ever declares one, so a
             // registry row with this kind is a harvest bug, not a decl to emit.
         TkTuple => ice_at(
-            "novac/src/emit_c/emit_decls.nv:669",
+            "novac/src/emit_c/emit_decls.nv:678",
             "emit_c: a structural term among declarations — a structural term declares nothing")
     }
 }
@@ -728,7 +737,12 @@ fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId) -> 
 /// The semantic pass proves acyclicity and field completeness. Write
 /// embedded values before their owners and share bodies across units.
 fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
-    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkRecord { return }
+    if !is_ty(t) { return }
+    if @ctx.tys.kind_of(t) == TypeKind.TkTuple {
+        for j in 0..@ctx.tys.arg_count(t) { @emit_required_record(@ctx.tys.arg(t, j), done) }
+        return
+    }
+    if @ctx.tys.kind_of(t) != TypeKind.TkRecord { return }
     ro i = decl_index_of_ty(@ctx, t)
     if i < 0 || i >= done.len() || done[i] || !@ctx.fields.portable[i] { return }
     if c_name_of_program_type(@ctx, t) { return }

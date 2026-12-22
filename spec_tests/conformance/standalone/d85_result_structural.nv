@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+
+module standalone.d85_result_structural
+
+type Issue { code int }
+type Sample value { reading int }
+
+// A signature alone needs the inner tuple before the enclosing tuple.
+type Sensor effect {
+    fn read(n int) -> Result[((Sample, int), bool), Issue]
+    fn values(n int) -> Result[[]int, Issue]
+}
+
+fn numbers(n int) -> Result[[]int, Issue] {
+    if n == 0 { return Err(Issue { code: 7 }) }
+    ro xs = [n, 2]
+    Ok(xs)
+}
+
+fn pair(n int) -> Result[Issue, (int, int)] {
+    if n == 0 { return Ok(Issue { code: 7 }) }
+    ro parts = (n, 2)
+    Err(parts)
+}
+
+fn show_numbers(n int) Sensor Io -> () {
+    match Sensor.values(n) {
+        Ok(xs) => println(xs[0] + xs[1])
+        Err(e) => println(e.code)
+    }
+}
+
+fn show_pair(n int) Io -> () {
+    match pair(n) {
+        Ok(e) => println(e.code)
+        Err(parts) => println(parts.0 + parts.1)
+    }
+}
+
+fn main() Io -> () {
+    with Sensor = effect Sensor {
+        read(n int) -> Result[((Sample, int), bool), Issue] => Err(Issue { code: n })
+        values(n int) -> Result[[]int, Issue] => numbers(n)
+    } {
+        show_numbers(40)
+        show_numbers(0)
+    }
+    show_pair(40)
+    show_pair(0)
+}
