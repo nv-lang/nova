@@ -208,16 +208,22 @@ fn FnBuilder mut @inherit_source_binding(identity int, name str) -> () {
 
 /// Missing identities are compiler bugs; source-name fallback would silently undo rebinding.
 #realtime nogc
-export fn FnBuilder @binding_c_name(identity int) -> str {
+export fn FnBuilder @binding_c_name(identity int, address bool = false) -> str {
     for b in @source_bindings {
-        if b.identity == identity { return @decl_of(b.local).name }
+        if b.identity != identity { continue }
+        ro local = @decl_of(b.local)
+        if !address { return local.name }
+        // D216: the cell itself is the address. Its spelling is opaque.
+        assert(local.cell != "", "lower: address requested for a local without stable storage")
+        return local.cell
     }
+    assert(!address, "lower: an address requires a local binding in this body")
     for p in @source_parameters {
         if p.identity == identity { return p.place }
     }
     ro h = @inherited_rows.find(identity)
     if h >= 0 { return @inherited_bindings[h].name }
-    ice_at("novac/src/lower/local_bindings.nv:220", "lower: asking the C name of an unrecorded source binding")
+    ice_at("novac/src/lower/local_bindings.nv:226", "lower: asking the C name of an unrecorded source binding")
 }
 
 /// Select the earliest recorded definition, bounded to this site or pattern tree.
@@ -252,7 +258,7 @@ fn Lowerer @source_binding(site Node, name str, nested bool) -> int {
     ro source_name_id = @out.source_name_id(name)
     ro at = @source_binding_at(site, source_name_id, nested)
     if at >= 0 { return at }
-    ice_at("novac/src/lower/local_bindings.nv:255", "lower: a source binding has no exported identity")
+    ice_at("novac/src/lower/local_bindings.nv:261", "lower: a source binding has no exported identity")
 }
 
 /// Associate the site chain and nested pattern sites with the allocated local.
@@ -294,7 +300,13 @@ fn Lowerer mut @named_binding(site Node, ty TyId, name str) -> Local {
     ro id = @source_binding(site, name, false)
     ro b = @out.binding_def(id)
     ro transfer = site.kind_of() == NodeKind.BindStmt && branch_children(site).len() == 2
-    ro local = @ir.named(ty, name, scope: raw_node(b.scope), fresh: transfer)
+    ro local = @ir.named(ty, name, scope: raw_node(b.scope), fresh: transfer || b.addressed)
+    // The address and all uses share one slot, including under shadowing.
+    if b.addressed {
+        @ir.give_cell(local)
+    } else {
+        // An interrupt frame can still promote a mutable local later.
+    }
     @remember_source_bindings(site, name, local, false)
     local
 }

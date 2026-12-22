@@ -261,6 +261,18 @@ fn Cursor mut @primary() -> Node {
         // first attempt at this fix.
         return @error_node(TokenKind.ErrorTok)
     }
+    if @peek() == TokenKind.Amp {
+        // ADDRESS-OF (D216 section 4): `&x`. A leading `&` cannot be the
+        // binary bitwise-and -- that one needs a left operand the climb has
+        // already read -- and `&&` is one token of its own. The operand is
+        // read exactly as every other prefix reads it (the D54 amendment
+        // below): a primary WITH its cast chain, so `&x as T` is `&(x as T)`;
+        // of WHAT an address may be taken is the checker's question
+        // (check/address.nv).
+        mut kids = []Node.of(@take())
+        kids.push(@cast_operand())
+        return @node(NodeKind.AddrOf, kids)
+    }
     if is_unop(@peek()) && !@minus_before_literal() {
         // A PREFIX OPERATOR BINDS LOOSER THAN `as` (D54 amendment 2026-10-01,
         // the owner's decision): `-x as T` is `-(x as T)`, so the operand is a

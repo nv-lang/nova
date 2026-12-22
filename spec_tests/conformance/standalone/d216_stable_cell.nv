@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12
+// EXPECT_STDOUT 21
+// EXPECT_STDOUT 12
+module standalone.d216_stable_cell
+
+fn make_cell(n int) -> *mut int {
+    mut x = n
+    ro p = &x
+    x += 1
+    return p
+}
+
+fn main() Io -> () {
+    ro a = make_cell(10)
+    ro b = make_cell(20)
+    unsafe { a.write_at(0, 12) }
+    println(unsafe { a.read_at(0) })
+    println(unsafe { b.read_at(0) })
+    println(unsafe { a.read_at(0) })
+}

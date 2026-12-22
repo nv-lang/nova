@@ -300,7 +300,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // judged by nobody: `fn make() -> []int => 1` was ACCEPTED
                     // while the body returns an int literal (2026-08-17).
                     @report_if_qualifier_misplaced(children, "result")
-                    @report_if_return_form(children, extern_sig)
+                    @report_if_return_form(children)
                 }
                 TupleExpr => {
                     // COMPILED since B15 step 4a: the walk descends into the
@@ -819,6 +819,9 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                 // doors, and the walk only descends into their children.
                 MatchArm | Pattern | PatField | ArraySpread | Guard => {}
                 Recv | Generics | Unary | Paren | Name => {}
+                // An address is judged whole by its typist (`@type_addr_of`):
+                // the place it stands in is not a rule (D216 section 4).
+                AddrOf => {}
                 // A protocol's signatures are judged together with the
                 // declaration (refused by name until the predicate lands),
                 // so walking into them would report the same thing twice.

@@ -386,10 +386,9 @@ fn Checker mut @type_spawn_consume(skids []Node, st Node) -> bool {
         ro it = @chan.type_if_known(skids[init_at].id_of())
         // SILENT-OK: an untyped initializer was refused where it was typed, just above.
         if !is_ty(it) { return false }
-        ro site_saved = @scope.binding_site
-        @scope.binding_site = names[0].id_of()
+        // NOT the plain-binding site (it would read as one, see
+        // `@bind_source`): this name is bound by the spawn, with its own site.
         @bind_source(names[0].id_of(), expr_leaf_name(names[0]), it, ParamMode.ModeConsume)
-        @scope.binding_site = site_saved
     } else {
         // A re-consume list: every name must already be bound, below.
     }

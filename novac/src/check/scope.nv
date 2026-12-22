@@ -85,17 +85,18 @@ type Binding value {
     type_id TyId /// the type this name holds
     interrupt_at int /// byte offset of the interrupt behind an immutable alias, or -1 without a local origin
     mode ParamMode /// `ro` / `mut` / `consume`, as the binding was written
+    plain bool /// bound by a plain binding statement of the body, not by any other binder
 }
 
 /// Bind `name` to type id `t`, bound as `mode` (shadowing allowed).
-fn Scope mut @bind(name str, t TyId, mode ParamMode, interrupt_at int) -> () {
+fn Scope mut @bind(name str, t TyId, mode ParamMode, interrupt_at int, plain bool = false) -> () {
     // Remember what this name meant before, so leaving the block can put it
     // back. A name bound for the first time remembers -1, which the door
     // reads as "unbound" -- the same sentinel `find` already returns.
     @shadowed_names.push(name)
     @shadowed.push(@names.find(name))
     @names.put(name, @binds.len())
-    @binds.push(Binding { type_id: t, mode, interrupt_at })
+    @binds.push(Binding { type_id: t, mode, interrupt_at, plain })
 }
 
 /// Where the scope is right now. Entering a block takes a mark; leaving it
@@ -147,6 +148,19 @@ fn Scope @is_ro_param(name str) -> bool {
 /// of it from an op body is a CAPTURE (E.9 step 3).
 #realtime nogc
 fn Scope @row_count() -> int => @binds.len()
+
+/// Is `name` bound RIGHT NOW by a plain binding statement of the body -- a
+/// local whose storage is its own, and not a parameter, a pattern binder, a
+/// closure's or an op's parameter, a spawn's consume binding or the receiver?
+/// The address-of door admits only such a name (D216 section 4,
+/// check/address.nv): the language moves an addressed local to the heap, and
+/// novac gives a plain local a stable cell (lower/ir_cells.nv).
+#realtime nogc
+fn Scope @is_plain_local(name str) -> bool {
+    ro row = @names.find(name)
+    if row < 0 { return false }
+    @binds[row].plain
+}
 
 /// The row of the binding `name` resolves to now, -1 when unbound.
 #realtime nogc

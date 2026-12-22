@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none -- the rules are the specification's own (D216 section 4 with its
+//   amendment of Plan 118.6), narrowed to the one storage novac can keep
+//   alive. No runtime helper is taken.
+// Role: the ADDRESS-OF rules of the prefix `&x`, all in the typist's one door
+//   `@type_addr_of`: of WHAT an address may be taken, and of what type it is.
+//   The PLACE an address stands in is not a rule -- it stands anywhere a
+//   value does. The door also stores, in the checker's channel, WHICH binding
+//   an address is taken of: the lowering reads that and nowhere else.
+// Used by: check/exprs.nv (`@type_expr`'s AddrOf arm) while a body is typed;
+//   lower/local_bindings.nv reads the recorded binding after the file is typed.
+// Guarded by: acceptance -- the probes handed with the change (their expected
+//   C and refusal lines) are the integrator's to run.
+//
+// WHY THE PLACE IS NOT A RULE. In the language `&x` is safe everywhere: an
+// address that escapes its function -- by `return`, a closure, a store into a
+// field, or an ARGUMENT of a call -- has its binding moved to the heap (D216
+// section 4; plan 116's fix B measured an argument escape). novac does the
+// same from below: the lowering gives every plain local whose address the
+// body takes a STABLE CELL (lower/ir_with.nv) -- heap storage reached as
+// `(*name)` by each read, write and `&` of the binding -- so the address
+// outlives the frame however it leaves. Nothing is assumed about a callee,
+// and the `unsafe { }` a raw-pointer extern call requires is D424's own rule.
+//
+// WHAT HAS NO SUCH STORAGE, and is refused by name: a parameter or the
+// receiver (the caller's storage crossed by pointer, or a copy -- D32), a
+// pattern binder, a loop variable, a spawn's consume binding, a constant or a
+// module value, a closure's capture, a field access, a call result, an
+// index. A literal and an index are the language's own refusals and are
+// named with its codes.
+module novac.check
+
+import ../tree.{Node, NodeKind}
+import ../builtins.{is_bool_literal}
+import ../sem.{branch_children, expr_leaf_name}
+import ../sem.{ParamMode}
+import ../types.{is_ty}
+
+/// The one refusal: an address of storage novac cannot keep alive. The list in
+/// the text is the whole of it; every case below goes through one door.
+const ADDR_OF_STORAGE_MSG = "outside the subset: the operand of `&` is compiled only as a plain local binding of the body -- a parameter, the receiver, a pattern binder, a loop variable, a constant, a module value, a closure's capture, a field access, a call result or an index has no address novac can keep alive (D216 section 4, pointer support E2-b)"
+
+/// The language's own reason for a literal operand.
+const ADDR_OF_LITERAL_MSG = "the operand of `&` is a literal: an address is taken of a place, never of a value without storage (E_AMP_LITERAL, E_AMP_RECORD_LITERAL; D216 section 4)"
+
+/// The language's own reason for an index operand.
+const ADDR_OF_INDEX_MSG = "the operand of `&` is an index expression: its base is storage the language may move, so the language takes no address of it (E_ARRAY_INDEX_PTR_BANNED; D216 section 15)"
+
+/// The boundary's ONE door: an address of storage novac cannot keep alive.
+fn Checker mut @report_addr_storage(children []Node) -> () {
+    @report_first_leaf_of(children, ADDR_OF_STORAGE_MSG)
+}
+
+/// The name an address-of operand writes, parentheses aside: `&x` and `&(x)`
+/// name `x`; anything else names nothing. The parser keeps the leaves, so a
+/// parenthesised expression is `(`, the expression, `)`.
+fn addr_operand_name(op Node) -> Option[Node] {
+    mut e = op
+    while e.kind_of() == NodeKind.Paren && branch_children(e).len() >= 2 {
+        e = branch_children(e)[1]
+    }
+    ro is_name = e.kind_of() == NodeKind.Name
+    if is_name { Some(e) } else { None }
+}
+
+/// An operand that is no name: the language's own refusals by their codes, the
+/// rest the boundary. Reported at the operand's first leaf.
+fn Checker mut @refuse_addr_operand(kids []Node, op Node) -> () {
+    if op.kind_of() == NodeKind.Index {
+        @reject_first_leaf_of(kids, ADDR_OF_INDEX_MSG)
+    } else if op.kind_of() == NodeKind.Lit || op.kind_of() == NodeKind.RecordCtor ||
+              op.kind_of() == NodeKind.TupleExpr {
+        @reject_first_leaf_of(kids, ADDR_OF_LITERAL_MSG)
+    } else {
+        @report_addr_storage(kids)
+    }
+}
+
+/// `&x`: the name is typed first (an unknown name is refused by its own door),
+/// then judged -- a bound name, no closure's capture, a plain local -- and the
+/// address is `*mut T` for a `mut` or `consume` binding and `*T` for a `ro`
+/// one (D216 section 4), T the binding's own recorded type. The address node
+/// is then made to READ that binding in the channel: the name's read already
+/// names the binding, and the address node repeats it, so the lowering asks
+/// the address node alone which binding to give a stable cell. The pointee's
+/// writability is the TYPE's question, as for every pointer: `type_admits`
+/// gives no `*T` to a `*mut T` parameter, and `@type_ptr_cast` lets no cast
+/// gain the right to write.
+fn Checker mut @type_addr_of(e Node) -> () {
+    ro kids = branch_children(e)
+    assert(kids.len() == 2, "check: an address-of node without exactly an operator and an operand")
+    ro op = kids[1]
+    match addr_operand_name(op) {
+        Some(root) => {
+            @judge_addr_root(e, op, root)
+        }
+        None => {
+            @refuse_addr_operand(kids, op)
+        }
+    }
+}
+
+/// The half of `@type_addr_of` for an operand that names a binding.
+fn Checker mut @judge_addr_root(e Node, op Node, root Node) -> () {
+    ro kids = branch_children(e)
+    ro before = @out.len()
+    @type_expr(op)
+    if @out.len() > before {
+        // SILENT-OK: the operand refused itself (an unknown name, a poisoned
+        // binding); its cause was said once, at the name.
+        return
+    }
+    ro name = expr_leaf_name(root)
+    if !@scope.is_bound(name) {
+        // The scope holds no such name and the name's door refused nothing: a
+        // bool literal, a constant or a module value.
+        ro lit = is_bool_literal(name)
+        @report_addr_unbound(kids, lit)
+        return
+    }
+    if @chan.capture_at(root.id_of()).is_some() || !@scope.is_plain_local(name) {
+        @report_addr_storage(kids)
+        return
+    }
+    ro t = @scope.type_of_name(name)
+    if !is_ty(t) {
+        // SILENT-OK: a binding whose initializer was refused holds no type; that
+        // refusal is the cause.
+        return
+    }
+    ro is_mut = match @scope.mode_of_name(name) {
+        ModeMut | ModeConsume => true
+        ModeRo => false
+    }
+    // The address node reads the binding it is taken of (lower/ir_with.nv).
+    @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(name), address: true)
+    @record(e, @ctx.tys.ptr(t, is_mut))
+}
+
+/// An operand that names no binding of the scope: a bool literal is the
+/// language's refusal, anything else the boundary's.
+fn Checker mut @report_addr_unbound(kids []Node, literal bool) -> () {
+    if literal {
+        @reject_first_leaf_of(kids, ADDR_OF_LITERAL_MSG)
+    } else {
+        @report_addr_storage(kids)
+    }
+}

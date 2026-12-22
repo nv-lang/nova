@@ -733,6 +733,8 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
     } else if k == NodeKind.Call {
         @type_free_call(e)
         @judge_resolved_call(e)
+    } else if k == NodeKind.AddrOf {
+        @type_addr_of(e)
     } else if k == NodeKind.Cast {
         @type_cast(e)
     } else if k == NodeKind.IsTest {

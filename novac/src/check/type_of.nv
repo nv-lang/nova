@@ -663,14 +663,16 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // A type test is a `bool` (D54); its legality was the walk's.
         return ctx.prims.bool_id
     }
-    if k == NodeKind.Cast {
+    // An ADDRESS is on the same read and of no other: its one answer is what
+    // `@type_addr_of` recorded from the binding it names (check/address.nv).
+    if k == NodeKind.Cast || k == NodeKind.AddrOf {
         // A pointer cast records its full target, including mutability.
         // If typing failed, propagate the missing type through poisoned bindings.
         // Falling back to a name would mistake *u8 for u8 and crash on *().
         // Named casts may still be read from the registry before recording.
         // Legality is checked by type_cast.
         ro recorded = chan.type_if_known(e.id_of())
-        if is_ty(recorded) { return recorded }
+        if is_ty(recorded) || k == NodeKind.AddrOf { return recorded }
         if is_ptr_ref(branch_children(e)) { return no_ty() }
         return cast_target_of(e, ctx)
     }
@@ -716,7 +718,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             Equal | NotEqual => { return ctx.prims.bool_id }
             AndAlso | OrElse => { return ctx.prims.bool_id }
             Range => { ice_at(
-                "novac/src/check/type_of.nv:718",
+                "novac/src/check/type_of.nv:720",
                 "check: a range is not an expression outside a for-head") }
             // Arithmetic AND the bitwise family: the operands' OWN numeric type,
             // decided below -- `u8 & 0x0F` is a `u8` (D405: one concrete integer
@@ -761,7 +763,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // returns before exprs.nv records this node's type -- the only road
         // here. Pinned by pipeline/handed_fields_test.nv and check_test.nv.
         ice_at(
-            "novac/src/check/type_of.nv:763",
+            "novac/src/check/type_of.nv:765",
             "check: binary arithmetic on non-numeric operands past check (#652 class)")
     }
     if k == NodeKind.MatchExpr {
@@ -791,7 +793,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 // unknown type travelled on, which is the same shape the
                 // sibling case below already refuses out loud.
                 ro at = arm_body_at(ak) ?? ice_at(
-                    "novac/src/check/type_of.nv:793",
+                    "novac/src/check/type_of.nv:795",
                     "check: a match arm with no body reached type_of")
                 // A BLOCK arm leaves through `return` and yields the match no
                 // value (274.5 wave B9): `no_ty()` is that answer, and the
@@ -847,7 +849,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // An INVARIANT (#700 triage 2026-09-30): a value `match` with no arms
         // is refused by `@type_match` (check/match_arms.nv, EMPTY_MATCH_MSG)
         // before its type is recorded. Pinned by check/check_test.nv.
-        ice_at("novac/src/check/type_of.nv:850", "check: match without arms past check")
+        ice_at("novac/src/check/type_of.nv:852", "check: match without arms past check")
     }
     if k == NodeKind.Call {
         // `size_of[T]()` (D216) is no row's call: the checker recorded its
@@ -916,7 +918,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
             return sid
         }
         ro def = ctx.defs.def_of(cname) ?? ice_at(
-            "novac/src/check/type_of.nv:918",
+            "novac/src/check/type_of.nv:920",
             "check: call target not in the registry (#652 class)")
         if DefFn(decl_row) = def.target {
             // The ROW the checker resolved, when it recorded one: `defs` is
@@ -961,13 +963,13 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
                 // until V2b, when the rule made the case real.
                 CalleeFn(row) => ctx.fns.rows[raw_row(row)].ret_id
                 CalleeVariant(_) => ice_at(
-                    "novac/src/check/type_of.nv:963",
+                    "novac/src/check/type_of.nv:965",
                     "check: a type in call position recorded as a variant construction")
                 CalleeSynthDisplay(_) => ice_at(
-                    "novac/src/check/type_of.nv:966",
+                    "novac/src/check/type_of.nv:968",
                     "check: a type in call position recorded as a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, never on a call")
                 CalleeEffectOp(_) => ice_at(
-                    "novac/src/check/type_of.nv:969",
+                    "novac/src/check/type_of.nv:971",
                     "check: a type in call position recorded as an effect operation -- an operation's head is an EFFECT, never a type in call position")
                 // A LOCAL fn callee (door A) whose name shadows a declared
                 // type: the early read above answers first, so this arm is
@@ -979,11 +981,11 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // Nothing recorded: the form was refused (a record's positional
         // construction, a wrong arity), and a refused node has no type.
         ice_at(
-            "novac/src/check/type_of.nv:981",
+            "novac/src/check/type_of.nv:983",
             "check: a type in call position with no construction recorded -- the refusal should have stopped this walk")
     }
     ice_at(
-        "novac/src/check/type_of.nv:985",
+        "novac/src/check/type_of.nv:987",
         "check: expression kind without a type rule — no silent int default (#652 class)")
 }
 

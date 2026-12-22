@@ -13,6 +13,7 @@ export type BindingDef value {
     site NodeId /// the source declaration or pattern site
     scope NodeId /// the lexical source scope containing the binding
     name str /// the source spelling before C sanitization
+    addressed bool /// D216 requires stable storage for this binding, including after return
     indirect bool /// D32 value parameter backed by the caller's storage
     source_name_id int /// canonical source spelling identity in CheckOut.binding_names (NsLocals)
 }
@@ -56,7 +57,7 @@ export fn CheckOut mut @record_binding(owner NodeId, site NodeId, scope NodeId, 
     }
     if identity < 0 {
         identity = @binding_defs.len()
-        @binding_defs.push(BindingDef { owner, site, scope, name, source_name_id, indirect })
+        @binding_defs.push(BindingDef { owner, site, scope, name, source_name_id, indirect, addressed: false })
         @binding_next.push(first)
         mut binding_site = @binding_sites[bucket]
         binding_site.by_name.put(name, identity)
@@ -120,7 +121,7 @@ fn CheckOut @binding_of(owner NodeId, row int) -> int {
 }
 
 /// Associate this read node with the exported identity of the scope row it resolves to.
-export fn CheckOut mut @record_binding_read(read NodeId, owner NodeId, row int) -> ()
+export fn CheckOut mut @record_binding_read(read NodeId, owner NodeId, row int, address bool = false) -> ()
     requires is_node(read) &&
         raw_node(read) < @binding_at.len(), "sem: channel binding read outside this file's id space"
 {
@@ -129,6 +130,13 @@ export fn CheckOut mut @record_binding_read(read NodeId, owner NodeId, row int) 
     ro prev = @binding_at[raw_node(read)]
     assert(prev < 0 || prev == at, "sem: a binding read was resolved twice to different definitions")
     @binding_at[raw_node(read)] = at
+    if address {
+        mut binding = @binding_defs[at]
+        binding.addressed = true
+        @binding_defs[at] = binding
+    } else {
+        // An ordinary read preserves an earlier address request.
+    }
 }
 
 /// The binding identity read by this node, or -1 for a node with no recorded binding read.

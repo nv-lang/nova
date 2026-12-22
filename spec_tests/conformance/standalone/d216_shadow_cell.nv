@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12
+// EXPECT_STDOUT 20
+// EXPECT_STDOUT 3
+module standalone.d216_shadow_cell
+
+fn main() Io -> () {
+    mut n = 3
+    {
+        mut n = n + 4
+        ro first = &n
+        ro second = &n
+        n += 5
+        println(unsafe { first.read_at(0) })
+        unsafe { second.write_at(0, 20) }
+        println(n)
+    }
+    println(n)
+}

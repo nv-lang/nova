@@ -20,9 +20,14 @@ fn binding_scope_of(n Node) -> NodeId {
 }
 
 /// Bind a source name and export its scope row with its declaration site.
+/// The row is PLAIN when the caller passes the site `@type_bind` installed --
+/// that is, when the caller is a binding statement of the body and no other
+/// binder (a parameter, a pattern, a closure's or an op's parameter, a
+/// spawn's consume list): those pass a site of their own. The address-of door
+/// (check/address.nv) admits a plain row alone.
 fn Checker mut @bind_source(site NodeId, name str, ty TyId, mode ParamMode,
                             indirect bool = false, interrupt_at int = -1) -> () {
     ro row = @scope.row_count()
-    @scope.bind(name, ty, mode, interrupt_at)
+    @scope.bind(name, ty, mode, interrupt_at, plain: site == @scope.binding_site)
     ro _ = @chan.record_binding(@scope.owner, site, @scope.lexical, row, name, indirect: indirect)
 }

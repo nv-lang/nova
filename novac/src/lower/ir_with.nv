@@ -294,12 +294,11 @@ export fn FnBuilder mut @bump_frames(to int) -> () {
 /// The pointer itself stays unchanged and address-taking keeps its usual ABI.
 fn FnBuilder mut @protect_jump_locals() -> () {
     while @jump_locals.len() > 0 {
-        ro i = raw_local(@jump_locals[@jump_locals.len() - 1])
+        ro l = @jump_locals[@jump_locals.len() - 1]
         ro _ = @jump_locals.pop()
-        ro d = @locals[i]
-        @locals[i] = LocalDecl {
-            ty: d.ty, kind: d.kind, name: "(*${d.name})", cell: d.name, decl_at: d.decl_at
-        }
+        // The same stable cell an addressed binding gets (ir_cells.nv): one
+        // rewrite of the declaration, idempotent, for both causes.
+        @give_cell(l)
     }
 }
 
@@ -309,5 +308,25 @@ fn FnBuilder mut @forget_jump_locals(mark int) -> () {
     while @jump_locals.len() > 0 {
         if raw_local(@jump_locals[@jump_locals.len() - 1]) < mark { break }
         ro _ = @jump_locals.pop()
+    }
+}
+
+/// Give the local `l` a stable cell: its declaration becomes a pointer to
+/// heap storage and its name `(*name)`, so every read, write and `&` of it
+/// reaches one place that outlives the frame. IDEMPOTENT: a local already
+/// behind a cell is left as it is -- an interrupted `mut` binding whose
+/// address is also taken gets one cell, not a cell of a cell.
+fn FnBuilder mut @give_cell(l Local) -> () {
+    ro i = raw_local(l)
+    if i < 0 || i >= @locals.len() {
+        ice_at("novac/src/lower/ir_with.nv:322", "lower: a stable cell asked for a local the body never created")
+    }
+    ro d = @locals[i]
+    if d.cell != "" {
+        // Already behind a cell.
+        return
+    }
+    @locals[i] = LocalDecl {
+        ty: d.ty, kind: d.kind, name: "(*${d.name})", cell: d.name, decl_at: d.decl_at
     }
 }

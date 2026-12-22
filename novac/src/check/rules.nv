@@ -233,7 +233,7 @@ fn Checker mut @report_typed_local(children []Node, tname str, known bool) -> ()
 
 /// The SHAPE of a declared return type: `-> []int`, `-> Vec[T]`, `-> (a, b)`,
 /// and function results are read by the signature door. Reject unsupported heads.
-fn Checker mut @report_if_return_form(kids []Node, in_extern bool) -> () {
+fn Checker mut @report_if_return_form(kids []Node) -> () {
     if kids.len() < 2 { return }
     // THE UNIT IS NOT A TUPLE. `-> ()` and `-> (a, b)` both start with `(`, and
     // lumping them together refused the form novac's OWN source is written in --
@@ -247,7 +247,7 @@ fn Checker mut @report_if_return_form(kids []Node, in_extern bool) -> () {
     // the point of use instead of the shape being turned away wholesale.
     // `-> ro T` stopped being one too (registry 1458): `ro` is a VIEW of the
     // type after it (D176), the reference door reads through it, and the form
-    // is judged on what follows -- so `-> ro *T` is still the pointer refusal.
+    // is judged on what follows. Direct pointers share the extern return ABI.
     ro at = if kids[1].kind_of() == NodeKind.LeafNode && leaf_kind(kids[1]) == TokenKind.KwRo { 2 } else { 1 }
     if at >= kids.len() {
         @report_first_leaf_of(kids, TYPE_FORM_MSG)
@@ -260,7 +260,6 @@ fn Checker mut @report_if_return_form(kids []Node, in_extern bool) -> () {
             // and `Vec[T]` stopped with B2 -- so LParen passes through here,
             // and an unreadable spelling is named at the point of use.
             ro is_form = t.kind == TokenKind.LBracket ||
-                (t.kind == TokenKind.Star && !in_extern) ||
                 t.kind == TokenKind.KwRo ||
                 t.kind == TokenKind.KwMut
             if !is_form { return }
