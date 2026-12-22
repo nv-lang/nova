@@ -645,15 +645,15 @@ export fn FnBuilder mut @temp(ty TyId) -> Local {
 }
 
 /// A local for the source binding `name` of type `ty`; each discard `_` gets its own C name (registry 1816).
-export fn FnBuilder mut @named(ty TyId, name str, scope int = -1) -> Local {
+export fn FnBuilder mut @named(ty TyId, name str, scope int = -1, fresh bool = false) -> Local {
     if name == "" {
         ice_at(
             "novac/src/lower/ir.nv:650",
             "lower: a named local needs a non-empty name -- temporaries go through temp()")
     }
     mut c_name = if name == "_" { "_novac_discard${@locals.len()}" } else { c_ident(name) }
-    // Only same-scope repeats need a new spelling; nested scopes retain ordinary C shadowing.
-    if name != "_" && @source_repeats(name, scope) {
+    // A scope transfer can share its C block with the source even across Nova scopes.
+    if name != "_" && (fresh || @source_repeats(name, scope)) {
         ro base = "${c_name}__novac_rebind${@locals.len()}"
         c_name = base
         mut counter = 0

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 17
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 4
+
+module standalone.d188_reconsume_transfer
+
+type Resource consume { id int }
+type Reason value { code int }
+
+fn Resource consume @cleanup(_outcome ScopeOutcome) Io -> () {
+    println(@id)
+}
+
+fn Resource consume @finish() Io -> () {
+    println(@id + 10)
+    consume @
+}
+
+// Only the success path transfers the owner to the caller.
+fn wrap(consume item Resource, pass bool) Io -> Result[Resource, Reason] {
+    consume item {
+        if pass { return Ok(item) }
+        return Err(Reason { code: 4 })
+    }
+}
+
+fn exercise(pass bool) Io -> () {
+    match wrap(Resource { id: 7 }, pass) {
+        Ok(consume value_out) => value_out.finish()
+        Err(e) => println(e.code)
+    }
+}
+
+fn main() Io -> () {
+    consume a = Resource { id: 1 }
+    consume b = Resource { id: 2 }
+    consume a, b {
+        println(a.id + b.id)
+    }
+    exercise(true)
+    exercise(false)
+}

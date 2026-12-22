@@ -8,7 +8,7 @@ module novac.check
 import ../builtins.{BLOCKING_ATTR, ENTRY_FN}
 import ../tree.{Node, NodeKind, is_node, raw_node}
 import ../sem.{attr_kids_name, detached, first_ident_of, SafetyContract, SafetyMarks, no_marks}
-import ../sem.{slot_forbids, result_forbids}
+import ../sem.{slot_forbids, result_forbids, expr_leaf_name}
 import ../sem.{branch_children, leaf_text, param_name_at, decl_fn_row, raw_row, call_arg_at}
 import ../sem.{pattern_head_text, for_head_elem, ctor_field_name, arg_count}
 
@@ -590,7 +590,8 @@ fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm 
     }
     if k == NodeKind.BindStmt || k == NodeKind.AssignStmt {
         ro bind = k == NodeKind.BindStmt
-        ro id = if bind { @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1]))) }
+        ro name = if bind && kids.len() == 2 { expr_leaf_name(kids[1]) } else if bind { leaf_text(kids[1]) } else { "" }
+        ro id = if bind { @chan.binding_site_first(n.id_of(), @chan.source_name_id(name)) }
             else { @chan.binding_read(kids[0].id_of()) }
         if id >= 0 {
             if bind {

@@ -147,7 +147,11 @@ fn Checker mut @declared_local_type(kids []Node) -> TyId {
 
 /// The binding WITHOUT a declared type's judgement: the initializer decides.
 fn Checker mut @type_untyped_bind(kids []Node) -> () {
-    ro vname = leaf_text(kids[1])
+    ro vname = if kids.len() == 2 { expr_leaf_name(kids[1]) } else { leaf_text(kids[1]) }
+    if kids.len() == 2 && @scope.is_bound(vname) && @scope.mode_of_name(vname) != ParamMode.ModeConsume {
+        @reject_first_leaf_of(kids, "a consume block needs an owned binding (E_CONSUME_BLOCK_NOT_OWNED)")
+        return
+    }
     // A NAME that is a visible payload-less variant is not a binder in the
     // language: the binding is a refutable one-variant pattern, and the
     // oracle refuses it (D411; hunt var_shadow, #875) -- the subset's own

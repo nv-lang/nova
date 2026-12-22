@@ -516,7 +516,7 @@ export fn Lowerer mut @lower_stmt(st Node) -> () {
 /// scheme; everything else is a plain typed local.
 fn Lowerer mut @lower_bind(st Node) -> () {
     ro kids = branch_children(st)
-    ro vname = leaf_text(kids[1])
+    ro vname = if kids.len() == 2 { expr_leaf_name(kids[1]) } else { leaf_text(kids[1]) }
     ro init = kids[kids.len() - 1]
     ro vtype = @out.type_of(init.id_of())
     // ONE DOOR (274.8 M1): the binding is a local of the lowered body, and its

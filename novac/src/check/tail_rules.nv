@@ -42,6 +42,8 @@ import ../builtins.{is_true_literal, is_print_fn}
 /// and that is exactly the shape the oracle refuses too.
 fn stmt_terminates(st Node) -> bool {
     ro k = st.kind_of()
+    // A straight-line lexical scope (including D188) leaves via its body.
+    if k == NodeKind.Block { return block_terminates(st) }
     // `break`/`continue` leave the block too (274.7 B10): control never reaches the
     // next statement -- where it goes is the LOOP's question, asked below.
     if k == NodeKind.ThrowStmt || k == NodeKind.RetStmt || k == NodeKind.LoopCtl ||

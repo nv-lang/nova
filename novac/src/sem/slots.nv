@@ -424,8 +424,8 @@ fn mode_before(pk []Node, n int) -> ParamMode {
 /// spelling in `builtins`).
 export fn bind_mode_at(kids []Node) -> ParamMode {
     if kids.len() == 0 { return ModeRo }
-    // Not a mode word: the default below answers, and the `return` is the
-    // other branch.
+    // A continuation of a D188 owner list inherits the leading consume.
+    if kids.len() == 2 && kids[1].kind_of() == NodeKind.Name { return ParamMode.ModeConsume }
     if Some(m) = mode_of_leaf(kids[0]) { return m }
     // `ro` and anything else: read-only is the language's default, and a
     // statement whose head is neither was refused by the subset walk.

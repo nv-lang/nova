@@ -9,7 +9,7 @@ module novac.check
 import ../types.{TyId}
 import ../sem.{FieldRow, no_frow, is_frow}
 import ../tree.{Node, NodeKind}
-import ../sem.{branch_children}
+import ../sem.{branch_children, expr_leaf_name}
 
 /// Identity of a projection independent of the diagnostic's dotted spelling.
 type MovePath value {
@@ -80,6 +80,10 @@ fn local_obligation_closed(fl ConsumeFlow, i int) -> bool {
 /// A move as a unit needs every field intact. Once moved, every descendant
 /// is gone too, so both a later projection and a second whole move fail.
 fn Checker mut @flow_move_whole(e Node, i int, mut fl ConsumeFlow) -> () {
+    if is_reconsume_site(fl.origin[i]) && !@single_transfer(fl.returning, e) {
+        @flow_reject(e, "an owner may leave a consume block only in its result (E_CONSUME_BLOCK_MOVE_OUT)", fl)
+        return
+    }
     ro end = local_end(fl, i)
     @flow_require_intact(e, i, i + 1, end, true, fl)
     if fl.stopped { return }
@@ -154,3 +158,81 @@ fn Checker @field_child_slot(fl ConsumeFlow, parent_slot int, name str) -> int {
 /// Only a lexical name is a key. An inner binding hides every path of an outer one.
 #realtime nogc
 fn local_flow_slot(fl ConsumeFlow, name str) -> int => fl.names.find(name)
+
+/// Only the initializer-free form has a single Name after the keyword.
+fn is_reconsume_site(n Node) -> bool =>
+    n.kind_of() == NodeKind.BindStmt && branch_children(n).len() == 2
+
+/// D188 transfers an existing obligation into a new lexical scope. Moving
+/// the source disarms the old cleanup just as in an explicit consume binding.
+fn Checker mut @flow_binding_scope(st Node, mut fl ConsumeFlow) -> () {
+    if !is_reconsume_site(st) {
+        @flow_bind(st, fl)
+        return
+    }
+    ro init = branch_children(st)[1]
+    ro name = expr_leaf_name(init)
+    ro i = fl.names.find(name)
+    if i < 0 || !@is_owned_kind(fl.kinds, fl.owned_ty[i]) {
+        @flow_reject(init, "a consume block needs an owned binding (E_CONSUME_BLOCK_NOT_OWNED)", fl)
+        return
+    }
+    ro ty = fl.owned_ty[i]
+    if auto_index_of(fl.autos, ty) < 0 {
+        @flow_reject(init, "the owner needs a cleanup method (E_D188_NOT_CLEANUP)", fl)
+        return
+    }
+    @flow_expr(init, fl, true)
+    if fl.stopped { return }
+    flow_own(fl, name, ty, branch_children(init)[0])
+    @flow_mark_auto(fl, st)
+}
+
+/// A throw is an exit but never a transfer of the scoped owner.
+fn Checker mut @flow_exit_operand(e Node, k NodeKind, mut fl ConsumeFlow) -> () {
+    ro saved = fl.returning
+    if k == NodeKind.RetStmt {
+        fl.returning = e
+    } else {
+        // A throw keeps the existing move restriction.
+    }
+    @flow_expr(e, fl, true)
+    fl.returning = saved
+}
+
+/// The move judge already established a consuming position. Only a chain
+/// of result constructors or call arguments may connect it to the return.
+/// A method receiver is never an argument for this purpose.
+fn return_carries(root Node, use_site Node) -> bool {
+    if root.id_of() == use_site.id_of() { return true }
+    ro k = root.kind_of()
+    if k != NodeKind.Call && k != NodeKind.Paren && k != NodeKind.RecordCtor &&
+        k != NodeKind.CtorField && k != NodeKind.NamedArg && k != NodeKind.MethodCall { return false }
+    ro kids = branch_children(root)
+    for i in 0..kids.len() {
+        if i == 0 && k == NodeKind.MethodCall { continue }
+        if kids[i].kind_of() == NodeKind.LeafNode { continue }
+        if return_carries(kids[i], use_site) { return true } else { continue }
+    }
+    false
+}
+
+/// D188 v3 permits repeated reads, but a transfer must be the only use
+/// of this binding in the result. Unrelated namesakes have distinct IDs.
+fn Checker @single_transfer(root Node, use_site Node) -> bool {
+    if !return_carries(root, use_site) { return false }
+    ro id = @chan.binding_read(use_site.id_of())
+    id >= 0 && @transfer_occurrences(root, id) == 1
+}
+
+/// Count reads by resolved identity, including reads inside other arguments.
+fn Checker @transfer_occurrences(n Node, id int) -> int {
+    if n.kind_of() == NodeKind.LeafNode { return 0 }
+    if @chan.binding_read(n.id_of()) == id { return 1 }
+    mut count = 0
+    for c in branch_children(n) {
+        count += @transfer_occurrences(c, id)
+        if count > 1 { return count } else { continue }
+    }
+    count
+}

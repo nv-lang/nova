@@ -293,7 +293,8 @@ fn Lowerer @initializer_uses_c_name(n Node, name str) -> bool {
 fn Lowerer mut @named_binding(site Node, ty TyId, name str) -> Local {
     ro id = @source_binding(site, name, false)
     ro b = @out.binding_def(id)
-    ro local = @ir.named(ty, name, scope: raw_node(b.scope))
+    ro transfer = site.kind_of() == NodeKind.BindStmt && branch_children(site).len() == 2
+    ro local = @ir.named(ty, name, scope: raw_node(b.scope), fresh: transfer)
     @remember_source_bindings(site, name, local, false)
     local
 }

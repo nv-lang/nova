@@ -66,6 +66,7 @@ type ConsumeFlow {
     forced bool /// the expression walked next stands where the grammar forces a move (an arm's or a body's value, a `return`, a constructor argument)
     scope_call Node /// the call whose value is a statement's or a binding's own (D476 s2: a scope can embrace it), valid while `scope_ok`
     scope_ok bool /// `scope_call` names such a call
+    returning Node /// D188 explicit return expression, or the enclosing function outside a return.
     child_marks []int /// First binding owned by each spawn child or handler invocation.
     child_depth int /// Depth of the current independent body, zero in the caller.
     stopped bool /// a refusal stopped tracking this body: what follows is not judged
@@ -237,7 +238,7 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
                            fn_export: exported,
                            depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []MoveFact.new(), brk_paths: 0,
                            cont: []MoveFact.new(), cont_paths: 0, forced: false, scope_call: f,
-                           scope_ok: false, child_depth: 0, child_marks: []int.new(), stopped: false,
+                           scope_ok: false, returning: f, child_depth: 0, child_marks: []int.new(), stopped: false,
                            recv_end_here: false, recv_required: false, fields: 0, paths: []MovePath.new() }
     @flow_begin_receiver(fd, fk[0], fl)
     ro first = if fd.has_recv { 1 } else { 0 }
@@ -519,7 +520,7 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
     if k == NodeKind.ConsumeReceiver {
         @flow_end_receiver(st, fl)
     } else if k == NodeKind.BindStmt {
-        @flow_bind(st, fl)
+        @flow_binding_scope(st, fl)
     } else if k == NodeKind.DestructureBind {
         @flow_destructure(st, fl)
     } else if k == NodeKind.RetStmt || k == NodeKind.ThrowStmt {
@@ -529,7 +530,7 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
                 Leaf(_) => {}
                 Branch { .. } => {
                     fl.forced = true
-                    @flow_expr(c, fl, true)
+                    @flow_exit_operand(c, k, fl)
                 }
             }
         }

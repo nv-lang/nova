@@ -322,6 +322,18 @@ fn Cursor mut @stmt() -> Node {
         // decides while the cursor is live -- that is what the door is for).
         ro kw_kind = @peek()
         mut kids = []Node.of(@take())
+        // D188. A name without an initializer is the existing owner.
+        // Keep its single spelling as a Name so resolution sees the outer read.
+        if kw_kind == TokenKind.KwConsume && @reconsume_ahead() {
+            kids.push(@node(NodeKind.Name, []Node.of(@take())))
+            mut bindings = []Node.of(@node(NodeKind.BindStmt, kids))
+            while @peek() == TokenKind.Comma {
+                ro sep = @take()
+                ro name = @node(NodeKind.Name, []Node.of(@take()))
+                bindings.push(@node(NodeKind.BindStmt, []Node.of(sep, name)))
+            }
+            return @consume_block(bindings)
+        }
         // DESTRUCTURING (D486): after the keyword comes ONE pattern, read by
         // the same `@pattern()` door the match arm reads -- there is no
         // second, flat grammar for the binding position. The checker refuses
@@ -353,8 +365,8 @@ fn Cursor mut @stmt() -> Node {
         kids.push(@expr())
         // The D188 SCOPE BLOCK: `consume x = EXPR { BODY }` on ONE line --
         // the binding lives exactly for BODY, and its cleanup runs where
-        // BODY ends (D188's binding form; the re-consume and multi-var
-        // spellings are their own amendments and stay unread here). The tree
+        // BODY ends (D188's binding form; the multi-var
+        // spelling has its own amendment). The tree
         // spells the form as a Block whose FIRST statement is the binding:
         // the scope IS a block for every layer that already exists (typing's
         // scope walk, the consume flow's mark-and-settle at scope end, the
@@ -366,31 +378,7 @@ fn Cursor mut @stmt() -> Node {
         if kw_kind == TokenKind.KwConsume
             && @peek() == TokenKind.LBrace
             && @peek_same_line() {
-            ro body = @block()
-            match body {
-                Branch { children: bc, .. } => {
-                    // The binding becomes the scope's first statement:
-                    // [ `{`, BindStmt, ...BODY's statements, `}` ]. The block
-                    // node @block minted is re-minted with the prepended
-                    // children; its first id is discarded before any later
-                    // pass records anything against it -- typing, flow and
-                    // lowering all key their records off the FINAL tree.
-                    mut sk = []Node.of(bc[0])
-                    sk.push(@node(NodeKind.BindStmt, kids))
-                    // The canon `bc[1..]` is an open-end slice: it lowers to
-                    // Vec[Node].end_index, which the self-compile shell does
-                    // not carry (CI novac-gate self-accepted, 2026-10-31).
-                    for i in 1..bc.len() {
-                        // nova:allow W_MANUAL_SLICE_COPY -- slice not compiled yet, registry 1170
-                        sk.push(bc[i])
-                    }
-                    return @node(NodeKind.Block, sk)
-                }
-                Leaf(_) => {
-                    // Unreachable (@block never returns a leaf); recovery-safe.
-                    return body
-                }
-            }
+            return @consume_block([]Node.of(@node(NodeKind.BindStmt, kids)))
         }
         return @node(NodeKind.BindStmt, kids)
     }
@@ -711,4 +699,62 @@ fn Cursor mut @with_form(value_pos bool = false) -> Node {
         kids.push(@error_node(TokenKind.ErrorTok))
     }
     @node(NodeKind.WithStmt, kids)
+}
+
+/// A record pattern followed by an assignment is still destructuring.
+/// Scan tokens without consuming them or allocating speculative syntax.
+fn Cursor @reconsume_ahead() -> bool {
+    if @peek() != TokenKind.Ident { return false }
+    mut brace = 1
+    while @peek(skip: brace) == TokenKind.Comma {
+        if @peek(skip: brace + 1) != TokenKind.Ident { return false }
+        brace += 2
+    }
+    if @peek(skip: brace) != TokenKind.LBrace || !@peek_same_line(skip: brace) {
+        return false
+    }
+    mut depth = 1
+    mut skip = brace + 1
+    while depth > 0 {
+        ro k = @peek(skip: skip)
+        if k == TokenKind.Eof { return true }
+        if k == TokenKind.LBrace {
+            depth += 1
+        } else if k == TokenKind.RBrace {
+            depth -= 1
+        } else {
+            // Only braces affect the nesting.
+        }
+        skip += 1
+    }
+    @peek(skip: skip) != TokenKind.Assign && @peek(skip: skip) != TokenKind.Pipe
+}
+
+/// Enter owners in source order. The ordinary scope exit drains them in reverse.
+fn Cursor mut @consume_block(bindings []Node) -> Node {
+    ro body = @block()
+    match body {
+        Branch { children: bc, .. } => {
+            // The binding becomes the scope's first statement:
+            // [ `{`, BindStmt, ...BODY's statements, `}` ]. The block
+            // node @block minted is re-minted with the prepended
+            // children; its first id is discarded before any later
+            // pass records anything against it -- typing, flow and
+            // lowering all key their records off the FINAL tree.
+            mut sk = []Node.of(bc[0])
+            sk.append(bindings)
+            // The canon `bc[1..]` is an open-end slice: it lowers to
+            // Vec[Node].end_index, which the self-compile shell does
+            // not carry (CI novac-gate self-accepted, 2026-10-31).
+            for i in 1..bc.len() {
+                // nova:allow W_MANUAL_SLICE_COPY -- slice not compiled yet, registry 1170
+                sk.push(bc[i])
+            }
+            return @node(NodeKind.Block, sk)
+        }
+        Leaf(_) => {
+            // Unreachable (@block never returns a leaf); recovery-safe.
+            return body
+        }
+    }
 }
