@@ -1233,16 +1233,10 @@ impl<'a> EscapeCtx<'a> {
                 self.walk_expr_in_return(value);
             }
             Stmt::Assign { target, value, .. } => {
-                // V1 escape sink: `obj.field = &v` — heap-field store.
-                // Detect target = Member { .. } (any depth) AND value
-                // contains `&local`.
-                let target_is_heap_field = expr_is_member_chain(target);
+                // A destination can outlive the scope of an address on
+                // the right, even when the destination is another local.
                 self.walk_expr(target);
-                if target_is_heap_field {
-                    self.walk_expr_in_escape(value);
-                } else {
-                    self.walk_expr(value);
-                }
+                self.walk_expr_in_escape(value);
             }
             Stmt::Expr(e) => self.walk_expr(e),
             Stmt::Const(_) => {}
@@ -1267,7 +1261,7 @@ impl<'a> EscapeCtx<'a> {
             // Plan 136: tuple destructuring assignment — walk all lhs + rhs.
             Stmt::TupleAssign { lhs, rhs, .. } => {
                 for e in lhs { self.walk_expr(e); }
-                for e in rhs { self.walk_expr(e); }
+                for e in rhs { self.walk_expr_in_escape(e); }
             }
         }
     }
@@ -1546,13 +1540,6 @@ impl<'a> EscapeCtx<'a> {
     }
 }
 
-/// True if `e` is a member-access chain rooted at an Ident or self —
-/// `obj.field`, `obj.field.sub`, `arr[i].field`, etc. Used to recognize
-/// heap-field store sinks for `obj.field = &v`.
-fn expr_is_member_chain(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Member { .. } | ExprKind::Index { .. })
-}
-
 // =============================================================================
 // Plan 172.15 Ф.1 — условия (2)+(3) свойства `__sret`
 // =============================================================================
@@ -1797,6 +1784,22 @@ fn via_alias(n f64) -> *f64 {
     ro p = &x
     p
 }
+fn assigned_outer(n int) -> *mut int {
+    mut seed = 0
+    mut p = &seed
+    for i in 0..2 {
+        mut x = i + n
+        p = &x
+    }
+    p
+}
+fn assigned_branch(n int) -> *mut int {
+    mut seed = 0
+    mut p = &seed
+    mut x = n
+    p = if n > 0 { &x } else { &seed }
+    p
+}
 fn borrow(mut x int) -> *mut int => &x
 fn local(n int) -> int {
     ro x = n
@@ -1818,7 +1821,7 @@ fn local(n int) -> int {
             let env = crate::types::check_module(&module).expect("check");
             analyze_module_with_types(&module, &env.resolved_types, &env.resolved_callees)
         }).unwrap().join().unwrap();
-        for f in ["direct", "tail", "via_alias"] {
+        for f in ["direct", "tail", "via_alias", "assigned_outer", "assigned_branch"] {
             assert!(r.is_promoted(f, "x"), "{f}");
             assert!(!r.is_promoted(f, "n"), "{f}");
         }
