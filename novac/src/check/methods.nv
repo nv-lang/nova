@@ -26,7 +26,7 @@ import ../lex.{Token}
 import ../types.{TyId, is_ty, no_ty}
 import ../builtins.{TypeKind, RESULT_SUM, TO_STR_METHOD}
 import ../sem.{ParamMode, mode_admits, is_heap_type}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../names.{raw_decl}
 import ../resolve.{FnLookup}
 import ../sem.{is_arg_node, arg_expr_of}
@@ -783,17 +783,13 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     // returning false only hands the shape on, it decides nothing here.
     if handler == "" && !@effect_op_head(kids) { return false }
     ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
-    ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:786",
-        "check: the effect-op head lost its declaration between two reads of one Option")
+    ro edecl = @ctx.defs.type_decl(head_name) ?? ice("check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
         Branch { .. } => { return false }
     }
     ro opname = onm.text
-    ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:794",
-        "check: an effect declaration with no op schema reached the effect-op call door")
+    ro schema = @ctx.effects.def_of(head_name) ?? ice("check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
     // positions; the literal's door names the same shape). The oracle's

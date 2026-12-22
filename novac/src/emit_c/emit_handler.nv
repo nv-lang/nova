@@ -22,7 +22,7 @@ module novac.emit_c
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
 import ../sem.{ty_source_name, handled_effect_name, EffectOpRef, no_row}
 import ../sem.{effect_vtable_c, effect_slot_c, effect_op_dispatcher_c, CaptureRow, EffectDef, EffectOpSig}
@@ -35,8 +35,7 @@ import ../lower.{FnBuilder}
 /// D441. Registration is in the shell callback on every thread. The
 /// snapshot transports the current table pointer, never a TLS address.
 fn Emitter mut @emit_local_effect(name str) -> () {
-    ro schema = @ctx.effects.def_of(name) ?? ice_at(
-        "novac/src/emit_c/emit_handler.nv:38", "emit: missing local effect schema")
+    ro schema = @ctx.effects.def_of(name) ?? ice("emit: missing local effect schema")
     ro vt = effect_vtable_c(name)
     ro slot = effect_slot_c(name)
     @body.append("typedef struct {\n    void *ctx;\n    NovaInterruptFrame *_novac_owner;\n")
@@ -140,9 +139,7 @@ fn Emitter @lit_number(lit Node) -> int {
     for i in 0..@hlits.len() {
         if @hlits[i].id_of() == lit.id_of() { return i }
     }
-    ice_at(
-        "novac/src/emit_c/emit_handler.nv:143",
-        "emit: a handler literal outside the reached functions reached the emitter")
+    ice("emit: a handler literal outside the reached functions reached the emitter")
 }
 
 /// The effect a literal handles: the second child after `effect`, or -- for
@@ -195,9 +192,7 @@ fn Emitter @op_sig_at(schema EffectDef, op Node) -> int {
 
 /// The schema of the effect a literal handles.
 fn Emitter @lit_schema(lit Node) -> EffectDef =>
-    @ctx.effects.def_of(@lit_effect(lit)) ?? ice_at(
-        "novac/src/emit_c/emit_handler.nv:198",
-        "emit: a handler literal of an effect with no schema")
+    @ctx.effects.def_of(@lit_effect(lit)) ?? ice("emit: a handler literal of an effect with no schema")
 
 /// The C signature of one operation function, without the trailing `;`/`{`.
 fn Emitter @op_signature(n int, op Node, sig_at int) -> str {
@@ -224,9 +219,7 @@ fn op_param_names(op Node) -> []str {
     for p in branch_children(op) {
         if p.kind_of() != NodeKind.Param { continue }
         ro pk = branch_children(p)
-        out.push(leaf_text(pk[param_name_at(pk) ?? ice_at(
-            "novac/src/emit_c/emit_handler.nv:227",
-            "emit: a handler op parameter without a name")]))
+        out.push(leaf_text(pk[param_name_at(pk) ?? ice("emit: a handler op parameter without a name")]))
     }
     out
 }

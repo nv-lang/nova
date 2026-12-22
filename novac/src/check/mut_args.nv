@@ -86,7 +86,9 @@ fn Checker mut @judge_resolved_call(e Node) -> () {
         if @chan.arg_slots[cr.slot_off + s].arg_row >= 0 { continue }
         if Some(d) = @ctx.fns.params[fd.param_off + s].default_expr {
             if !default_is_caller_loc(d) { continue }
-            @chan.arg_slots[cr.slot_off + s].caller_line = @line_at(@first_leaf_offset(e))
+            ro (file, line) = @caller_site(@first_leaf_offset(e))
+            @chan.arg_slots[cr.slot_off + s].caller_file = file
+            @chan.arg_slots[cr.slot_off + s].caller_line = line
         } else {
             // The binder already diagnoses a missing required argument.
         }

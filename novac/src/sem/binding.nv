@@ -393,6 +393,7 @@ fn name_fault(params []ParamDef, off int, cnt int, args []ArgSpec, run int) -> B
 /// a conversion belonging to another slot. The same argument that put the
 /// substitution and the row into `CalleeRef` together.
 export type SlotBind value {
+    caller_file str /// Original peer owning the omitted argument site (D468).
     caller_line int /// D468: line substituted for an omitted location, zero for every ordinary slot
     arg_row int /// index of the WRITTEN argument filling this slot -- a row of the call's key; -1 = the declaration's own default
     via_row FnRow /// the `#coerce` method the value arrives through (D429 R7 names the call), or `no_row()` when the type matches as written
@@ -408,7 +409,8 @@ export type SlotBind value {
 export fn identity_slots(n int) -> []SlotBind {
     mut out = []SlotBind.new()
     for i in 0..n {
-        out.push(SlotBind { caller_line: 0, arg_row: i, via_row: no_row() })
+        out.push(SlotBind { caller_file: "", caller_line: 0,
+                            arg_row: i, via_row: no_row() })
     }
     out
 }
@@ -424,7 +426,8 @@ export fn bind_slots(params []ParamDef, off int, cnt int, args []ArgSpec) -> []S
         // No conversion here: this door answers WHICH argument, and whether a
         // value needs a declared pair to reach its parameter is the coercing
         // stage's question (D429 R5 keeps the two stages apart on purpose).
-        out.push(SlotBind { caller_line: 0, arg_row: bind_slot_of(params, off, cnt, args, s), via_row: no_row() })
+        out.push(SlotBind { caller_file: "", caller_line: 0,
+                            arg_row: bind_slot_of(params, off, cnt, args, s), via_row: no_row() })
     }
     out
 }

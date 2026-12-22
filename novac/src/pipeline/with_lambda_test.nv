@@ -18,7 +18,7 @@ import ../sem.{effect_vtable_c, c_type}
 import ../names.{raw_decl}
 import ../lex.{lex}
 import ../parse.{parse}
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 /// The handed declaration the tests share: std's own `Fail[E]`, written in
 /// the frame its operations live in -- the parameter `E` is what the
@@ -58,8 +58,7 @@ test "handler-lambda: the value is the effect's TABLE with one synthesized op (E
     assert(c.contains("->fail = novac_hop_"), c)
     ro ctx = context(parse(lex("type MyErr value { msg str }\n")),
                      parse_decls(fail_decl()), interop_surface())
-    ro decl = ctx.defs.type_decl("MyErr") ?? ice_at(
-        "novac/src/pipeline/with_lambda_test.nv:61", "test: expected MyErr declaration is absent")
+    ro decl = ctx.defs.type_decl("MyErr") ?? ice("test: expected MyErr declaration is absent")
     ro expected = c_type(ctx, ctx.types[raw_decl(decl)].ty_id)
     // The slot's shape: the message second, the answer a unit -- the type the
     // dispatch calls through, which is the only type it may call through.

@@ -66,14 +66,18 @@ def build_windows(repo: pathlib.Path, seed: pathlib.Path, out: pathlib.Path) -> 
     out.mkdir(parents=True, exist_ok=True)
     cache = out / "cache"
 
+    from carina_seed_sites import seed_sources
+    legacy = seed_sources(repo, out)
     stage1_c = out / "stage1.c"
     stage1_exe = out / "stage1.exe"
     stage2_c = out / "stage2.c"
     stage3_c = out / "stage3.c"
 
     def emit(compiler: pathlib.Path, target: pathlib.Path) -> None:
+        src = legacy if compiler == seed else pathlib.Path("novac/src")
         _tool(tool, "emit", repo, env,
-              "--repo", repo, "--seed", compiler, "--out", target)
+              "--repo", repo, "--seed", compiler, "--out", target,
+              "--self-root", src, "--entry", src / "main.nv")
         if not target.is_file() or not target.read_bytes().lstrip().startswith(b"/*"):
             raise BuildError("emit produced no generated C: %s" % target)
 

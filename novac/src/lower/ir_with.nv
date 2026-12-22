@@ -13,7 +13,7 @@
 //   exit), check-novac-differential.sh over the with_* fixtures.
 
 module novac.lower
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../tree.{Node, NodeId}
 import ../types.{TyId}
 
@@ -66,9 +66,7 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
 /// typed throws only. All operations can target an interrupt frame.
 fn FnBuilder mut @begin_with_value(swaps []HandlerSwap, value Local) -> WithCtx {
     if swaps.len() != 1 || raw_local(value) < 0 {
-        ice_at(
-            "novac/src/lower/ir_with.nv:69",
-            "lower: a value with needs a single checked handler and a destination")
+        ice("lower: a value with needs a single checked handler and a destination")
     }
     @open_with(swaps, value)
 }
@@ -145,7 +143,7 @@ export fn FnBuilder mut @end_with(c WithCtx) -> () {
     }
     @end_if(c.cond)
     if @scopes.len() - 1 != c.scope {
-        ice_at("novac/src/lower/ir_with.nv:148", "lower: a with scope closed out of order")
+        ice("lower: a with scope closed out of order")
     }
     @leave_scope(c.scope)
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the
@@ -319,7 +317,7 @@ fn FnBuilder mut @forget_jump_locals(mark int) -> () {
 fn FnBuilder mut @give_cell(l Local) -> () {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir_with.nv:322", "lower: a stable cell asked for a local the body never created")
+        ice("lower: a stable cell asked for a local the body never created")
     }
     ro d = @locals[i]
     if d.cell != "" {

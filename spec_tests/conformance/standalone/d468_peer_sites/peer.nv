@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The entry checks the physical lines of this peer.
+module standalone.d468_peer_sites
+
+import ./callee.{line_of}
+
+// The header and body are separate runs of the merged module.
+// Counting from the start of the merged text gives a different answer.
+fn peer_line() -> int {
+    line_of()
+}
+fn peer_explicit() -> int { ro loc = caller_loc()
+    assert(loc.file.ends_with("peer.nv"))
+    loc.line
+}

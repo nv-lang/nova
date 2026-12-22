@@ -14,6 +14,8 @@ import subprocess
 import tarfile
 import zipfile
 
+from carina_seed_sites import seed_sources
+
 # Independent of the historical CI bootstrap pins. Verify before unpacking.
 ARCHIVES = {
     "linux-x86_64": "51fa1843a4d4d6ba1fef007fe12192ebc6aa420e89e6545e2188f6c73d750b6f",
@@ -57,10 +59,14 @@ def build_linux(repo: Path, seed: Path, out: Path) -> Path:
         print("Running", cmd[0], flush=True)
         return subprocess.run(cmd, check=True, env=env, cwd=out, timeout=1800, **kwargs)
 
+    legacy = seed_sources(repo, out)
+
     def emit(compiler, stage):
+        src = legacy if compiler == seed else Path("novac/src")
         c = out / (stage + ".c")
         with c.open("xb") as output:
-            run(compiler, "emit", repo / "novac/src/main.nv", stdout=output)
+            subprocess.run([compiler, "emit", src / "main.nv"], check=True, cwd=repo,
+                           env=dict(env, NOVAC_SELF_PATH=src.as_posix()), stdout=output, timeout=1800)
         print(c.name, digest(c.read_bytes()), flush=True)
         return c
 

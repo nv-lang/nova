@@ -81,7 +81,7 @@ export fn to_json(d Diagnostic, id int, file str) -> str {
         message: d.message,
         poisoned_by: None,
     }
-    json_encode(dto) ?? ice_at("novac/src/diag/diag.nv:84", "diag: to_json could not encode the flat Serialize DTO")
+    json_encode(dto) ?? ice("diag: to_json could not encode the flat Serialize DTO")
 }
 
 /// The ONE internal-invariant door (novac conventions P12, D416 context).
@@ -131,11 +131,7 @@ fn ice_json(site str, msg str) -> str {
     "{\"id\":\"ice\",\"code\":\"E_NOVAC_ICE\",\"severity\":\"error\",\"primary\":{\"file\":\"\",\"start\":0,\"end\":0},\"message\":\"internal compiler error at ${json_escape(site)} (novac bug, not yours): ${json_escape(msg)}\",\"poisoned_by\":null}"
 }
 
-/// The ONE internal-error door: print a §7 E_NOVAC_ICE line, then die (P12).
-/// `site` is "<path from the repository root>:<line>" of THIS call. User code
-/// has no `__FILE__`/`__LINE__` (D-block 08-runtime, owner 2026-09-02: an
-/// implicit call-site channel was rejected), so the place is written by hand
-/// and `check-novac-ice-messages` holds it to the real line of the call.
-export fn ice_at(site str, msg str) -> never {
-    panic(ice_json(site, msg))
+/// Report the compiler call site, independently of the input span (D468).
+export fn ice(msg str, loc CallerLoc = caller_loc()) -> never {
+    panic(ice_json("${loc.file}:${loc.line}", msg))
 }

@@ -12,7 +12,7 @@ module novac.lower
 import ../tree.{Node, NodeKind, assign_op_of}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../sem.{branch_children}
 import ../sem.{is_expr_kind, is_println_call, is_value_tail_kind, leaf_kind, leaf_text}
 import ../sem.{expr_leaf_name}
@@ -507,7 +507,7 @@ export fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:510", "emit: statement kind outside the subset")
+        ice("emit: statement kind outside the subset")
     }
 }
 
@@ -661,7 +661,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:664", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice("emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 

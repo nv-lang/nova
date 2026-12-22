@@ -25,7 +25,7 @@ import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
 import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
 import ../sem.{SlotBind, type_admits, lit_admits}
 import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND, FnLookup}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow}
 import ../types.{TyId, no_ty, is_ty}
 import ../names.{raw_decl}
@@ -400,9 +400,7 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
         // The binding's own words, the door every call form asks (D102).
         match @binding_refusal(row, key) {
             Some(m) => @reject_first_leaf_of(kids, m)
-            None => ice_at(
-                "novac/src/check/static_call.nv:403",
-                "check: a static call's arguments do not bind, and the binding names no fault")
+            None => ice("check: a static call's arguments do not bind, and the binding names no fault")
         }
         return false
     } else {

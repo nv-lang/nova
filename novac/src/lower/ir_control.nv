@@ -13,7 +13,7 @@
 //   only.
 
 module novac.lower
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../types.{TyId}
 
 /// Opens an `if`: the statements placed so far end the current block with
@@ -62,7 +62,7 @@ fn FnBuilder mut @open_if(cond Cond, join BlockId, shape ElseShape) -> IfCtx {
 /// an `if` opened without an else branch is a compiler bug, named as such.
 export fn FnBuilder mut @begin_else(c IfCtx) -> () {
     if c.els == c.join {
-        ice_at("novac/src/lower/ir_control.nv:65", "lower: begin_else on an if that was opened without an else branch")
+        ice("lower: begin_else on an if that was opened without an else branch")
     }
     @close(Terminator.Goto(c.join), c.els)
 }
@@ -150,10 +150,10 @@ export fn FnBuilder mut @begin_switch(scr Local) -> SwitchCtx {
 /// compiler bug named as such.
 export fn FnBuilder mut @begin_arm(c SwitchCtx, pat Pattern, guard Option[Node]) -> () {
     if @cur_id != c.head {
-        ice_at("novac/src/lower/ir_control.nv:153", "lower: begin_arm while the previous arm of the match is still open")
+        ice("lower: begin_arm while the previous arm of the match is still open")
     }
     if @arm_start.len() == 0 {
-        ice_at("novac/src/lower/ir_control.nv:156", "lower: begin_arm outside of a match")
+        ice("lower: begin_arm outside of a match")
     }
     ro body = @reserve()
     @open_arms.push(SwitchArm { pat, guard, body, heads: []BlockId.new() })
@@ -169,7 +169,7 @@ export fn FnBuilder mut @end_arm(c SwitchCtx) -> () {
 /// collected, and what is placed next belongs to the join.
 export fn FnBuilder mut @end_switch(c SwitchCtx) -> () {
     if @arm_start.len() == 0 {
-        ice_at("novac/src/lower/ir_control.nv:172", "lower: end_switch without an open match")
+        ice("lower: end_switch without an open match")
     }
     ro start = @arm_start[@arm_start.len() - 1]
     ro _ = @arm_start.pop()

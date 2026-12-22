@@ -45,7 +45,7 @@ import ../lex.{lex, reserialize, Token}
 import ../parse.{parse}
 import ../tree.{Node, NodeKind, raw_node}
 import ../check.{check, check_instance, derive_serialize_text, DerivedText}
-import ../diag.{Diagnostic, ice_at}
+import ../diag.{Diagnostic, ice}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
 import ../sem.{Ctx, collect, collect_imports, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
@@ -167,6 +167,7 @@ fn described_surface(decl_texts []str) -> InteropTable {
 export type UnitFile value {
     path str /// the path exactly as the CLI received it
     at int /// where this run begins INSIDE the unit text
+    line int /// First source line of this run, before peer headers were merged.
     from int /// where that same run began in the file it came from
 }
 
@@ -405,7 +406,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
     ro t0 = texts[0]
     ro b0 = t0.bytes()
     ro m0 = module_line_end(texts[0])
-    files.push(UnitFile { path: paths[0], at: 0, from: 0 })
+    files.push(UnitFile { path: paths[0], at: 0, from: 0, line: 1 })
     append_range(out, b0, 0, m0)
     // Then the imports of every file -- the part of a header after its own
     // module line.
@@ -415,7 +416,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
         ro mi = module_line_end(texts[i])
         ro hi = header_end(texts[i])
         if hi > mi {
-            files.push(UnitFile { path: paths[i], at: out.len(), from: mi })
+            files.push(UnitFile { path: paths[i], at: out.len(), from: mi, line: run_line(bi, mi) })
             append_range(out, bi, mi, hi)
         } else {
             // No imports in this file: its header is the module line alone,
@@ -454,7 +455,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
                 // The first body follows the header, which already ends in one.
             }
             bodies += 1
-            files.push(UnitFile { path: paths[j], at: out.len(), from: hj })
+            files.push(UnitFile { path: paths[j], at: out.len(), from: hj, line: run_line(bj, hj) })
             append_range(out, bj, hj, bj.len())
         } else {
             // No body: an empty file, or one that is nothing but its header.
@@ -468,9 +469,7 @@ export fn unit_of(paths []str, texts []str) -> Unit {
         // The pieces came from strings, so the bytes are UTF-8 by
         // construction and a failure here would mean the copy lost a
         // boundary -- an invariant of this function, not an input error.
-        Err(_) => ice_at(
-            "novac/src/pipeline/pipeline.nv:471",
-            "pipeline: a unit built from strings did not read back as UTF-8")
+        Err(_) => ice("pipeline: a unit built from strings did not read back as UTF-8")
     }
 }
 
@@ -570,6 +569,19 @@ fn header_end(text str) -> int {
 /// the registry knows as the key-without-module one). Measured twice in three
 /// minutes, 2026-09-20, by two CC-FAILs on this file's own test.
 const UNIT_LF u8 = 0x0A
+
+/// Count original header lines by byte, including one LF per CRLF.
+fn run_line(bytes []u8, end int) -> int {
+    mut line = 1
+    for i in 0..end {
+        if bytes[i] == UNIT_LF {
+            line += 1
+        } else {
+            // The rest of the line, including an optional CR.
+        }
+    }
+    line
+}
 /// One file to diagnostics, with the declarations and the interop surface
 /// handed IN rather than read from disk.
 ///
@@ -747,23 +759,17 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     // be a handed body (`Ctx @instantiates`); anything else is a
                     // broken invariant -- a call to a body novac does not compile
                     // is refused BY NAME in check.
-                    ro decl = ctx.handed.decl_of(it.row) ?? ice_at(
-                        "novac/src/pipeline/pipeline.nv:750",
-                        "pipeline: an instance of a row with no body novac was handed")
+                    ro decl = ctx.handed.decl_of(it.row) ?? ice("pipeline: an instance of a row with no body novac was handed")
                     ro t = ctx.handed.tree_of(it.row)
                     if t < 0 || t >= decls.len() {
-                        ice_at(
-                            "novac/src/pipeline/pipeline.nv:755",
-                            "pipeline: a handed body names a declaration tree outside the decls")
+                        ice("pipeline: a handed body names a declaration tree outside the decls")
                     } else {
                         // The tree the body was read from.
                     }
                     ro htree = decls[t]
                     // The ORIGINAL text, not a reserialized copy: a position is a
                     // slice's distance from the buffer it was cut from.
-                    ro htext = ctx.interop.decl_text(t) ?? ice_at(
-                        "novac/src/pipeline/pipeline.nv:764",
-                        "pipeline: a handed body to instantiate, but the declarations were handed undescribed")
+                    ro htext = ctx.interop.decl_text(t) ?? ice("pipeline: a handed body to instantiate, but the declarations were handed undescribed")
                     ro hname = ctx.interop.decl_name(t)
                     ro hsrc = SourceText { text: htext }
                     ro hcap = raw_node(htree.id_of()) + 1

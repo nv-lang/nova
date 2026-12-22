@@ -26,7 +26,7 @@ module novac.emit_c
 
 import ../tree.{Node, NodeId, NodeKind}
 import ../types.{TyId}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../sem.{is_never_ty, c_type, raw_vrow, raw_row, branch_children, call_callee_text}
 import ../builtins.{PANIC_FN}
 
@@ -100,8 +100,6 @@ fn Emitter @arg_slot_ty(id NodeId, s int) -> TyId {
         // A LOCAL fn callee (door A): the term's own parameter is the slot's
         // type -- the same truth the row gives a declared callee.
         CalleeLocal(t) => @ctx.tys.arg(t, s)
-        CalleeFn(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) => ice_at(
-            "novac/src/emit_c/emit_never.nv:103",
-            "emit_c: a diverging argument outside a variant's payload passed the checker -- its slot has no type here")
+        CalleeFn(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) => ice("emit_c: a diverging argument outside a variant's payload passed the checker -- its slot has no type here")
     }
 }

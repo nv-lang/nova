@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d468_peer_sites
+
+import ./callee.{line_of}
+
+test "D468 resolves defaults in the calling peer and explicit sites in their own file" {
+    ro line = line_of()
+    assert(line == 7)
+    assert(peer_line() == 10)
+    assert(peer_explicit() == 12)
+    println("${line}|${peer_line()}|${peer_explicit()}")
+}

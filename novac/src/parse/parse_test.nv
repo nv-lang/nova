@@ -7,7 +7,7 @@ module novac.parse
 
 import ../lex.{lex, TokenKind}
 import ../tree.{Node, NodeKind, NodeId, tree_reserialize, raw_node}
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 fn roundtrip(src str) -> bool => tree_reserialize(parse(lex(src))) == src
 
@@ -657,7 +657,7 @@ fn handler_lit_test_stmt(f Node) -> ro Node {
         }
         Leaf(_) => {}
     }
-    ice_at("novac/src/parse/parse_test.nv:624", "parse test: the fixture has no with statement")
+    ice("parse test: the fixture has no with statement")
 }
 
 
@@ -720,7 +720,7 @@ fn supervised_test_stmt(f Node) -> ro Node {
         }
         Leaf(_) => {}
     }
-    ice_at("novac/src/parse/parse_test.nv:687", "parse test: the fixture has no supervised statement")
+    ice("parse test: the fixture has no supervised statement")
 }
 
 test "shape: a signature without a body ends where the next declaration begins (#1439)" {

@@ -21,7 +21,7 @@
 
 module novac.sem
 
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 /// The C SPELLING of an integer literal's text. C reads a leading zero as
 /// OCTAL (hunt 2026-09-02, N1: `println(0123)` printed 83, a `010 =>` arm
@@ -87,10 +87,10 @@ export fn char_literal_code(t str) -> str {
         if e == ('\'' as u8) { return "39" }
         if e == ('"' as u8) { return "34" }
         if e == ('0' as u8) { return "0" }
-        ice_at("novac/src/sem/literal_spelling.nv:90", "mangle: a char escape the judge let through")
+        ice("mangle: a char escape the judge let through")
     }
     for c in body.chars() { return "${c as int}" }
-    ice_at("novac/src/sem/literal_spelling.nv:93", "mangle: empty char literal")
+    ice("mangle: empty char literal")
 }
 
 /// The two bytes the dollar rule reads.
@@ -158,7 +158,7 @@ fn unicode_escape_value(b []u8, at int, close int) -> int {
 
 /// Encode the scalar named by an escape using the bootstrap runtime's character append.
 fn escape_scalar(cp int) -> str {
-    ro c = cp.to_char() ?? ice_at("novac/src/sem/literal_spelling.nv:161", "mangle: invalid Unicode scalar")
+    ro c = cp.to_char() ?? ice("mangle: invalid Unicode scalar")
     consume out = StringBuilder.new(cap: 4)
     out.append(c)
     out

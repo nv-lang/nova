@@ -24,7 +24,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../parse.{parse}
 import ../check.{check}
-import ../diag.{Diagnostic, ice_at}
+import ../diag.{Diagnostic, ice}
 import ../emit_c.{emit_unit, render_program, UnitC, Instantiation}
 import ../mono.{reachable_in_program, Reach}
 import ../sem.{branch_children, file_decls, leaf_kind, leaf_text, module_dotted, InteropTable, EmbedTable, embed_dir_of}
@@ -130,9 +130,11 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         // typed under that key, as `check_unit` types it.
         embeds.home = if u.files.len() > 0 { embed_dir_of(u.files[0].path) } else { "" }
         embeds.file_starts = []int.new()
+        embeds.file_lines = []int.new()
         embeds.file_paths = []str.new()
         for file in u.files {
             embeds.file_starts.push(file.at)
+            embeds.file_lines.push(file.line)
             embeds.file_paths.push(file.path)
         }
         mut fr = front(u.text, decls, interop, embeds, target_os: target_os)
@@ -229,7 +231,7 @@ fn BodyRequests mut @request_bodies(k int, ctx Ctx, reach Reach) -> () {
         if owner == k { continue }
         ro nm = c_callable(ctx, row, []TyId.new())
         if owner < 0 || @state[owner] != 2 {
-            ice_at("novac/src/pipeline/program.nv:232", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
+            ice("pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
         } else if @wanted.add(nm) {
             @pending[owner] = true
         } else {

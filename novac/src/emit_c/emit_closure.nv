@@ -21,7 +21,7 @@
 module novac.emit_c
 
 import ../tree.{Node, NodeKind, raw_node}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../lex.{TokenKind}
 import ../sem.{branch_children, leaf_text, leaf_kind, file_decls, decl_fn_row}
 import ../sem.{CheckOut, c_callable, c_type, c_ident, is_unit_ty}
@@ -253,9 +253,7 @@ fn Emitter mut @closure_clos_value(lit Node) -> str {
 fn Emitter mut @emit_closure_value(e Node) -> () {
     ro tmp = @lit_tmp[raw_node(e.id_of())]
     if tmp == "" {
-        ice_at(
-            "novac/src/emit_c/emit_closure.nv:256",
-            "emit: a closure literal in expression position was never hoisted (E.11 wave)")
+        ice("emit: a closure literal in expression position was never hoisted (E.11 wave)")
     } else {
         // Hoisted: the temporary carries the closure value.
     }

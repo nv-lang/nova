@@ -22,11 +22,23 @@ class FixedPoint(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True)
                 path.touch()
+            diag = root / "novac/src/diag/diag.nv"
+            diag.parent.mkdir()
+            diag.write_text("export fn ice(msg str, loc CallerLoc = caller_loc()) -> never { }\n")
+            main = root / "novac/src/main.nv"
+            main.write_bytes(b'// peer\r\nfn f() -> never => ice("main: failure")\r\n')
             values = iter(generations)
             emitters = []
             tested = []
 
             def emit(compiler):
+                source = main
+                if Path(compiler) == seed:
+                    source = work / "seed-input/novac/src/main.nv"
+                    self.assertIn(b'CallerLoc { file: "novac/src/main.nv", line: 2 }', source.read_bytes())
+                else:
+                    self.assertIn(b'ice("main: failure")', source.read_bytes())
+                    self.assertIn("caller_loc()", diag.read_text())
                 emitters.append(Path(compiler))
                 return b"/* nova-effect-count: 13 */\n" + next(values)
 
@@ -41,6 +53,9 @@ class FixedPoint(unittest.TestCase):
                 if build == build_windows:
                     self.assertEqual(arg("--repo"), root)
                     if args[2] == "emit":
+                        src = work / "seed-input/novac/src" if arg("--seed") == seed else Path("novac/src")
+                        self.assertEqual(arg("--self-root"), src)
+                        self.assertEqual(arg("--entry"), src / "main.nv")
                         arg("--out").write_bytes(emit(arg("--seed")))
                     elif args[2] == "link":
                         arg("--out").write_bytes(b"linked")
@@ -61,6 +76,9 @@ class FixedPoint(unittest.TestCase):
                         tested.append(Path(args[0]))
                         kwargs["stdout"].write(b"/* nova-effect-count: 13 */\n")
                     else:
+                        src = work / "seed-input/novac/src" if Path(args[0]) == seed else Path("novac/src")
+                        self.assertEqual(Path(kwargs["env"]["NOVAC_SELF_PATH"]), src)
+                        self.assertEqual(Path(args[2]), src / "main.nv")
                         kwargs["stdout"].write(emit(args[0]))
                 return subprocess.CompletedProcess(cmd, 0)
 

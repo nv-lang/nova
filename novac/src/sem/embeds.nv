@@ -46,6 +46,7 @@ export const EMBED_OUTSIDE = 3
 /// in ONE byte vector, addressed by `off`/`len`.
 export type EmbedTable {
     file_starts []int /// Byte offsets of the source runs in this unit (D29).
+    file_lines []int /// Original one-based line at each run start (D468).
     file_paths []str /// Header and body runs can belong to the same file.
     home str /// the directory of the compiled file(s), as the door wrote it: the key directory of the unit's own calls
     dirs []str /// per row: the directory of the file the literal was written in -- half of the key
@@ -59,7 +60,7 @@ export type EmbedTable {
 
 /// No literal seen yet.
 export fn EmbedTable.new() -> EmbedTable =>
-    { home: "", file_starts: []int.new(), file_paths: []str.new(),
+    { home: "", file_starts: []int.new(), file_lines: []int.new(), file_paths: []str.new(),
       dirs: []str.new(), lits: []str.new(), codes: []int.new(), paths: []str.new(),
       off: []int.new(), len: []int.new(), data: []u8.new() }
 

@@ -52,7 +52,7 @@
 
 module novac.sem
 
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../names.{raw_decl, DeclId, is_decl}
 import ../types.{TyId, is_ty, no_ty}
 
@@ -136,9 +136,7 @@ fn Ctx @c_name(key CNameKey) -> str {
         // entity (interop), or the runtime's entry slot.
         return name
     }
-    ice_at(
-        "novac/src/sem/c_name_door.nv:139",
-        "mangle: the C name `${name}` is the shell's, and the program asks it for its own -- two entities, one name")
+    ice("mangle: the C name `${name}` is the shell's, and the program asks it for its own -- two entities, one name")
 }
 
 /// WHAT the unit holds under a spelling -- in the C NAMESPACE the role names

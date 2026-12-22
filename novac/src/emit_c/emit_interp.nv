@@ -33,7 +33,7 @@ import ../builtins.{DISPLAY_METHOD}
 import ../types.{TyId}
 import ../tree.{Node, NodeKind, raw_node}
 import ../lex.{TokenKind}
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 /// Build the chain into a fresh temporary; answer the C name that holds the
 /// finished string. Fragments carry their quotes on the outer edges only --
@@ -264,9 +264,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
     @body.append(td.name)
     @body.append("(\", .len=${escaped_byte_len(td.name) + 1}});\n")
     match field_range_of(td) {
-        None => ice_at(
-            "novac/src/emit_c/emit_interp.nv:267",
-            "emit: a synthesized display for a type with no field rows -- the judge admits a record with at least one field")
+        None => ice("emit: a synthesized display for a type with no field rows -- the judge admits a record with at least one field")
         Some((first, cnt)) => {
             for i in 0..cnt {
                 if i > 0 {
@@ -276,9 +274,7 @@ fn Emitter mut @emit_synth_display(c Node, st TyId, sb str) -> () {
                 }
                 ro fd = @ctx.fields.rows[raw_frow(first) + i]
                 match prim_row_of(@ctx.tys, fd.type_id) {
-                    None => ice_at(
-                        "novac/src/emit_c/emit_interp.nv:279",
-                        "emit: a synthesized display over a non-primitive field -- the judge admits primitives only")
+                    None => ice("emit: a synthesized display over a non-primitive field -- the judge admits primitives only")
                     Some(row) => {
                         ro call = display_call_of(@ctx, row)
                         @body.append("    ${call.head}(${sb}, ${call.cast}(")
@@ -337,11 +333,9 @@ fn display_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
             DisplayCall { head: c_shell_display(ctx, "16int_display_spec"), cast: "(nova_int)",
                           tail: "((nova_int)0LL), ((nova_int)10LL), false, false, false, false, nova_make_Align_Left(), (nova_char)(32U)" }
         }
-        PfUnit => ice_at("novac/src/emit_c/emit_interp.nv:340", "emit_c: a unit interpolation slot passed the checker")
-        PfAny => ice_at("novac/src/emit_c/emit_interp.nv:341", "emit_c: an any interpolation slot passed the checker")
-        PfNever => ice_at(
-            "novac/src/emit_c/emit_interp.nv:342",
-            "emit_c: a never interpolation slot reached the display door -- the slot door prints it as a statement")
+        PfUnit => ice("emit_c: a unit interpolation slot passed the checker")
+        PfAny => ice("emit_c: an any interpolation slot passed the checker")
+        PfNever => ice("emit_c: a never interpolation slot reached the display door -- the slot door prints it as a statement")
     }
 }
 

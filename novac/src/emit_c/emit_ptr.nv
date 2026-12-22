@@ -16,7 +16,7 @@ import ../builtins.{TypeKind, is_ptr_write, PTR_OFFSET, is_ptr_distance}
 import ../builtins.{PTR_COPY_FROM, PTR_COPY_FROM_NONOVERLAPPING, PTR_COPY_TO, PTR_COPY_TO_NONOVERLAPPING}
 import ../builtins.{PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, is_bulk_ptr_method, BYTE_C_NAME}
 import ../sem.{call_arg_at, leaf_text, sole_expr_of_unsafe, c_type}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../types.{is_ty}
 
 /// Is this method call's receiver a raw pointer (its recorded type)?
@@ -142,9 +142,7 @@ fn Emitter mut @emit_ptr_bulk_op(kids []Node) -> () {
 fn Emitter mut @emit_unsafe_value(e Node) -> () {
     match sole_expr_of_unsafe(e) {
         Some(x) => @emit_expr(x)
-        None => ice_at(
-            "novac/src/emit_c/emit_ptr.nv:145",
-            "emit: an `unsafe` block with statements in a position the lowering did not hoist")
+        None => ice("emit: an `unsafe` block with statements in a position the lowering did not hoist")
     }
 }
 

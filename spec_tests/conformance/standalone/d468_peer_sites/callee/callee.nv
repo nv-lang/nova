@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The entry checks the location of each omitted argument.
+module d468_peer_sites.callee
+
+export fn line_of(loc CallerLoc = caller_loc()) -> int => loc.line

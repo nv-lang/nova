@@ -192,9 +192,11 @@ fn compile_one(text str, file str, decls []Node, interop InteropTable, embeds Em
 fn compile_unit(u Unit, decls []Node, interop InteropTable, mut embeds EmbedTable,
                 target_os str, emit bool = false) -> Verdict {
     embeds.file_starts = []int.new()
+    embeds.file_lines = []int.new()
     embeds.file_paths = []str.new()
     for file in u.files {
         embeds.file_starts.push(file.at)
+        embeds.file_lines.push(file.line)
         embeds.file_paths.push(file.path)
     }
     if emit {
@@ -625,8 +627,8 @@ fn main() {
             // `ice()` panics WITH the section 7 line, so it is printed as it
             // stands; an assert or a contract panics with its own text, and
             // that text already names the FILE AND LINE of the site plus the
-            // condition -- which `ice()` cannot do, because a wrapper reports
-            // its own body. Both end up as one section 7 line on stdout.
+            // condition. D468 supplies the caller coordinate for `ice()`.
+            // Both end up as one section 7 line on stdout.
             ro _ = died.fetch_add(1)
             // [LEGACY-#708-panic-payload-text] The TEXT is a temporary input.
             // The integrator confirmed 2026-08-17 that the format itself is

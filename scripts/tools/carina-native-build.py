@@ -370,6 +370,10 @@ def cmd_emit(args) -> None:
         fail("emit entry missing: " + str(entry))
     if not self_root.is_dir():
         fail("NOVAC_SELF_PATH root missing: " + str(self_root))
+    # Keep D468 coordinates independent of the checkout directory.
+    if entry.is_relative_to(repo) and self_root.is_relative_to(repo):
+        entry = entry.relative_to(repo)
+        self_root = self_root.relative_to(repo)
     c_text = run_seed_emit(seed, repo, entry, self_root, args.timeout)
     out_path = pathlib.Path(args.out).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)

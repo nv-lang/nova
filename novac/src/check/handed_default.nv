@@ -73,7 +73,9 @@ fn Checker mut @judge_omitted_defaults(call Node) -> () {
             ro fd = @ctx.fns.rows[raw_row(row)]
             ro slots = @chan.callee_slots_of(call.id_of())
             for s in 0..slots.len() {
-                if slots[s].arg_row >= 0 { continue }
+                // D468 was substituted at binding. Neither an explicit
+                // argument nor a caller coordinate reads a foreign node.
+                if slots[s].arg_row >= 0 || slots[s].caller_line > 0 { continue }
                 match slot_default_of(@ctx.fns.params, fd.param_off, s) {
                     Some(d) => {
                         if is_node(d.id_of()) && @is_foreign(d) {

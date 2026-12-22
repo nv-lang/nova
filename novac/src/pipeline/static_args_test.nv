@@ -24,7 +24,7 @@ import ../tree.{Node, NodeKind}
 import ../parse.{parse}
 import ../sem.{Ctx, FnRow, InteropTable, c_callable, decl_fn_row, file_decls, raw_row}
 import ../types.{TyId}
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 test "a static method of the program: a wrong argument type is refused, a right one compiles (1650)" {
     ro defs = "type Tb { n int }\nfn Tb.row(h int) -> Tb => { n: h }\n"
@@ -198,8 +198,7 @@ fn own_row_of(tree Node, ctx Ctx, want str) -> FnRow {
             // A declaration the collector did not read: not the row asked for.
         }
     }
-    ice_at("novac/src/pipeline/static_args_test.nv:200",
-           "test: the compiled file declares no readable row named `${want}`")
+    ice("test: the compiled file declares no readable row named `${want}`")
 }
 
 test "a static method on a GENERIC type: instantiated to C, instance form refused by name, never iced" {

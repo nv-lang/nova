@@ -8,7 +8,7 @@ module novac.emit_c
 import ../tree.{Node, is_node}
 import ../sem.{expr_leaf_name, c_maker}
 import ../builtins.{is_bool_literal, is_true_literal, bool_c_literal}
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 /// Emit a capture, source binding, constant, variant or bool from recorded decisions.
 fn Emitter mut @emit_name(e Node) -> () {
@@ -18,7 +18,7 @@ fn Emitter mut @emit_name(e Node) -> () {
             @body.append(bool_c_literal(is_true_literal(name)))
             return
         }
-        ice_at("novac/src/emit_c/emit_names.nv:21", "emit_c: a name without an identity that is no bool literal (a handed default)")
+        ice("emit_c: a name without an identity that is no bool literal (a handed default)")
     }
     match @out.capture_at(e.id_of()) {
         Some(c) => {
@@ -48,16 +48,12 @@ fn Emitter mut @emit_name(e Node) -> () {
                         @body.append(singleton)
                     }
                     CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) =>
-                        ice_at(
-                            "novac/src/emit_c/emit_names.nv:51",
-                            "emit: a bare name resolved to a non-variant callee")
+                        ice("emit: a bare name resolved to a non-variant callee")
                 }
             } else {
                 ro name = expr_leaf_name(e)
                 if !is_bool_literal(name) {
-                    ice_at(
-                        "novac/src/emit_c/emit_names.nv:58",
-                        "emit: an ordinary name has no exported binding identity")
+                    ice("emit: an ordinary name has no exported binding identity")
                 }
                 @body.append(name)
             }

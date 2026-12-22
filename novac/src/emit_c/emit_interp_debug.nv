@@ -20,7 +20,7 @@ import ../sem.{c_shell_display, option_payload, c_type}
 import ../builtins.{BuiltinType, option_variant}
 import ../types.{TyId}
 import ../tree.{Node}
-import ../diag.{ice_at}
+import ../diag.{ice}
 
 /// One Debug slot, appended to `sb`: a primitive through its Debug route,
 /// `Option[primitive]` through the std body's shape.
@@ -35,9 +35,7 @@ fn Emitter mut @emit_debug_slot(c Node, t TyId, sb str) -> () {
         None => {
             match prim_row_of(@ctx.tys, option_payload(@ctx, t)) {
                 Some(prow) => @emit_debug_option(c, t, prow, sb)
-                None => ice_at(
-                    "novac/src/emit_c/emit_interp_debug.nv:38",
-                    "emit_c: a Debug slot of a type the checker's debug judge did not admit reached the emitter")
+                None => ice("emit_c: a Debug slot of a type the checker's debug judge did not admit reached the emitter")
             }
         }
     }
@@ -87,14 +85,8 @@ fn debug_call_of(ctx Ctx, row BuiltinType) -> DisplayCall {
         PfInt => display_call_of(ctx, row)
         PfFloat => display_call_of(ctx, row)
         PfBool => display_call_of(ctx, row)
-        PfUnit => ice_at(
-            "novac/src/emit_c/emit_interp_debug.nv:90",
-            "emit_c: a unit Debug slot passed the checker")
-        PfAny => ice_at(
-            "novac/src/emit_c/emit_interp_debug.nv:93",
-            "emit_c: an any Debug slot passed the checker")
-        PfNever => ice_at(
-            "novac/src/emit_c/emit_interp_debug.nv:96",
-            "emit_c: a never Debug slot passed the checker")
+        PfUnit => ice("emit_c: a unit Debug slot passed the checker")
+        PfAny => ice("emit_c: an any Debug slot passed the checker")
+        PfNever => ice("emit_c: a never Debug slot passed the checker")
     }
 }

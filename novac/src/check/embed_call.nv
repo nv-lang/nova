@@ -58,7 +58,8 @@ fn Checker mut @typed_as_intrinsic(e Node, kids []Node, cname str) -> bool {
             @reject_first_leaf_of(kids, "caller_loc takes no arguments (D468)")
         } else if Some(t) = @ctx.ty_of_name(caller_loc_name(true)) {
             if @chan.contract_of(e.id_of()).is_none() {
-                @chan.record_contract(e.id_of(), "", @line_at(@first_leaf_offset(e)))
+                ro (file, line) = @caller_site(@first_leaf_offset(e))
+                @chan.record_contract(e.id_of(), file, line)
             } else {
                 // A repeated walk uses the same coordinate.
             }

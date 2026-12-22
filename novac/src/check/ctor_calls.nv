@@ -15,7 +15,7 @@ import ../sem.{c_free_symbol}
 import ../sem.{contains_call}
 import ../tree.{Node, raw_node, NodeKind}
 import ../sem.{branch_children, leaf_text, file_decls}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../builtins.{TypeKind, SIZE_OF_FN}
 import ../sem.{LitArg, ArgSpec, CallForm, CalleeTarget, decl_of_ty, Ctx, CheckOut, FnRow, raw_row, coerce_row}
 import ../sem.{subst_type, slot_binding_in, representation_of, generic_names, is_expr_kind, branch_children}
@@ -129,7 +129,7 @@ fn Checker mut @record_newtype_ctor(e Node, kids []Node, type_id TyId) -> () {
 /// spread"). `@record_newtype_ctor` above judges the same type again, by
 /// name, as it always has: this expectation only types what the walk meets.
 fn Checker @newtype_arg_expect(found Option[Def]) -> TyId {
-    ro d = found ?? ice_at("novac/src/check/ctor_calls.nv:132", "check: the Def row vanished before the newtype expectation was computed")
+    ro d = found ?? ice("check: the Def row vanished before the newtype expectation was computed")
     ro tid = match d.target {
         DefType(t_decl) => ty_of_decl(@ctx, t_decl)
         // A function or a constant in callee position is no construction.

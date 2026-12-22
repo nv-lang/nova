@@ -15,7 +15,7 @@
 
 module novac.lower
 import ../tree.{Node, NodeKind}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../sem.{branch_children, leaf_text, first_ident_of, applied_args}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{FAIL_EFFECT, TypeKind}
@@ -42,9 +42,7 @@ fn Lowerer mut @lower_with(st Node) -> () {
     ro swaps = @with_swaps(st)
     ro body = kids[kids.len() - 1]
     if body.kind_of() != NodeKind.Block {
-        ice_at(
-            "novac/src/lower/lower_with.nv:45",
-            "lower: a with statement without its body block reached the lowering")
+        ice("lower: a with statement without its body block reached the lowering")
     }
     ro c = @ir.begin_with(swaps)
     @lower_block_stmts_fn(body, false)
@@ -66,17 +64,15 @@ fn Lowerer mut @with_swaps(st Node) -> []HandlerSwap {
         // door. The slot is keyed by the BASE name -- the application is the
         // schema's frame, not part of the effect's identity here.
         if nm.kind_of() != NodeKind.EffectItem {
-            ice_at(
-                "novac/src/lower/lower_with.nv:69",
-                "lower: a with binding without its effect item reached the lowering")
+            ice("lower: a with binding without its effect item reached the lowering")
         }
         ro hj = bi + 1
         if hj + 1 >= kids.len() {
-            ice_at("novac/src/lower/lower_with.nv:75", "lower: a with binding has no handler value")
+            ice("lower: a with binding has no handler value")
             return swaps
         }
         if kids[hj].kind_of() != NodeKind.LeafNode || leaf_text(kids[hj]) != "=" {
-            ice_at("novac/src/lower/lower_with.nv:79", "lower: a with binding has no assignment token")
+            ice("lower: a with binding has no assignment token")
             return swaps
         }
         ro hexpr = kids[hj + 1]
@@ -207,9 +203,7 @@ fn Lowerer mut @lower_with_value(st Node, ty TyId) -> Local {
     ro kids = branch_children(st)
     ro body = kids[kids.len() - 1]
     if body.kind_of() != NodeKind.Block {
-        ice_at(
-            "novac/src/lower/lower_with.nv:210",
-            "lower: a value with without its body block reached the lowering")
+        ice("lower: a value with without its body block reached the lowering")
     }
     ro swaps = @with_swaps(st)
     // Zeroed because one landing writes nothing into it (the reason above).

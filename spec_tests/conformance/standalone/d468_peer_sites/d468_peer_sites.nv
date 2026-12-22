@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7|10|12
+module standalone.d468_peer_sites
+import ./callee.{line_of}
+
+fn main() Io -> () {
+    print(line_of())
+    print("|")
+    print(peer_line())
+    print("|")
+    println(peer_explicit())
+}

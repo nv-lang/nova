@@ -8,7 +8,7 @@ module novac.lower
 import ../tree.{Node, NodeKind, raw_node}
 import ../types.{TyId}
 import ../sem.{branch_children, c_ident}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../builtins.{RECV_BINDING, RECV_C_NAME}
 import ../names.{NameTable, NamespaceId}
 
@@ -223,7 +223,7 @@ export fn FnBuilder @binding_c_name(identity int, address bool = false) -> str {
     }
     ro h = @inherited_rows.find(identity)
     if h >= 0 { return @inherited_bindings[h].name }
-    ice_at("novac/src/lower/local_bindings.nv:226", "lower: asking the C name of an unrecorded source binding")
+    ice("lower: asking the C name of an unrecorded source binding")
 }
 
 /// Select the earliest recorded definition, bounded to this site or pattern tree.
@@ -258,7 +258,7 @@ fn Lowerer @source_binding(site Node, name str, nested bool) -> int {
     ro source_name_id = @out.source_name_id(name)
     ro at = @source_binding_at(site, source_name_id, nested)
     if at >= 0 { return at }
-    ice_at("novac/src/lower/local_bindings.nv:261", "lower: a source binding has no exported identity")
+    ice("lower: a source binding has no exported identity")
 }
 
 /// Associate the site chain and nested pattern sites with the allocated local.

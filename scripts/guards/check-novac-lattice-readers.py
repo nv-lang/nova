@@ -68,7 +68,7 @@ FN = re.compile(r"^(?:export\s+)?fn\s+(?:\w+\s+)?(?:mut\s+)?(@?\w+)\s*(?:\(|<)")
 # A COMPARISON with the mark, not its creation: `ro before = @out.len()` makes
 # the mark and guards nothing (the selftest caught the guard counting it).
 MARK = re.compile(r"@out\.len\(\)\s*(?:==|!=|<=|>=|<|>)|(?:==|!=|<=|>=|<|>)\s*@out\.len\(\)")
-EXIT = re.compile(r"^(?:return|continue|break)\b|^ice_at\(")
+EXIT = re.compile(r"^(?:return|continue|break)\b|^ice\(")
 
 
 def code_of(line):

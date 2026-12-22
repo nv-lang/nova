@@ -145,6 +145,28 @@ fn Checker @line_at(lo int) -> int {
     line
 }
 
+/// Recover the physical file and line from a unit containing peer header
+/// and body runs. A standalone expression uses the unit's source name.
+fn Checker @caller_site(lo int) -> (str, int) {
+    ro runs = @ctx.embeds
+    mut i = runs.file_starts.len()
+    while i > 0 {
+        i -= 1
+        if runs.file_starts[i] > lo { continue }
+        ro bytes = @src.text.bytes()
+        mut line = runs.file_lines[i]
+        for j in runs.file_starts[i]..lo {
+            if bytes[j] == LF_BYTE {
+                line += 1
+            } else {
+                // A byte on this line.
+            }
+        }
+        return (runs.file_paths[i], line)
+    }
+    ("", @line_at(lo))
+}
+
 /// The newline byte the line counter reads.
 const LF_BYTE u8 = 0x0A
 

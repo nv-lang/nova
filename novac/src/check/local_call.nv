@@ -24,7 +24,7 @@
 
 module novac.check
 
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{is_arg_node, arg_expr_of, identity_slots, generic_names, CalleeTarget}
@@ -134,7 +134,7 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> b
         @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(cname))
         @note_if_capture(e, cname)
     } else {
-        ice_at("novac/src/check/local_call.nv:137", "check: expected a local or field call")
+        ice("check: expected a local or field call")
     }
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeLocal(t), []TyId.new(), identity_slots(arity))
     @record(e, @ctx.tys.arg(t, arity))

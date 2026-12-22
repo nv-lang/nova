@@ -26,7 +26,7 @@
 
 module novac.sem
 
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../builtins.{TypeKind, RESULT_SUM, ASSERT_FN, SUM_MARKER, INT_TYPE_NAME, BOOL_TYPE_NAME, CHAR_TYPE_NAME}
 import ../builtins.{prim_c_name}
 import ../builtins.{bool_c_literal}
@@ -261,9 +261,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // door that applies one, so the mangler and mono cannot disagree about
         // what `T` stands for.
         TkParam => type_tag(ctx, subst_type(ctx, t, subst), subst)
-        TkInfer => ice_at(
-            "novac/src/sem/mangle_spelling.nv:264",
-            "mangle: type_tag of an inference variable — inference arrives at E2-b3")
+        TkInfer => ice("mangle: type_tag of an inference variable — inference arrives at E2-b3")
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). A callable named BY an effect type is a
         // with-typing question, not a mangle guess.
@@ -274,9 +272,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // joined by `_and_` behind a `_fn_` piece, then `_to_` and the result's
         // tag -- pieces, never a name, exactly as `_of_` and `_ptr_` are.
         TkFn => fn_tag(ctx, t, subst)
-        TkEffect => ice_at(
-            "novac/src/sem/mangle_spelling.nv:277",
-            "mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
+        TkEffect => ice("mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
     }
 }
 

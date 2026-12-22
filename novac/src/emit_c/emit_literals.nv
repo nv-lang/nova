@@ -15,7 +15,7 @@ module novac.emit_c
 
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, BinOp, UnOp, bin_op_of, un_op_of, raw_node, no_node}
-import ../diag.{ice_at}
+import ../diag.{ice}
 import ../mono.{Reach}
 import ../sem.{is_unit_ty, returns_receiver}
 import ../sem.{ParamDef, FnRow, raw_row, decl_fn_row, decl_name_at, param_name_at, c_callable, Ctx}
