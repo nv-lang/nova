@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Peer of the p2635_collisions carrier, imported by the roots.
+module p2635_collisions.screen
+
+#from_items
+export type View { mut n int, mut label str }
+export fn View.new(cap int = 0) -> Self => { n: 0, label: "" }
+export fn View mut @push(child View) -> () {
+    @n += child.n
+    @label = "${@label}${child.label}"
+}
+
+export fn Text(n int, label str) -> View => { n, label }
+export fn Row(content fn() -> View) -> View => content()
+export fn Column(space int, content fn() -> View) -> View {
+    ro inner = content()
+    Text(space * 1000 + inner.n, "[${inner.label}]")
+}
+
+// The items body is a closure that captures the parameter `name`.
+export fn screen_local(name str) -> View => Column(5) {
+    Text(20, name)
+    Row() {
+        Text(30, "r")
+    }
+}
+
+export fn read_local(name str) -> str => "${screen_local(name).n} ${screen_local(name).label}"

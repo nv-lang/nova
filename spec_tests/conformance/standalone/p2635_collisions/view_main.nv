@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT local=3020700 {<{{row}{c}}>}
+// EXPECT_STDOUT va=5050 [rowr]
+// EXPECT_STDOUT vb=105 [rowr]
+// EXPECT_STDOUT captured=400 {row}
+// Local Screen beside two peers with the same component names; imports screen, then view (No.2635).
+module p2635_collisions.view_main
+
+import screen
+import view
+
+#from_items
+type View { mut n int, mut label str }
+fn View.new(cap int = 0) -> Self => { n: 0, label: "" }
+fn View mut @push(child View) -> () {
+    @n += child.n * 100
+    @label = "{${@label}${child.label}}"
+}
+fn Text(n int, label str) -> View => { n, label }
+fn Row(content fn() -> View) -> View => content()
+fn Column(space int, content fn() -> View) -> View {
+    ro inner = content()
+    Text(space * 7 + inner.n, "<${inner.label}>")
+}
+
+fn main() Io -> () {
+    ro name = "row"
+    // The items closure captures the local string `name`.
+    ro local = Column(1) {
+        Text(2, name)
+        Row() {
+            Text(3, "c")
+        }
+    }
+    ro a = screen.screen_local(name)
+    ro b = view.screen_of(name)
+    ro captured = Row() {
+        Text(4, name)
+    }
+    println("local=${local.n} ${local.label}")
+    println("va=${a.n} ${a.label}")
+    println("vb=${b.n} ${b.label}")
+    println("captured=${captured.n} ${captured.label}")
+}
