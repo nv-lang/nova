@@ -2296,7 +2296,7 @@ fn resolve_one(
         // `prelude_imports` in `resolve_imports_inline_ex`), so a `#no_prelude`
         // entry (e.g. std/runtime/string/core.nv) that imports a normal,
         // prelude-expecting peer (std.collections.vec) starved that peer of
-        // the prelude protocols/bounds it references (`Iter`/`AsSlice`/`Next`
+        // the prelude protocols/bounds it references (`Iter`/`Contiguous`/`Next`
         // from std/prelude/{collections,protocols}.nv) — E_BOUND_UNKNOWN /
         // E_IMPL_UNKNOWN_PROTOCOL, per-file-check only (whole-CU builds hide
         // it because some OTHER non-`#no_prelude` entry in the same run

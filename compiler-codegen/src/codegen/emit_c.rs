@@ -27746,7 +27746,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // no-ops (each only fills a still-`None` slot) and the tail diagnostics
         // never fire — returning here is BYTE-IDENTICAL to letting the function
         // run to completion, just skipping the redundant closure/effect-clause
-        // work. R2's dominant shape (`fn Vec[T] mut @append[S AsSlice[T]](other
+        // work. R2's dominant shape (`fn Vec[T] mut @append[S Contiguous[T]](other
         // S)`) binds `S` ONLY from `other`'s arg C-type — residual at CHECK time
         // (the checker's `node_substs` producer structurally can't write it
         // inside another generic body, §7 erased-body boundary) but ALREADY

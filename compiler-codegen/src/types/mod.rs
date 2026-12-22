@@ -21174,7 +21174,7 @@ impl<'a> TypeCheckCtx<'a> {
         // was applied only inside `mode_axis_tiebreak`, i.e. only between
         // candidates with IDENTICAL parameter types; with a type-differing
         // sibling (`fn Vec[T consume] mut @append(consume other Vec[T])` beside
-        // the copying `fn Vec[T] mut @append[S AsSlice[T]](other S)`) the
+        // the copying `fn Vec[T] mut @append[S Contiguous[T]](other S)`) the
         // "concrete beats generic" step below picked the consuming form for
         // `v.append(other)` with `mut other` -- and the bulk-move append then
         // emptied the caller's live `other`. Applied only when a candidate
@@ -32565,7 +32565,7 @@ impl<'a> TypeCheckCtx<'a> {
         //
         // [M-196-ch-coverage2, Producer B-fluent-generic] The `-> @` echo above
         // is BY CONSTRUCTION independent of whether `f` ALSO declares its OWN
-        // method-level generics (`Vec[T] mut @append[S AsSlice[T]](other S) ->
+        // method-level generics (`Vec[T] mut @append[S Contiguous[T]](other S) ->
         // @`) — `S` is bound purely from the call's ARGUMENTS, never from the
         // return. Before this fix, that meant every fluent-with-own-generics
         // call-site NEVER reached `resolve_return_channel` at all (this fn
@@ -37817,7 +37817,7 @@ struct BoundCtx<'a, 'sig> {
     type_decls: HashMap<String, &'a TypeDecl>,
     /// №388 (Plan p386-bound-doors) supplement: `#coerce` (D429) receiver-type
     /// key -> declared output `TypeRef`, for the SAME `str -> bytes() -> []u8`
-    /// bridge `str@bytes()` provides — `AsSlice[u8]` is satisfied by `[]u8`,
+    /// bridge `str@bytes()` provides — `Contiguous[u8]` is satisfied by `[]u8`,
     /// NOT literally by `str`. Before this field, `check_satisfaction_*`
     /// closed the gap with a blanket "any primitive vacuously satisfies any
     /// bound" skip that happened to also cover `str`'s real `#coerce` case
@@ -39836,7 +39836,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // single key — D239 canonicalizes `[]T ≡ Vec[T]` to method_table key
         // "Vec" (the SAME normalization `check_instance_overload` already
         // applies at ~13880/~20872), which is where carrier-generic methods
-        // like `Vec[T] mut @append[S AsSlice[T]]` actually live; a
+        // like `Vec[T] mut @append[S Contiguous[T]]` actually live; a
         // concrete-element FACADE method (`fn []u8 @method`) lives under the
         // element-spelled key `"[]u8"` (~13980); the Plan 101 prefix-generic
         // SENTINEL `fn[T Bound] []T @method` lives under the literal string
@@ -39844,7 +39844,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // syntactic receiver shape. The OLD code tried ONLY the sentinel
         // "[]T" key — so `v.append(NoSlice{..})` (append lives under "Vec")
         // never even reached a lookup hit, meaning its method-own generic
-        // `S AsSlice[T]` was unreachable regardless of the arg-inference fix
+        // `S Contiguous[T]` was unreachable regardless of the arg-inference fix
         // below (№381/Корень А). Try candidates in the same priority the
         // other checker paths use: nominal "Vec" first, then the facade
         // spelling, then the sentinel — first HIT (method name present under
@@ -41736,12 +41736,12 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // `is_primitive_type(name) => true` already grants primitive FIELDS
         // for exactly this protocol family (field-eligibility for
         // auto-derive), reused here for a primitive used directly as a
-        // bound's concrete type. Any OTHER bound (user protocol, `AsSlice`,
+        // bound's concrete type. Any OTHER bound (user protocol, `Contiguous`,
         // anonymous `protocol { … }`) is NOT vacuously satisfied anymore —
         // falls through to the SAME structural method_table lookup every
         // declared type goes through below (`v.append(42)` — `int` lacks
-        // `AsSlice[u8]`'s `@ptr`/`@len` — now correctly rejected). `str`'s
-        // previous apparent pass on `AsSlice[u8]` was NEVER decided by this
+        // `Contiguous[u8]`'s `@ptr`/`@len` — now correctly rejected). `str`'s
+        // previous apparent pass on `Contiguous[u8]` was NEVER decided by this
         // block — `#coerce str@bytes()` rewrites the call-site argument to
         // `[]u8` upstream of this checker; that path is untouched.
         if matches!(concrete_name.as_str(),
@@ -41939,7 +41939,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // directly, no recursive coerce_output lookup), matching D429's
         // zero-cost/no-chaining character. `v.append("hello")` — `str`
         // itself lacks `@ptr`/`@len`, but `str`'s `#coerce` target `[]u8`
-        // has both (`Vec[T] #impl(AsSlice[T])`) — satisfied.
+        // has both (`Vec[T] #impl(Contiguous[T])`) — satisfied.
         if let Some(coerced) = self.coerce_output.get(&concrete_name) {
             let coerced_name = match coerced.strip_modifiers() {
                 TypeRef::Named { path, .. } if path.len() == 1 => Some(path[0].clone()),

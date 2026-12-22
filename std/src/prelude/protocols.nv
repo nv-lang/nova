@@ -456,7 +456,7 @@ export type MutIndex[K, V] protocol {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// AsSlice[T] protocol
+// Contiguous[T] protocol
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Raw contiguous-buffer protocol: a type that exposes a pointer + length
@@ -470,11 +470,11 @@ export type MutIndex[K, V] protocol {
 /// ```nova
 /// mut a = []int.of(1, 2, 3)
 /// ro b = []int.of(4, 5)
-/// a.append(b)           // []T implements AsSlice[T]
+/// a.append(b)           // []T implements Contiguous[T]
 /// assert(a == [1, 2, 3, 4, 5])
 /// ```
 #stable(since = "0.1")
-export type AsSlice[T consume] protocol {
+export type Contiguous[T consume] protocol {
     @ptr() -> *T
     @len() -> int
 }

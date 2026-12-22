@@ -8107,7 +8107,7 @@ str-метод НЕ видит priv-поля **Vec** (другой тип) — �
 | Метод | Сигнатура | Роль |
 |-------|-----------|------|
 | `from_raw_parts` (см. поправку ниже) | `Vec[T].from_raw_parts(ptr *T, len int, cap int) -> Self` | строит `Vec` из сырого `(ptr,len,cap)` триплета; единственный sanctioned вход (priv-поля закрыты для чужих модулей) |
-| `as_ptr` | `Vec[T] @as_ptr() -> *T` / `mut @as_ptr() -> *mut T` | публичный data-ptr геттер (recv-mut overload отдаёт writable `*mut T`) |
+| `ptr` | `Vec[T] @ptr() -> *T` / `mut @ptr() -> *mut T` | публичный data-ptr геттер (recv-mut overload отдаёт writable `*mut T`) |
 | `into_raw` | `Vec[T] consume @into_raw() -> *mut T` | инверс `from_raw_parts`: потребляет Vec-обёртку (D133), отдаёт writable raw-буфер для zero-copy reuse |
 
 > **ПОПРАВКА (D372-amend1, форс-фикс 2026-07-12, `[M-vec-new-static-arity-overload]` закрыт).**

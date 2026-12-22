@@ -415,8 +415,8 @@ export fn Vec[T] mut @extend[S Iter[I], I Next[T]](items S) -> @ {
 // until the generic-method param-type substitution lands in codegen.
 
 /// Copy every element of `other` onto the end of `self`; `other` is left
-/// **unchanged**. Accepts any contiguous buffer implementing `AsSlice[T]` —
-/// `Vec[T]`, `[]T`, or any custom type with `@as_ptr`+`@len`.
+/// **unchanged**. Accepts any contiguous buffer implementing `Contiguous[T]` —
+/// `Vec[T]`, `[]T`, or any custom type with `@ptr`+`@len`.
 /// Uses `copy_from` (memmove) for the bulk transfer; `@extend` is the
 /// generic `Iter` version for non-contiguous sources. Copy, **not** move —
 /// matches `StringBuilder.@append` and the cross-language `append`/`addAll`
@@ -424,7 +424,7 @@ export fn Vec[T] mut @extend[S Iter[I], I Next[T]](items S) -> @ {
 /// intentionally not offered (footgun: silently destroys the argument).
 // [реестр 221.1 №381] Фасадная перегрузка для `str` на байтовом векторе.
 //
-// ПОЧЕМУ ПЕРЕГРУЗКА, А НЕ `#impl(AsSlice[u8])` У `str`. Протокол `AsSlice[T]`
+// ПОЧЕМУ ПЕРЕГРУЗКА, А НЕ `#impl(Contiguous[u8])` У `str`. Протокол `Contiguous[T]`
 // требует пару `@ptr()` + `@len()` (`prelude/protocols.nv`). Дать `str` метод
 // `@len()` нельзя: от этого имени ушли СОЗНАТЕЛЬНО в пользу `@byte_len()` —
 // у строки длина в байтах и в символах не совпадают, и одно короткое `len`
@@ -441,7 +441,7 @@ export fn Vec[T] mut @extend[S Iter[I], I Next[T]](items S) -> @ {
 // дерева (замер 2026-08-20).
 export fn []u8 mut @append(s str) -> @ { @append(s.bytes()) }
 
-export fn Vec[T] mut @append[S AsSlice[T]](other S) -> @ {
+export fn Vec[T] mut @append[S Contiguous[T]](other S) -> @ {
     ro m = other.len()
     if m > 0 {
         @reserve(m)

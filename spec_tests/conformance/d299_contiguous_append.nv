@@ -1,7 +1,7 @@
-// D299 — `AsSlice[T]` protocol: contiguous-buffer abstraction (Plan 153.1).
-// `[]T @append[S AsSlice[T]](other S)` accepts ANY contiguous source via the
-// `AsSlice[T]` protocol bound (methods `@ptr() -> *T`, `@len() -> int`), not just a
-// concrete `[]T`. `[]T` implements `AsSlice[T]`, so `@append` works for:
+// D299 — `Contiguous[T]` protocol: contiguous-buffer abstraction (Plan 153.1).
+// `[]T @append[S Contiguous[T]](other S)` accepts ANY contiguous source via the
+// `Contiguous[T]` protocol bound (methods `@ptr() -> *T`, `@len() -> int`), not just a
+// concrete `[]T`. `[]T` implements `Contiguous[T]`, so `@append` works for:
 //   • vec → vec (bulk-copy via RawMem.copy / memmove);
 //   • empty sources / empty targets (no-op when the source len is 0);
 //   • self-append (`a.append(a)` — after @reserve the regions [0,m) and [len,len+m)
@@ -13,7 +13,7 @@
 // `spec_tests.conformance` folder-module; D-prefixed names avoid clashes.
 module spec_tests.conformance
 
-test "append a concrete Vec via the AsSlice bound — bulk-copies the elements (D299)" {
+test "append a concrete Vec via the Contiguous bound — bulk-copies the elements (D299)" {
     mut a = []int.of(1, 2, 3)
     ro b = []int.of(4, 5)
     a.append(b)
@@ -39,14 +39,14 @@ test "append degenerate cases — empty source is a no-op, empty target absorbs 
     assert(z.len() == 0)
 }
 
-test "self-append via AsSlice — memmove keeps [0,m) and [len,len+m) disjoint (D299)" {
+test "self-append via Contiguous — memmove keeps [0,m) and [len,len+m) disjoint (D299)" {
     mut s = []int.of(1, 2, 3)
     s.append(s)
     assert(s == [1, 2, 3, 1, 2, 3])
     assert(s.len() == 6)
 }
 
-test "append a slice-view (`v[a..b]` is AsSlice over the windowed region) (D299)" {
+test "append a slice-view (`v[a..b]` is Contiguous over the windowed region) (D299)" {
     mut dst = []int.of(1, 2, 3)
     ro src = []int.of(0, 4, 5, 6, 99)
     ro view = src[1..4]            // [4, 5, 6) — contiguous windowed view
