@@ -57,10 +57,14 @@ fn inline_bracket(pk []Node, at int) -> Option[[]Node] {
     None
 }
 
+// Keep the fallback lazy and the array constructor in a function body
+// supported by the self-hosted compiler.
+fn empty_inline_tokens() -> []Node => []Node.new()
+
 /// The same bracket as a plain sequence: empty when none follows, for the
 /// readers that only index into it.
 export fn inline_tokens(pk []Node, at int) -> []Node {
-    inline_bracket(pk, at) ?? []Node.new()
+    inline_bracket(pk, at) ?? empty_inline_tokens()
 }
 
 /// Read a contextual gen only at the type head, never in an expression.
