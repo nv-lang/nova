@@ -41697,6 +41697,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             // passed where an `Iter`-bound type-param is expected would be
             // silently skipped; now it genuinely satisfies via Vec's methods.
             TypeRef::Array(_, _) => "Vec".to_string(),
+            // №2642 (221.1): a fixed array used to early-return HERE — before
+            // the named-protocol dispatch below — so the bound was never judged
+            // at all and `[3]u8` passed `[S Contiguous[int]]` silently. Fall
+            // through to the shared satisfaction check, which judges the bound
+            // against the D440 accessor surface synthesized for the array's
+            // OWN element type.
+            TypeRef::FixedArray(..) => typeref_display(concrete),
             // Tuple/Func — пока пропускаем (не обрабатываем составные T).
             _ => return,
         };
@@ -41797,6 +41804,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             TypeRef::Named { path, .. } if path.len() == 1 => path[0].clone(),
             // Plan 138.1 Ф.1 (D239): `[]T` ≡ `Vec[T]` — see check_satisfaction.
             TypeRef::Array(_, _) => "Vec".to_string(),
+            // №2642 (221.1): a fixed array used to fall into this arm and
+            // leave the bound check SILENTLY — the old early-return accepted
+            // `[3]u8` for a `Contiguous[int]` bound because the check below
+            // never substituted the protocol argument into `@ptr() -> *T`.
+            // Handled explicitly: the D440 accessor surface is synthesized
+            // for the array's OWN element type and every required method is
+            // judged against it (fixed_array_bound_method_satisfies).
+            TypeRef::FixedArray(..) => typeref_display(concrete),
             _ => return,
         };
         // №388 (Plan p386-bound-doors): mirrors the identical fix in
@@ -41890,14 +41905,22 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         }
         let empty: HashMap<String, Vec<&FnDecl>> = HashMap::new();
         let concrete_methods = self.sig.method_table.get(&concrete_name).unwrap_or(&empty);
+        // №2642: a fixed array has NO method_table entry (its display name keys
+        // nothing) — its protocol surface is the synthesized D440 accessor pair,
+        // judged directly against each requirement below.
+        let is_fixed_array_concrete = matches!(concrete, TypeRef::FixedArray(..));
         let mut missing: Vec<String> = Vec::new();
         for req in required {
-            let found = concrete_methods.get(&req.name).map(|fns| {
-                fns.iter().any(|f| {
-                    self.sig.method_visible_at(f, span)
-                        && structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
-                })
-            }).unwrap_or(false);
+            let found = if is_fixed_array_concrete {
+                fixed_array_bound_method_satisfies(concrete, req, protocol_args)
+            } else {
+                concrete_methods.get(&req.name).map(|fns| {
+                    fns.iter().any(|f| {
+                        self.sig.method_visible_at(f, span)
+                            && structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
+                    })
+                }).unwrap_or(false)
+            };
             if !found {
                 // Plan 91.8a.2 part 2 (D183 amendment) + №384 (Plan p383-bounds,
                 // единый вход): default body fallback. A protocol method with a
@@ -46387,6 +46410,44 @@ fn structural_method_matches(
         type_refs_equiv_modulo_self(actual, expected, receiver)
     };
     check_method_contract(f, req, matches_type).is_none()
+}
+
+/// №2642 (221.1): does a required bound method match the compiler-synthesized
+/// D440 accessor surface of a fixed array `[N]T`? Only the nullary ro `len`/`ptr`
+/// pair exists (Plan 200 П19); `@ptr()` must return exactly the bound's pointee
+/// with the PROTOCOL ARGUMENT substituted (`Contiguous[int]` requires `*int`, so
+/// `[3]u8` — whose `@ptr()` yields `*u8` — is rejected), and `@len()` must return
+/// `int`. The receiver must be instance-level and read-only: a `mut @ptr()`
+/// requirement is conservatively not synthesized here (D440's mut overload is a
+/// call-site receiver-mode choice, not a bound-satisfaction fact).
+fn fixed_array_bound_method_satisfies(
+    concrete: &TypeRef,
+    req: &EffectMethod,
+    protocol_args: &HashMap<String, TypeRef>,
+) -> bool {
+    let TypeRef::FixedArray(_, item, span) = concrete else { return false };
+    if req.is_static || req.receiver_mut || !req.params.is_empty() || !req.generics.is_empty() {
+        return false;
+    }
+    let expected = req.return_type.as_ref().map(|t| subst_typeref(t, protocol_args));
+    match req.name.as_str() {
+        "len" => match expected {
+            Some(exp) => {
+                let int_ty = TypeRef::Named {
+                    path: vec!["int".to_string()],
+                    generics: Vec::new(),
+                    span: *span,
+                };
+                type_refs_equiv_modulo_self(&int_ty, &exp, "")
+            }
+            None => false,
+        },
+        "ptr" => match expected {
+            Some(TypeRef::Pointer(pointee, _)) => type_refs_equiv_modulo_self(item, &pointee, ""),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn protocol_arguments(td: &TypeDecl, ty: &TypeRef) -> HashMap<String, TypeRef> {
