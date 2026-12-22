@@ -465,15 +465,19 @@ single-test and GC-stress reductions did not reproduce it. **This defect
 blocks the oracle-v0.1.19 tag.** The release stops before tagging until it
 is resolved.
 
-### Reported and not reproduced (2635) — blocks the tag
+### Reported and not reproduced (2635)
 
 [2635](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3089)
 is a reported crash in NovaUI on Linux Clang at commit 2ede233, with a
-matching report on Windows Clang. It was not reproduced on RC11: Windows
+matching report on Windows Clang. It was not reproduced on RC11. Windows
 MSVC, Linux Clang and Windows Clang builds produced identical output with
-and without the reported trigger. The cause of the original failure is not
-established. The remaining acceptance covers import permutations and
-captures. **This defect blocks the oracle-v0.1.19 tag.**
+and without the reported trigger. On Linux Clang 18.1.3 the reported
+program passed 100 of 100 series with the trigger, 31 of 31 series in the
+duplicate-view mode and 2000 direct board runs with stable output. A
+regression for same-named components in different modules is part of the
+release. The cause of the original failure is not established. The
+browser stages, GCC, release mode and the original Oracle build were not
+re-run. The defect stays open and does not block the tag.
 
 ### Manual runtime mode (2641)
 
