@@ -499,8 +499,7 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
         }
     }
     // The unit keeps its spelling; a SHAPE return (`-> []u8`) has no single
-    // name, and the door below is what reads it -- so an empty name is no longer
-    // a dropped signature by itself.
+    // name; an empty spelling is not a dropped signature.
     // A FREE function (wave W6): no receiver group, so the name is the first
     // identifier leaf after `fn` -- the same position the collector reads for
     // the file's own functions. Until W6 this line returned on every free
@@ -534,7 +533,6 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     }
     mut bounds = recv_bounds(defs, tys, recv_t, recv_tp_cnt)
     bounds.append(generic_bounds(kids))
-    // From here on a drop still answers WHAT was dropped (registry 1558).
     ro key = HarvestKey { name: mname, on: recv_t, free: is_free }
     if !ret_unit && ret_kids.len() < 2 { return key }
     // `Self` is the RECEIVER's type, spelled by its role instead of its name.
@@ -552,10 +550,17 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     // binding question, not the callable's identity -- but `ro` IS kept on the
     // row (`ret_ro`, registry 1458): a write through the view is refused.
     ro ret_from = if ret_kids.len() > 1 && is_mode_leaf(ret_kids[1]) { 2 } else { 1 }
-    ro ret_t = if ret_unit {
+    mut ret_t = if ret_unit {
         ty_or_none(types, defs, UNIT_TYPE_NAME)
     } else {
         ty_of_type_ref(ret_kids, ret_from, recv_t, tps, prow, types, defs, tys)
+    }
+    if !is_ty(ret_t) && prow.len() == 1 && recv_t == prow[0] &&
+            bind_receiver_output(kids, recv_kids, tps, bounds, linear) {
+        prow.push(tys.param(1))
+        ret_t = ty_of_type_ref(ret_kids, ret_from, recv_t, tps, prow, types, defs, tys)
+    } else {
+        // Ordinary return or no dependent receiver output.
     }
     if (!is_free && !is_ty(recv_t)) || !is_ty(ret_t) { return key }
     // A signature is valid only if ALL its types are known, including

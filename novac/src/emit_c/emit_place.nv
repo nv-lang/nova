@@ -190,7 +190,7 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             } else {
                 c_shell_method(@ctx, rd.ty, NEXT_METHOD)
             }
-            ro amp = if row_recv_by_pointer(@ctx, r.row) { "&" } else { "" }
+            ro amp = if row_recv_by_pointer(@ctx, r.row, []TyId.new()) { "&" } else { "" }
             @emit_assign_head(d)
             @body.append("${sym}(${amp}${rd.name});\n")
         }
@@ -661,7 +661,7 @@ fn Emitter mut @open_conversion(via FnRow) -> () {
     }
     @body.append(sym)
     @body.append("(")
-    if row_recv_by_pointer(@ctx, via) {
+    if row_recv_by_pointer(@ctx, via, []TyId.new()) {
         ro ct = c_type(@ctx, @conversion_source(via))
         @body.append("(${ct}[]){ ")
     } else {
@@ -672,7 +672,7 @@ fn Emitter mut @open_conversion(via FnRow) -> () {
 /// Close the receiver's place together with the call that owns it.
 fn Emitter mut @close_conversion(via FnRow) -> () {
     if raw_row(via) < 0 { return }
-    @body.append(if row_recv_by_pointer(@ctx, via) { " })" } else { ")" })
+    @body.append(if row_recv_by_pointer(@ctx, via, []TyId.new()) { " })" } else { ")" })
 }
 
 /// Project a checked value-only path from the temporary holding the element.

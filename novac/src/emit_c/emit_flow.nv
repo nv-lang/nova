@@ -589,7 +589,7 @@ fn Emitter mut @emit_cleanup(c CleanupCall) -> () {
     // Behind a drop flag (D432 s5): only while no move of the binding set it.
     ro guard = if raw_local(c.gone) >= 0 { "if (!${@lo.ir.decl_of(c.gone).name}) " } else { "" }
     // Implicit D432 calls use the same receiver ABI and symbol as explicit method calls.
-    ro recv = if row_recv_by_pointer(@ctx, c.row) { "(&${target})" } else { target }
+    ro recv = if row_recv_by_pointer(@ctx, c.row, []TyId.new()) { "(&${target})" } else { target }
     ro sym = if @ctx.body_ours(c.row, []TyId.new()) {
         c_callable(@ctx, c.row, []TyId.new())
     } else {

@@ -489,14 +489,14 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
     ro kids = branch_children(e)
     // The key IS the typed key since E2-b3 M1 -- this path built its own
     // second one while the caller's was untyped; one door, built once.
-    ro ids = match @deduce_from_args(row, key, kids) {
+    ro ids = match @method_ids(row, key, kids) {
         None => return
         Some(v) => v
     }
     // THE BOUND AS A FILTER, the free call's door (check/bounds.nv): a generic
     // method's own parameter may carry one (`@add[U Sizer]`, D122).
     // SILENT-OK: the door refused the unmet bound by name.
-    if !@bounds_hold(kids, row, ids) { return }
+    if !@output_bound(row) && !@bounds_hold(kids, row, ids) { return }
     ro fd = @ctx.fns.rows[raw_row(row)]
     ro slots = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
     // SILENT-OK: the receiver can fix a slot before a literal is seen. Report a mismatch after substitution.

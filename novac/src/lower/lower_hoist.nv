@@ -370,7 +370,7 @@ fn Lowerer mut @spill_value_receiver(call Node) -> () {
     // Until here the program's rows were spilled and the shell's refused
     // (`Path.posix(..).to_str()` reached clang as `&` of an rvalue at a merge
     // where this restriction was off and the refusal not yet written).
-    if raw_row(row) < 0 || !row_recv_by_pointer(@ctx, row) { return }
+    if raw_row(row) < 0 || !row_recv_by_pointer(@ctx, row, @out.callee_subst_of(call.id_of())) { return }
     ro recv = branch_children(call)[0]
     // A `-> @` by reference is a PLACE too: the receiver's own storage, which a
     // spill would copy away (R6/R8: `c.set(5).set(6)` writes `c` twice).

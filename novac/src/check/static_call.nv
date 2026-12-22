@@ -19,7 +19,7 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../sem.{is_arg_node, arg_expr_of}
+import ../sem.{is_arg_node, arg_expr_of, tparam_slot}
 import ../sem.{branch_children, leaf_text, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
 import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
 import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
@@ -321,7 +321,7 @@ fn Checker @applied_head(ix Node) -> Option[(Node, []TyId)] {
         ro c = ik[i]
         if c.kind_of() == NodeKind.LeafNode { continue }
         if c.kind_of() != NodeKind.Name { return None }
-        ro t = @ctx.ty_of_name(expr_leaf_name(c)) ?? no_ty()
+        ro t = @applied_arg_type(expr_leaf_name(c))
         if !is_ty(t) { return None }
         args.push(t)
     }
@@ -460,4 +460,20 @@ fn Checker mut @static_arg_mismatch(kids []Node, param str, actual TyId, expecte
     ro gn = ty_source_name(@ctx, actual)
     ro wn = ty_source_name(@ctx, expected)
     @reject_first_leaf_of(kids, "cannot pass `${gn}` as argument `${param}` of type `${wn}` (E7301)")
+}
+
+/// Type arguments on a static call inside an instance use that instance's
+/// slots before consulting type declarations, just like a cast target.
+fn Checker @applied_arg_type(name str) -> TyId {
+    if raw_row(@inst_row) >= 0 {
+        if Some(slot) = tparam_slot(name, @row_type_params(@inst_row)) {
+            if slot >= @substs.len() { return no_ty() }
+            return @substs[slot]
+        } else {
+            // An ordinary type name in an instantiated body.
+        }
+    } else {
+        // No surrounding substitution.
+    }
+    @ctx.ty_of_name(name) ?? no_ty()
 }

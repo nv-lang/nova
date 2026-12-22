@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT red
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 3
+
+module standalone.d355_iterator_output
+
+import std.collections.vec_iter
+
+// D355: both a nominal receiver and a generic receiver determine the
+// output slot. Neither call obtains an element type from its context.
+fn main() Io -> () {
+    mut words = "blue red".split(" ")
+    match words.last() {
+        Some(word) => println(word)
+        None => println("missing")
+    }
+    ro nums = [1, 2, 3]
+    mut it = nums.iter()
+    ro rest = it.collect()
+    println(rest.len())
+    println(rest[2])
+}

@@ -34,6 +34,7 @@ import ../diag.{ice_at}
 /// `ProtoTable.sig_params`, addressed by this row, because a signature with a
 /// vector inside would allocate per row.
 export type ProtoSig value {
+    output_id TyId /// D355 return term in the unary protocol parameter, or no_ty()
     name str /// the method's spelling, without the `@`
     ret_id TyId /// declared return type; `no_ty()` = the declaration wrote none
     param_off int /// first parameter type of this signature in ProtoTable.sig_params
@@ -130,7 +131,7 @@ fn register_proto(mut protos ProtoTable, decl Node, tname str) -> () {
         // and an empty name, which no candidate can ever match -- and `check`
         // refuses the declaration by name, so the empty row is never read.
         ro nm = proto_method_name(m) ?? ""
-        protos.sigs.push(ProtoSig { name: nm, ret_id: no_ty(), param_off: 0, param_cnt: 0,
+        protos.sigs.push(ProtoSig { name: nm, output_id: no_ty(), ret_id: no_ty(), param_off: 0, param_cnt: 0,
                                     mode: ParamMode.ModeRo })
         if nm != "" {
             protos.sig_names.put(nm, 1)
@@ -176,13 +177,19 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
     if Some(pd) = protos.def_of(tname) {
         si = pd.sig_off
     } else {
-        ice_at("novac/src/sem/protocols.nv:179", "sem: pass 2 sees a protocol pass 1 did not register")
+        ice_at("novac/src/sem/protocols.nv:180", "sem: pass 2 sees a protocol pass 1 did not register")
     }
     for m in branch_children(decl) {
         if m.kind_of() != NodeKind.ProtoMethod { continue }
         ro mk = branch_children(m)
         // The signature's OWN type parameters (`@serialize[S Serializer]`).
         ro tps = generic_names(mk)
+        // Keep the contract's dependent return separate from the ordinary
+        // signature: method parameters and protocol parameters have distinct scopes.
+        ro owner = generic_names(branch_children(decl))
+        ro output = if owner.len() == 1 && tps.len() == 0 {
+            ty_of_ret_node(mk, owner, types, defs, tys)
+        } else { no_ty() }
         ro poff = protos.sig_params.len()
         mut pcnt = 0
         for pm in mk {
@@ -191,6 +198,7 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
             pcnt += 1
         }
         protos.sigs[si] = ProtoSig { name: proto_method_name(m) ?? "",
+                                     output_id: output,
                                      ret_id: ty_of_ret_node(mk, tps, types, defs, tys),
                                      param_off: poff, param_cnt: pcnt,
                                      mode: proto_recv_mode(mk) }

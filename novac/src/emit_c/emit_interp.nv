@@ -193,7 +193,7 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
 fn Emitter mut @emit_interp_to_str(c Node, t TyId, row FnRow, sb str) -> () {
     ro ours = @ctx.body_ours(row, []TyId.new())
     ro sym = if ours { c_callable(@ctx, row, []TyId.new()) } else { c_overload_symbol(@ctx, row, t, []TyId.new()) }
-    ro by_ptr = row_recv_by_pointer(@ctx, row)
+    ro by_ptr = row_recv_by_pointer(@ctx, row, []TyId.new())
     // IN A LOCAL ALREADY? The lowering's spill of this very node prints as
     // the local's name (`@emit_expr`'s head), which is a place. A MOVE of an
     // affine binding is NOT one, though its node is a name: `@emit_expr` wraps

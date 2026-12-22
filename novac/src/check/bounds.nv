@@ -15,7 +15,9 @@ module novac.check
 
 import ../tree.{Node}
 import ../sem.{FnRow, raw_row, ty_source_name}
-import ../types.{TyId}
+import ../types.{TyId, is_ty, no_ty}
+import ../sem.{ArgSpec, slot_binding_in}
+import ../builtins.{TypeKind}
 import ../resolve.{missing_sig_of}
 
 /// Does every bound of `row`'s type parameters hold for the substitution
@@ -48,3 +50,67 @@ fn Checker mut @bounds_hold(kids []Node, row FnRow, ids []TyId) -> bool {
 /// door asks tables; a door that asks tables does not allocate, P18/P14).
 fn unmet_bound_msg(ty str, bound str, callee str, tp str, missing str) -> str =>
     "type `${ty}` does not satisfy `${bound}` bound (in call to `${callee}[${tp} ${bound}]`) -- `${ty}` is missing: ${missing} (E_BOUND_NOT_SATISFIED, D72)"
+
+/// Receiver constraints on a bare type variable are distinct from
+/// constraints on the arguments of a nominal receiver.
+fn Checker @output_bound(row FnRow) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if !fd.has_recv || fd.param_cnt != 1 || fd.tparam_cnt != 2 { return false }
+    ro recv = @ctx.fns.params[fd.param_off].type_id
+    is_ty(recv) && @ctx.tys.kind_of(recv) == TypeKind.TkParam && @ctx.fns.tbounds[fd.tparam_off] != ""
+}
+
+/// D355: determine the associated output from the concrete implementation,
+/// never from the context expecting the result of this call.
+fn Checker mut @method_ids(row FnRow, key []ArgSpec, kids []Node) -> Option[[]TyId] {
+    if !@output_bound(row) { return @deduce_from_args(row, key, kids) }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro bound = @ctx.fns.tbounds[fd.tparam_off]
+    ro recv = key[0].type_id
+    ro item = @protocol_output(recv, bound)
+    if !is_ty(item) {
+        @reject_first_leaf_of(kids, unmet_bound_msg(ty_source_name(@ctx, recv), bound, fd.name,
+            @ctx.fns.tparams[fd.tparam_off], bound))
+        return None
+    } else {
+        return Some([recv, item])
+    }
+}
+
+/// A unary contract with one nullary operation determines its output
+/// uniquely when the whole substituted return type agrees (D355 section 4).
+fn Checker mut @protocol_output(recv TyId, bound str) -> TyId {
+    ro pd = match @ctx.protos.def_of(bound) {
+        Some(p) => p
+        None => return no_ty()
+    }
+    if pd.sig_cnt != 1 { return no_ty() }
+    ro sig = @ctx.protos.sigs[pd.sig_off]
+    if sig.param_cnt != 0 || !is_ty(sig.output_id) { return no_ty() }
+    mut row = @res.first_row_of(sig.name)
+    mut answer = no_ty()
+    while raw_row(row) >= 0 {
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        row = @res.next_row_of(row)
+        if !fd.has_recv || fd.param_cnt != 1 || !is_ty(fd.ret_id) { continue }
+        ro param = @ctx.fns.params[fd.param_off]
+        if param.mode != sig.mode || !is_ty(param.type_id) { continue }
+        // A blanket declaration cannot itself witness the protocol. A
+        // nominal generic implementation must fix every slot from its receiver.
+        if @ctx.tys.kind_of(param.type_id) == TypeKind.TkParam { continue }
+        mut ids = []TyId.new()
+        for i in 0..fd.tparam_cnt {
+            ro arg = slot_binding_in(@ctx.tys, param.type_id, recv, i)
+            if !is_ty(arg) || @ctx.fns.tbounds[fd.tparam_off + i] != "" { break }
+            ids.push(arg)
+        }
+        if ids.len() != fd.tparam_cnt || @ctx.tys.subst(param.type_id, ids) != recv { continue }
+        ro ret = @ctx.tys.subst(fd.ret_id, ids)
+        ro item = slot_binding_in(@ctx.tys, sig.output_id, ret, 0)
+        if !is_ty(item) || !@ctx.tys.is_concrete(item) { continue }
+        if @ctx.tys.subst(sig.output_id, [item]) != ret { continue }
+        if is_ty(answer) { return no_ty() }
+        answer = item
+    }
+    answer
+}

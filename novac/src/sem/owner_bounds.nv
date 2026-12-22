@@ -8,7 +8,8 @@
 module novac.sem
 
 import ../names.{DeclId, raw_decl}
-import ../tree.{Node}
+import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
 import ../types.{TyId, Interner, is_ty}
 import ../builtins.{TypeKind}
 
@@ -50,4 +51,24 @@ fn recv_bounds(defs DefTable, tys Interner, recv TyId, cnt int) -> []str {
         out[slot] = defs.owner_bounds[off + i]
     }
     out
+}
+
+/// D355: in fn[I P[T]] I @method() the implementation of P fixes T.
+/// Only a single output variable and no separate method parameters fit
+/// this scheme. Do not invent a free parameter for an arbitrary unknown type.
+fn bind_receiver_output(kids []Node, recv []Node, mut names []str, mut bounds []str, mut linear []bool) -> bool {
+    if names.len() != 1 || recv.len() < 3 || recv[0].kind_of() != NodeKind.Generics { return false }
+    if !is_leaf_kind(recv[recv.len() - 1], TokenKind.At) { return false }
+    for c in kids {
+        if c.kind_of() == NodeKind.Param { return false } else { continue }
+    }
+    ro g = branch_children(recv[0])
+    if g.len() != 7 || !g[1].is_ident() || !g[2].is_ident() || !g[4].is_ident() { return false }
+    if !is_leaf_kind(g[3], TokenKind.LBracket) || !is_leaf_kind(g[5], TokenKind.RBracket) { return false }
+    if leaf_text(g[1]) != names[0] || leaf_text(g[4]) == names[0] { return false }
+    names.push(leaf_text(g[4]))
+    bounds[0] = leaf_text(g[2])
+    bounds.push("")
+    linear.push(false)
+    true
 }

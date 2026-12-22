@@ -6,7 +6,7 @@
 
 module novac.check
 
-import ../types.{is_ty}
+import ../types.{is_ty, TyId}
 import ../resolve.{FnLookup}
 import ../sem.{FnRow, ArgSpec, ParamMode, no_row, raw_row}
 import ../sem.{coerce_shell_symbol, row_recv_by_pointer}
@@ -38,7 +38,7 @@ fn Checker @can_emit_view(via FnRow) -> bool {
     if !fd.ret_ro || !@ctx.fns.plain_call[raw_row(via)] { return false }
     if !fd.has_recv || fd.param_cnt != 1 || fd.tparam_cnt != 0 { return false }
     if @ctx.fns.params[fd.param_off].mode != ParamMode.ModeRo { return false }
-    if row_recv_by_pointer(@ctx, via) { return false }
+    if row_recv_by_pointer(@ctx, via, []TyId.new()) { return false }
     if @ctx.in_program(via) { return true }
     @ctx.interop.has(coerce_shell_symbol(@ctx, via))
 }

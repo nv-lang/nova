@@ -15,7 +15,7 @@
 
 module novac.resolve
 import ../tree.{Node, NodeKind, branch}
-import ../types.{TyId}
+import ../types.{TyId, no_ty}
 import ../sem.{raw_row, collect_types, Ctx, ProtoSig, ParamDef, ParamMode}
 import ../sem.{ArgSpec, ArgClass, CallForm, LitArg}
 
@@ -36,7 +36,7 @@ test "a type WITH the required method satisfies the contract" {
     // aggregate must not travel as a parameter (274 rule 4.5), and each test
     // owns its registry anyway.
     ro sized_off = ctx.protos.sigs.len()
-    ctx.protos.sigs.push(ProtoSig { name: "size", ret_id: ctx.prims.int_id,
+    ctx.protos.sigs.push(ProtoSig { name: "size", output_id: no_ty(), ret_id: ctx.prims.int_id,
                                     param_off: 0, param_cnt: 0, mode: ParamMode.ModeRo })
     ctx.protos.add("Sized", sized_off, 1)
     // A method row: the receiver is parameter ZERO (plan 273), so `int @size()`
@@ -52,7 +52,7 @@ test "a type WITHOUT it is refused, and the MISSING signature is named" {
     // aggregate must not travel as a parameter (274 rule 4.5), and each test
     // owns its registry anyway.
     ro sized_off = ctx.protos.sigs.len()
-    ctx.protos.sigs.push(ProtoSig { name: "size", ret_id: ctx.prims.int_id,
+    ctx.protos.sigs.push(ProtoSig { name: "size", output_id: no_ty(), ret_id: ctx.prims.int_id,
                                     param_off: 0, param_cnt: 0, mode: ParamMode.ModeRo })
     ctx.protos.add("Sized", sized_off, 1)
     // `str` has no `size` row registered, so the contract is unmet -- and the
@@ -68,7 +68,7 @@ test "the RETURN TYPE is part of the requirement, not decoration" {
     // aggregate must not travel as a parameter (274 rule 4.5), and each test
     // owns its registry anyway.
     ro sized_off = ctx.protos.sigs.len()
-    ctx.protos.sigs.push(ProtoSig { name: "size", ret_id: ctx.prims.int_id,
+    ctx.protos.sigs.push(ProtoSig { name: "size", output_id: no_ty(), ret_id: ctx.prims.int_id,
                                     param_off: 0, param_cnt: 0, mode: ParamMode.ModeRo })
     ctx.protos.add("Sized", sized_off, 1)
     // Same name, same arity, WRONG return type: a row that answers `str` where
@@ -85,7 +85,7 @@ test "a FREE function of the same name does not satisfy a method requirement" {
     // aggregate must not travel as a parameter (274 rule 4.5), and each test
     // owns its registry anyway.
     ro sized_off = ctx.protos.sigs.len()
-    ctx.protos.sigs.push(ProtoSig { name: "size", ret_id: ctx.prims.int_id,
+    ctx.protos.sigs.push(ProtoSig { name: "size", output_id: no_ty(), ret_id: ctx.prims.int_id,
                                     param_off: 0, param_cnt: 0, mode: ParamMode.ModeRo })
     ctx.protos.add("Sized", sized_off, 1)
     // `has_recv: false` -- a free `size(x int)` is not a method, and the two

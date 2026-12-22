@@ -438,7 +438,7 @@ fn Checker mut @try_record_arithmetic(e Node, kids []Node, lt TyId, rt TyId) -> 
         FnFound(row) => {
             ro fd = @ctx.fns.rows[raw_row(row)]
             if fd.param_cnt != 2 || fd.ret_self || fd.ret_id != lt { return false }
-            if !@ctx.fns.plain_call[raw_row(row)] || row_recv_by_pointer(@ctx, row) { return false }
+            if !@ctx.fns.plain_call[raw_row(row)] || row_recv_by_pointer(@ctx, row, []TyId.new()) { return false }
             ro a = @ctx.fns.params[fd.param_off]
             ro b = @ctx.fns.params[fd.param_off + 1]
             if a.mode != ParamMode.ModeRo || b.mode != ParamMode.ModeRo { return false }
