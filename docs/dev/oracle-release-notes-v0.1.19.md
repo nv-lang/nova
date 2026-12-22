@@ -378,6 +378,15 @@ and Intel.
 
 ## Added
 
+- Pass a fixed array returned by a call as a read-only slice argument under
+  [D500](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d500).
+  The callee must be verified as a reader that does not let the argument
+  escape, and the element types must match. The view borrows the array and
+  allocates nothing: `fn last(xs []u8) -> u8 => xs[3]` accepts
+  `last(bytes4())` where `bytes4() -> [4]u8`. A named binding of type
+  `[N]T`, a `mut` or `consume` parameter, a callee that returns or forwards
+  the argument and a different element type are rejected with `E7301`.
+  Build an owned `[]T` for those cases. A fixed array has no `clone`.
 - Select conditional compilation features with
   `nova check --features tls src/main.nv`. The command-line list replaces
   `NOVA_FEATURES` for this invocation. Pass `--features=` to disable
