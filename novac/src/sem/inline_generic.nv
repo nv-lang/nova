@@ -57,8 +57,8 @@ fn inline_bracket(pk []Node, at int) -> Option[[]Node] {
     None
 }
 
-// Keep the fallback lazy and the array constructor in a function body
-// supported by the self-hosted compiler.
+/// Return an empty token list when the receiver has no brackets.
+/// A separate call keeps allocation lazy and lets Carina check the constructor.
 fn empty_inline_tokens() -> []Node => []Node.new()
 
 /// The same bracket as a plain sequence: empty when none follows, for the
