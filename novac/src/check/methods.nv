@@ -214,7 +214,13 @@ fn Checker mut @refuse_method_call(e Node, t Token, key []ArgSpec) -> () {
                 // "no such method" sent the reader after a name that exists.
                 match @res.lookup(@ctx.fns, @ctx.tys, t.text, @mut_receiver_key(kids, key), CallForm.MethodCall) {
                     FnUnknown => @refuse(t, NO_SUCH_METHOD_MSG)
-                    FnOverloaded(_) | FnFound(_) => @reject(t, MUT_METHOD_ON_RO_PLACE_MSG)
+                    FnOverloaded(_) | FnFound(_) => {
+                        if @through_ro_pointer(kids[0]) {
+                            @reject(t, PTR_RO_MUT_METHOD_MSG)
+                        } else {
+                            @reject(t, MUT_METHOD_ON_RO_PLACE_MSG)
+                        }
+                    }
                 }
             }
         }
@@ -778,7 +784,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     if handler == "" && !@effect_op_head(kids) { return false }
     ro head_name = if handler == "" { expr_leaf_name(kids[0]) } else { handler }
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:780",
+        "novac/src/check/methods.nv:786",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -786,7 +792,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:788",
+        "novac/src/check/methods.nv:794",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two

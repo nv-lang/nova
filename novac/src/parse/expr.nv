@@ -22,7 +22,7 @@ const MAX_NESTING_DEPTH = 512
 
 
 import ../lex.{Token, TokenKind, brace_delta, paren_delta}
-import ../tree.{Node, NodeKind, BinOp, is_binop, bin_op_of, is_unop}
+import ../tree.{Node, NodeKind, leaf, BinOp, is_binop, bin_op_of, is_unop}
 import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD, WITH_WORD}
 
 
@@ -288,7 +288,8 @@ fn Cursor mut @primary() -> Node {
     // nests MethodCall inside MethodCall; a dot WITHOUT a call is field
     // access (E2-records). Both are subset forms now; check judges the
     // method name against the one subset table.
-    while @peek() == TokenKind.Dot || (@peek() == TokenKind.LBracket && @peek_same_line()) ||
+    while @peek() == TokenKind.Dot || @peek() == TokenKind.PtrDot ||
+          (@peek() == TokenKind.LBracket && @peek_same_line()) ||
           @peek() == TokenKind.Question || (@peek() == TokenKind.Bang && @peek(skip: 1) == TokenKind.Bang) {
         // D85. Both postfix forms can feed another suffix. Preserve both
         // Bang leaves so a prefix pair remains two unary negations.
@@ -320,7 +321,19 @@ fn Cursor mut @primary() -> Node {
             e = @node(NodeKind.Index, ik)
             continue
         }
-        mut kids = []Node.of(e, @take()) // recv, '.'
+        // D483: split the lexeme at the dot to preserve the member slots.
+        mut kids = []Node.new()
+        if @peek() == TokenKind.PtrDot {
+            ro tok = @toks[@i]
+            ro _ = @take()
+            ro cut = tok.text.byte_len() - 1
+            ro stars = leaf(Token { kind: TokenKind.Star, leading: tok.leading, text: tok.text[..cut] })
+            kids.push(@node(NodeKind.PtrTarget, []Node.of(e, stars)))
+            kids.push(leaf(Token { kind: TokenKind.Dot, leading: "", text: tok.text[cut..cut + 1] }))
+        } else {
+            kids.push(e)
+            kids.push(@take())
+        }
         // A NUMBER after the dot is a tuple projection (`t.0` -- D123 spells
         // it so, and the checker judges the owner). The parser reads the
         // language; whether the subset compiles the form is check's question,

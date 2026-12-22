@@ -396,3 +396,14 @@ test "D412 preserves hex blob boundaries, line breaks and missing terminators" {
     assert(tokens[3].kind == TokenKind.StrLit)
     assert(tokens[4].kind == TokenKind.ErrorTok)
 }
+
+test "D483, only contiguous stars and their dot form a pointer member token" {
+    ro src = "p*.x q***.get() a * .b c* .d 3 * 4"
+    ro ts = lex(src)
+    assert(reserialize(ts) == src)
+    assert(ts[1].kind == TokenKind.PtrDot && ts[1].text == "*.")
+    assert(ts[4].kind == TokenKind.PtrDot && ts[4].text == "***.")
+    assert(ts[9].kind == TokenKind.Star && ts[10].kind == TokenKind.Dot)
+    assert(ts[13].kind == TokenKind.Star && ts[14].kind == TokenKind.Dot)
+    assert(ts[17].kind == TokenKind.Star)
+}

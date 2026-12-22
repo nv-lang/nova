@@ -172,8 +172,8 @@ fn recv_class(c ArgClass) -> ArgClass => match c {
 /// Every other shape answers what `arg_class` answers.
 fn typed_arg_class(e Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex) -> ArgClass {
     if call_hands_ro_view(e, ctx, chan) { return ArgClass.ArgRo }
-    // A FLUENT CALL hands out its RECEIVER (`-> @`, D409; the `mut` chain of
-    // D181): `c.reset().set_pos(4)` calls `set_pos` on the place `c` is, so
+    if e.kind_of() == NodeKind.PtrTarget { return pointer_place_class(e, scope) }
+    // A fluent call retains the class of its receiver (D409, D181):
     // the call answers its receiver's class -- a `mut` place stays one. Until
     // registry 1540 every call result was an owned temporary here, and the
     // second `mut` link was refused under P14 where the oracle compiles it.
@@ -665,14 +665,14 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
     }
     // An ADDRESS is on the same read and of no other: its one answer is what
     // `@type_addr_of` recorded from the binding it names (check/address.nv).
-    if k == NodeKind.Cast || k == NodeKind.AddrOf {
+    if k == NodeKind.Cast || k == NodeKind.AddrOf || k == NodeKind.PtrTarget {
         // A pointer cast records its full target, including mutability.
         // If typing failed, propagate the missing type through poisoned bindings.
         // Falling back to a name would mistake *u8 for u8 and crash on *().
         // Named casts may still be read from the registry before recording.
         // Legality is checked by type_cast.
         ro recorded = chan.type_if_known(e.id_of())
-        if is_ty(recorded) || k == NodeKind.AddrOf { return recorded }
+        if is_ty(recorded) || k == NodeKind.AddrOf || k == NodeKind.PtrTarget { return recorded }
         if is_ptr_ref(branch_children(e)) { return no_ty() }
         return cast_target_of(e, ctx)
     }

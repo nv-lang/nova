@@ -76,6 +76,7 @@ export fn spelling_of(k TokenKind) -> Option[str] => match k {
     Semicolon => Some("`;`")
     Plus => Some("`+`")
     Minus => Some("`-`")
+    PtrDot => Some("`*.`")
     Star => Some("`*`")
     Slash => Some("`/`")
     Lt => Some("`<`")

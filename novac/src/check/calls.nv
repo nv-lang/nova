@@ -205,12 +205,12 @@ fn Checker mut @refuse_arg_type(kids []Node, row FnRow, key []ArgSpec, form Call
                 @reject_first_leaf_of(kids, "parameter `${want.name}` of a value type needs a mutable place -- this argument has no storage the call could write back into (E_MUT_ARG_NOT_MUTABLE, D326 revision R3)")
                 return
             } else {
-                // A `ro` PLACE where a mutable one is needed is a LANGUAGE
-                // error (registry 1577, D488; the oracle refuses it too,
-                // E_LOCAL_NOT_MUT / E_MUT_ARG_NOT_MUTABLE). Any other class --
-                // a temporary handed to a `mut` parameter, which the oracle
-                // compiles -- stays the subset's refusal it was.
-                @report_first_leaf_kind(kids, mode_refusal_msg(want, key[at].cls),
+                // A read-only pointer is independent of the mode of its binding.
+                ro via_ptr = want.name == RECV_BINDING && want.mode == ParamMode.ModeMut &&
+                    @through_ro_pointer(kids[0])
+                ro why = if via_ptr { PTR_RO_MUT_METHOD_MSG } else { mode_refusal_msg(want, key[at].cls) }
+                // A shared place is a language refusal. Other classes retain their subset verdict.
+                @report_first_leaf_kind(kids, why,
                     if key[at].cls == ArgClass.ArgRo { DiagKind.LangError } else { DiagKind.SubsetDebt })
                 return
             }

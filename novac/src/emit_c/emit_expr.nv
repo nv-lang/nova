@@ -757,8 +757,9 @@ fn Emitter mut @emit_expr(e Node) -> () {
     } else if k == NodeKind.IsTest {
         @emit_is_test(e)
     } else if k == NodeKind.Cast {
-        // A newtype's unwrap, a pointer, a pair of primitives (D54): one door.
         @emit_cast(e)
+    } else if k == NodeKind.PtrTarget {
+        @emit_ptr_target(branch_children(e))
     } else if k == NodeKind.AddrOf {
         @body.append(@lo.ir.binding_c_name(@out.binding_read(e.id_of()), address: true))
     } else if k == NodeKind.Paren {
@@ -795,7 +796,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         }
         if neg_int && !@arith_row(carrier).signed {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:797",
+                "novac/src/emit_c/emit_expr.nv:798",
                 "emit_c: unary minus on an unsigned operand passed the checker -- spec/conversions.md defines it for signed types only")
         }
         if neg_int {
@@ -941,7 +942,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             @body.append(")")
         }
     } else {
-        ice_at("novac/src/emit_c/emit_expr.nv:944", "emit: expression kind outside the subset")
+        ice_at("novac/src/emit_c/emit_expr.nv:945", "emit: expression kind outside the subset")
     }
 }
 
@@ -967,7 +968,7 @@ fn Emitter mut @emit_call_stmt(call Node) -> () {
         // of step 3b. A dead printer that restores retired behaviour is worse than none -- it
         // turns a hole into a silent divergence.
         ice_at(
-            "novac/src/emit_c/emit_expr.nv:969",
+            "novac/src/emit_c/emit_expr.nv:970",
             "emit_c: a println reached the call-statement door -- it is lowered, not printed (M3a)")
     } else {
         // An ordinary call: the lines below own it.

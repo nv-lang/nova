@@ -48,3 +48,21 @@ test "D282, runtime calls use the declared runtime symbol and have no local defi
     ro bad = compile("${head}fn main() Io { println(sample_runtime(true)) }", std_decls())
     assert(bad.len() == 1, messages(bad))
 }
+
+test "D483, pointer target depth and permission belong to the receiver" {
+    ro std = std_decls()
+    ro head = "type Point value { x int }\nfn Point mut @bump() -> () { @x += 1 }\nfn main() Io {\n"
+    ro binds = " a = Point { x: 7 }\n ro p = &a\n ro q = &p\n"
+    ro writable = "${head} mut${binds}"
+    ro shared = "${head} ro${binds}"
+    ro (ok, c) = compile_to_c("${writable} p*.x = 10\n q**.bump()\n println(a.x)\n}", std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro write = compile("${shared} p*.x = 10\n}", std)
+    assert(messages(write).contains("E_POINTER_RO_ASSIGN"), messages(write))
+    ro call = compile("${shared} p*.bump()\n}", std)
+    assert(messages(call).contains("E_POINTER_RO_MUT_METHOD"), messages(call))
+    ro extra = compile("${shared} println(p**.x)\n}", std)
+    assert(messages(extra).contains("D483"), messages(extra))
+    ro few = compile("${shared} println(q*.x)\n}", std)
+    assert(messages(few).contains("D483"), messages(few))
+}

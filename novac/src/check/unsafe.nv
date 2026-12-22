@@ -14,11 +14,11 @@
 
 module novac.check
 
-import ../tree.{Node}
+import ../tree.{Node, NodeKind}
 import ../builtins.{is_ptr_write, PTR_OFFSET, is_ptr_distance, is_ptr_method, TypeKind}
 import ../builtins.{PTR_COPY_FROM, PTR_COPY_TO, PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, PTR_COMPARE_BYTES}
 import ../builtins.{is_bulk_ptr_method, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE_C_NAME}
-import ../sem.{branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
+import ../sem.{ArgClass, branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
 import ../types.{TyId, is_ty}
 
 /// `unsafe { ... }`: the block typed inside an unsafe context; its value, when
@@ -258,4 +258,60 @@ fn Checker mut @type_ptr_bulk_method(e Node, kids []Node, recv_t TyId) -> () {
 /// argument must be (D216): the count is in elements, so the pointees agree.
 fn Checker @points_to(t TyId, elem TyId) -> bool {
     @ctx.tys.kind_of(t) == TypeKind.TkPtr && @ctx.tys.arg(t, 0) == elem
+}
+
+/// Both arity and overload diagnostics must describe the pointer, not its binding.
+const PTR_RO_MUT_METHOD_MSG = "a mut method needs a writable pointer (D483, E_POINTER_RO_MUT_METHOD)"
+
+/// D483: the stars are part of member selection, never a free dereference.
+fn Checker mut @type_ptr_target(e Node) -> () {
+    ro kids = branch_children(e)
+    ro before = @out.len()
+    @type_expr(kids[0])
+    // SILENT-OK: the receiver already has its own diagnostic.
+    if @out.len() != before { return }
+    mut t = @tail_type_of(kids[0], TypeRead.Expression)
+    mut writable = false
+    for _ in 0..leaf_text(kids[1]).byte_len() {
+        // SILENT-OK: a poisoned binding has already been refused.
+        if !is_ty(t) { return }
+        if @ctx.tys.kind_of(t) != TypeKind.TkPtr || @ctx.tys.ptr_is_uninit(t) {
+            @reject_first_leaf_of(kids, "each star before the member dot needs an initialized pointer (D483)")
+            return
+        } else {
+            writable = @ctx.tys.ptr_is_mut(t)
+            t = @ctx.tys.arg(t, 0)
+        }
+    }
+    if @ctx.tys.kind_of(t) == TypeKind.TkPtr {
+        @reject_first_leaf_of(kids, "member access needs one star per pointer level (D483)")
+        return
+    }
+    if writable {
+        @scope.mutable_targets.push(e.id_of())
+    } else {
+        // A shared pointer only lends the place for reading.
+    }
+    @record(e, t)
+}
+
+/// Reuse the checked place mode for assignment and overload resolution.
+fn pointer_place_class(e Node, scope Scope) -> ArgClass {
+    for id in scope.mutable_targets {
+        if id == e.id_of() { return ArgClass.ArgMut }
+    }
+    ArgClass.ArgRo
+}
+
+/// Field and index projections must not regain writes through a shared pointer.
+fn Checker @through_ro_pointer(e Node) -> bool {
+    ro k = e.kind_of()
+    if k == NodeKind.PtrTarget {
+        return pointer_place_class(e, @scope) == ArgClass.ArgRo
+    }
+    if k == NodeKind.FieldAccess || k == NodeKind.Index {
+        return @through_ro_pointer(branch_children(e)[0])
+    }
+    if k == NodeKind.Paren { return @through_ro_pointer(branch_children(e)[1]) }
+    false
 }

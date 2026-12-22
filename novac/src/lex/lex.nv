@@ -108,6 +108,7 @@ export type TokenKind enum
     | Plus
     | Minus
     | Star
+    | PtrDot /// D483: an uninterrupted run of stars and the member dot.
     | Slash
     | Lt
     | Le
@@ -287,7 +288,7 @@ export fn paren_delta(k TokenKind) -> int {
         Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | HexBlobLit | StrFrag | InterpOpen |
         InterpClose |
         StrLit | LBrace | RBrace | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
-        Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
+        Star | PtrDot | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
         Question2 | Question | AmpAmp | PipePipe | Amp | Caret |
         Shl | Shr | Tilde | Bang | Pipe | FatArrow | Assign | PlusAssign | MinusAssign | StarAssign |
         SlashAssign | PercentAssign | AmpAssign | PipeAssign | CaretAssign | ShlAssign | ShrAssign |
@@ -305,7 +306,7 @@ export fn bracket_delta(k TokenKind) -> int {
         Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | HexBlobLit | StrFrag | InterpOpen |
         InterpClose |
         StrLit | LParen | RParen | LBrace | RBrace | EmptyBrackets | Dot | Comma | Semicolon | Plus | Minus |
-        Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
+        Star | PtrDot | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
         Question2 | Question | AmpAmp | PipePipe | Amp | Caret |
         Shl | Shr | Tilde | Bang | Pipe | FatArrow | Assign | PlusAssign | MinusAssign | StarAssign |
         SlashAssign | PercentAssign | AmpAssign | PipeAssign | CaretAssign | ShlAssign | ShrAssign |
@@ -324,7 +325,7 @@ export fn brace_delta(k TokenKind) -> int {
         Hash | Ident | KwIs | KwBreak | KwContinue | IntLit | FloatLit | CharLit | HexBlobLit | StrFrag | InterpOpen |
         InterpClose |
         StrLit | LParen | RParen | EmptyBrackets | LBracket | RBracket | Dot | Comma | Semicolon | Plus | Minus |
-        Star | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
+        Star | PtrDot | Slash | Lt | Le | Gt | Ge | Percent | EqEq | BangEq |
         Question2 | Question | AmpAmp | PipePipe | Amp | Caret |
         Shl | Shr | Tilde | Bang | Pipe | FatArrow | Assign | PlusAssign | MinusAssign | StarAssign |
         SlashAssign | PercentAssign | AmpAssign | PipeAssign | CaretAssign | ShlAssign | ShrAssign |
@@ -867,7 +868,18 @@ export fn lex(src str) -> []Token {
                 }
                 0x2A => match c1 {                          // *
                     0x3D => { i += 2; kind = TokenKind.StarAssign }
-                    _ => { i += 1; kind = TokenKind.Star }
+                    _ => {
+                        // Scan each run once, even for malformed repeated multiplication.
+                        mut end_pos = if i > 0 && b[i - 1] == 0x2A { n } else { i + 1 }
+                        while end_pos < n && b[end_pos] == 0x2A { end_pos += 1 }
+                        if end_pos < n && b[end_pos] == 0x2E {
+                            kind = TokenKind.PtrDot
+                            i = end_pos + 1
+                        } else {
+                            i += 1
+                            kind = TokenKind.Star
+                        }
+                    }
                 }
                 0x2F => match c1 {                          // /
                     0x3D => { i += 2; kind = TokenKind.SlashAssign }

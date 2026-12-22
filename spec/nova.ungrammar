@@ -242,6 +242,7 @@ LoopCtl =
 
 BindStmt =
   ('mut' | 'ro' | 'consume') 'ident' TypeRefLeaves? '=' Expr
+  | 'consume' Name (',' Name)* Block
 
 DestructureBind =
   ('mut' | 'ro' | 'consume')
@@ -308,6 +309,14 @@ Try =
 
 Paren =
   '(' Expr ')'
+// D216 §4: the prefix address-of `&x` -- ONE operator leaf and ONE operand,
+// read by @primary (parse/expr.nv) where an operand starts. Its own rule and
+// not `Unary`: the prefix operators share an overloadable protocol table, and
+// an address is a question about the binding it names. A `&` after a left
+// operand is `Bin`'s `'bin_op'`; `&&` is one token and never comes here.
+AddrOf =
+  '&' Expr
+
 
 // E12 wave: the unit literal `()` -- `(` immediately closed, no expression
 // inside; read before the Paren door in @atom (parse/expr.nv).
@@ -359,8 +368,13 @@ Guard =
 Call =
   'ident' Generics? '(' Arg* ')'
 
+// D483: only before a member. The parser splits the single contiguous
+// pointer-dot token into the star run and the following member dot.
+PtrTarget =
+  Expr 'pointer_stars'
+
 MethodCall =
-  ( recv:Expr '.' 'ident' '(' Arg* ')'
+  ( recv:(Expr | PtrTarget) '.' 'ident' '(' Arg* ')'
   | SelfExpr '@' 'ident' '(' Arg* ')'
   )
 
@@ -368,7 +382,7 @@ NamedArg =
   'ident' ':' Expr
 
 FieldAccess =
-  recv:Expr '.' ('ident' | 'int')
+  recv:(Expr | PtrTarget) '.' ('ident' | 'int')
 
 Index =
   ( recv:Expr '[' Expr ']'

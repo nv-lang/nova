@@ -148,7 +148,8 @@ fn copy_pinned_before(kids []Node, decl Node) -> bool {
 /// method into a local (D32), and by check.
 export fn is_place_expr(e Node) -> bool {
     ro k = e.kind_of()
-    if k == NodeKind.Name || k == NodeKind.SelfExpr || k == NodeKind.SelfField { return true }
+    if k == NodeKind.PtrTarget || k == NodeKind.Name || k == NodeKind.SelfExpr ||
+       k == NodeKind.SelfField { return true }
     if k == NodeKind.Paren { return is_place_expr(branch_children(e)[1]) }
     if k == NodeKind.FieldAccess { return is_place_expr(branch_children(e)[0]) }
     false

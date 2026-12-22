@@ -147,3 +147,10 @@ fn Emitter mut @emit_unsafe_value(e Node) -> () {
             "emit: an `unsafe` block with statements in a position the lowering did not hoist")
     }
 }
+
+/// Preserve the target as a C place, evaluating the pointer expression once.
+fn Emitter mut @emit_ptr_target(kids []Node) -> () {
+    @body.append("(${leaf_text(kids[1])}(")
+    @emit_expr(kids[0])
+    @body.append("))")
+}

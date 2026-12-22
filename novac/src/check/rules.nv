@@ -97,7 +97,7 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str, allow_pointer bool 
                         Ge | Percent | EqEq | BangEq | AmpAmp | PipePipe | Amp | Caret | Shl |
                         Shr | Tilde | Bang | Pipe | FatArrow | Assign | PlusAssign |
                         MinusAssign | StarAssign | SlashAssign | PercentAssign | AmpAssign |
-                        PipeAssign | CaretAssign | ShlAssign | ShrAssign | DotDot | DotDotEq | Ellipsis |
+                        PipeAssign | CaretAssign | ShlAssign | ShrAssign | PtrDot | DotDot | DotDotEq | Ellipsis |
                         Colon | At | Arrow | ErrorTok | Eof => false
                     }
                     if is_form {

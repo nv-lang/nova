@@ -48,6 +48,12 @@ fn assign_target_root(e Node) -> Option[str] {
 /// an owned temporary's own field) is not this door's question and passes.
 fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
     if @report_if_write_through_ro_view(kids) { return true }
+    if @through_ro_pointer(kids[0]) {
+        @reject_first_leaf_of(kids, "cannot write through a read-only pointer (D483, E_POINTER_RO_ASSIGN)")
+        return true
+    } else {
+        // Ordinary places still obey their binding mode.
+    }
     if Some(name) = assign_target_root(kids[0]) {
         if !@scope.is_bound(name) { return false }
         match @scope.mode_of_name(name) {

@@ -38,6 +38,7 @@ import ../tree.{NodeId, no_node}
 /// binding — one record, they only travel together. Shadowing = last bind
 /// wins (the door's put overwrites).
 type Scope {
+    mutable_targets []NodeId /// D483: writable target places in this function.
     fail_row int /// Enclosing declaration for D62, -1 outside an ordinary body.
     fail_base int /// First visible key in this callable or child fiber.
     fail_keys []TyId /// D65 keys in scope, innermost last. Bare Fail contributes any.
@@ -69,7 +70,7 @@ fn Scope.new() -> Scope =>
         owner: no_node(), lexical: no_node(), binding_site: no_node(),
         names: NameTable.new(NamespaceId.NsLocals),
         binds: []Binding.new(),
-        shadowed: []int.new(),
+        mutable_targets: []NodeId.new(), shadowed: []int.new(),
         shadowed_names: []str.new(),
         params_end: 0,
     }

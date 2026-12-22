@@ -155,7 +155,7 @@ export fn is_expr_kind(k NodeKind) -> bool {
     // list is what lets the walks that gate on the kind REACH the node, so
     // that the address door (check/address.nv) can judge it. Left off, it
     // would not be refused -- it would not be seen (the IfExpr/Index lesson).
-    k == NodeKind.AddrOf
+    k == NodeKind.AddrOf || k == NodeKind.PtrTarget
 }
 
 /// Is this a call to `println` in the source? A question about meaning, so the

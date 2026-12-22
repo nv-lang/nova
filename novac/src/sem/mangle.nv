@@ -380,7 +380,7 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
                 // oracle's spelling), not a pointer to the unit struct.
                 if is_unit_ty(ctx, pointee) { return CLayout { base: "void", by_ptr: true } }
                 ro under = c_type(ctx, pointee)
-                return CLayout { base: if ctx.tys.ptr_is_mut(t) { under } else { "const ${under}" }, by_ptr: true }
+                return CLayout { base: ptr_base(under, ctx.tys.ptr_is_mut(t)), by_ptr: true }
             }
             // A FUNCTION type is the runtime's closure pointer (the
             // supervised-value wave, D22/D449): `NovaClosBase*` -- INTEROP, the
@@ -908,4 +908,11 @@ fn append_symbol_path(mut s StringBuilder, home str, name str) -> () {
     }
     s.append("${name.bytes().len()}")
     s.append(name)
+}
+
+/// Qualify the pointee itself, including when its representation is a handle.
+fn ptr_base(under str, writable bool) -> str {
+    if writable { return under }
+    if under.ends_with("*") { return "${under} const" }
+    "const ${under}"
 }
