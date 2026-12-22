@@ -207,13 +207,15 @@ export type FieldDef value {
 /// names, and the emitter is a holder of Ctx. The chain rationale (integer
 /// compares, no text keys, no allocation) moved with it.
 export type FieldTable {
+    omitted []TyId /// Owners with a field the declaration reader could not type.
+    portable []bool /// Complete value layouts indexed by declaration after interop is attached.
     safety []SafetyMarks /// D493 slot prohibitions by resolved field row
     rows []FieldDef /// The field rows, grouped per type via TypeDef.rows (the FieldRows arm)
 }
 
 /// Empty field registry.
 fn FieldTable.new() -> FieldTable =>
-    { rows: []FieldDef.new(), safety: []SafetyMarks.new() }
+    { rows: []FieldDef.new(), safety: []SafetyMarks.new(), omitted: []TyId.new(), portable: []bool.new() }
 
 /// Register one field of `owner_id`. The same-name chain is not grown here:
 /// the resolver builds its index FROM these rows (274.4 step 3).
@@ -495,7 +497,7 @@ export fn Ctx @ty_of_name(name str) -> Option[TyId] {
 /// refusal names what it found instead -- no silent int default (#652 class).
 export fn Ctx @ty_of_name_or_ice(name str) -> TyId =>
     @ty_of_name(name) ?? ice_at(
-        "novac/src/sem/sem.nv:497",
+        "novac/src/sem/sem.nv:499",
         "sem: a name in TYPE position that the registry does not hold (#652 class)")
 
 /// A NAME in type position -> its type, or `no_ty()` when the registry does not
@@ -578,6 +580,7 @@ export fn collect_imports(file Node, decls []Node, interop InteropTable, imports
     // lives beside the shell (emit_c.shell_surface).
     ctx.interop = interop
     ctx.mark_module_locals()
+    ctx.mark_portable_records()
     ctx
 }
 
@@ -602,7 +605,7 @@ fn Ctx mut @mark_module_locals() -> () {
             // The same file's next declaration.
         }
         ro decl = @handed.decl_of(row) ?? ice_at(
-            "novac/src/sem/sem.nv:604", "sem: a handed declaration tree has no callable for its row")
+            "novac/src/sem/sem.nv:607", "sem: a handed declaration tree has no callable for its row")
         ro fd = @fns.rows[i]
         ro t = if fd.has_recv { @fns.params[fd.param_off].type_id } else { fd.owner }
         ro inherent = receiver_in_defining_module(@, t, fd.handed_from)

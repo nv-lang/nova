@@ -834,13 +834,23 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
         // "unknown field" about a field written right there.
         ro fnat = field_name_at(fk) ?? -1
         ro ftat = field_type_at(fk) ?? -1
-        if fnat < 0 || ftat < 0 { continue }
+        if fnat < 0 || ftat < 0 {
+            fields.omitted.push(mine.ty_id)
+            continue
+        } else {
+            // The declaration contributes this field to its C layout.
+        }
         // THE TYPE THROUGH THE ONE REFERENCE DOOR (274.5 wave B1), exactly as a
         // parameter reads it: a plain name, `Name[Args]`, or the `[]Elem` sugar.
         // Reading the leaf text instead saw only the first token, so a field of
         // a slice type was dropped from the registry.
         ro ft = ty_of_type_ref(fk, ftat, no_ty(), tps, prow, types, defs, tys)
-        if !is_ty(ft) { continue }
+        if !is_ty(ft) {
+            fields.omitted.push(mine.ty_id)
+            continue
+        } else {
+            // The declaration contributes this field to its C layout.
+        }
         ro own = field_visibility_of(fk)
         ro restriction = if own == PRIV_MARKER {
             field_home(fk, 0, home, tree)

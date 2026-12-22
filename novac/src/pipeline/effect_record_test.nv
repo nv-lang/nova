@@ -99,3 +99,53 @@ test "D61 and D133 transfer an owned operation result and reject its loss after 
     assert(bad[0].message.contains("dropped statement"), messages(bad))
     assert(out == "")
 }
+
+test "D61 handed value layouts are reconstructed on either side of Result" {
+    ro leaf = "export type SensorReading value { n int }\n"
+    ro packet = "export type SensorPacket value { reading SensorReading, count int }\n"
+    ro use_types = "import std.sensor.{SensorReading, SensorPacket}\n"
+    ro item = "type Fault value { code int }\n"
+    mut decls = applied_sum_decls()
+    decls.push("module std.sensor\n${packet}${leaf}")
+    for pair in ["SensorPacket, Fault", "Fault, SensorPacket"] {
+        ro op = "type Fetch effect { fn get(n int) -> Result[${pair}] }\n"
+        ro (ds, c) = compile_to_c("${use_types}${item}${op}fn main() {}\n", decls)
+        assert(ds.len() == 0, messages(ds))
+        assert(c.contains("int n;"), c)
+        assert(c.contains("int count;"), c)
+    }
+}
+
+test "D61 a missing field or embedded cycle cannot yield a partial operation result" {
+    for field in ["UnknownReading", "SensorPacket"] {
+        mut decls = applied_sum_decls()
+        ro packet = "export type SensorPacket value { count int, reading ${field} }\n"
+        decls.push("module std.sensor\n${packet}")
+        ro head = "import std.sensor.{SensorPacket}\ntype Fault value { code int }\n"
+        ro op = "type Fetch effect { fn get(n int) -> Result[SensorPacket, Fault] }\n"
+        ro (ds, c) = compile_to_c("${head}${op}fn main() {}\n", decls)
+        assert(ds.len() == 1, messages(ds))
+        assert(ds[0].message.contains("has no runtime pieces"), messages(ds))
+        assert(c == "")
+    }
+}
+
+test "D61 and D133 a handed resource keeps its move obligation after an operation" {
+    mut decls = applied_sum_decls()
+    decls.push("module std.sensor\nexport type Sample consume value { handle *(), id int }\n")
+    ro head = "import std.sensor.{Sample}\ntype Fault value { code int }\n"
+    ro op = "type Fetch effect { fn get(n int) -> Result[Sample, Fault] }\n"
+    ro result = "Result[Sample, Fault]"
+    ro pass = "fn read() Fetch -> ${result} => Fetch.get(1)\n"
+    ro start = "${head}${op}${pass}fn main() {\n with Fetch = effect Fetch {\n"
+    ro handler = " get(n int) -> ${result} => Err(Fault { code: n })\n } {\n"
+    ro end = " }\n}\n"
+    ro (ds, c) = compile_to_c("${start}${handler}${end}", decls)
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("void* handle;"), c)
+    ro bad = " match read() {\n Ok(_) => println(0)\n Err(e) => println(e.code)\n }\n"
+    ro (errors, out) = compile_to_c("${start}${handler}${bad}${end}", decls)
+    assert(errors.len() == 1, messages(errors))
+    assert(errors[0].message.contains("discards a must-consume"), messages(errors))
+    assert(out == "")
+}

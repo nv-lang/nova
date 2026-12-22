@@ -161,23 +161,25 @@ export fn is_shell_outcome(ctx Ctx, t TyId) -> bool {
         program_type_module(ctx, ctx.tys.decl_head_of(t)).is_none()
 }
 
-/// AN APPLIED SUM WHOSE TAGS THE SHELL SPELLS: the language's `Option[T]` or
-/// `Result[T, E]`, and nothing else.
-///
-/// THE ONE HOME OF THE LIST, asked by the checker (may a `match` on this
-/// scrutinee pass?) and the emitter (whose spelling is the tag test?), so the
-/// two cannot disagree -- the class the registry calls O-1. An applied sum
-/// comes from the SHELL: its C is the oracle's monomorphised instance, and
-/// novac's own `NOVAC_TAG_<module><Sum>_<Variant>` names nothing there
-/// (measured on `Option[int]`: `_novac_l2->tag == NOVAC_TAG_p1_Option_None`,
-/// an undeclared constant behind a pointer access to a value struct). The two
-/// sums named here are the ones whose instances the shell spells by name --
-/// `NovaOpt_<T>` (emit_option.nv) and `NovaRes_<T>_<E>` with `NOVA_TAG_Result_*`
-/// (shell.tpl.c, `nova_make_NovaRes_..._Ok`). Every other applied sum the
-/// declarations hand over (`Outcome[T]` of the prelude) is spelled by the shell
-/// WITHOUT a per-instance struct, and stays refused by name until it is read.
-///
-/// The ARITY is part of the name for the reason `coalesce_ok_variant` gives.
+/// A handed heap sum must have both its concrete body and all tag
+/// constants. A forward typedef or another instantiation is insufficient.
+fn sum_instance_has_body(ctx Ctx, t TyId) -> bool {
+    if !ctx.tys.is_concrete(t) || c_name_of_program_type(ctx, t) { return false }
+    for i in 0..ctx.tys.arg_count(t) {
+        ro arg = ctx.tys.arg(t, i)
+        if ctx.tys.kind_of(arg) != TypeKind.TkPrim { return false }
+        if is_any_ty(ctx.tys, arg) || is_never_ty(ctx.tys, arg) { return false }
+    }
+    if !ctx.c_name_body_defined(c_struct(ctx, t)) { return false }
+    ro span = variant_range_of(decl_of_ty(ctx, t)) ?? (no_vrow(), 0)
+    if span.1 == 0 { return false }
+    for i in raw_vrow(span.0)..raw_vrow(span.0) + span.1 {
+        if !ctx.interop.carries(c_shell_tag(ctx, VariantRow(i))) { return false } else { continue }
+    }
+    true
+}
+
+/// Check and emit share one decision on the tag and payload representation.
 export fn is_shell_applied_sum(ctx Ctx, t TyId) -> bool {
     if !is_ty(t) { return false }
     if ctx.tys.kind_of(t) != TypeKind.TkApp { return false }
@@ -185,7 +187,7 @@ export fn is_shell_applied_sum(ctx Ctx, t TyId) -> bool {
     if head.kind != TypeKind.TkSum { return false }
     ro arity = ctx.tys.arg_count(t)
     (head.name == OPTION_SUM && arity == 1) || (head.name == RESULT_SUM && arity == 2) ||
-        is_shell_outcome(ctx, t)
+        is_shell_outcome(ctx, t) || sum_instance_has_body(ctx, t)
 }
 
 /// The ELEMENT a for-head vector carries: the single-argument door under its
@@ -360,9 +362,11 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
         if c_name_of_program_type(ctx, part) {
             local = true
         } else {
-            // A handed declaration alone proves no layout. The shell must
-            // supply the complete record, not just a forward declaration.
-            if kind != TypeKind.TkRecord || !ctx.c_name_body_defined(c_struct(ctx, part)) { return false }
+            // Require a definition in the shell or a complete field graph.
+            if kind != TypeKind.TkRecord { return false }
+            ro i = decl_index_of_ty(ctx, part)
+            if !ctx.c_name_body_defined(c_struct(ctx, part)) &&
+                    (i < 0 || i >= ctx.fields.portable.len() || !ctx.fields.portable[i]) { return false }
             local = true
         }
     }
@@ -373,4 +377,67 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
 export fn bang_error(ctx Ctx, container TyId) -> TyId {
     if is_ty(option_payload(ctx, container)) { return ctx.ty_of_name("RuntimeNoneError") ?? no_ty() }
     result_error(ctx, container)
+}
+
+/// Compute the least set of handed value records whose entire by-value
+/// dependency graph can be written from source. Cycles never enter it.
+/// This decision concerns representation only; ownership stays with check.
+fn Ctx mut @mark_portable_records() -> () {
+    for _ in 0..@foreign_types_cnt { @fields.portable.push(false) }
+    mut pending = []int.new()
+    for i in 0..@foreign_types_cnt {
+        ro td = @types[i]
+        // Pinned records may have a runtime-owned layout absent from the shell text.
+        if td.share || (td.copy_pinned && !td.must_consume) { continue }
+        if td.kind != TypeKind.TkRecord || td.tparam_cnt != 0 || !is_ty(td.ty_id) { continue }
+        if !is_value_record(@, td.ty_id) || @interop.carries(c_struct(@, td.ty_id)) { continue }
+        if @fields.layout_incomplete(td.ty_id) { continue }
+        pending.push(i)
+    }
+    mut changed = true
+    while changed {
+        changed = false
+        for i in pending {
+            if @fields.portable[i] || !@record_fields_ready(i) { continue }
+            @fields.portable[i] = true
+            changed = true
+        }
+    }
+}
+
+/// A missing type is never a zero-sized field. A pointer needs the name
+/// of its target, whereas an embedded record needs its body.
+fn Ctx @record_fields_ready(i int) -> bool {
+    ro span = field_range_of(@types[i]) ?? (no_frow(), 0)
+    if span.1 == 0 { return false }
+    for j in raw_frow(span.0)..raw_frow(span.0) + span.1 {
+        ro f = @fields.rows[j]
+        if !@field_layout_ready(f.type_id) { return false } else { continue }
+    }
+    true
+}
+
+/// An embedded value needs its complete layout; an opaque pointer only needs its target name.
+fn Ctx @field_layout_ready(t TyId) -> bool {
+    if !is_ty(t) { return false }
+    ro kind = @tys.kind_of(t)
+    if kind == TypeKind.TkPrim { return !is_any_ty(@tys, t) && !is_never_ty(@tys, t) }
+    if kind == TypeKind.TkPtr {
+        ro target = @tys.arg(t, 0)
+        if @tys.kind_of(target) == TypeKind.TkPrim { return @field_layout_ready(target) }
+        return @tys.kind_of(target) == TypeKind.TkRecord && @interop.carries(c_struct(@, target))
+    }
+    if kind != TypeKind.TkRecord || !is_value_record(@, t) { return false }
+    ro dep = decl_index_of_ty(@, t)
+    dep >= 0 && dep < @fields.portable.len() &&
+        (@fields.portable[dep] || @c_name_body_defined(c_struct(@, t)))
+}
+
+/// The field registry remains usable for name lookup after a partial read.
+#realtime nogc
+fn FieldTable @layout_incomplete(owner TyId) -> bool {
+    for t in @omitted {
+        if t == owner { return true } else { continue }
+    }
+    false
 }

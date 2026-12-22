@@ -23,7 +23,7 @@ module novac.check
 import ../tree.{Node}
 import ../types.{TyId, is_ty}
 import ../sem.{ArgSpec, ArgClass, CallForm, CalleeTarget, LitArg, ParamMode, identity_slots}
-import ../sem.{option_payload, ty_source_name, c_shell_method, raw_row}
+import ../sem.{decl_index_of_ty, option_payload, ty_source_name, c_shell_method, raw_row}
 import ../resolve.{FnLookup}
 import ../builtins.{NEXT_METHOD}
 
@@ -48,7 +48,10 @@ fn Checker mut @type_for_iterator(st Node, kids []Node, ht TyId) -> () {
     } else {
         // `next` hands back a concrete Option: its payload is the element.
     }
-    if !@ctx.fns.compiles_body(row) && !@ctx.interop.has(c_shell_method(@ctx, ht, NEXT_METHOD)) {
+    ro decl = decl_index_of_ty(@ctx, ht)
+    ro local = decl >= 0 && decl < @ctx.fields.portable.len() && @ctx.fields.portable[decl] &&
+        @ctx.instantiates(row, []TyId.new())
+    if !local && !@ctx.fns.compiles_body(row) && !@ctx.interop.has(c_shell_method(@ctx, ht, NEXT_METHOD)) {
         @report_first_leaf_of(kids, no_shell_method_msg(NEXT_METHOD, ty_source_name(@ctx, ht)))
         return
     } else {

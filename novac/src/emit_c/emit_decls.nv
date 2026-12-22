@@ -21,7 +21,7 @@ import ../sem.{raw_row}
 import ../sem.{Ctx, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
 import ../sem.{VariantRow, variant_range_of, raw_vrow, is_value_sum, is_value_record}
 import ../sem.{field_range_of, no_frow, raw_frow, no_vrow}
-import ../sem.{c_ident, program_result}
+import ../sem.{c_ident, program_result, c_name_of_program_type}
 import ../types.{TyId, is_ty, raw_ty}
 import ../sem.{decl_index_of_ty, carrier_of, shape_of, RecordShape}
 import ../diag.{ice_at}
@@ -175,6 +175,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
     // right after it, inside pass 2 (`@dep_done` orders its holders).
     mut results = []TyId.new()
     ro opts = @container_typedef_ids(insts, results)
+    @emit_required_records(insts, results)
     for t in results { @emit_result_forward(t) }
     mut opt_fwd = []str.new()
     mut opt_out = []bool.new()
@@ -267,7 +268,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
         }
         if moved == 0 {
             ice_at(
-                "novac/src/emit_c/emit_decls.nv:269",
+                "novac/src/emit_c/emit_decls.nv:270",
                 "emit_c: a cycle of by-value fields -- a type of infinite size reached the emitter")
         }
     }
@@ -638,7 +639,7 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
         TkRecord => { if fwd_only { @emit_type_fwd(t) } else { @emit_record_decl(t) } }
         TkSum => { if fwd_only { @emit_type_fwd(t) } else { @emit_sum_decl(t) } }
         TkApp => ice_at(
-            "novac/src/emit_c/emit_decls.nv:640",
+            "novac/src/emit_c/emit_decls.nv:641",
             "emit_c: declaration of an applied type — instances are emitted by mono, E2-b2")
             // A type parameter DECLARES nothing: it has no layout until a
             // substitution names one, and the instance that carries the
@@ -654,19 +655,19 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
             // unreferenced typedef would be text nobody reads.
         TkNewtype => {}
         TkInfer => ice_at(
-            "novac/src/emit_c/emit_decls.nv:656",
+            "novac/src/emit_c/emit_decls.nv:657",
             "emit_c: declaration of an inference variable — a variable escaped its body")
         TkPtr => ice_at(
-            "novac/src/emit_c/emit_decls.nv:659",
+            "novac/src/emit_c/emit_decls.nv:660",
             "emit_c: declaration of a POINTER type — a pointer is a structural term, nothing declares one")
         TkFn => ice_at(
-            "novac/src/emit_c/emit_decls.nv:662",
+            "novac/src/emit_c/emit_decls.nv:663",
             "emit_c: declaration of a FUNCTION type — a fn type is a structural term, nothing declares one (task 134)")
         TkEffect => { if !fwd_only { @emit_local_effect(td.name) } }
             // A tuple is a structural TERM: nothing ever declares one, so a
             // registry row with this kind is a harvest bug, not a decl to emit.
         TkTuple => ice_at(
-            "novac/src/emit_c/emit_decls.nv:668",
+            "novac/src/emit_c/emit_decls.nv:669",
             "emit_c: a structural term among declarations — a structural term declares nothing")
     }
 }
@@ -709,4 +710,35 @@ fn Emitter @collect_types(from []TyId, mut seen []bool, mut ts []TyId) -> () {
         seen[rid] = true
         ts.push(t)
     }
+}
+
+/// Emit only the handed layouts demanded by this unit. A Result can be
+/// present solely in a dispatcher signature, with no constructor in the IR.
+fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId) -> () {
+    mut done = []bool.new()
+    for _ in 0..@ctx.fields.portable.len() { done.push(false) }
+    for t in results {
+        for j in 0..@ctx.tys.arg_count(t) {
+            @emit_required_record(@ctx.tys.arg(t, j), done)
+        }
+    }
+    for t in @unit_types(insts) { @emit_required_record(t, done) }
+}
+
+/// The semantic pass proves acyclicity and field completeness. Write
+/// embedded values before their owners and share bodies across units.
+fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkRecord { return }
+    ro i = decl_index_of_ty(@ctx, t)
+    if i < 0 || i >= done.len() || done[i] || !@ctx.fields.portable[i] { return }
+    if c_name_of_program_type(@ctx, t) { return }
+    done[i] = true
+    ro span = field_range_of(@ctx.types[i]) ?? (no_frow(), 0)
+    for j in raw_frow(span.0)..raw_frow(span.0) + span.1 {
+        @emit_required_record(@ctx.fields.rows[j].type_id, done)
+    }
+    @open_once(c_struct(@ctx, t))
+    @emit_type_fwd(i)
+    @emit_record_decl(i)
+    @close_once()
 }
