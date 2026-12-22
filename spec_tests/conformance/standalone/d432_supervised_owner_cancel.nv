@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT sent 1
+// EXPECT_STDOUT sent 2
+// EXPECT_STDOUT cleanup 2
+// EXPECT_STDOUT cleanup 1
+module standalone.d432_supervised_owner_cancel
+
+type Half consume { id int }
+fn Half.new(id int) -> Half => { id }
+fn Half consume @close() Io -> () {
+    println("sent ", @id)
+    consume @
+}
+fn Half consume @cleanup(_outcome ScopeOutcome) Io -> () { println("cleanup ", @id) }
+fn halves(n int) -> (Half, Half) => (Half.new(n), Half.new(n+1))
+fn run(skip bool) Io -> () {
+    consume (p, q) = halves(1)
+    consume a = p
+    consume b = q
+    ro tok = CancelToken.new()
+    if skip { tok.cancel() }
+    supervised(cancel: tok) {
+        spawn consume a, b {
+            a.close()
+            b.close()
+        }
+    }
+}
+fn main() Io -> () {
+    run(false)
+    run(true)
+}

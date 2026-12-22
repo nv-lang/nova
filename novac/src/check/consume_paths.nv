@@ -415,10 +415,10 @@ fn Checker mut @flow_arm_body(b Node, moved bool, mut fl ConsumeFlow) -> () {
 
 /// A nested block in straight-line code (a bare one, or the block of an `unsafe { }`,
 /// `unsafe_block_of`): a scope of its own -- what it binds must be consumed by its end.
-fn Checker mut @flow_scope_block(b Node, mut fl ConsumeFlow, carried bool = false) -> () {
+fn Checker mut @flow_scope_block(b Node, mut fl ConsumeFlow, carried bool = false, post_join bool = false) -> () {
     ro mark = fl.owned_ty.len()
     fl.nest += 1
-    @flow_block(b, fl, carried)
+    @flow_block(b, fl, carried, post_join: post_join)
     fl.nest -= 1
     if fl.stopped { return }
     if !fl.dead {
@@ -637,4 +637,78 @@ fn Checker mut @flow_operation_body(body Node, mut fl ConsumeFlow) -> () {
         return
     }
     @flow_arm_body(body, true, fl)
+}
+
+/// A `with`, `supervised` or `spawn` body, a handler, an assignment, walked with the
+/// depth raised: inside it a value may be USED, and a fresh one may be made and
+/// consumed there, but nothing that outlives it may change owner -- the state after
+/// it is then the state before it, on every path. Whatever would change that is
+/// refused by name (a branch or a loop inside it is walked at the same depth, so the
+/// rule holds there too; a `spawn` body is another fiber's, D13). A body that runs
+/// ELSEWHERE -- a `spawn`'s, a handler's -- is not on this path: a diverging call in
+/// it ends ITS path, never the one that goes on past it (registry #1762).
+fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow, carried bool) -> () {
+    ro was_dead = fl.dead
+    fl.depth += 1
+    mut can_skip = false
+    ro kids = branch_children(n)
+    ro result = carried && n.kind_of() == NodeKind.SupervisedStmt && !has_cancel_arg(kids)
+    for c in kids {
+        if fl.stopped || fl.dead { break }
+        // An operation's result leaves its own function, even inside a literal.
+        if n.kind_of() == NodeKind.HandlerOp && c.id_of() == kids[kids.len() - 1].id_of() &&
+            is_node(c.id_of()) && promises_tail_value(kids) && c.kind_of() != NodeKind.InterruptStmt {
+            @flow_handler_result(c, fl)
+            continue
+        }
+        can_skip = can_skip || (n.kind_of() == NodeKind.SupervisedStmt && named_arg_is(c, "cancel"))
+        if can_skip && c.kind_of() == NodeKind.Block {
+            @flow_cancel_body(c, fl)
+            continue
+        }
+        if result && c.kind_of() == NodeKind.Block {
+            @flow_scope_block(c, fl, carried: true, post_join: true)
+            continue
+        }
+        if result && named_arg_is(c, "on_timeout") {
+            @flow_timeout_result(c, fl)
+            continue
+        }
+        match c {
+            Leaf(_) => {}
+            Branch { .. } => @flow_child(c, fl)
+        }
+    }
+    fl.depth -= 1
+    if runs_elsewhere(n.kind_of()) {
+        fl.dead = was_dead
+    } else {
+        // A `with`, a `supervised` body or an assignment is on this path: an exit in
+        // it is this path's.
+    }
+}
+
+/// D449: the timeout closure produces the alternative result independently.
+/// A diverging handler cannot end the normal post-join path.
+fn Checker mut @flow_timeout_result(arg Node, mut fl ConsumeFlow) -> () {
+    ro lit = branch_children(arg)[2]
+    if lit.kind_of() != NodeKind.ClosureLit {
+        @flow_child(arg, fl)
+        return
+    }
+    ro kids = branch_children(lit)
+    ro was_dead = fl.dead
+    fl.depth += 1
+    @flow_handler_result(kids[kids.len() - 1], fl)
+    fl.depth -= 1
+    fl.dead = was_dead
+}
+
+/// Cancellation wraps the body in Outcome and can skip it entirely (D75).
+/// Check all arguments before walking a handler that may precede the token.
+fn has_cancel_arg(kids []Node) -> bool {
+    for c in kids {
+        if named_arg_is(c, "cancel") { return true }
+    }
+    return false
 }

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT none
+// EXPECT_STDOUT 9
+// EXPECT_TIMEOUT_MS 5000
+module standalone.d449_supervised_owner_result
+
+import std.time.duration
+
+type Ticket consume { code int }
+fn Ticket consume @close() Io -> () {
+    println(@code)
+    consume @
+}
+fn source(n int) -> Result[Ticket, ()] {
+    if n == 0 { return Err(()) }
+    Ok(Ticket { code: n })
+}
+fn guarded(n int) Time -> Result[Ticket, ()] {
+    supervised(timeout: 30.to_seconds(), on_timeout: |_e| { Err(()) }) {
+        match source(n) {
+            Ok(consume item) => Ok(item)
+            Err(_) => Err(())
+        }
+    }
+}
+fn run(n int) Time Io -> () {
+    match guarded(n) {
+        Ok(consume t) => t.close()
+        Err(_) => println("none")
+    }
+}
+fn late(n int) Time -> Result[Ticket, ()] {
+    supervised(timeout: 20.to_millis(), on_timeout: |_e| { source(9) }) {
+        spawn { 5000.to_millis().sleep() }
+        match source(n) {
+            Ok(consume item) => Ok(item)
+            Err(_) => Err(())
+        }
+    }
+}
+fn timed(n int) Time Io -> () {
+    match late(n) {
+        Ok(consume t) => t.close()
+        Err(_) => println("none")
+    }
+}
+fn main() Time Io -> () {
+    run(42)
+    run(0)
+    timed(1)
+}
