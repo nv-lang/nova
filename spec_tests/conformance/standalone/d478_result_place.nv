@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT inner
+module standalone.d478_result_place
+
+// The enclosing return type is deliberately wrong for both local constructors.
+fn pick() -> Result[int, str] {
+    ro first Result[str, int] = Err(42)
+    ro second Result[str, int] = Ok("inner")
+    match second {
+        Ok(text) => {
+            match first {
+                Err(code) => return Ok(code)
+                Ok(other) => return Err(other)
+            }
+        }
+        Err(code) => return Ok(code)
+    }
+}
+
+fn main() Io {
+    match pick() {
+        Ok(n) => println(n)
+        Err(e) => println(e)
+    }
+    ro nested Result[Result[str, int], int] = Ok(Ok("inner"))
+    match nested {
+        Ok(r) => match r {
+            Ok(text) => println(text)
+            Err(n) => println(n)
+        }
+        Err(n) => println(n)
+    }
+}

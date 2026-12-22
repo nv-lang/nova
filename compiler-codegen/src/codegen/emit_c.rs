@@ -13941,7 +13941,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     // ---- effect with/handler ----
 
-    fn emit_with(&mut self, bindings: &[WithBinding], body: &Block) -> Result<String, String> {
+    fn emit_with(&mut self, bindings: &[WithBinding], body: &Block, target: Option<&str>) -> Result<String, String> {
         // (effect_name, prev_var, handler_val) — handler_val нужен в Ф.61 followup #1
         // для attach owner_iframe (cross-effect throw routing).
         let mut saves: Vec<(String, String, String)> = Vec::new();
@@ -14286,7 +14286,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 ty
             }
-            None => self.probe_handler_ty(bindings),
+            None => {
+                // D61: an unconditional exit supplies no normal value. A handler
+                // factory may hide the interrupt type, but the result place
+                // still determines the frame slot and the landing conversion.
+                let ty = self.probe_handler_ty(bindings);
+                if ty == "nova_unit" {
+                    target.map(str::to_owned).unwrap_or(ty)
+                } else {
+                    ty
+                }
+            }
         };
         let category = with_result_category(&trail_ty);
 
@@ -16459,7 +16469,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // — replaces N-simultaneous-failure collapse with genuine per-child
         // retention. Takes `_c` (not `_c->_nova_parent_scope`) since it
         // needs both the parent scope AND this child's own slot index.
-        self.line("nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_child_diag((NovaSpawnCtxBase*)_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
@@ -17854,7 +17864,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent += 1;
         self.line("if (_c->_nova_parent_scope) {");
         self.indent += 1;
-        self.line("nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_child_diag((NovaSpawnCtxBase*)_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
@@ -22575,6 +22585,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// (`-> @`, `consume @`; see `value_abi::recv_forced_ptr_decl`).
     fn receiver_c_type_for(&self, type_name: &str, recv_mutable: bool, forced_ptr: bool) -> String {
         match type_name {
+            // D75: the runtime token is already a handle, including as a receiver.
+            "CancelToken" => self.resolved_named_to_c(type_name, &[], &[])
+                .expect("the intrinsic cancellation handle has a runtime type"),
             // Plan 172.1-K1 (int-de-collapse): a primitive receiver lowers through the SINGLE
             // scalar source `primitive_name_to_c` — the SAME leaf `resolved_type_to_c` uses
             // (§0: `resolved_type_to_c → int_name → primitive_name_to_c`), carrying width+sign.
@@ -22769,6 +22782,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // pointer (NovaTuple_X*) so @field mutations через `mut` методы
                 // propagate to caller; `ro` receiver stays by-value (immutable copy).
                 let base = self.ref_type_base(other, &[]);
+                // A heap record handle already contains its pointer. Its
+                // typedef must have the same receiver ABI as the record.
+                if let Some(handle) = self.type_aliases.get(&base) {
+                    if Self::heap_record_struct_of_c(handle).is_some() {
+                        return handle.clone();
+                    }
+                }
                 if let Some(c_ty) = self.type_aliases.get(&base).filter(|ty| Self::is_value_struct(ty)) {
                     if self.recv_by_copy(c_ty, recv_mutable || forced_ptr) {
                         return c_ty.clone();
@@ -37809,6 +37829,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_expr_with_target_type(&mut self, expr: &Expr, target_ty_c: &str) -> Result<String, String> {
+        // D52: a direct constructor belongs to its destination. Keep the
+        // destination local to this call so nested expressions cannot inherit it.
+        if Self::is_result_like(target_ty_c) {
+            if let ExprKind::Call { func, args, .. } = &expr.kind {
+                if matches!(&func.kind, ExprKind::Ident(n) if matches!(n.as_str(), "Ok" | "Err")
+                    && !self.var_types.contains_key(n)) {
+                    return self.emit_call_in_place(func, args, expr.id, Some(target_ty_c));
+                }
+            }
+        }
+        if let ExprKind::With { bindings, body } = &expr.kind {
+            if self.with_needs_target(expr) {
+                return self.emit_with(bindings, body, Some(target_ty_c));
+            }
+        }
         if let Some(ctor) = self.value_mono_unit_ctor(expr, target_ty_c) {
             return Ok(ctor);
         }
@@ -41581,7 +41616,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 r
             }
             ExprKind::With { bindings, body } => {
-                self.emit_with(bindings, body)
+                self.emit_with(bindings, body, None)
             }
             ExprKind::HandlerLit { effect_name, methods } => {
                 self.emit_handler_lit(effect_name, methods)
@@ -43175,6 +43210,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
 
     fn emit_call(&mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId) -> Result<String, String> {
+        self.emit_call_in_place(func, args, call_id, None)
+    }
+
+    fn emit_call_in_place(&mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId,
+                          result_place: Option<&str>) -> Result<String, String> {
         // [M-176-xmod-payload-variant-ctor]: a nullary-variant method chain
         // collapsed by the parser into a flat 3-part Path
         // (`Type.Variant.method()`) — rewrite to the equivalent Member form and
@@ -43366,7 +43406,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // arg_ty erased/void* — fall through к legacy
                 // (nova_make_Option_Some helper @ :17339).
             }
-            if let Some(rt) = self.current_fn_return_ty.clone() {
+            if let Some(rt) = result_place.map(str::to_owned).or_else(|| self.current_fn_return_ty.clone()) {
                 // None — context `-> Option[X]` = NovaOpt_<X>.
                 if name == "None" && args.is_empty() && rt.starts_with("NovaOpt_") {
                     let sani = &rt["NovaOpt_".len()..];
@@ -51465,7 +51505,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if self.is_never_125(e) {
             return self.emit_divergent_with_target_125(e, place_c);
         }
-        if self.is_erased_value_sum_type(place_c) {
+        if self.is_erased_value_sum_type(place_c) || self.with_needs_target(e) {
             return self.emit_expr_with_target_type(e, place_c);
         }
         self.emit_expr(e)
@@ -51475,9 +51515,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         c_ty.strip_prefix("Nova_").and_then(|ty| ty.strip_suffix('*'))
             .is_some_and(|base| self.value_generic_sum_templates.contains(base))
     }
+    fn with_needs_target(&self, expr: &Expr) -> bool {
+        matches!(&expr.kind, ExprKind::With { body, .. }
+            if body.trailing.is_none() && self.block_trailing_diverges(body))
+    }
+
     fn tail_takes_place_type(&self, ret: &str, tail: &Expr) -> bool {
         ret.starts_with("NovaOpt_") || ret.starts_with("_NovaFixArr_") || ret.starts_with("_NovaTuple_")
             || Self::is_typed_integer(ret) || Self::is_bytes_slice_c_ty(ret) || self.is_never_125(tail)
+            || self.with_needs_target(tail)
     }
 
     /// Plan 125 followup [M-125-codegen-never-cast]: target-typed zero
@@ -70347,6 +70393,15 @@ mod named_tuple_mut_recv_abi_tests {
         let got_ro = e_ro.prepare_method_recv("p", "NovaValue_Cfg", /*recv_mutable=*/ false, None);
         assert_eq!(got_ro, "&(p)",
             "NovaValue_X ro receiver: still &(p) (D226 always-pointer)");
+    }
+
+    #[test]
+    fn receiver_c_type_heap_alias_preserves_handle_depth() {
+        let mut e = CEmitter::new();
+        e.type_aliases.insert("Collection".into(), "Nova_Bag*".into());
+        for mutable in [false, true] {
+            assert_eq!(e.receiver_c_type("Collection", mutable), e.receiver_c_type("Bag", mutable));
+        }
     }
 
     #[test]

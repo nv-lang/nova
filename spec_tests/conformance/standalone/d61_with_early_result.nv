@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT true
+// EXPECT_STDOUT restored
+module standalone.d61_with_early_result
+
+import std.os.{args, real_os}
+
+fn arguments() -> []str {
+    with Os = real_os() {
+        return args()
+    }
+}
+
+fn label() -> str {
+    with Os = real_os() {
+        return "restored"
+    }
+}
+
+fn main() Io -> () {
+    ro values = arguments()
+    println(values.len() > 0)
+    println(label())
+}

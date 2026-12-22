@@ -5328,15 +5328,15 @@ static Nova_IndexMapIter* Nova_IndexMap_method_iter(Nova_IndexMap* nova_self);
 static NovaOpt_nova_int Nova_IndexMapIter_method_next(Nova_IndexMapIter* nova_self);
 static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_JsonObject_static_new(void);
 static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_JsonObject_static_new__sret(Nova_IndexMap____nova_str__Nova_JsonValue_p* _out);
-static nova_int Nova_JsonObject_method_len(Nova_JsonObject* nova_self);
-static nova_bool Nova_JsonObject_method_is_empty(Nova_JsonObject* nova_self);
-static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_get(Nova_JsonObject* nova_self, nova_str key);
-static nova_bool Nova_JsonObject_method_contains(Nova_JsonObject* nova_self, nova_str key);
-static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_JsonObject* nova_self, nova_str key, Nova_JsonValue* value);
-static nova_bool Nova_JsonObject_method_equal(Nova_JsonObject* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* other);
-static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter(Nova_JsonObject* nova_self);
-static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter__sret(Nova_JsonObject* nova_self, Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _out);
-static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_JsonObjectIter_method_next(Nova_JsonObjectIter* nova_self);
+static nova_int Nova_JsonObject_method_len(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self);
+static nova_bool Nova_JsonObject_method_is_empty(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self);
+static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_get(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key);
+static nova_bool Nova_JsonObject_method_contains(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key);
+static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key, Nova_JsonValue* value);
+static nova_bool Nova_JsonObject_method_equal(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* other);
+static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self);
+static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter__sret(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _out);
+static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_JsonObjectIter_method_next(Nova_IndexMapIter____nova_str__Nova_JsonValue_p* nova_self);
 static Nova_JsonValue* Nova_JsonValue_static_null(void);
 static Nova_JsonValue* Nova_JsonValue_static_bool(nova_bool b);
 static Nova_JsonValue* Nova_JsonValue_static_num(nova_f64 n);
@@ -5484,7 +5484,7 @@ static nova_unit Nova_char_method_debug(nova_char nova_self, Nova_FmtCtx* f);
 static nova_unit Nova_str_method_display(nova_str nova_self, Nova_FmtCtx* f);
 static nova_unit Nova_str_method_debug(nova_str nova_self, Nova_FmtCtx* f);
 static NovaVtable_Random* nova_fn_7prelude7effects11real_random(void);
-static nova_unit Nova_CancelToken_method_wait(Nova_CancelToken* nova_self);
+static nova_unit Nova_CancelToken_method_wait(NovaCancelToken* nova_self);
 static nova_str nova_fn_11shell_probe11serde_probe(void);
 static nova_int nova_fn_11shell_probe14name_map_probe(nova_str k);
 static nova_bool nova_fn_11shell_probe14slice_eq_probe(Nova_Vec____nova_int* xs, Nova_Vec____nova_int* want);
@@ -10118,7 +10118,7 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
             Nova_ChanWriter* code_tx = _nv_tmp_694.tx;
             Nova_ChanReader* code_rx = _nv_tmp_694.rx;
             typedef NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* _nv_lvt_48;
-            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* out_res = nova_make_NovaRes_NovaValue_Output_NovaValue_IoError_Err(nova_fn_3std2os14output_missing(_nova_strlit_bbeb7db525073011));
+            NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError* out_res = nova_make_NovaRes_Nova_Vec____nova_byte_p_NovaValue_IoError_Err(nova_fn_3std2os14output_missing(_nova_strlit_bbeb7db525073011));
             {
                 NovaFiberQueue _nova_scope_q_0 = {0};
                 nova_scope_init(&_nova_scope_q_0);
@@ -18731,35 +18731,35 @@ static Nova_IndexMap____nova_str__Nova_JsonValue_p* Nova_JsonObject_static_new__
     return _nv_tmp_1992;
 }
 
-static nova_int Nova_JsonObject_method_len(Nova_JsonObject* nova_self) {
+static nova_int Nova_JsonObject_method_len(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     nova_int _nv_tmp_1993 = IndexMap____nova_str__Nova_JsonValue_p_method_len(m);
     return _nv_tmp_1993;
 }
 
-static nova_bool Nova_JsonObject_method_is_empty(Nova_JsonObject* nova_self) {
+static nova_bool Nova_JsonObject_method_is_empty(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     nova_bool _nv_tmp_1994 = IndexMap____nova_str__Nova_JsonValue_p_method_is_empty(m);
     return _nv_tmp_1994;
 }
 
-static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_get(Nova_JsonObject* nova_self, nova_str key) {
+static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_get(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     NovaOpt_Nova_JsonValue_p _nv_tmp_1995 = IndexMap____nova_str__Nova_JsonValue_p_method_get(m, key);
     return _nv_tmp_1995;
 }
 
-static nova_bool Nova_JsonObject_method_contains(Nova_JsonObject* nova_self, nova_str key) {
+static nova_bool Nova_JsonObject_method_contains(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     nova_bool _nv_tmp_1996 = IndexMap____nova_str__Nova_JsonValue_p_method_contains(m, key);
     return _nv_tmp_1996;
 }
 
-static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_JsonObject* nova_self, nova_str key, Nova_JsonValue* value) {
+static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, nova_str key, Nova_JsonValue* value) {
     nova_preempt_check();
     typedef Nova_IndexMap____nova_str__Nova_JsonValue_p* _nv_lvt_211;
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
@@ -18769,7 +18769,7 @@ static NovaOpt_Nova_JsonValue_p Nova_JsonObject_method_insert(Nova_JsonObject* n
     return _nv_tmp_1997;
 }
 
-static nova_bool Nova_JsonObject_method_equal(Nova_JsonObject* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* other) {
+static nova_bool Nova_JsonObject_method_equal(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, Nova_IndexMap____nova_str__Nova_JsonValue_p* other) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     Nova_IndexMap____nova_str__Nova_JsonValue_p* om = other;
@@ -18777,21 +18777,21 @@ static nova_bool Nova_JsonObject_method_equal(Nova_JsonObject* nova_self, Nova_I
     return _nv_tmp_1998;
 }
 
-static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter(Nova_JsonObject* nova_self) {
+static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_1999 = IndexMap____nova_str__Nova_JsonValue_p_method_iter(m);
     return _nv_tmp_1999;
 }
 
-static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter__sret(Nova_JsonObject* nova_self, Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _out) {
+static Nova_IndexMapIter____nova_str__Nova_JsonValue_p* Nova_JsonObject_method_iter__sret(Nova_IndexMap____nova_str__Nova_JsonValue_p* nova_self, Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _out) {
     nova_preempt_check();
     Nova_IndexMap____nova_str__Nova_JsonValue_p* m = nova_self;
     Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_tmp_2000 = IndexMap____nova_str__Nova_JsonValue_p_method_iter__sret(m, _out);
     return _nv_tmp_2000;
 }
 
-static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_JsonObjectIter_method_next(Nova_JsonObjectIter* nova_self) {
+static NovaOpt__NovaTuple_2_8_nova_str_16_Nova_JsonValue_p Nova_JsonObjectIter_method_next(Nova_IndexMapIter____nova_str__Nova_JsonValue_p* nova_self) {
     nova_preempt_check();
     typedef Nova_IndexMapIter____nova_str__Nova_JsonValue_p* _nv_lvt_212;
     Nova_IndexMapIter____nova_str__Nova_JsonValue_p* it = nova_self;
@@ -22676,7 +22676,7 @@ static NovaVtable_Random* nova_fn_7prelude7effects11real_random(void) {
     return _nv_tmp_2682;
 }
 
-static nova_unit Nova_CancelToken_method_wait(Nova_CancelToken* nova_self) {
+static nova_unit Nova_CancelToken_method_wait(NovaCancelToken* nova_self) {
     nova_preempt_check();
     nova_request_wait(nova_self);
     return NOVA_UNIT;
@@ -22843,7 +22843,7 @@ static Nova_Vec____nova_str* nova_fn_11shell_probe10argv_probe(void) {
     _nv_tmp_2860.is_cleanup = _nv_tmp_2860.prev && _nv_tmp_2860.prev->is_cleanup;
     int _nv_tmp_2861 = 0;
     NovaInterruptFrame _nv_tmp_2862;
-    nova_int _nv_tmp_2863;
+    Nova_Vec____nova_str* _nv_tmp_2863;
     void* _nv_tmp_2862_prevs[] = { _nv_tmp_2859 };
     extern void _nv_with_restore__nv_tmp_2862(void** p);
     nova_interrupt_push_with(&_nv_tmp_2862, _nv_with_restore__nv_tmp_2862, _nv_tmp_2862_prevs);
@@ -22857,10 +22857,10 @@ static Nova_Vec____nova_str* nova_fn_11shell_probe10argv_probe(void) {
                 _nova_forbid_top = NULL;
                 if (_nv_tmp_2861) { nova_scope_exit(&_nv_tmp_2860, NOVA_SCOPE_EXIT_TRANSPARENT); }
                 return _nv_tmp_2864;
-                _nv_tmp_2863 = ((nova_int)0LL);
+                _nv_tmp_2863 = NULL;
             }
         } else {
-            _nv_tmp_2863 = _nv_tmp_2862.value;
+            _nv_tmp_2863 = (Nova_Vec____nova_str*)_nv_tmp_2862.value_ptr;
         }
     } else {
         _nv_tmp_2861 = 1;
@@ -28301,7 +28301,7 @@ static void _nova_spawn_0(mco_coro* _co) {
                         /* interrupt: scope state already set, fiber dies cleanly */
                     } else {
                         if (_c->_nova_parent_scope) {
-                            nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
+                            nova_fiber_report_child_diag((NovaSpawnCtxBase*)_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                         } else {
                             nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                         }
@@ -28618,7 +28618,7 @@ static void _nova_spawn_1(mco_coro* _co) {
                 /* interrupt: scope state already set, fiber dies cleanly */
             } else {
                 if (_c->_nova_parent_scope) {
-                    nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
+                    nova_fiber_report_child_diag((NovaSpawnCtxBase*)_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 } else {
                     nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 }
