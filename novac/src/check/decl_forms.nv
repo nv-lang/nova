@@ -15,12 +15,12 @@
 
 module novac.check
 
-import ../builtins.{BLOCKING_ATTR}
+import ../builtins.{BLOCKING_ATTR, caller_loc_name}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
-import ../sem.{FnRow, no_row, leaf_kind}
+import ../sem.{FnRow, no_row, raw_row, leaf_kind}
 import ../lex.{TokenKind}
 
 /// An `import` declaration, judged by the subset walk.
@@ -138,6 +138,24 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
     }
 }
 
+/// D468 selects a unique source location from the declared parameters,
+/// even without a contract or a default. The receiver is not a parameter.
+fn Checker mut @judge_location_params(row FnRow, children []Node) -> () {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro first = if fd.has_recv { 1 } else { 0 }
+    if fd.param_cnt < first + 2 { return }
+    ro loc = if Some(t) = @ctx.ty_of_name(caller_loc_name(true)) { t } else { return }
+    mut seen = false
+    for i in first..fd.param_cnt {
+        if @ctx.fns.params[fd.param_off + i].type_id != loc { continue }
+        if seen {
+            @reject_first_leaf_of(children, "multiple CallerLoc parameters are ambiguous (E_AMBIGUOUS_CALLER_LOC, D468)")
+            return
+        }
+        seen = true
+    }
+}
+
 /// Function declaration checks. An inactive target function keeps its syntax
 /// diagnostics and AST, but receives no semantic/subset judgments (D495).
 fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
@@ -150,6 +168,7 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
             @walk_syntax(n)
             return true
         }
+        @judge_location_params(row, children)
     }
     // The row by NODE, the same door the emitter asks: the extern gate judges
     // the signature's TYPES off the row the collector registered (task 131).

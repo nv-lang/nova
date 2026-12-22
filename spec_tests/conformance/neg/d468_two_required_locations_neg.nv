@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_AMBIGUOUS_CALLER_LOC
+module neg.d468_two_required_locations_neg
+
+// The body rule requires uniqueness even without defaults, calls or contracts.
+// nova:expect E_AMBIGUOUS_CALLER_LOC
+fn choose(a CallerLoc, b CallerLoc) -> int => a.line + b.line
+
+fn main() -> () {}
