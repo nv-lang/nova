@@ -696,3 +696,17 @@ fn main() Io -> () {\n\
     ro (again, _) = compile_to_c("${pre}x.close()\nx.close()${end}", []str.new())
     assert(again.len() == 1 && messages(again).contains("used after"), messages(again))
 }
+
+test "D61 and D239: operation parameters borrow the declared vector instance" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { data *mut T, n int }\n")
+    ro pre = "type Reader effect { fn pick(xs []int) -> int }\n\
+fn main() Io -> () {\n\
+    with Reader = effect Reader { pick(xs []int) -> int => xs[1] } {\n\
+        ro data = [1, 42]\n        println(Reader.pick("
+    ro end = "))\n    }\n}"
+    ro (ok, _) = compile_to_c("${pre}data${end}", std)
+    assert(ok.len() == 0, messages(ok))
+    ro (bad, _) = compile_to_c("${pre}1${end}", std)
+    assert(bad.len() == 1 && messages(bad).contains("argument 1"), messages(bad))
+}

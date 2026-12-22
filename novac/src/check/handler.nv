@@ -36,12 +36,12 @@ module novac.check
 import ../tree.{Node, NodeKind, no_node}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
-import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD, SUPERVISOR_EFFECT}
+import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD, SUPERVISOR_EFFECT, SLICE_HEAD}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{param_type_at, ty_of_type_ref, call_callee_text}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of, is_scalar_prim, decl_index_of_ty}
-import ../sem.{applied_args, subst_type, is_never_ty, program_result, option_payload}
+import ../sem.{applied_args, subst_type, is_never_ty, program_result, option_payload, decl_of_ty, c_struct}
 import ../types.{TyId, no_ty, is_ty}
 
 const FAIL_RETURN_MSG = "a Fail handler cannot return normally. Use `interrupt` or rethrow the error (D31, E_FAIL_HANDLER_RETURN)"
@@ -672,6 +672,14 @@ fn Checker mut @supervisor_exit(n Node) -> bool {
 fn Checker @effect_param_carried(t TyId) -> bool {
     if !is_ty(t) { return false }
     if is_scalar_prim(@ctx.tys, t) { return true }
+    // D239: an immutable vector parameter borrows the concrete shell
+    // instance. Its elements must themselves be safe to read by value.
+    if @ctx.tys.kind_of(t) == TypeKind.TkApp && @ctx.tys.arg_count(t) == 1 &&
+        decl_of_ty(@ctx, t).name == SLICE_HEAD && @ctx.tys.is_concrete(t) {
+        ro elem = @ctx.tys.arg(t, 0)
+        if !is_scalar_prim(@ctx.tys, elem) && !@effect_record(elem) { return false }
+        return @ctx.c_name_body_defined(c_struct(@ctx, t))
+    }
     @effect_record(t)
 }
 
