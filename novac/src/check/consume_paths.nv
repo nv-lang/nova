@@ -666,6 +666,15 @@ fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow, carried bool) -> () {
             @flow_cancel_body(c, fl)
             continue
         }
+        if n.kind_of() == NodeKind.WithStmt && !carried && c.kind_of() == NodeKind.Block &&
+            @with_returns_normally(kids) {
+            // D432: cleanup belongs to the body, before the enclosing slots are restored.
+            // A move from outside the body still crosses a handler boundary.
+            ro parent = fl.enter_child(fl.owned_ty.len())
+            @flow_scope_block(c, fl)
+            fl.leave_child(parent)
+            continue
+        }
         if result && c.kind_of() == NodeKind.Block {
             @flow_scope_block(c, fl, carried: true, post_join: true)
             continue
@@ -711,4 +720,18 @@ fn has_cancel_arg(kids []Node) -> bool {
         if named_arg_is(c, "cancel") { return true }
     }
     return false
+}
+
+/// D61/D87: each installed handler must have a proven never interrupt type.
+/// A Fail arm or an unknown handler cannot promise normal block cleanup.
+fn Checker @with_returns_normally(kids []Node) -> bool {
+    mut found = false
+    for i in 1..kids.len() - 1 {
+        if kids[i].kind_of() != NodeKind.EffectItem { continue }
+        if i + 2 >= kids.len() - 1 || !is_node(kids[i + 2].id_of()) { return false }
+        ro handler = @tail_type_of(kids[i + 2], TypeRead.Recorded)
+        if @handler_irt(handler) != @ctx.prims.never_id { return false }
+        found = true
+    }
+    found
 }

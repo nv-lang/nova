@@ -680,3 +680,19 @@ fn positive(n int) -> int\n"
     assert(d3.len() == 1, messages(d3))
     assert(messages(d3).contains("requires a pure condition"), messages(d3))
 }
+
+test "D133: a non-interrupting with owns its locals until the closing brace" {
+    ro pre = "type Meter effect { fn get() -> int }\n\
+type Door consume { id int }\n\
+fn Door consume @close() Io -> () {\n println(@id)\n consume @\n}\n\
+fn main() Io -> () {\n\
+    with Meter = effect Meter { get() -> int => 7 } {\n\
+        consume x = Door { id: Meter.get() }\n"
+    ro end = "\n    }\n    println(1)\n}"
+    ro (ok, _) = compile_to_c("${pre}x.close()${end}", []str.new())
+    assert(ok.len() == 0, messages(ok))
+    ro (leak, _) = compile_to_c("${pre}println(x.id)${end}", []str.new())
+    assert(leak.len() == 1 && messages(leak).contains("not consumed"), messages(leak))
+    ro (again, _) = compile_to_c("${pre}x.close()\nx.close()${end}", []str.new())
+    assert(again.len() == 1 && messages(again).contains("used after"), messages(again))
+}
