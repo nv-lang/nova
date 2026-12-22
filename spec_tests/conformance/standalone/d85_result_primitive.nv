@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT x
+// EXPECT_STDOUT false
+module standalone.d85_result_primitive
+
+// Both payloads are primitives. Neither constructor can rely on a program record.
+fn f(n int) -> Result[str, bool] => Ok("x")
+
+fn fail_value() -> Result[str, bool] => Err(false)
+
+fn main() Io {
+    match f(0) {
+        Ok(text) => println(text)
+        Err(flag) => println(flag)
+    }
+    match fail_value() {
+        Ok(text) => println(text)
+        Err(flag) => println(flag)
+    }
+}

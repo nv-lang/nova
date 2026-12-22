@@ -339,23 +339,21 @@ export fn is_never_ty(tys Interner, t TyId) -> bool {
     }
 }
 
-/// D85. A Result over a known declaration needs a struct and both
+/// D85. A concrete Result missing from the shell needs a struct and both
 /// constructors in the unit. Its payloads can be primitives or named
 /// records and sums, including an Option of a program record or sum.
 /// A boxed error or an open term still needs another ABI.
 export fn program_result(ctx Ctx, t TyId) -> bool {
     if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp { return false }
     if !is_ty(result_error(ctx, t)) || !ctx.tys.is_concrete(t) { return false }
-    mut local = false
     for i in 0..2 {
         ro arg = ctx.tys.arg(t, i)
         ro payload = option_payload(ctx, arg)
         if is_ty(payload) && !c_name_of_program_type(ctx, payload) { return false }
         ro part = if is_ty(payload) { payload } else { arg }
         if !result_part_ready(ctx, part, false) { return false }
-        if ctx.tys.kind_of(part) != TypeKind.TkPrim { local = true } else { continue }
     }
-    local && !ctx.c_name_body_defined(c_struct(ctx, t))
+    !ctx.c_name_body_defined(c_struct(ctx, t))
 }
 
 /// A structural payload embeds every component. The shell must provide
@@ -372,6 +370,14 @@ fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
         return ctx.tys.arg_count(t) > 0
     }
     if k == TypeKind.TkApp {
+        // A nested Result is a pointer. Its own payloads must still be
+        // representable without moving an owner out of a nested projection.
+        if is_ty(result_error(ctx, t)) {
+            return result_part_ready(ctx, ctx.tys.arg(t, 0), true) &&
+                result_part_ready(ctx, ctx.tys.arg(t, 1), true)
+        } else {
+            // Other applications need a concrete vector body from the shell.
+        }
         if decl_of_ty(ctx, t).name != SLICE_HEAD || ctx.tys.arg_count(t) != 1 { return false }
         return result_part_ready(ctx, ctx.tys.arg(t, 0), true) && ctx.c_name_body_defined(c_struct(ctx, t))
     }

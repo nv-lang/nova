@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT x
+// EXPECT_STDOUT 7
+module standalone.d85_result_dispatch
+
+type Reader effect {
+    fn read(n int) -> Result[Result[str, int], bool]
+    fn unused(n int) -> Result[bool, Result[str, bool]]
+}
+
+fn read_value(n int) -> Result[Result[str, int], bool] {
+    if n == 0 { return Ok(Err(7)) }
+    Ok(Ok("x"))
+}
+
+fn show(n int) Reader Io -> () {
+    match Reader.read(n) {
+        Ok(inner) => match inner {
+            Ok(text) => println(text)
+            Err(code) => println(code)
+        }
+        Err(flag) => println(flag)
+    }
+}
+
+fn main() Io {
+    with Reader = effect Reader {
+        read(n int) -> Result[Result[str, int], bool] => read_value(n)
+        unused(n int) -> Result[bool, Result[str, bool]] => Ok(true)
+    } {
+        show(1)
+        show(0)
+    }
+}

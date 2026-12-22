@@ -6,7 +6,8 @@
 
 module novac.emit_c
 
-import ../types.{TyId, raw_ty}
+import ../types.{TyId, raw_ty, is_ty}
+import ../sem.{result_error}
 import ../sem.{VariantRow, raw_vrow, coalesce_ok_variant, result_err_variant}
 import ../sem.{c_type, c_struct, c_instance_maker, c_shell_tag}
 
@@ -18,7 +19,16 @@ fn Emitter @note_result_layout(t TyId, mut seen []bool, mut results []TyId) -> (
     while seen.len() <= id { seen.push(false) }
     if seen[id] { return }
     seen[id] = true
-    if @ctx.c_name_body_defined(c_struct(@ctx, t)) { return }
+    // A signature may be the only witness to an inner Result. Traverse
+    // arguments even through structural payloads before writing the outer one.
+    for i in 0..@ctx.tys.arg_count(t) {
+        @note_result_layout(@ctx.tys.arg(t, i), seen, results)
+    }
+    if !is_ty(result_error(@ctx, t)) || @ctx.c_name_body_defined(c_struct(@ctx, t)) { return }
+    // A runtime header can own the layout. The shell may then use both
+    // concrete makers without spelling a struct body in the template.
+    if @ctx.interop.has(c_instance_maker(@ctx, t, coalesce_ok_variant(@ctx, t))) &&
+       @ctx.interop.has(c_instance_maker(@ctx, t, result_err_variant(@ctx, t))) { return }
     results.push(t)
 }
 
