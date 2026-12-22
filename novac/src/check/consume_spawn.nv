@@ -40,10 +40,10 @@ fn spawn_has_block(st Node) -> bool {
     kids.len() >= 2 && kids[kids.len() - 1].kind_of() == NodeKind.Block
 }
 
-/// Is entry `i` one the innermost spawn child owns (E12)? Only
+/// Is entry `i` one the innermost child or handler owns (E12)? Only
 /// such an entry may MOVE at depth > 0 -- it was born inside that body; a
 /// parent's entry keeps the depth rule.
-export fn spawn_child_owns(i int, fl ConsumeFlow) -> bool {
+export fn nested_body_owns(i int, fl ConsumeFlow) -> bool {
     if fl.depth != fl.child_depth || fl.child_marks.len() == 0 { return false }
     i >= fl.child_marks[fl.child_marks.len() - 1]
 }
@@ -74,7 +74,7 @@ export fn spawn_consume_name_leaves(st Node) -> []Node {
 /// initializer is evaluated here, and every re-consumed name is MOVED at
 /// the spawn statement -- a later use is D131, judged as `@flow_take`
 /// judges it. Child side: each listed value is owned by the body -- a move
-/// inside it is the child's own (`spawn_child_owns`), and what is still
+/// inside it is the child's own (`nested_body_owns`), and what is still
 /// owned where the body ends is judged exactly as a scope's end judges it:
 /// an affine value's `@cleanup` is recorded at the body (LIFO -- the last
 /// listed name is the innermost), a strictly linear one is D133's error.
@@ -135,20 +135,17 @@ export fn Checker mut @flow_spawn_consume(st Node, mut fl ConsumeFlow) -> () {
         flow_own(fl, expr_leaf_name(leaves[i]), moved_tys[i], leaves[i])
         @flow_mark_auto(fl, leaves[i])
     }
-    fl.child_marks.push(mark)
     ro was_dead = fl.dead
-    ro parent_depth = fl.child_depth
     fl.depth += 1
-    fl.child_depth = fl.depth
+    ro parent_depth = fl.enter_child(mark)
     if body.kind_of() == NodeKind.Block {
         @flow_block(body, fl, false)
     } else {
         // No body block (the parser's marker): nothing to walk.
     }
-    fl.child_depth = parent_depth
+    fl.leave_child(parent_depth)
     fl.depth -= 1
     fl.dead = was_dead
-    ro _ = fl.child_marks.pop()
     if !fl.stopped && !was_dead {
         @flow_scope_end(fl, mark, body)
     } else {
@@ -163,3 +160,17 @@ export fn Checker mut @flow_spawn_consume(st Node, mut fl ConsumeFlow) -> () {
 /// (D22; the supervised-value wave's `on_timeout:` runs when the deadline passes).
 export fn runs_elsewhere(k NodeKind) -> bool =>
     k == NodeKind.SpawnStmt || k == NodeKind.HandlerLit || k == NodeKind.HandlerOp || k == NodeKind.ClosureLit
+
+/// A separately invoked body owns entries from its mark at its own depth.
+fn ConsumeFlow mut @enter_child(mark int) -> int {
+    ro parent = @child_depth
+    @child_marks.push(mark)
+    @child_depth = @depth
+    parent
+}
+
+/// Restore the enclosing move boundary even after a diagnostic.
+fn ConsumeFlow mut @leave_child(parent int) -> () {
+    @child_depth = parent
+    ro _ = @child_marks.pop()
+}

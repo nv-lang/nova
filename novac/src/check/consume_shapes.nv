@@ -524,7 +524,7 @@ fn Checker mut @flow_field_use(e Node, slot int, moved bool, whole bool, mut fl 
     }
     if !moved {
         // Read in place: still owned.
-    } else if fl.depth > 0 && (root < 0 || !spawn_child_owns(root, fl)) {
+    } else if fl.depth > 0 && (root < 0 || !nested_body_owns(root, fl)) {
         @flow_stop(e, "consumed inside a `with`, a `spawn`, a handler or an assignment", fl)
     } else {
         // The move takes the paths below it too (they follow it, `@flow_own_fields`):

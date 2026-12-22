@@ -66,8 +66,8 @@ type ConsumeFlow {
     forced bool /// the expression walked next stands where the grammar forces a move (an arm's or a body's value, a `return`, a constructor argument)
     scope_call Node /// the call whose value is a statement's or a binding's own (D476 s2: a scope can embrace it), valid while `scope_ok`
     scope_ok bool /// `scope_call` names such a call
-    child_marks []int /// First binding owned by each spawn child.
-    child_depth int /// Depth of the current spawn body, zero outside a spawn.
+    child_marks []int /// First binding owned by each spawn child or handler invocation.
+    child_depth int /// Depth of the current independent body, zero in the caller.
     stopped bool /// a refusal stopped tracking this body: what follows is not judged
 }
 
@@ -795,7 +795,7 @@ fn Checker mut @flow_take(e Node, i int, moved bool, forced bool, mut fl Consume
         }
     } else if fl.loose[i] && !(moved && forced) {
         @flow_reject(e, pattern_required_msg(fl.nm[i], ty_source_name(@ctx, fl.owned_ty[i])), fl)
-    } else if moved && fl.depth > 0 && !spawn_child_owns(i, fl) {
+    } else if moved && fl.depth > 0 && !nested_body_owns(i, fl) {
         @flow_stop(e, "consumed inside a `with`, a `spawn`, a handler or an assignment", fl)
     } else if moved {
         @flow_move_whole(e, i, fl)

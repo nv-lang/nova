@@ -115,10 +115,10 @@ fn Cursor mut @handler_op() -> Node {
     }
     ro arm = @in_interrupt_arm
     @in_interrupt_arm = true
+    ro saved = @no_ctor
+    @no_ctor = false
     if @peek() == TokenKind.FatArrow {
         kids.push(@take())
-        ro saved = @no_ctor
-        @no_ctor = false
         if @peek() == TokenKind.LBrace {
             kids.push(@block())
         } else if @peek_ident(INTERRUPT_WORD) {
@@ -127,7 +127,6 @@ fn Cursor mut @handler_op() -> Node {
         } else {
             kids.push(@expr())
         }
-        @no_ctor = saved
     } else if @peek() == TokenKind.LBrace {
         kids.push(@block())
     } else {
@@ -136,6 +135,7 @@ fn Cursor mut @handler_op() -> Node {
         // the checker bodyless and unrefused.
         kids.push(@error_node(TokenKind.ErrorTok))
     }
+    @no_ctor = saved
     @in_interrupt_arm = arm
     @node(NodeKind.HandlerOp, kids)
 }

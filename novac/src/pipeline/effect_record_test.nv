@@ -149,3 +149,32 @@ test "D61 and D133 a handed resource keeps its move obligation after an operatio
     assert(errors[0].message.contains("discards a must-consume"), messages(errors))
     assert(out == "")
 }
+
+test "D61 and D133 handler moves are local to the operation invocation" {
+    ro resource = "type Ticket consume { code int }\nfn Ticket consume @close() { consume @ }\n"
+    ro result = "Result[Ticket, Fault]"
+    ro types = "type Fault value { code int }\ntype Fetch effect { fn get(n int) -> ${result} }\n"
+    ro source = "fn source(n int) -> ${result} { Ok(Ticket { code: n }) }\n"
+    ro start = "${resource}${types}${source}fn main() {\n"
+    ro install = " with Fetch = effect Fetch {\n get(n int) -> ${result} {\n"
+    ro end = " }\n } {}\n}\n"
+    ro arms = " match source(n) {\n Ok(consume item) => "
+    ro tail = "\n Err(e) => Err(e)\n }\n"
+    ro local = " consume item = Ticket { code: n }\n Ok(item)\n"
+    ro decls = applied_sum_decls()
+    for body in [local, "${arms}Ok(item)${tail}"] {
+        ro (ds, c) = compile_to_c("${start}${install}${body}${end}", decls)
+        assert(ds.len() == 0, messages(ds))
+        assert(c != "")
+    }
+    ro lost = "${arms}Err(Fault { code: 1 })${tail}"
+    ro (ds, c) = compile_to_c("${start}${install}${lost}${end}", decls)
+    assert(ds.len() == 1, messages(ds))
+    assert(ds[0].message.contains("not consumed"), messages(ds))
+    assert(c == "")
+    ro owner = " consume held = Ticket { code: 5 }\n"
+    ro (bad, out) = compile_to_c("${start}${owner}${install} Ok(held)\n${end}", decls)
+    assert(bad.len() > 0, messages(bad))
+    assert(bad[0].message.contains("consumed inside"), messages(bad))
+    assert(out == "")
+}

@@ -622,6 +622,16 @@ fn flow_drop_from(mut fl ConsumeFlow, mark int) -> () {
 
 /// Keep a handler block's local obligations scoped to that invocation.
 fn Checker mut @flow_handler_result(body Node, mut fl ConsumeFlow) -> () {
+    // The operation is called independently. Its own locals and pattern
+    // binders can move, but captures still belong to the enclosing scope.
+    ro mark = fl.owned_ty.len()
+    ro parent_depth = fl.enter_child(mark)
+    @flow_operation_body(body, fl)
+    fl.leave_child(parent_depth)
+}
+
+/// A block settles its own locals. An expression carries its result directly.
+fn Checker mut @flow_operation_body(body Node, mut fl ConsumeFlow) -> () {
     if body.kind_of() == NodeKind.Block {
         @flow_scope_block(body, fl, carried: true)
         return
