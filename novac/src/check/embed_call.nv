@@ -21,10 +21,10 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../types.{no_ty, is_ty}
-import ../sem.{embed_utf8_bad_at}
+import ../sem.{embed_utf8_bad_at, CheckOut, call_callee_text}
 import ../sem.{is_arg_node, arg_expr_of, branch_children, leaf_text, leaf_kind, interp_slices, slice_term_of}
 import ../sem.{EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE, embed_dir_of, embed_lit_path, raw_row}
-import ../builtins.{SIZE_OF_FN, ASSERT_FN, PANIC_FN, embed_name, BYTE_TYPE}
+import ../builtins.{SIZE_OF_FN, ASSERT_FN, PANIC_FN, caller_loc_name, embed_name, BYTE_TYPE}
 
 const EMBED_ARG_MSG = "the argument of `embed` is one string LITERAL, by position -- the path is resolved at compile time: `embed(\"relative/path\")` (E_EMBED_ARG_NOT_STR_LITERAL, D412)"
 
@@ -53,6 +53,21 @@ fn embed_dir_msg(name str, path str) -> str =>
 /// door (check/assert_call.nv) types the call `never` and notes the line.
 fn Checker mut @typed_as_intrinsic(e Node, kids []Node, cname str) -> bool {
     if @ctx.defs.def_of(cname).is_some() { return false }
+    if cname == caller_loc_name(false) {
+        if !default_is_caller_loc(e) {
+            @reject_first_leaf_of(kids, "caller_loc takes no arguments (D468)")
+        } else if Some(t) = @ctx.ty_of_name(caller_loc_name(true)) {
+            if @chan.contract_of(e.id_of()).is_none() {
+                @chan.record_contract(e.id_of(), "", @line_at(@first_leaf_offset(e)))
+            } else {
+                // A repeated walk uses the same coordinate.
+            }
+            @record(e, t)
+        } else {
+            @report_first_leaf_of(kids, unknown_callee_msg(cname))
+        }
+        return true
+    }
     if cname == SIZE_OF_FN {
         @type_size_of(e, kids)
         return true
@@ -205,3 +220,7 @@ fn Checker mut @note_embed_copy(st Node) -> () {
         // An `embed` under `ro`: the view of the static blob, recorded so.
     }
 }
+
+/// D468 returns a readonly view into static storage.
+fn caller_location_view(e Node, chan CheckOut) -> bool =>
+    chan.contract_of(e.id_of()).is_some() && call_callee_text(branch_children(e)) == caller_loc_name(false)

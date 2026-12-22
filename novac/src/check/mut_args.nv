@@ -78,6 +78,19 @@ fn Checker mut @judge_resolved_call(e Node) -> () {
         CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => no_row()
     }
     if raw_row(row) < 0 || @ctx.fns.extern_c(row) { return }
+    // D468: defaults belong to the declaration tree, but their coordinates
+    // belong to this call. Never resolve a declaration node in the caller.
+    ro cr = @chan.callee_of(id)
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    for s in 0..cr.slot_cnt {
+        if @chan.arg_slots[cr.slot_off + s].arg_row >= 0 { continue }
+        if Some(d) = @ctx.fns.params[fd.param_off + s].default_expr {
+            if !default_is_caller_loc(d) { continue }
+            @chan.arg_slots[cr.slot_off + s].caller_line = @line_at(@first_leaf_offset(e))
+        } else {
+            // The binder already diagnoses a missing required argument.
+        }
+    }
     @note_fail_edge(e, row)
     @judge_inout_args(e, row)
 }

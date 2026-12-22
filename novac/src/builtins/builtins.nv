@@ -88,7 +88,8 @@ export fn is_print_fn(name str) -> bool => name == PRINT_FN || name == PRINT_PIE
 /// precisely to mean the CALLER's place, and that is its whole work. Registry
 /// #1146. The oracle draws the same line (`callnorm.rs:842`, `is_bare_caller_loc`):
 /// the BARE call only, a nested one left to a later stage.
-export const CALLER_LOC_FN = "caller_loc"
+/// The intrinsic and its result type form one prelude signature.
+export fn caller_loc_name(result_type bool) -> str => if result_type { "CallerLoc" } else { "caller_loc" }
 
 /// The Option FAMILY (if-let wave): the language's sum name and the shell's
 /// C family prefix (`NovaOpt_<elemC>`, by value) plus the Some tag constant.

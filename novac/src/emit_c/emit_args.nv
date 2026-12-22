@@ -14,6 +14,8 @@
 module novac.emit_c
 
 import ../tree.{Node, NodeId}
+import ../builtins.{caller_loc_name}
+import ../sem.{c_struct}
 import ../diag.{ice_at}
 import ../sem.{inout_param, subst_type, ParamMode, c_type}
 import ../sem.{call_arg_at, raw_row, slot_default_of, no_row, row_recv_by_pointer}
@@ -58,7 +60,9 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
         ro via = slots[s].via_row
         @open_conversion(via)
         if at < 0 {
-            if @indirect_arg(row, id, s) {
+            if slots[s].caller_line > 0 {
+                @emit_location(slots[s].caller_line)
+            } else if @indirect_arg(row, id, s) {
                 // A default has no caller binding. Give it its own place for this call.
                 ro p = @ctx.fns.params[@ctx.fns.rows[raw_row(row)].param_off + s]
                 ro ct = c_type(@ctx, subst_type(@ctx, p.type_id, @out.callee_subst_of(id)))
@@ -112,7 +116,7 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
 /// anything at all would invent a value. So it ices.
 fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     if raw_row(row) < 0 {
-        ice_at("novac/src/emit_c/emit_args.nv:115", "emit_c: a call with no callable row left a slot to a default")
+        ice_at("novac/src/emit_c/emit_args.nv:119", "emit_c: a call with no callable row left a slot to a default")
     } else {
         // A callable row: its declaration is what says the value.
     }
@@ -120,7 +124,7 @@ fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     match slot_default_of(@ctx.fns.params, fd.param_off, s) {
         Some(d) => @emit_expr(d)
         None => ice_at(
-            "novac/src/emit_c/emit_args.nv:122",
+            "novac/src/emit_c/emit_args.nv:126",
             "emit_c: a call left a slot to a default its declaration does not write")
     }
 }
@@ -143,4 +147,31 @@ fn callee_row_or_none(cr CalleeRef) -> FnRow {
         // written (the arity door judged it), no default is ever asked.
         CalleeLocal(_) => no_row()
     }
+}
+
+/// D468: a direct expression and a substituted default share one static
+/// record for each source coordinate. No allocation occurs in the program.
+fn Emitter mut @emit_location(line int) -> () {
+    ro file = c_literal_escaped(@src_name)
+    ro init = "{ .file = { .ptr = (const uint8_t*)\"${file}\", .len = ${@src_name.byte_len()} }, .line = ${line} }"
+    mut i = 0
+    while i < @locations.len() && @locations[i] != init { i += 1 }
+    if i == @locations.len() {
+        @locations.push(init)
+    } else {
+        // The same file and line already have storage.
+    }
+    ro ct = c_struct(@ctx, @ctx.ty_of_name_or_ice(caller_loc_name(true)))
+    @body.append("((${ct}*)&_novac_site_${@tag}${i})")
+}
+
+/// Place all location definitions after type declarations and before use.
+fn Emitter @location_defs() -> str {
+    if @locations.len() == 0 { return "" }
+    ro ct = c_struct(@ctx, @ctx.ty_of_name_or_ice(caller_loc_name(true)))
+    consume defs = StringBuilder.new()
+    for i in 0..@locations.len() {
+        defs.append("static const ${ct} _novac_site_${@tag}${i} = ${@locations[i]};\n")
+    }
+    defs.into_str()
 }

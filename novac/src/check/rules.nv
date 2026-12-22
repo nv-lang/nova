@@ -21,8 +21,9 @@ import ../source.{SourceText}
 import ../lex.{Token, TokenKind, spelling_of}
 import ../tree.{Node, NodeKind, NodeId, no_node, bin_op_of, un_op_of, raw_node}
 import ../diag.{Diagnostic, Severity, ice_at}
-import ../builtins.{CALLER_LOC_FN, is_bool_literal, is_ptr_method, is_reserved_word}
+import ../builtins.{caller_loc_name, is_bool_literal, is_ptr_method, is_reserved_word}
 import ../builtins.{is_field_visibility_word}
+import ../sem.{ty_of_type_ref}
 import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics_have_protocol_bound, param_type_at}
 // The tree question that decides what a hoist must order (F65).
 import ../sem.{contains_call}
@@ -365,6 +366,15 @@ fn Checker mut @report_if_default_not_value(pk []Node) -> bool {
     // accident; this reads it on purpose, and a compiler whose `ice()` cannot
     // name its own line is the carrier we measured (#1145, #1146).
     if default_is_caller_loc(d) {
+        ro at = param_type_at(pk) ?? -1
+        if at < 0 { return false }
+        ro t = ty_of_type_ref(pk, at, no_ty(), []str.new(), @substs, @ctx.types, @ctx.defs, @ctx.tys)
+        if is_ty(t) && t != (@ctx.ty_of_name(caller_loc_name(true)) ?? no_ty()) {
+            @reject_first_leaf_of(pk, "caller_loc() requires a CallerLoc parameter (D468)")
+            return true
+        } else {
+            // Unknown types are diagnosed by the signature checker.
+        }
         return false
     } else {
         // Not the one admitted call either: the refusal below speaks.
@@ -423,7 +433,7 @@ fn default_is_caller_loc(d Node) -> bool {
     if d.kind_of() != NodeKind.Call { return false }
     ro kids = branch_children(d)
     if kids.len() == 0 { return false }
-    if call_callee_text(kids) != CALLER_LOC_FN { return false }
+    if call_callee_text(kids) != caller_loc_name(false) { return false }
     mut args = 0
     for c in kids {
         if is_arg_node(c) {

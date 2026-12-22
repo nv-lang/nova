@@ -108,7 +108,7 @@ fn Checker mut @variant_ctor_slots(ctor Node, v VariantRow, mut slots []SlotBind
         return
     }
     for i in 0..vr.payload_cnt {
-        slots.push(SlotBind { arg_row: -1, via_row: no_row() })
+        slots.push(SlotBind { caller_line: 0, arg_row: -1, via_row: no_row() })
     }
     mut written = 0
     for c in kids {
@@ -129,7 +129,7 @@ fn Checker mut @variant_ctor_slots(ctor Node, v VariantRow, mut slots []SlotBind
             @reject_first_leaf_of(kids, CTOR_FIELD_TWICE_MSG)
             return
         }
-        slots[at] = SlotBind { arg_row: written, via_row: no_row() }
+        slots[at] = SlotBind { caller_line: 0, arg_row: written, via_row: no_row() }
         written += 1
     }
     for s in slots {

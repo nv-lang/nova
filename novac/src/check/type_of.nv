@@ -240,7 +240,7 @@ fn call_hands_ro_view(e Node, ctx Ctx, chan CheckOut) -> bool {
     ro k = e.kind_of()
     if k == NodeKind.Paren { return call_hands_ro_view(branch_children(e)[1], ctx, chan) }
     if k != NodeKind.Call && k != NodeKind.MethodCall { return false }
-    if !chan.has_callee(e.id_of()) { return false }
+    if !chan.has_callee(e.id_of()) { return caller_location_view(e, chan) }
     match chan.callee_of(e.id_of()).target {
         CalleeFn(row) => ctx.fns.rows[raw_row(row)].ret_ro
         // A variant, a construction, a synthesized display and an effect

@@ -111,7 +111,7 @@ fn Checker @coerced_slots(row FnRow, key []ArgSpec) -> []SlotBind {
             out.push(sb)
             continue
         }
-        out.push(SlotBind { arg_row: sb.arg_row, via_row: coerce_row(@ctx, got, want) ?? no_row() })
+        out.push(SlotBind { caller_line: 0, arg_row: sb.arg_row, via_row: coerce_row(@ctx, got, want) ?? no_row() })
     }
     out
 }

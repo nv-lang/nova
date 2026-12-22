@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7|9
+module standalone.d468_omitted_location
+
+fn here(loc CallerLoc = caller_loc()) -> int => loc.line
+fn main() Io -> () {
+    print(here())
+    print("|")
+    println(here())
+}
