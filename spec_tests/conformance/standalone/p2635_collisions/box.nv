@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Peer of the p2635_collisions carrier, imported by the roots.
+module p2635_collisions.box
+
+#from_items
+export type Box { mut n int, mut label str }
+export fn Box.new(cap int = 0) -> Self => { n: 0, label: "" }
+export fn Box mut @push(child Box) -> () {
+    @n += child.n
+    @label = "${@label}${child.label}"
+}
+
+export fn Leaf(n int, label str) -> Box => { n, label }
+export fn Line(content fn() -> Box) -> Box => content()
+export fn Stack(space int, content fn() -> Box) -> Box {
+    ro inner = content()
+    Leaf(space * 100 + inner.n, "[${inner.label}]")
+}
+
+// The items body is a closure that captures the parameter `name`.
+export fn screen_of(name str) -> Box => Stack(1) {
+    Leaf(2, name)
+    Line() {
+        Leaf(3, "r")
+    }
+}
+
+export fn read_screen(name str) -> str => "${screen_of(name).n} ${screen_of(name).label}"
