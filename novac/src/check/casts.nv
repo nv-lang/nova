@@ -99,6 +99,9 @@ fn Checker mut @type_cast(e Node) -> () {
     }
     // D214 permits an explicit address round trip, never an implicit conversion.
     if @ctx.tys.kind_of(from) == TypeKind.TkPtr && @address_integer(target) {
+        // Names can be typed from scope alone. Preserve the source type for
+        // emission so an address conversion cannot become a typedef unwrap.
+        @record(kids[0], from)
         @record(e, target)
         // SILENT-OK: the integer target was recorded above.
         return
