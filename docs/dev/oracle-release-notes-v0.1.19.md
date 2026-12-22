@@ -100,8 +100,9 @@ and Intel.
   Recursive `ReentrantMutex` attempts still return a boolean and each
   success requires an `unlock()`. Replace `Once.run()` and `Once.done()`
   with `call_once(body)` or match `start()`. On `Some(consume guard)`, call
-  `guard.commit()` after successful initialization or `guard.abort()` to
-  allow a retry. See [2501](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3023).
+  `guard.commit()` after successful initialization or `guard.abort()` when
+  it failed; `abort()` poisons the `Once`, and later callers panic. See
+  [2501](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3023).
 - An empty consuming method can now fail with `D133-not-consumed`. If the
   method deliberately disarms cleanup, make that decision explicit.
 
@@ -134,8 +135,7 @@ and Intel.
   python3 scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
   ```
 
-  Run `nova update` in your package and review the resolved commits.
-  Older locks can still select sources with the previous syntax. The
+  Run `nova update` in your package and review the resolved commits. The
   examples pin [compress](https://github.com/nv-lang/nova-compress) 0.3.0,
   [tls](https://github.com/nv-lang/nova-tls) 0.4.0,
   [http](https://github.com/nv-lang/nova-http) 0.4.1,
@@ -169,8 +169,7 @@ and Intel.
     same name cannot satisfy the call. For raw pointers to primitives or
     `()`, use `==` to compare with a null pointer instead of calling
     `.is_null()`.
-  - Use at most one `..` in an array pattern. If a method returns a tuple,
-    unpack it before assigning an element to a scalar.
+  - Use at most one `..` in an array pattern.
   - Pass mandatory arguments positionally and each named argument once.
     Defaults may refer only to earlier parameters. Move generic defaults
     after the parameters they reference. Pass compile-time values to
@@ -179,8 +178,8 @@ and Intel.
     or callback. Attach trailing closures only to callable final parameters.
     Match `Option` and `Result` before reading payload fields.
   - Bind and consume resource temporaries even in statement position.
-    Check loop paths for reuse after a move. Move concurrent work out of
-    cleanup methods and copy read-only data before mutating it.
+    Check loop paths for reuse after a move, and copy read-only data
+    before mutating it.
   - When a chained method returns a resource through `?`, bind the owner
     with `consume`. For example, change `mut file = options.open(path)?` to
     `consume file = options.open(path)?`.
@@ -229,16 +228,15 @@ and Intel.
   [D497](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d497).
   Parameter contravariance, receiver mutability, concrete slot demands and
   effect rows are checked. New diagnostics include
-  `E_FN_PROTO_METHOD_PARAM`, `E_FN_PROTO_METHOD_RETURN`,
+  `E_FN_PROTO_METHOD_PARAM_MISMATCH`, `E_FN_PROTO_METHOD_RETURN_MISMATCH`,
   `E_FN_PROTO_METHOD_MUT_MISMATCH` and `E_FN_EFFECT_ROW_MISSING`. Erased
   and generic cases stay permissive.
 - Oracle evaluates compile-time calls during checking and specializes
   functions that combine constant and runtime parameters.
-- Raw pointers distinguish pointer reads from mutating record methods under
-  [D483](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d483).
-  Method overloads and results on a pointer resolve on the pointee
-  declaration. Methods on pointers to primitive types and `()` are
-  rejected.
+- Method overloads and results on a pointer resolve on the pointee
+  declaration, while the pointer's own operations keep priority
+  ([2610](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3115)).
+  Methods on pointers to primitive types and `()` are rejected.
 - Documentation diagnostics flag misplaced and redundant comments.
   Trailing documentation ends at the physical line boundary. Adjacent
   inner and outer documentation stays separate.
@@ -335,7 +333,7 @@ and Intel.
   tails are typed
   ([2619](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3106)).
   A closed-only arm no longer receives a channel value
-  ([nvchan_select_cancel_link](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec_tests/conformance/standalone/nvchan_select_cancel_link.nv)).
+  ([2499](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3021)).
 - A `contains` call on an array literal selects the correct method for
   value records, including records with custom equality. Eligible constant
   literals use static data, and mixed literals evaluate each element once
@@ -345,7 +343,7 @@ and Intel.
   instead of emitting invalid C.
 - Generic methods that accept a sum type now wrap eligible arguments in
   the selected variant. For example, inserting a string into a map of JSON
-  values evaluates the argument once and stores a JSON string. Fixed array
+  values stores a JSON string. Fixed array
   repetition, spread checks and generic variadic calls preserve element
   types. A vector annotation can supply the element type for `Vec.new()`.
 - A single violation of an `Exclusive` requirement at a fiber boundary
@@ -366,17 +364,15 @@ and Intel.
   and the visible owner of a bare unit variant is preserved in generated
   code. Ownership checking follows resource results extracted from
   temporaries.
-- An unimported record type no longer hides a visible nullary variant.
+- A same-named variant of another sum no longer replaces a record type in
+  `Option` payload inference
+  ([2514](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3036)).
   Blanket method results resolve from argument types, and each emitted
   `spawn` entry is declared before its first use.
 - Native builds retain implicit `exit_timeout_ms()` calls and their
-  callees. Timer statistics share one owner across separately compiled
-  modules, and a failed timer start is published only after libuv closes
+  callees, and a failed timer start is published only after libuv closes
   the sleep handle.
-- Callbacks preserve the target protocol's method order when forwarding a
-  value through a different compatible protocol. Named callback arguments
-  match their declared safety contracts.
-- Derived serialization handles nested vectors such as `[][]str`.
+- Named callback arguments match their declared safety contracts.
 - With `CallerLoc`, long `requires` and `assert` messages keep the caller
   and the check location. Truncation respects UTF-8 character boundaries.
 
@@ -403,19 +399,21 @@ and Intel.
   for example `ro answer = loop { break 6 * 7 }`. Keep the operand on the
   same line as `break`. Exits from the same loop must agree on a result
   type. A bare `break` yields `()`, and a loop without an exit has type
-  `never`. Only the nearest loop receives the result. A resource moves to
-  the recipient before remaining scope cleanup runs. Use bare exits in
+  `never`. Only the nearest loop receives the result. Use bare exits in
   `for` and `while`.
 - Declare generic inputs and receivers with `gen[T]` or a protocol bound
   under [D514](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d514).
   A result such as `-> gen[View]` hides one concrete type per
-  specialization. Use `fn []gen[T]` in place of the old `fn [T] []T`
+  specialization under
+  [D515](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d515).
+  Use `fn []gen[T]` in place of the old `fn [T] []T`
   receiver prefix.
 - Collect block items with
   [#from_items](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d511),
-  including an explicit builder on a protocol requirement. The marked type
-  must provide `new(cap:)` and `mut @push`; the builder form also needs
-  `consume @finish() -> R`. Eligible calls can omit empty parentheses
+  including an explicit builder on a protocol requirement. Collecting into
+  the marked type needs `new(cap:)` and `mut @push`; the builder form
+  needs the same on the builder plus `consume @finish() -> R`. Eligible
+  calls can omit empty parentheses
   before a trailing block under
   [D512](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d512)
   when `{` follows the name on the same line and the block starts with a
@@ -424,13 +422,6 @@ and Intel.
   [js! { ... }](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d513).
   The result is a string; backticks, `${...}`, regexes and backslashes
   pass through unchanged.
-- A fixed array of length N is accepted as a read-only view in the direct
-  argument of a call whose parameter is a slice of the same element type,
-  without a copy or an allocation, under
-  [D500](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#d500).
-  The compiler checks that the view and its derivatives do not outlive the
-  call. In slots, fields, returns and mutable positions, create the slice
-  explicitly.
 - Use `MainThread` and `SameThread` to state execution requirements under
   [D493](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d493).
   Place tasks with `#thread(main)`, `#thread(same)`, `#thread(new)` or
@@ -458,20 +449,22 @@ by number.
 is a rare SIGSEGV in the shared Linux test process, observed in about
 0.1–0.5 percent of process runs. The site is deterministic across the
 observed crashes: runs have aborted on the same output byte. In one
-captured dump, a fiber stack address was found in a heap vector header
-that the collector later followed. The cause is not established. The
+captured run the process aborted in `GC_clear_fl_marks` during a
+`NovaEffectSnapshot` allocation, and the collector's list held a fiber
+stack address. The cause is not established. The
 single-test and GC-stress reductions did not reproduce it. **This defect
 blocks the oracle-v0.1.19 tag.** The release stops before tagging until it
 is resolved.
 
-### Reported and not reproduced (2635)
+### Reported and not reproduced (2635) — blocks the tag
 
 [2635](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3089)
 is a reported crash in NovaUI on Linux Clang at commit 2ede233, with a
 matching report on Windows Clang. It was not reproduced on RC11: Windows
 MSVC, Linux Clang and Windows Clang builds produced identical output with
 and without the reported trigger. The cause of the original failure is not
-established. Regression fixtures are in progress.
+established. The remaining acceptance covers import permutations and
+captures. **This defect blocks the oracle-v0.1.19 tag.**
 
 ### Manual runtime mode (2641)
 
@@ -505,8 +498,9 @@ and an intentional wakeup loss still fails the test.
 - [ORM example (2409)](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2931).
   Native compilation of `orm_demo` can fail on an unknown iterator type.
 - [Idle diagnostics (2155)](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2630).
-  The join check runs when a coroutine resumes. A permanently suspended
-  join can remain silent. Use an external timeout to bound the wait.
+  The watchdog dumps state only for fibers it reads as stuck; a join whose
+  children stay parked reads as healthy idle and stays silent. Use an
+  external timeout to bound the wait.
 
 ### Platform scope
 
