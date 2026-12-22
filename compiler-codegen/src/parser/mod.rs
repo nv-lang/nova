@@ -490,6 +490,27 @@ impl Parser {
         self.value_names = out;
     }
 
+    // D38 / #676: function and closure parameters are values only in their
+    // own body. Restore the enclosing scope even after a recoverable error.
+    fn with_value_params<'a, T>(
+        &mut self,
+        names: impl Iterator<Item = &'a str>,
+        parse: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let mut added = Vec::new();
+        for name in names {
+            if !self.value_names.contains(name) {
+                self.value_names.insert(name.to_owned());
+                added.push(name);
+            }
+        }
+        let result = parse(self);
+        for name in added {
+            self.value_names.remove(name);
+        }
+        result
+    }
+
     /// Реестр 221.1 №676: известно ли имя как ЗНАЧЕНИЕ в этом файле.
     fn is_value_name(&self, n: &str) -> bool {
         self.value_names.contains(n)
@@ -4486,7 +4507,7 @@ impl Parser {
             let last_span = self.tokens[self.pos.saturating_sub(1)].span;
             (FnBody::External, last_span)
         } else {
-            let b = self.parse_fn_body()?;
+            let b = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body)?;
             let s = match &b {
                 FnBody::Expr(e) => e.span,
                 FnBody::Block(bk) => bk.span,
@@ -11105,7 +11126,9 @@ impl Parser {
             closure.span = start.merge(self.expect(&TokenKind::RBrace)?.span);
             return Ok(closure);
         }
-        let mut block = self.parse_block_contents(start)?;
+        let mut block = self.with_value_params(params.iter().map(|p| p.name.as_str()), |p| {
+            p.parse_block_contents(start)
+        })?;
         let span = block.span;
         let body = match block.trailing.take() {
             Some(expr) if block.stmts.is_empty() => ClosureBody::Expr(expr),
@@ -11232,7 +11255,7 @@ impl Parser {
         // block-body с record-литералом внутри был бы крайне редким
         // паттерном; для consistency block-форма всегда побеждает.
         if matches!(self.peek().kind, TokenKind::LBrace) {
-            let block = self.parse_block()?;
+            let block = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_block)?;
             let span = start.merge(block.span);
             return Ok(Expr::new(
                 ExprKind::ClosureLight {
@@ -11245,7 +11268,7 @@ impl Parser {
         // Expression-форма: `|x| expr`. Тело — одно выражение.
         // Как у старой Lambda, парсим через parse_expr (полный
         // pratt-парсер).
-        let body = self.parse_expr()?;
+        let body = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_expr)?;
         let span = start.merge(body.span);
         Ok(Expr::new(
             ExprKind::ClosureLight {
@@ -11318,7 +11341,7 @@ impl Parser {
         };
 
         // Тело — `=> expr` или `{ block }`. Переиспользуем parse_fn_body.
-        let body = self.parse_fn_body()?;
+        let body = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body)?;
         let body_span = match &body {
             FnBody::Expr(e) => e.span,
             FnBody::Block(b) => b.span,

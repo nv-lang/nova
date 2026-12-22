@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 11
+module standalone.p676_scope
+
+type Part { n int }
+fn Part @read() -> int => @n
+
+type Crate[T] { item T }
+fn Crate[T].new(item T) -> Self => { item }
+
+// Crate denotes a value only within this function.
+fn use_param(Crate []Part, i int) -> int => Crate[i].read()
+
+fn main() {
+    ro boxed = Crate[int].new(10)
+    println(use_param([Part { n: 1 }], 0) + boxed.item)
+}
