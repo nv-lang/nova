@@ -704,13 +704,19 @@ static void _nova_push_main_stack_vma(void) {
     _nova_gc_clamp_top(&vma_lo, (char*)span_hi);   /* NOVA_GC_STACK_SCAN_KB */
     GC_push_all(vma_lo, (char*)span_hi);
 #else
-    int fd = open("/proc/self/maps", O_RDONLY);
+    /* A signal during a collection must not drop the main stack from the
+     * root set. Retry only interrupted calls, preserving any partial line. */
+    int fd;
+    do {
+        fd = open("/proc/self/maps", O_RDONLY);
+    } while (fd < 0 && errno == EINTR);
     if (fd < 0) return;
     static char buf[8192 + 256];
     size_t carry = 0;
     uintptr_t p = (uintptr_t)probe;
     for (;;) {
         ssize_t n = read(fd, buf + carry, sizeof(buf) - carry - 1);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         size_t len = carry + (size_t)n;
         buf[len] = 0;
