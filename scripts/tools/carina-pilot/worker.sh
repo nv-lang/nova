@@ -14,6 +14,19 @@ mkdir -p "$batch"
 mkdir "$batch/$stage-$slot-$attempt.lock"
 printf '%s\t%s\t%s\t%s\n' "$@" >> "$root/events"
 
+progress() {
+    printf '[%s/%s · %s] %s\n' "$wave" "$slot" "$attempt" "$*" | tee -a "$root/progress" >&2
+}
+
+case "$stage" in
+assign) progress "Выдаю задание $slot из $PILOT_COUNT" ;;
+collect) progress "Жду результат автора" ;;
+review) progress "Начинаю независимое ревью" ;;
+revise) progress "Возвращаю правку с замечаниями" ;;
+merge) progress "Объединяю одобренные изменения" ;;
+accept) progress "Запускаю общую проверку" ;;
+esac
+
 checkout() {
     git clone --quiet --shared --no-checkout -- "$PILOT_REPO" "$1"
     git -C "$1" checkout --quiet -b pilot-work "$base"
@@ -27,6 +40,7 @@ submit() {
         --model 'account:zai-individual-coding-plan\GLM-5.4' --reasoning-level low \
         --title "Pilot $wave/$slot/$attempt $role" --prompt-file "$dir/$role.prompt" --json > "$dir/$role.json"
     jq -er '.id | select(test("^thr_[a-z0-9]+$"))' "$dir/$role.json" > "$dir/$role.id"
+    progress "$role $(cat "$dir/$role.id")"
 }
 
 receive() {
@@ -115,8 +129,9 @@ review)
     receive reviewer
     [[ $(sha256sum < "$dir/change.patch" | cut -d' ' -f1) == "$digest" ]]
     verdict=$(tail -1 "$dir/reviewer.report")
-    if [[ $verdict == "REVISE $digest" ]]; then exit 10; fi
+    if [[ $verdict == "REVISE $digest" ]]; then progress "Рецензент запросил доработку"; exit 10; fi
     [[ $verdict == "APPROVE $digest" ]]
+    progress "Правка одобрена"
     cp "$dir/change.patch" "$task/approved.patch"
     printf '%s  task-%s/approved.patch\n' "$digest" "$slot" >> "$batch/approved"
     ;;
@@ -144,6 +159,7 @@ accept)
     "$plan/accept" > ../feedback 2>&1 || rc=$?
     [[ $(git write-tree) == "$(cat ../tree)" && $(git rev-parse HEAD) == "$base" ]]
     git diff --quiet
+    progress "Общая проверка завершилась с кодом $rc"
     if ((rc == 10)); then exit 10; fi
     [[ $rc == 0 ]]
     ;;
