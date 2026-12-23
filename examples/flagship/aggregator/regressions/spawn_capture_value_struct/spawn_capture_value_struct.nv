@@ -4,6 +4,7 @@
 // value-поля ctx и by-pointer-ABI параметра, а также отсутствия capture-macro
 // подстановки для структ-типизированного захвата.
 module regressions.spawn_capture_value_struct
+import std.concurrency.nvchan.{Chan}
 import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
@@ -11,7 +12,9 @@ import std.time.duration
 type PSource { id str, host str, latency_ms int, port int, flag bool }
 
 fn guarded(source PSource) Time -> int {
-    ro { tx, rx } = Channel[int].new(1)
+    ro pair = Chan[int].new(1)
+    ro tx = pair.tx
+    ro rx = pair.rx
     // Plan 238 (D441 §3): `with Fail[T]` handler исполняется В ФАЙБЕРЕ
     // падающей операции — AtomicBool вместо mut-флага
     // (E_HANDLER_MUT_CAPTURE_IN_FIBER).
