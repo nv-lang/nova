@@ -9,8 +9,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 pilot=${3:-$here/target/pilot}
 [[ $pilot == /* && -x $pilot ]] || { echo "Missing pilot binary: $pilot" >&2; exit 2; }
 [[ $home == /* && -d $home && $thread =~ ^thr_[a-z0-9]+$ ]]
+source "$here/read-bb.sh"
 read_operator() {
-    if ! operator=$(bb thread show "$thread" --json); then
+    if ! operator=$(pilot_read_bb "$session" "$pilot" "$here" show "$thread" --json); then
         echo "Не удалось получить состояние $thread. Проверьте подключение к bb и BB_SERVER_URL." >&2
         return 2
     fi
@@ -106,7 +107,7 @@ while true; do
         if [[ -e $root/stop ]]; then stop=1; fi
         if [[ $idle == 0 || -s $root/operator.log || -s $root/run/decision ]]; then observed=1; fi
         if ((idle && observed && !reported)); then
-            bb thread output "$thread"
+            pilot_read_bb "$session" "$pilot" "$here" output "$thread"
             reported=1
         fi
         if [[ -s $root/run/decision ]]; then

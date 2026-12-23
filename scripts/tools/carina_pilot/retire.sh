@@ -9,6 +9,7 @@ root=${PILOT_ROOT:?}
 base=$(cat "$root/base")
 digest=$(sha256sum < "$dir/change.patch" | cut -d' ' -f1)
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/read-bb.sh"
 verdict=$("${PILOT_BIN:-$here/target/pilot}" --review "$here/machines/verdict.alula.md" \
     "$here/registry/verdict.md" "$dir/reviewer.report" "$digest")
 grep -Eq $'^next\t(Approve|Revise)$' <<<"$verdict"
@@ -46,8 +47,8 @@ retire() {
             tar -dzf "$dir/$role.extra.tgz"
         fi
     )
-    bb thread list --parent-thread "$id" --json | jq -e 'type=="array" and length==0' >/dev/null
-    bb thread show "$id" --json | jq -e --arg id "$id" --arg parent "$BB_THREAD_ID" --arg path "$tree" '
+    pilot_read_bb "$root" "${PILOT_BIN:-$here/target/pilot}" "$here" list --parent-thread "$id" --json | jq -e 'type=="array" and length==0' >/dev/null
+    pilot_read_bb "$root" "${PILOT_BIN:-$here/target/pilot}" "$here" show "$id" --json | jq -e --arg id "$id" --arg parent "$BB_THREAD_ID" --arg path "$tree" '
         .environment.path==$path and (.thread | .id==$id and .parentThreadId==$parent and
         .status=="idle" and .queuedMessageCount==0 and .activeBackgroundAgentCount==0 and
         .pinnedAt==null and .archivedAt==null and .runtime.failure==null)' >/dev/null

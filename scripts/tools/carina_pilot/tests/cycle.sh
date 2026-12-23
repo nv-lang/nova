@@ -99,6 +99,11 @@ spawn)
     jq -nc --arg id "$id" '{id:$id}'
     ;;
 wait)
+    if [[ $CASE == happy && ! -e $PILOT_ROOT/interrupted ]]; then
+        touch "$PILOT_ROOT/interrupted"
+        echo '{"ok":false,"error":{"code":"http_502"}}'
+        exit 1
+    fi
     if [[ $CASE == timeout ]]; then exit 2; fi
     jq -nc --arg id "$1" '{threadId:$id,matched:true}'
     ;;
@@ -164,6 +169,7 @@ run_case() {
     echo "PASS $CASE"
 }
 run_case happy ReadyForIntegrator 0
+test -e ../happy/interrupted
 # progress names each task differently, prints the overview once and nothing else of the plan.
 progress=../happy/progress
 grep -Fxq "[plan] Контекст партии" "$progress"

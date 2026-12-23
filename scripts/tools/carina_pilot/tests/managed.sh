@@ -13,6 +13,12 @@ cat > bb <<'DOUBLE'
 set -eu
 case $2 in
 show)
+    if [[ $scenario == continue && -s requests && ! -e interrupted ]]; then
+        touch interrupted
+        printf partial
+        echo "Error: HTTP 502: bb connect: tunnel reconnected mid-request" >&2
+        exit 1
+    fi
     state=idle
     if [[ $scenario == busy ]]; then state=active; fi
     printf '{"thread":{"status":"%s","projectId":"proj_test"}}\n' "$state" ;;
@@ -58,6 +64,7 @@ esac
 DOUBLE
 cat > sleep <<'DOUBLE'
 #!/usr/bin/env bash
+if [[ -e interrupted && ! -e recovered ]]; then touch recovered; exit 0; fi
 # End a paused run after proving it did not resubmit.
 echo waiting >> polls
 if (( $(wc -l < polls) >= 2 )); then touch "$(tail -1 requests)/stop"; fi
@@ -75,6 +82,7 @@ for scenario in continue moved lost missing partial stale failed empty unrelated
     timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" > "$scenario.log"
     case $scenario in
         continue|moved)
+            test -e recovered
             test "$(sort -u requests | wc -l)" = 2
             test "$(wc -l < requests)" = 2
             grep -Fq "$(head -1 requests)" request

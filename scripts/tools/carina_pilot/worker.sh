@@ -4,6 +4,8 @@
 # when the verified author's report carries no explicit DONE and asks for confirm.
 set -euo pipefail
 trap 'exit 2' ERR
+api=$(cd "$(dirname "$0")" && pwd)
+source "$api/read-bb.sh"
 stage=$1 slot=$2 attempt=$3 wave=$4
 root=${PILOT_ROOT:?}
 base=${PILOT_BASE:?}
@@ -55,11 +57,11 @@ submit() {
 receive() {
     local role=$1 id
     id=$(cat "$dir/$role.id")
-    bb thread wait "$id" --status idle --timeout "${PILOT_TIMEOUT:-1200s}" --json > "$dir/$role.wait"
+    pilot_read_bb "$root" "$PILOT_BIN" "$api" wait "$id" --status idle --timeout "${PILOT_TIMEOUT:-1200s}" --json > "$dir/$role.wait"
     jq -e --arg id "$id" '.matched and .threadId == $id' "$dir/$role.wait" >/dev/null
     local tree=$dir/work
     if [[ $role == reviewer ]]; then tree=$dir/review; fi
-    bb thread show "$id" --json | jq -e --arg id "$id" --arg path "$tree" '
+    pilot_read_bb "$root" "$PILOT_BIN" "$api" show "$id" --json | jq -e --arg id "$id" --arg path "$tree" '
         .thread.id == $id and .thread.status == "idle" and
         (.thread.runtime | has("failure")) and .thread.runtime.failure == null and
         .thread.queuedMessageCount == 0 and .environment.path == $path and
@@ -67,7 +69,7 @@ receive() {
         .executionOptions.model == "account:zai-individual-coding-plan\\GLM-5.4" and
         .executionOptions.reasoningLevel == "low"
     ' > "$dir/$role.verified"
-    bb thread output "$id" --json | jq -er '.output | select(type=="string") | sub("[[:space:]]+$";"") | select(length>0)' > "$dir/$role.report"
+    pilot_read_bb "$root" "$PILOT_BIN" "$api" output "$id" --json | jq -er '.output | select(type=="string") | sub("[[:space:]]+$";"") | select(length>0)' > "$dir/$role.report"
 }
 
 # Verify the author's clone and write its exact delta to $1. One implementation for
