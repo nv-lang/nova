@@ -14,7 +14,7 @@
 module novac.pipeline
 
 import ../tree.{Node, NodeKind, is_node, raw_node}
-import ../sem.{CheckOut, FieldRow, is_frow, no_frow, branch_children, leaf_kind, leaf_text}
+import ../sem.{Ctx, CheckOut, FieldRow, is_frow, no_frow, branch_children, leaf_kind, leaf_text}
 import ../lex.{TokenKind}
 
 /// One step down the tree, from a node to the child the call point is under.
@@ -146,12 +146,17 @@ fn edge_kept(chan CheckOut, e ExtentEdge, from int, guard_id int, want ExtentWan
     true
 }
 
+/// Evidence separate from syntactic candidates.
+type GuardTally {
+    acquired int /// scoped candidates tied to an exclusive runtime acquisition
+}
+
 /// Is a consume-owned candidate of `want` alive at the call point `path` describes: the
 /// NEAREST consume of the same object and lock field in a block on the path, before the
 /// child the path goes through, with nothing on the way out that reads the guard or
 /// assigns through the object. The nearest candidate only: one broken, the guard of an
 /// outer one is no longer known either.
-fn has_guard_candidate(chan CheckOut, path []ExtentEdge, want ExtentWant) -> bool {
+fn has_guard_candidate(ctx Ctx, chan CheckOut, path []ExtentEdge, want ExtentWant, mut tally GuardTally) -> bool {
     if path.len() == 0 { return false }
     // The nearest candidate, innermost block first, nearest statement first.
     mut found = 0 - 1
@@ -187,6 +192,11 @@ fn has_guard_candidate(chan CheckOut, path []ExtentEdge, want ExtentWant) -> boo
         ro from = if w == found { found_at + 1 } else { 0 }
         if !edge_kept(chan, path[w], from, guard_id, want) { return false }
     }
+    if guard_acquire(ctx, chan, branch_children(found_stmt)[3], want.lock) {
+        tally.acquired += 1
+    } else {
+        // A syntactic candidate is still useful for explaining a missing contract.
+    }
     true
 }
 
@@ -194,7 +204,7 @@ fn has_guard_candidate(chan CheckOut, path []ExtentEdge, want ExtentWant) -> boo
 /// the steps from the call point out to the nearest function, closure, handler literal,
 /// test or spawn boundary -- the walk does not cross one: a guard owned outside is not
 /// read as alive inside.
-fn extent_walk(n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge) -> int {
+fn extent_walk(ctx Ctx, n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge, mut tally GuardTally) -> int {
     if n.kind_of() == NodeKind.LeafNode { return 0 }
     ro k = n.kind_of()
     if k == NodeKind.FnDecl || k == NodeKind.ClosureLit || k == NodeKind.HandlerLit ||
@@ -203,7 +213,7 @@ fn extent_walk(n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge) 
         mut own = []ExtentEdge.new()
         mut sum = 0
         for c in branch_children(n) {
-            sum += extent_walk(c, chan, calls, own)
+            sum += extent_walk(ctx, c, chan, calls, own, tally)
         }
         return sum
     }
@@ -215,7 +225,7 @@ fn extent_walk(n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge) 
         for c in calls {
             if c.call != id || c.binding < 0 { continue }
             ro want = ExtentWant { lock: c.lock, obj: c.binding }
-            if has_guard_candidate(chan, path, want) {
+            if has_guard_candidate(ctx, chan, path, want, tally) {
                 sum += 1
             } else {
                 // A point with no candidate: counted by nobody here.
@@ -229,7 +239,7 @@ fn extent_walk(n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge) 
     ro kids = branch_children(n)
     for i in 0..kids.len() {
         path.push(ExtentEdge { holder: n, at: i })
-        sum += extent_walk(kids[i], chan, calls, path)
+        sum += extent_walk(ctx, kids[i], chan, calls, path, tally)
         ro _ = path.pop()
     }
     sum
@@ -239,7 +249,8 @@ fn extent_walk(n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge) 
 /// consume-owned candidate: `calls` are the points bound to one requirement, `caller`
 /// picks the ones standing in THIS tree, typed into THIS channel. Every point of a bound
 /// receiver is asked once per requirement row it is bound to.
-fn count_guard_candidates(tree Node, chan CheckOut, caller int, calls []GuardCall) -> int {
+fn count_guard_candidates(ctx Ctx, tree Node, chan CheckOut, caller int, calls []GuardCall,
+                          mut tally GuardTally) -> int {
     mut own = []GuardCall.new()
     for c in calls {
         if c.caller == caller {
@@ -250,5 +261,5 @@ fn count_guard_candidates(tree Node, chan CheckOut, caller int, calls []GuardCal
     }
     if own.len() == 0 { return 0 }
     mut path = []ExtentEdge.new()
-    extent_walk(tree, chan, own, path)
+    extent_walk(ctx, tree, chan, own, path, tally)
 }

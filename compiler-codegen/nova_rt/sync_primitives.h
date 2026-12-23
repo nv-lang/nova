@@ -1983,6 +1983,8 @@ static inline Nova_MutexGuard* Nova_Mutex_method_lock__sret(Nova_Mutex* m, Nova_
  * that consumes its guard inside its own frame calls the __sret variant and
  * lends a stack slot instead (D488 rule 1: a value that does not escape its
  * frame lives in it). */
+/* D446. A successful return owns the exclusive lock of this exact receiver. */
+#define NOVA_D446_EXCLUSIVE_Nova_Mutex_method_lock 1
 static inline Nova_MutexGuard* Nova_Mutex_method_lock(Nova_Mutex* m) {
     Nova_MutexGuard* _g = (Nova_MutexGuard*)nova_alloc(sizeof(Nova_MutexGuard));
     return Nova_Mutex_method_lock__sret(m, _g);

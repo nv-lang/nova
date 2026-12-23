@@ -45,3 +45,15 @@ test "D446: receiver identity, field identity and lexical scope are independent"
     extent_case("consume g = left.mu.lock()\nif true {\nro left = right\nprintln(left.sample_guarded())\n}\n\
         g.unlock()", 0)
 }
+
+test "D446: an exclusive operation requires one complete unambiguous ABI contract" {
+    mut table = interop_surface()
+    assert(!exclusive_acquire(table, "demo", "take_guard", "Token"))
+    table.add("G demo take_guard Token")
+    assert(exclusive_acquire(table, "demo", "take_guard", "Token"))
+    assert(!exclusive_acquire(table, "other", "take_guard", "Token"))
+    assert(!exclusive_acquire(table, "demo", "other", "Token"))
+    assert(!exclusive_acquire(table, "demo", "take_guard", "Other"))
+    table.add("G demo take_guard Token")
+    assert(!exclusive_acquire(table, "demo", "take_guard", "Token"))
+}

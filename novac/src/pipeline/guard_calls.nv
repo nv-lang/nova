@@ -13,7 +13,7 @@
 module novac.pipeline
 
 import ../tree.{Node, NodeId, NodeKind, is_node}
-import ../sem.{Ctx, CheckOut, FieldRow, branch_children}
+import ../sem.{raw_row, Ctx, CheckOut, FieldRow, branch_children}
 import ../emit_c.{Instantiation}
 import ../diag.{Diagnostic, ice}
 
@@ -170,13 +170,16 @@ fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation
             }
         }
         // The consume-owned candidates: each tree under its OWN channel.
-        mut unused = count_guard_candidates(tree, file_out, 0 - 1, calls)
+        mut tally = GuardTally { acquired: 0 }
+        mut unused = count_guard_candidates(ctx, tree, file_out, 0 - 1, calls, tally)
         for k in 0..insts.len() {
-            unused += count_guard_candidates(insts[k].decl, insts[k].chan, k, calls)
+            unused += count_guard_candidates(ctx, insts[k].decl, insts[k].chan, k, calls, tally)
         }
         // The first suffix stays as it was, letter for letter; the second is separate.
         ro suffix = " [D446 direct calls: ${calls.len()}, bound receivers: ${bound}]"
         ro tail = " [D446 unused guard candidates: ${unused}]"
+        ro independent = guard_payload(ctx, want.chan, want.decl, need.lock)
+        ro proof = " [D446 acquisitions: ${tally.acquired}, independent payload: ${independent}]"
         for same in needs {
             if same.inst != need.inst || same.lock != need.lock { continue }
             if same.diag < 0 || same.diag >= diags.len() {
@@ -184,7 +187,20 @@ fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation
             }
             mut d = diags[same.diag]
             diags[same.diag] = Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi,
-                                            file: d.file, message: "${d.message}${suffix}${tail}" }
+                                            file: d.file, message: "${d.message}${suffix}${tail}${proof}" }
         }
+    }
+}
+
+/// A method name alone cannot show whether a protected vector escapes.
+fn guard_length_abi(ctx Ctx, chan CheckOut, call Node) -> bool {
+    if call.kind_of() != NodeKind.MethodCall || !is_node(call.id_of()) { return false }
+    if !chan.has_callee(call.id_of()) || branch_children(call).len() != 5 { return false }
+    match chan.callee_of(call.id_of()).target {
+        CalleeFn(r) => {
+            ro fd = ctx.fns.rows[raw_row(r)]
+            fd.has_recv && fd.param_cnt == 1 && ctx.is_vec_op_shape(r, fd.name)
+        }
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => false
     }
 }

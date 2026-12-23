@@ -516,6 +516,11 @@ def lock_groups(order, sync, owners, c):
         if text.count("\n", 0, m.start()) + 1 not in read:
             unread.setdefault(m.group(1), []).append(m.group(0))
     rows, closed, taken, seen = [], [], set(), set()
+    # D446 is a semantic contract of the runtime, never inferred from a
+    # consume return alone. Require a single marker and the complete ABI group.
+    exclusive = [symbol for _, header in order for symbol in
+                 re.findall(r"^#define NOVA_D446_EXCLUSIVE_(\w+)[ \t]+1[ \t]*$", header, re.M)]
+    modules = NOVA_MODULE.findall(blank_comments(sync))
     for owner, mut, name, guard in NOVA_TAKE.findall(text):
         if owners.get(owner) != "handle" or guard not in guards:
             continue
@@ -586,6 +591,8 @@ def lock_groups(order, sync, owners, c):
                     break
         if why is None:
             rows += ["P %s" % s for s in [take] + drops + [cleanup]]
+            if len(modules) == 1 and exclusive.count(take) == 1:
+                rows.append("G %s %s %s" % (modules[0], take, guard))
         else:
             closed.append("%s @%s() -> %s: %s; the WHOLE group is shut (%s)" % (owner, name, guard, why, whole))
     return rows, closed, taken
@@ -849,6 +856,7 @@ def render(rows):
         "// tuple stands here only behind a P method proved to hand it back.",
         "// F <module> <name> <ret> [<param> ...]: a free runtime function, Nova type names, its",
         "// one static inline nova_fn_<name> twin in the headers (private or exported alike).",
+        "// G <module> <symbol> <guard>: D446 exclusive acquisition with a complete ABI group.",
         "// A lock's take, its guard's drops and cleanup stand together or not at all.",
     ]
     return "\n".join(head + rows) + "\n"
@@ -856,7 +864,7 @@ def render(rows):
 
 def n_rows(text):
     """The symbol rows of a rendered file (its comment lines left out)."""
-    return [l for l in text.split("\n") if l[:2] in ("S ", "P ", "T ", "F ")]
+    return [l for l in text.split("\n") if l[:2] in ("S ", "P ", "T ", "F ", "G ")]
 
 
 def main(argv):

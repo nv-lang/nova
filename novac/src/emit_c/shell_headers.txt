@@ -8,6 +8,7 @@
 // tuple stands here only behind a P method proved to hand it back.
 // F <module> <name> <ret> [<param> ...]: a free runtime function, Nova type names, its
 // one static inline nova_fn_<name> twin in the headers (private or exported alike).
+// G <module> <symbol> <guard>: D446 exclusive acquisition with a complete ABI group.
 // A lock's take, its guard's drops and cleanup stand together or not at all.
 F runtime.sync fiber_wake_raw () int int
 F runtime.sync mutex_wait_door_peek int
@@ -19,6 +20,7 @@ F runtime.sync park_door_take int
 F runtime.sync wake_hold_door_arrived int
 F runtime.sync wake_hold_door_peek int
 F runtime.sync wake_hold_door_release ()
+G runtime.sync Nova_Mutex_method_lock MutexGuard
 P Nova_AtomicBoolCell_method_load
 P Nova_AtomicBoolCell_method_store_bool
 P Nova_AtomicBoolCell_method_swap_bool

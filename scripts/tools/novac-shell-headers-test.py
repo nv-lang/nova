@@ -222,6 +222,18 @@ def once(text, old, new):
     return text.replace(old, new)
 
 
+EXCLUSIVE = "#define NOVA_D446_EXCLUSIVE_%s 1\n" % TAKE_C
+LOCK_MODULE = "module test.sync\n" + LOCK_NOVA
+CASES += [
+    one("D446 exclusive ABI", LOCK_MODULE, lock_header() + EXCLUSIVE,
+        LOCK_ROWS + ["G test.sync %s %s" % (TAKE_C, GUARD)]),
+    one("D446 no marker", LOCK_MODULE, lock_header(), LOCK_ROWS),
+    one("D446 duplicate marker", LOCK_MODULE, lock_header() + EXCLUSIVE * 2, LOCK_ROWS),
+    one("D446 wrong operation", LOCK_MODULE, lock_header() + EXCLUSIVE.replace(TAKE_C, DROP_C), LOCK_ROWS),
+    one("D446 missing cleanup", LOCK_MODULE, once(lock_header(), CLEANUP_PROTO, "") + EXCLUSIVE, []),
+]
+
+
 SHUT = ["CLOSED"]  # the report names what it closed
 LOCK = len(CASES)
 CASES += [

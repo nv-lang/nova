@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc's `Instance` (`rustc_middle::ty::Instance`: a call is judged by
+// its resolved def and substitution, never by a spelling); NOT taken: rustc's
+// MIR-based lock analysis -- this is a check of ONE call's resolved facts.
+// Role: pipeline glue AFTER the instance walk (D446) -- is the initializer of a
+//   consume binding a REAL acquisition through the runtime ABI: the resolved
+//   row is handed `extern "nova"` with no body, takes no argument but its
+//   receiver, is not generic, answers a consume-typed value, and the C symbol
+//   the emitter would print is the registered acquisition contract of that
+//   module and result type. Any method of the same shape (`g.lock()` written by
+//   the user, an `extern "C"` row, a `ro` view) is NOT an acquisition. Nothing is
+//   discharged here: the answer is a fact for the caller, not a right of access.
+// Used by: guard_extent.nv after matching the lexical candidate.
+// Guarded by: check-novac-file-size.py.
+module novac.pipeline
+
+import ../tree.{Node, NodeKind, is_node}
+import ../types.{is_ty}
+import ../sem.{InteropTable, Ctx, CheckOut, FieldRow, FnRow, raw_frow, is_frow, branch_children, decl_index_of_ty}
+import ../sem.{decl_of_ty, shell_method_symbol, extern_abi_at, raw_row}
+
+/// The ABI of `row`'s handed declaration -- `"nova"`, `"C"`, `""` for an `extern`
+/// with no ABI string -- or `"?"` when the declaration is none of them: the
+/// file's own row or a builtin (nothing handed), or a HANDED row WITH a body.
+/// Read off the handed `FnDecl` node, not off `FnDef.extern_nova`: that mark is
+/// set for FREE runtime declarations only, so a handed method keeps it false.
+fn handed_abi(ctx Ctx, row FnRow) -> str {
+    ro decl = ctx.handed.decl_of(row)
+    match decl {
+        Some(d) => {
+            match handed_abi_of(d) {
+                Some(abi) => abi
+                None => "?"
+            }
+        }
+        None => "?"
+    }
+}
+
+/// The ABI of a handed declaration that has NO body; `None` when it has one
+/// (a user body in a handed file is not the runtime's).
+fn handed_abi_of(decl Node) -> Option[str] {
+    if has_own_body(decl) { return None }
+    match extern_abi_at(branch_children(decl)) {
+        Some(abi) => Some(abi)
+        None => Some("")
+    }
+}
+
+/// Does the handed declaration carry a BODY -- a block or `=> expr`?
+fn has_own_body(decl Node) -> bool {
+    for c in branch_children(decl) {
+        if c.kind_of() == NodeKind.Block || c.kind_of() == NodeKind.FnExprBody { return true }
+    }
+    false
+}
+
+/// Is `init` the initializer of `consume g = obj.field.method()` a real
+/// acquisition of `lock` through the runtime ABI (D446 part 2, D169/D174)?
+/// `lock` is the lock field the consume's projection was matched to; every
+/// other fact is read off the resolved callee and the handed declaration.
+/// On any doubt -- another callee kind, an argument, a generic, a body, a view
+/// result, a symbol the interop contract does not know -- the answer is no.
+fn guard_acquire(ctx Ctx, chan CheckOut, init Node, lock FieldRow) -> bool {
+    if !is_frow(lock) || !bare_call(chan, init) { return false }
+    ro id = init.id_of()
+    if !is_node(id) || !chan.has_callee(id) { return false }
+    // The receiver is the projection of the matched lock field, nothing else.
+    ro recv = branch_children(init)[0]
+    if recv.kind_of() != NodeKind.FieldAccess || projection_row(chan, recv) != lock { return false }
+    // Only a resolved callable row is a method declaration.
+    ro cr = chan.callee_of(id)
+    match cr.target {
+        CalleeFn(row) => {
+            if raw_row(row) < 0 || raw_row(row) >= ctx.fns.rows.len() { return false }
+            ro fd = ctx.fns.rows[raw_row(row)]
+            // Not generic: neither the declaration nor the call carries a type argument.
+            if fd.tparam_cnt != 0 || cr.subst_cnt != 0 { return false }
+            // The receiver is its only parameter: no explicit argument, omitted
+            // or defaulted one included.
+            if !fd.has_recv || fd.param_cnt != 1 { return false }
+            // The receiver's type is the lock field's declared type, and it names
+            // a declaration (the symbol below is spelled off the row's receiver).
+            if raw_frow(lock) < 0 || raw_frow(lock) >= ctx.fields.rows.len() { return false }
+            ro field_t = ctx.fields.rows[raw_frow(lock)].type_id
+            ro recv_t = chan.type_if_known(recv.id_of())
+            if !is_ty(recv_t) || recv_t != field_t { return false }
+            // The result is a consume-typed value: the ownership of the guard
+            // (D188, D131). A `ro` view or the receiver itself is no guard.
+            if fd.ret_ro || fd.ret_self || !is_ty(fd.ret_id) { return false }
+            ro rd = decl_index_of_ty(ctx, fd.ret_id)
+            if rd < 0 || rd >= ctx.types.len() { return false }
+            if !ctx.types[rd].must_consume { return false }
+            // An `extern "C"` row is a library symbol, not the runtime's.
+            if fd.extern_c { return false }
+            if handed_abi(ctx, row) != "nova" { return false }
+            // The C symbol the emitter prints for this call (the one door for
+            // the check, the emission and the return door) against the
+            // registered acquisition contract of the module and result type.
+            ro symbol = shell_method_symbol(ctx, row, recv_t)
+            exclusive_acquire(ctx.interop, fd.handed_from, symbol, decl_of_ty(ctx, fd.ret_id).name)
+        }
+        // A construction, a synthesized display, an effect operation or a local
+        // function value is no method declaration, whatever it spells.
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => false
+    }
+}
+
+/// D446 requires the registered acquisition, its declaring module and its guard.
+#realtime nogc
+fn exclusive_acquire(table InteropTable, home str, symbol str, guard str) -> bool {
+    ro i = table.acquisitions.find(symbol)
+    i >= 0 && guard != "" && table.acquire_home[i] == home && table.acquire_guard[i] == guard
+}

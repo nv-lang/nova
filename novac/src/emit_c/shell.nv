@@ -121,8 +121,8 @@ export fn shell_surface() -> InteropTable {
         } else if line.starts_with("T ") {
             t.add(line[2..])
             t.add_body(line[2..])
-        } else if line.starts_with("F ") {
-            // A free runtime function with its whole interface (D282, sem/runtime_free.nv).
+        } else if line.starts_with("G ") || line.starts_with("F ") {
+            // Validated runtime contracts (D282, sem/runtime_free.nv).
             t.add(line)
         } else {
             // A comment line, or an empty one.

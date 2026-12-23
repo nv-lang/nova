@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D446 part 5 -- an independent copy leaves the guard, a view does not; NOT taken: a
+// path-sensitive escape analysis, and any proof of a live guard or of the receiver's identity.
+// Role: pipeline glue AFTER the instance walk (D446) -- for one lock field, does ONE
+// instantiation's body hand out no guarded vector of the lock's owner: every direct projection
+// of a guarded field stands only as the receiver of the resolved argument-less length method
+// (its ABI is compared by guard_length_abi) or as the base of an element index whose element
+// is independent. One walk on the AST; a projection is judged by its checker row, never by a
+// spelling. On an unknown form, an unresolved type or no projection at all the answer is no.
+// Used by: guard_calls.nv for the evidence attached to a guarded projection.
+// Guarded by: check-novac-file-size.py.
+module novac.pipeline
+import ../sem.{for_head_elem}
+
+import ../tree.{Node, NodeKind}
+import ../sem.{Ctx, CheckOut, FieldRow, is_frow, raw_frow, branch_children, leaf_kind}
+import ../sem.{decl_of_ty, shape_of, RecordShape, field_range_of, is_int_prim, slice_shape_of}
+import ../types.{TyId, is_ty}
+import ../lex.{TokenKind}
+
+/// Is `n` a projection of a GUARDED field the owner declares -- any such field, whichever of
+/// the owner's locks names it? The row and the owner type are compared, no name.
+fn guarded_projection(ctx Ctx, chan CheckOut, owner TyId, n Node) -> bool {
+    ro row = projection_row(chan, n)
+    if !is_frow(row) || raw_frow(row) >= ctx.fields.rows.len() { return false }
+    ro f = ctx.fields.rows[raw_frow(row)]
+    f.guard && f.owner_id == owner
+}
+
+/// Does a value of type `t` carry nothing that reaches the guarded state: an integer, a bool,
+/// or a value record all of whose fields are independent? Anything else is a refusal: a
+/// string, a pointer, a function, a sum, a tuple, a heap record, a nested container, an
+/// unresolved or generic type.
+fn independent(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) { return false }
+    if is_int_prim(ctx.tys, t) || t == ctx.prims.bool_id { return true }
+    if shape_of(ctx, t) != RecordShape.ValueRecord { return false }
+    ro td = decl_of_ty(ctx, t)
+
+    match field_range_of(td) {
+        Some((first, cnt)) => {
+            if !is_frow(first) || raw_frow(first) + cnt > ctx.fields.rows.len() { return false }
+            for i in 0..cnt {
+                ro ft = ctx.fields.rows[raw_frow(first) + i].type_id
+                if !is_int_prim(ctx.tys, ft) && ft != ctx.prims.bool_id { return false }
+            }
+            true
+        }
+        // No verified field range.
+        None => false
+    }
+}
+
+/// Is `n` an element access `base [ i ]` of a guarded projection: four children, closed
+/// brackets, a slice nowhere in them?
+fn element_access(ctx Ctx, chan CheckOut, owner TyId, n Node) -> bool {
+    if n.kind_of() != NodeKind.Index { return false }
+    ro kids = branch_children(n)
+    if kids.len() != 4 { return false }
+    if kids[1].kind_of() != NodeKind.LeafNode || kids[3].kind_of() != NodeKind.LeafNode {
+        return false
+    }
+    if leaf_kind(kids[1]) != TokenKind.LBracket || leaf_kind(kids[3]) != TokenKind.RBracket {
+        return false
+    }
+    slice_shape_of(kids[2]).is_none() && guarded_projection(ctx, chan, owner, kids[0])
+}
+
+/// Is the element `at` reads or writes independent: taken from the projection's recorded
+/// type, and the element the checker typed the access with, when it typed it, the same one?
+fn element_independent(ctx Ctx, chan CheckOut, base Node, at Node) -> bool {
+    ro elem = for_head_elem(ctx, chan.type_if_known(base.id_of()), vector_only: true)
+    if !is_ty(elem) || !independent(ctx, elem) { return false }
+    ro got = chan.type_if_known(at.id_of())
+    !is_ty(got) || got == elem
+}
+
+/// Is `c`, standing at `at` under the binding statement `n`, a copy into a local: the
+/// initializer of a plain `ro`/`mut` name with no declared type -- so no address of the
+/// element and no view of it is taken, the binding holds a value.
+fn local_copy(n Node, at int) -> bool {
+    if n.kind_of() != NodeKind.BindStmt { return false }
+    ro kids = branch_children(n)
+    if kids.len() != 4 || at != 3 { return false }
+    if kids[2].kind_of() != NodeKind.LeafNode || leaf_kind(kids[2]) != TokenKind.Assign { return false }
+    if kids[0].kind_of() != NodeKind.LeafNode { return false }
+    ro kw = leaf_kind(kids[0])
+    if kw != TokenKind.KwRo && kw != TokenKind.KwMut { return false }
+    kids[1].kind_of() == NodeKind.LeafNode && leaf_kind(kids[1]) == TokenKind.Ident
+}
+
+/// Is `c`, standing at `at` under the assignment `n`, a store of a WHOLE element: the plain
+/// `=` target, not a compound store (which reads the element through the place as well)?
+fn whole_store(n Node, at int) -> bool {
+    if n.kind_of() != NodeKind.AssignStmt { return false }
+    ro kids = branch_children(n)
+    if kids.len() != 3 || at != 0 { return false }
+    if kids[1].kind_of() != NodeKind.LeafNode { return false }
+    leaf_kind(kids[1]) == TokenKind.Assign
+}
+
+/// VERDICT codes of one child under one parent.
+const PAYLOAD_REFUSED = -1
+const PAYLOAD_PLAIN = 0
+const PAYLOAD_LENGTH = 1
+const PAYLOAD_ELEMENT = 2
+
+/// Judge the child `c` standing at `at` under `n`. A guarded projection is allowed in exactly
+/// three positions: the receiver of a length call, the base of an element access that is a
+/// whole-element store, and the base of an element access copied into a local. A projection
+/// anywhere else -- an argument, an operand, a bare initializer, a return, a target of a field
+/// store, a chain link -- is the vector leaving the guard. The receiver `@` itself, standing
+/// anywhere but the base of a call or a projection, leaves with everything it guards.
+fn payload_step(ctx Ctx, chan CheckOut, owner TyId, n Node, at int, c Node) -> int {
+    ro k = c.kind_of()
+    if k == NodeKind.Err { return PAYLOAD_REFUSED }
+    if k == NodeKind.SelfExpr {
+        if (n.kind_of() == NodeKind.MethodCall || n.kind_of() == NodeKind.FieldAccess) && at == 0 {
+            return PAYLOAD_PLAIN
+        }
+        return PAYLOAD_REFUSED
+    }
+    if guarded_projection(ctx, chan, owner, c) { return PAYLOAD_REFUSED }
+    if k == NodeKind.MethodCall {
+        ro kids = branch_children(c)
+        if kids.len() > 0 && guarded_projection(ctx, chan, owner, kids[0]) {
+            if bare_call(chan, c) && guard_length_abi(ctx, chan, c) { return PAYLOAD_LENGTH }
+            return PAYLOAD_REFUSED
+        }
+    } else {
+        // Not a call: its children are judged below.
+    }
+    if element_access(ctx, chan, owner, c) {
+        ro kids = branch_children(c)
+        if !element_independent(ctx, chan, kids[0], c) { return PAYLOAD_REFUSED }
+        if whole_store(n, at) || local_copy(n, at) { return PAYLOAD_ELEMENT }
+        return PAYLOAD_REFUSED
+    }
+    PAYLOAD_PLAIN
+}
+
+/// Is `k` a scope the walk does not enter: the body runs elsewhere or later, and a guarded
+/// projection under it is a capture.
+fn payload_boundary(k NodeKind) -> bool {
+    k == NodeKind.ClosureLit || k == NodeKind.HandlerLit || k == NodeKind.HandlerOp ||
+        k == NodeKind.SpawnStmt || k == NodeKind.TestDecl || k == NodeKind.FnDecl
+}
+
+/// Does a guarded projection of the owner stand anywhere under `n`?
+fn reaches_guarded(ctx Ctx, chan CheckOut, owner TyId, n Node) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    if n.kind_of() == NodeKind.SelfExpr || guarded_projection(ctx, chan, owner, n) { return true }
+    for c in branch_children(n) {
+        if reaches_guarded(ctx, chan, owner, c) { return true }
+    }
+    false
+}
+
+/// Judge the child `c` under `n` and walk what is left of it: the index expression of an
+/// element access (a projection inside it is judged on its own), everything of a plain child,
+/// nothing of a length call. The count of projections judged allowed, or PAYLOAD_REFUSED.
+fn payload_visit(ctx Ctx, chan CheckOut, owner TyId, n Node, at int, c Node) -> int {
+    ro got = payload_step(ctx, chan, owner, n, at, c)
+    if got == PAYLOAD_REFUSED { return PAYLOAD_REFUSED }
+    if got == PAYLOAD_LENGTH { return 1 }
+    if got == PAYLOAD_ELEMENT {
+        ro inner = branch_children(c)
+        ro below = payload_walk(inner[2], ctx, chan, owner)
+        if below == PAYLOAD_REFUSED { return PAYLOAD_REFUSED }
+        return 1 + below
+    }
+    payload_walk(c, ctx, chan, owner)
+}
+
+/// Walk a node that is not the body's own declaration: a boundary with a guarded projection
+/// under it is a capture; every child is judged by the place it stands in.
+fn payload_walk(n Node, ctx Ctx, chan CheckOut, owner TyId) -> int {
+    if n.kind_of() == NodeKind.LeafNode { return 0 }
+    if payload_boundary(n.kind_of()) {
+        if reaches_guarded(ctx, chan, owner, n) { return PAYLOAD_REFUSED }
+        return 0
+    }
+    mut total = 0
+    ro kids = branch_children(n)
+    for i in 0..kids.len() {
+        ro got = payload_visit(ctx, chan, owner, n, i, kids[i])
+        if got == PAYLOAD_REFUSED { return PAYLOAD_REFUSED }
+        total += got
+    }
+    total
+}
+
+/// Does the body of ONE instantiation (`decl`, under ITS OWN channel) hand out no guarded
+/// vector of the fields the owner of `lock` guards? Every direct projection of every guarded
+/// field of that owner -- compared by row and owner type, never by name -- must be a length
+/// call or an element access of an independent element, copied into a local or stored whole;
+/// no projection may stand under a closure, a handler, a spawn, a test or a nested function;
+/// at least one projection must exist, or there is nothing here that was proved.
+///
+/// BOUNDARIES OF THE PROOF. This is a syntactic walk of one body: it proves neither that the
+/// lock is held at the projection (guard_extent's candidates are candidates), nor that the
+/// receiver is the requirement's object, nor what a callee does with an argument, nor that
+/// the applied length method is std's (`guard_length_abi` answers that), nor the ABI of the
+/// element access beyond the checker's own typing of it.
+fn guard_payload(ctx Ctx, chan CheckOut, decl Node, lock FieldRow) -> bool {
+    if decl.kind_of() == NodeKind.LeafNode { return false }
+    if !is_frow(lock) || raw_frow(lock) >= ctx.fields.rows.len() { return false }
+    ro owner = ctx.fields.rows[raw_frow(lock)].owner_id
+    if !is_ty(owner) { return false }
+    if decl.kind_of() != NodeKind.FnDecl { return false }
+    mut total = 0
+    ro kids = branch_children(decl)
+    for i in 0..kids.len() {
+        ro got = payload_visit(ctx, chan, owner, decl, i, kids[i])
+        if got == PAYLOAD_REFUSED { return false }
+        total += got
+    }
+    total > 0
+}

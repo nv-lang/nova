@@ -35,6 +35,9 @@ import ../names.{NameTable, NamespaceId}
 export type InteropTable {
     names NameTable /// identifier -> insertion index; presence is the fact, the index is incidental (NsInterop namespace)
     sym_cnt int /// how many identifiers were lifted; printed by the gate so a shell that lost its symbols is loud
+    acquisitions NameTable /// D446 exclusive acquisition ABI symbol to contract row
+    acquire_home []str /// declaring module by acquisition row
+    acquire_guard []str /// consume result type by acquisition row
     invalid_manifest str /// Unsupported source directory in the nearest D78 manifest.
     nested_root bool /// A src directory below the manifest source root resets the module identity (D78 rev-6).
     package_name str /// D78 name of the manifest owning the program root.
@@ -93,6 +96,7 @@ export fn CNames @has(name str) -> bool => @names.find(name) >= 0
 /// An empty surface -- what a test builds when it wants no interop at all.
 export fn InteropTable.new() -> InteropTable =>
     { names: NameTable.new(NamespaceId.NsInterop), sym_cnt: 0,
+      acquisitions: NameTable.new(NamespaceId.NsInterop), acquire_home: []str.new(), acquire_guard: []str.new(),
       import_from: []str.new(), import_to: []str.new(),
       invalid_manifest: "", nested_root: false, package_name: "", package_root: "",
       public_owners: NameTable.new(NamespaceId.NsInterop),
@@ -111,6 +115,10 @@ export fn InteropTable.new() -> InteropTable =>
 export fn InteropTable mut @add(sym str) -> () {
     // A `F <module> <name> <ret> [<param> ...]` row of the resource names a free
     // runtime function with its whole interface (sem/runtime_free.nv).
+    if sym.starts_with("G ") {
+        @add_acquisition(sym)
+        return
+    }
     if sym.starts_with("F ") {
         @read_free_row(sym)
         return
@@ -318,4 +326,19 @@ export fn InteropTable @has_public(home str, name str) -> bool {
         row = @public_prev[row]
     }
     false
+}
+
+/// Only the header resource may introduce a D446 contract. An ambiguous symbol
+/// cannot identify an operation, even when both declarations have the same ABI.
+fn InteropTable mut @add_acquisition(line str) -> () {
+    ro parts = contract_words(line)
+    if parts.len() != 4 || parts[1] == "" || parts[2] == "" || parts[3] == "" { return }
+    ro old = @acquisitions.find(parts[2])
+    if old >= 0 {
+        @acquire_guard[old] = ""
+        return
+    }
+    @acquisitions.put(parts[2], @acquire_home.len())
+    @acquire_home.push(parts[1])
+    @acquire_guard.push(parts[3])
 }

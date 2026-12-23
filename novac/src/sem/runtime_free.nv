@@ -64,14 +64,7 @@ const FREE_PROVEN_MASK int = 3
 /// registered here: a table door builds nothing, and `@has` answers for it
 /// (`@free_carried`) from the live rows.
 fn InteropTable mut @read_free_row(line str) -> () {
-    mut parts = []str.new()
-    for w in line.split(" ") {
-        if w != "" {
-            parts.push(w)
-        } else {
-            // A run of spaces separates nothing.
-        }
-    }
+    ro parts = contract_words(line)
     if parts.len() < 3 { return }
     ro home = parts[1]
     ro name = parts[2]
@@ -353,4 +346,17 @@ fn free_fn_name(kids []Node) -> str {
 fn is_mode_leaf(n Node) -> bool {
     if n.kind_of() != NodeKind.LeafNode { return false }
     leaf_kind(n) == TokenKind.KwRo || leaf_kind(n) == TokenKind.KwMut
+}
+
+/// Both free functions and exclusive acquisitions use space-separated ABI rows.
+fn contract_words(line str) -> []str {
+    mut parts = []str.new()
+    for w in line.split(" ") {
+        if w != "" {
+            parts.push(w)
+        } else {
+            // A run of spaces separates nothing.
+        }
+    }
+    parts
 }
