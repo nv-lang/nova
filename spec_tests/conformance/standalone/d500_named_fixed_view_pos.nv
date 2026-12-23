@@ -1,0 +1,32 @@
+// EXPECT_STDOUT 6 23 3 10 1
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d500_named_fixed_view_pos
+
+// D500 (owner decision 2026-12-23) — the coercion accepts ANY fixed array,
+// named or not, and the slot forms are explicit:
+//   • `ro s = total(a)` — a NAMED array coerces to the read-only view in the
+//     read-call-argument position (was E7301, only a call result was accepted);
+//   • `ro v []int = a` — a ro slot initialized from the named array IS the
+//     view: zero allocation, no element copy;
+//   • `mut arr []int = a` — a mut slot is the compiler doing an implicit
+//     `(ro []T).clone()`: one allocation, elements copied, independent
+//     (writing `arr` must not change `a`);
+//   • `mut arr2 []int = [1, 2, 3]` — the array-literal row, green before and
+//     after (kept as the control).
+// `total` and `reader` are verified leaf readers (fixed_view_reader).
+
+fn total(xs []int) -> int => xs[0] + xs[1] + xs[2]
+
+fn reader(xs []int) -> int => xs[1] * 10 + xs.len()
+
+fn main() Io {
+    ro a [3]int = [1, 2, 3]
+    ro s = total(a)
+    ro v []int = a
+    mut arr []int = a
+    arr[0] = 10
+    mut arr2 []int = [7, 8, 9]
+    mut r = reader(v)
+    println("${s} ${r} ${arr.len()} ${arr[0]} ${a[0]}")
+    println("${arr2.len()}")
+}

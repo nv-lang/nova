@@ -11935,7 +11935,7 @@ Slice-операции (разбиение, префикс/суффикс, whole
   не сюрпризит «не больше n».
 - **Mut-view через receiver-mut overload.** `mut @as_slice()` выбирается на
   `mut`-bound получателе и даёт write-through view; имя — `as_slice` (overload по
-  получателю, как `@as_ptr`/`mut @as_ptr`), **НЕ** `as_mut_slice` (D247 / Plan 135
+  получателю, как `@ptr`/`mut @ptr`), **НЕ** `as_mut_slice` (D247 / Plan 135
   accessor-конвенция).
 - **Detach-on-resize (D238/Plan 96, Go-модель GC-safe).** View имеет `cap == len`,
   поэтому первая *реаллоцирующая* мутация (`push`/`reserve`/`insert` при `cap==len`)
@@ -11971,7 +11971,7 @@ Slice-операции (разбиение, префикс/суффикс, whole
 
 - D238 — `Index[K, V]`; `v[a..b]` через `Index[Range, Vec[T]]` (та же view-модель)
 - D239 — `[]T ≡ Vec[T]` (нет отдельного slice-типа)
-- D247 / Plan 135 — accessor-конвенция: мут-вариант = receiver-mut overload (`mut @as_ptr`)
+- D247 / Plan 135 — accessor-конвенция: мут-вариант = receiver-mut overload (`mut @ptr`)
 - Plan 96 — D-single-type (`[]T`-view того же типа) + D-cap-len + detach-on-resize
 - Plan 153.4-A — eager view-заголовки (`std/collections/vec/views.nv`)
 - Plan 153.4-B — ленивые `chunks`/`chunks_exact`/`rchunks`/`windows` `-> BoxIter[Self]`

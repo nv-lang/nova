@@ -8006,7 +8006,7 @@ checker (`bool`/`unit` relational-операнд → `E_RELATIONAL_OPERAND_NOT_O
 (write-through в буфер) + **`mut @iter()`** (receiver-mut overload `@iter`, **НЕ** имя
 `iter_mut`). Семантика как мут-view (`mut []T`): write ок (write-through в буфер мастера),
 рост → detach (Plan 96 модель). Согласуется с accessor receiver-mut конвенцией (Plan 135,
-`@as_ptr`/`mut @as_ptr`).
+`@ptr`/`mut @ptr`).
 
 **Реализация — Phase B.** В Phase-A-слое (`vec_lazy.nv`) реализованы read-only ленивые
 адаптеры/терминаторы; write-through `for mut x` / `mut @iter()` — отдельный codegen-путь

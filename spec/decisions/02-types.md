@@ -10492,7 +10492,7 @@ Plan 118 family scope:
 >     здесь — КЛАСС БАЙТОВ, и общий тип нёс бы мёртвое поле в каждом из двух
 >     случаев. `@lines()` пока эагерный (та же фаза, отдельным шагом);
 >   - `from_bytes_unchecked` / `from_bytes_lossy` — читают `(ptr,len)` источника
->     через публичные Vec-геттеры `@as_ptr()`/`@len()`, alloc(`len+1`)+memcpy+NUL
+>     через публичные Vec-геттеры `@ptr()`/`@len()`, alloc(`len+1`)+memcpy+NUL
 >     на `data[len]` (D26 §3); lossy валидирует UTF-8 и заменяет невалид на
 >     U+FFFD;
 >   - `from_bytes_unchecked_steal(consume bytes []u8)` — zero-copy reuse буфера
@@ -15722,8 +15722,8 @@ fn alloc_buf[T](n int) -> *mut T {
 ## D232. Vec[T] — Nova-native generic growable array
 <a name="current-d232"></a>
 <!-- feature: syntax; revised-by: -; revises: - -->
-> **Уточнено [D299](#d299--asslicet-protocol-contiguous-buffer-abstraction-plan-1531-2026-06-17) (2026-11-30, реестр 221.1 №2107):**
-> строка `as_ptr` таблицы API (`@as_ptr() -> *T`) — история: имя `@as_ptr()` у `Vec[T]` ретрактировано (D410),
+> **Уточнено [D299](#d299--asslicet-protocol-contiguous-buffer-abstraction-plan-1531-2026-06-17) (2026-11-30, реестр 221.1 №2107; таблица приведена к действующим именам правкой 2026-12-23):**
+> имя `@as_ptr()` у `Vec[T]` ретрактировано (D410),
 > читающая и mutable-перегрузки называются `@ptr()`; где таблица расходится с D299, действует D299.
 
 **Status:** ACTIVE (Plan 131, 2026-06-08)
@@ -15788,7 +15788,7 @@ export type Vec[T] {
 (сломало бы единообразие пула). У пустого `str` указатель — unspecified,
 потребительский контракт выше действует через `byte_len()`.
 
-**FFI-граница.** `as_ptr`/`ptr()` пустого Vec отдаёт нулевой указатель —
+**FFI-граница.** `ptr()` пустого Vec отдаёт нулевой указатель —
 внешний C-код обязан смотреть `len` до разыменования; пустая передача
 `(NULL, 0)` в C — корректная форма «пусто».
 
@@ -15818,7 +15818,7 @@ export type Vec[T] {
 | `first` | `@first() -> Option[T]` | First element |
 | `last` | `@last() -> Option[T]` | Last element |
 | `as_slice` | `@as_slice() -> []T` | Copy into built-in slice |
-| `as_ptr` | `@as_ptr() -> *T` / `mut @as_ptr() -> *mut T` | Raw data-buffer pointer; recv-mut overload yields writable `*mut T` (cross-type bridge getter, D247) |
+| `ptr` | `@ptr() -> *T` / `mut @ptr() -> *mut T` | Raw data-buffer pointer; recv-mut overload yields writable `*mut T` (cross-type bridge getter, D247) |
 | `into_raw` | `consume @into_raw() -> *mut T` | Consume the Vec, surrender its buffer pointer (inverse of `from_raw_parts`; powers zero-copy `str.from_bytes_unchecked_steal`, D247) |
 | `iter` | `@iter() -> VecIter[T]` | Index-cursor iterator |
 | `clone` | `@clone() -> Vec[T]` | Deep copy (Clone) |
@@ -17143,47 +17143,47 @@ export fn TcpListener.bind(addr SocketAddr) TcpNet -> Result[TcpListener, NetErr
 
 ```nova
 // std/prelude/protocols.nv
-export type AsSlice[T] protocol {
-    @as_ptr() -> *T
+export type Contiguous[T] protocol {
+    @ptr() -> *T
     @len() -> int
 }
 ```
 
-`Vec[T]` реализует `AsSlice[T]` через `#impl(AsSlice[T])` на `@as_ptr()`. Это покрывает и `[]T` (алиас `Vec[T]`), включая slice-views (`v[a..b]`).
+`Vec[T]` реализует `Contiguous[T]` через `#impl(Contiguous[T])` на `@ptr()`. Это покрывает и `[]T` (алиас `Vec[T]`), включая slice-views (`v[a..b]`).
 
 `@append` переписан с конкретного аргумента на generic bound:
 
-> **История (пример до амендмента 2026-11-29; уточнение по охоте 2026-11-30, реестр 221.1 №2106).** Фраза выше о `#impl(AsSlice[T])`
-> на `@as_ptr()` и пример ниже сохранены как текст до амендмента — они написаны в прежних
-> именах (`AsSlice[T]`, `other.as_ptr()`, `RawMem.copy`). Действующие имена — в амендменте
-> в шапке этого блока: `Contiguous[T]`, `@ptr()`, `@len()`, `RawMem.copy_n`.
+> **История (уточнение по охоте 2026-11-30, реестр 221.1 №2106).** Фраза выше о `#impl` и пример
+> ниже до правки 2026-12-23 стояли в прежних именах (`AsSlice[T]`, `@as_ptr()`, `other.as_ptr()`,
+> `RawMem.copy`) — текст был сохранён как писался до амендмента 2026-11-29. Правка 2026-12-23
+> переписала их к действующим именам; источник действующих имён — амендмент в шапке этого блока:
+> `Contiguous[T]`, `@ptr()`, `@len()`, `RawMem.copy_n`.
 
 ```nova
 // std/collections/vec/mutate.nv
-export fn Vec[T] mut @append[S AsSlice[T]](other S) -> @ {
+export fn Vec[T] mut @append[S Contiguous[T]](other S) -> @ {
     ro m = other.len()
     if m > 0 {
         @reserve(m)
         unsafe {
-            RawMem.copy(other.as_ptr() as *u8, (@data + @len) as *mut u8, m * size_of[T]())
+            @data.offset(@len).copy_from(other.ptr(), m)
         }
-        @len = @len + m
+        @len += m
     }
-    @
 }
 ```
 
-`RawMem.copy` (memmove) корректен для self-append: после `@reserve` регионы `[0, m)` и `[@len, @len+m)` не пересекаются.
+`copy_from` (memmove) корректен для self-append: после `@reserve` регионы `[0, m)` и `[@len, @len+m)` не пересекаются.
 
 ### Правила
 
-- Реализующий тип должен гарантировать, что `@as_ptr()` возвращает указатель на непрерывный буфер из не менее `@len()` живых элементов.
-- Дереференс `@as_ptr()` вне `unsafe { }` запрещён (как у `Vec[T] @as_ptr`).
+- Реализующий тип должен гарантировать, что `@ptr()` возвращает указатель на непрерывный буфер из не менее `@len()` живых элементов.
+- Дереференс `@ptr()` вне `unsafe { }` запрещён (как у `Vec[T] @ptr`).
 - `@extend` (итерация через `Iter`) остаётся для не-contiguous источников.
 
 ### Реализовано в
 
-`std/prelude/protocols.nv` (protocol declaration), `std/collections/vec/access.nv` (`#impl(AsSlice[T])` на `Vec[T] @as_ptr`), `std/collections/vec/mutate.nv` (обновлённый `@append`). Тесты: `nova_tests/plan153_1/append_as_slice.nv` (6 кейсов: vec→vec, пустые случаи, self-append, slice view). D299 NEW.
+`std/prelude/protocols.nv` (protocol declaration), `std/collections/vec/access.nv` (`#impl(Contiguous[T])` на `Vec[T] @ptr`), `std/collections/vec/mutate.nv` (обновлённый `@append`). Тесты: `nova_tests/plan153_1/append_as_slice.nv` (6 кейсов: vec→vec, пустые случаи, self-append, slice view). D299 NEW.
 
 ## D300 — Vec generic forward-decl: body-site scan + tuple-elem fwd-decl (Plan 168, 2026-06-17)
 

@@ -1446,6 +1446,9 @@ pub struct CEmitter {
     sync_methods: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
     /// D500 direct arguments proven by the type checker.
     pub fixed_views: std::collections::HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
+    /// D500 implicit-clone init sites (`mut arr []int = a`) proven by the type
+    /// checker — emit a fresh owning `[]T` with the elements copied.
+    pub array_clones: std::collections::HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
     lock_synchronous_callbacks: HashMap<crate::ast::ExprId, Span>,
     /// №658 (реестр 221.1): the bare-variant-ctor channel (bare `Variant(args)`
@@ -3231,6 +3234,7 @@ impl CEmitter {
             trailing_results: Default::default(),
             pattern_variant_types: std::collections::HashMap::new(),
             fixed_views: Default::default(),
+            array_clones: Default::default(),
             resolved_callees: std::collections::HashMap::new(),
             sync_methods: HashMap::new(),
             lock_transfer_calls: HashMap::new(),
@@ -27746,7 +27750,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // no-ops (each only fills a still-`None` slot) and the tail diagnostics
         // never fire — returning here is BYTE-IDENTICAL to letting the function
         // run to completion, just skipping the redundant closure/effect-clause
-        // work. R2's dominant shape (`fn Vec[T] mut @append[S AsSlice[T]](other
+        // work. R2's dominant shape (`fn Vec[T] mut @append[S Contiguous[T]](other
         // S)`) binds `S` ONLY from `other`'s arg C-type — residual at CHECK time
         // (the checker's `node_substs` producer structurally can't write it
         // inside another generic body, §7 erased-body boundary) but ALREADY
@@ -38392,7 +38396,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let array = self.type_ref_to_c(storage)?;
             let vec_ptr = self.type_ref_to_c(view)?;
             let vec = vec_ptr.trim_end_matches('*');
+            // D500 named-array view (owner decision 2026-12-23): the storage is
+            // a live place, so the header reads `.data` in place — no element
+            // copy ("вид, а не копия"). A CALL result keeps the compound-literal
+            // form: its value would die with the expression, so it is materialized
+            // into the enclosing C block first.
+            if matches!(expr.kind, ExprKind::Ident(_)) {
+                return Ok(format!("(&({vec}){{ .data = ({result}).data, .len = {n}, .cap = {n} }})"));
+            }
             return Ok(format!("(&({vec}){{ .data = (({array}[]){{ {result} }})[0].data, .len = {n}, .cap = {n} }})"));
+        }
+        // D500 implicit clone (`mut arr []int = a`): the owning `[]T` slot gets
+        // a fresh buffer with the array's elements copied — the compiler doing
+        // `(ro []T).clone()` implicitly (owner decision 2026-12-23). One
+        // allocation, same helper as the value-semantics fixed-array slice.
+        if let Some((storage @ TypeRef::FixedArray(n, item, _), view)) = self.array_clones.get(&expr.id) {
+            let vec_ptr = self.type_ref_to_c(view)?;
+            let vec = vec_ptr.trim_end_matches('*');
+            let elem_c = self.type_ref_to_c(item)?;
+            let _ = self.type_ref_to_c(storage)?;
+            let _ = n; // the length travels into the helper's `total` argument below
+            return Ok(format!(
+                "({vec}*)nova_fixarr_slice_copy((const void*)({result}.data), ((nova_int){n}LL), ((nova_int)0LL), ((nova_int){n}LL), sizeof({elem_c}))",
+                vec = vec, result = result, n = n, elem_c = elem_c
+            ));
         }
         Ok(result)
     }

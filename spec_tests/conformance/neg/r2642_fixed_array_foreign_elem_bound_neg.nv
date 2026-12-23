@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR does not satisfy `Contiguous` bound
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.r2642_fixed_array_foreign_elem_bound_neg
+
+// №2642 (221.1) — a fixed array satisfied a generic `Contiguous[T]` bound
+// with a FOREIGN element type: the bound check matched the synthesized D440
+// accessor names (`@ptr`, `@len`) and never substituted the protocol argument
+// into `@ptr() -> *T`, so `[3]u8` passed `Contiguous[int]` silently while
+// `[]u8` was rejected. The element type must be the array's OWN: the
+// synthesized `@ptr()` of `[3]u8` yields `*u8`, the bound requires `*int`.
+// (Carrier probe from the registry row: Windows, Oracle 0.1.19 ea3e042ab.)
+
+fn total[S Contiguous[int]](xs S) -> int => xs.len()
+
+fn main() {
+    ro b [3]u8 = [9, 8, 7]
+    // nova:expect E_BOUND_NOT_SATISFIED -- [3]u8's synthesized @ptr() yields *u8, the bound requires *int
+    ro q = total(b)
+}

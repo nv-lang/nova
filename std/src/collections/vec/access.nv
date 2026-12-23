@@ -1,4 +1,4 @@
-// std.collections.vec (access) — element access: index/get/first/last/as_ptr.
+// std.collections.vec (access) — element access: index/get/first/last/ptr.
 //
 // `v[i]` (panic on OOB) and `v.get(i)` (safe `Option`) are the read pair.
 // In-place element mutation is `v[i] = val` (`MutIndex`). There is NO
@@ -397,13 +397,13 @@ export fn Vec[T] @binary_search_by_key[K Compare](key fn(T) -> K, k K) -> Result
 ///
 /// The recv-mut companion `mut @ptr() -> *mut T` (below) yields a writable
 /// `*mut T` when called on a `mut`-bound receiver (recv-mut overload dispatch).
-// Vec[T] implements AsSlice[T]: exposes @ptr() + @len() pair for
+// Vec[T] implements Contiguous[T]: exposes @ptr() + @len() pair for
 // bulk copy_from operations (used by @append).
-#impl(AsSlice[T])
+#impl(Contiguous[T])
 export fn Vec[T consume] @ptr() -> *T => @data
 
 /// Raw mutable pointer to the element buffer — the writable recv-mut overload
-/// of `@as_ptr`. Selected when the receiver is `mut`-bound; yields `*mut T`
+/// of `@ptr`. Selected when the receiver is `mut`-bound; yields `*mut T`
 /// (ABI `T*`) so a `p.write(v)` / `*p = v` store is permitted under `unsafe`.
 ///
 /// SAFE to call; same dereference-needs-unsafe and reachability-invalidation /

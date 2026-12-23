@@ -10,7 +10,7 @@
 //
 // Layer layout (Plan 153 §2):
 //   core.nv        — `Vec[T]` type, constructors, len/cap, capacity mgmt
-//   access.nv      — index/get/first/last/as_ptr
+//   access.nv      — index/get/first/last/ptr
 //   mutate.nv      — push/pop/insert/remove/clear/… + bulk ops
 //   slice.nv       — `v[a..b]` zero-copy range views (Index[Range])
 //   iter.nv        — VecIter + iter()/next() (Iter/Next protocols)

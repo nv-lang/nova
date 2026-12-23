@@ -566,6 +566,7 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     // of the chosen callee instead of re-resolving the overload (§0).
     emitter.set_resolved_callees(&module_env.resolved_callees);
     emitter.fixed_views.clone_from(&module_env.fixed_views);
+    emitter.array_clones.clone_from(&module_env.array_clones);
     emitter.set_lock_codegen_facts(&module_env.lock_transfer_calls, &module_env.lock_synchronous_callbacks);
     // Plan 196.5 Stage-A: feed the per-call subst-value channel (ExprId → ordered
     // (generic-param name → concrete ResolvedType)) so codegen can, in a later stage, read

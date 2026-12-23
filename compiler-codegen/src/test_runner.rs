@@ -3534,6 +3534,7 @@ fn codegen_to_c(
         // re-resolving the overload (§0). Stage (a): equivalence-assert (debug).
         emitter.set_resolved_callees(&module_env.resolved_callees);
         emitter.fixed_views.clone_from(&module_env.fixed_views);
+        emitter.array_clones.clone_from(&module_env.array_clones);
         emitter.set_lock_codegen_facts(&module_env.lock_transfer_calls, &module_env.lock_synchronous_callbacks);
         // Plan 196.5 Stage-A: feed the per-call subst-value channel (mirrors
         // set_resolved_callees above).

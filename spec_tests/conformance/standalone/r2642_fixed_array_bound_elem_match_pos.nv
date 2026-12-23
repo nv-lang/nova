@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 3
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.r2642_fixed_array_bound_elem_match_pos
+
+// №2642 positive control: with the array's OWN element type the generic
+// `Contiguous[int]` bound is satisfied through the compiler-synthesized
+// `@len()`/`@ptr()` accessors (D440), the bound check accepts the fixed
+// array, and the call runs (the counter comes from `@len()`, not from the
+// element reading). Companion to neg/r2642_fixed_array_foreign_elem_bound_neg.
+
+fn total[S Contiguous[int]](xs S) -> int => xs.len()
+
+fn main() {
+    ro a [3]int = [1, 2, 3]
+    println("${total(a)}")
+}
