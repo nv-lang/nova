@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: parse_test.nv -- the tree-level witness (the shape is read, not
+//   reserialized); NOT taken: golden files.
+// Role: acceptance test of `#guarded_by(lock_field)` in the brace body of a
+//   record (D446, `06-concurrency.md`, its section on the record's links
+//   and contracts: the attribute stands before the field, before the field's
+//   modifiers). The contract is a PARSER one: a well-formed attribute is
+//   kept as its own AttrDecl directly before an ordinary Field child of the
+//   TypeDecl; nothing else is claimed (which lock field is valid is the
+//   checker's question, and this file asks for no admission there).
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file.
+// novac/src/parse/guarded_field_test.nv -- `#guarded_by` before a record field.
+
+module novac.parse
+
+import ../lex.{lex, TokenKind}
+import ../tree.{Node, NodeKind}
+
+/// One short tag per node: a leaf by its token class, a branch by its kind
+/// (`Attr`, `Field`, `Type`, `Err`), so a child list can be read as a line.
+fn gf_tag(n Node) -> str {
+    match n {
+        Leaf(t) => match t.kind {
+            TokenKind.KwType => "type"
+            TokenKind.Ident => "id"
+            TokenKind.LBrace => "{"
+            TokenKind.RBrace => "}"
+            TokenKind.LParen => "("
+            TokenKind.LBracket => "["
+            TokenKind.RBracket => "]"
+            TokenKind.EmptyBrackets => "[]"
+            TokenKind.RParen => ")"
+            TokenKind.Hash => "#"
+            TokenKind.KwMut => "mut"
+            TokenKind.KwRo => "ro"
+            TokenKind.Eof => "eof"
+            _ => "."
+        }
+        Branch { kind, .. } => match kind {
+            NodeKind.AttrDecl => "Attr"
+            NodeKind.Field => "Field"
+            NodeKind.TypeDecl => "Type"
+            NodeKind.Generics => "Generics"
+            NodeKind.Err => "Err"
+            _ => "node"
+        }
+    }
+}
+
+/// The direct children of `n`, one tag each, in order.
+fn gf_shape(n Node) -> str {
+    mut s = ""
+    for c in branch_children_of(n) {
+        s = "${s}${gf_tag(c)} "
+    }
+    s
+}
+
+/// The text of the first identifier leaf under `n` (not descending into a
+/// nested branch), or the empty string when there is none.
+fn gf_name(n Node) -> str {
+    for c in branch_children_of(n) {
+        if leaf_kind_of(c) == TokenKind.Ident { return leaf_text_of(c) }
+    }
+    ""
+}
+
+/// The one record declaration of a tree; the tree itself when there is none
+/// (the caller's own kind assertion then fails at ITS line).
+fn gf_record(f Node) -> ro Node {
+    ro td = first_of_kind(f, NodeKind.TypeDecl)
+    assert(td.kind_of() == NodeKind.TypeDecl, "no TypeDecl in the tree: ${gf_shape(f)}")
+    td
+}
+
+/// How many AttrDecl children of `td` stand DIRECTLY before a Field child.
+/// This is the contract's whole shape; an attribute anywhere else (after the
+/// last field, before the brace, outside the record) is not counted.
+fn gf_pairs(td Node) -> int {
+    ro ck = branch_children_of(td)
+    mut p = 0
+    mut i = 0
+    while i + 1 < ck.len() {
+        if ck[i].kind_of() == NodeKind.AttrDecl && ck[i + 1].kind_of() == NodeKind.Field {
+            p += 1
+        }
+        i += 1
+    }
+    p
+}
+
+/// How many nodes of `kind` the tree holds.
+fn gf_kind_count(n Node, kind NodeKind) -> int {
+    mut c = if n.kind_of() == kind { 1 } else { 0 }
+    for k in branch_children_of(n) {
+        c += gf_kind_count(k, kind)
+    }
+    c
+}
+
+test "guarded field: a well-formed `#guarded_by(l)` is an AttrDecl directly before its Field (D446)" {
+    // The corpus's own spelling (spec_tests/conformance/standalone/
+    // d446_slot_guard_lifetimes.nv): the lock field, then TWO guarded
+    // fields, each attribute on its own line. The attribute is a separate
+    // child -- it is not folded into the Field and not hoisted above the
+    // type -- and the child order is the source order, with nothing between
+    // the attribute and the field it names.
+    ro src = "type Cell {\n    ro first Mutex\n    ro second Mutex\n    #guarded_by(first) mut first_data Vec[int]\n    #guarded_by(second) mut second_data Vec[int]\n}\n"
+    ro f = parse(lex(src))
+    assert(roundtrip(src), "the tree lost bytes")
+    assert(count_err(f) == 0, "a well-formed form was recovered: ${count_err(f)} Err")
+    assert(gf_kind_count(f, NodeKind.TypeDecl) == 1, "one record")
+    ro attrs = gf_kind_count(f, NodeKind.AttrDecl)
+    assert(attrs == 2, "two attributes in the tree: ${attrs}")
+    ro fields = gf_kind_count(f, NodeKind.Field)
+    assert(fields == 4, "four fields in the tree: ${fields}")
+    ro td = gf_record(f)
+    assert(gf_shape(td) == "type id { Field Field Attr Field Attr Field } ", "the record's children: ${gf_shape(td)}")
+    assert(gf_pairs(td) == 2, "attribute-before-field pairs: ${gf_pairs(td)}")
+}
+
+test "guarded field: the attribute keeps `# name ( name )`, and the field keeps its own bytes" {
+    // The attribute's OWN children: the mark, the word, a balanced list of
+    // exactly one identifier. The field after it is the ordinary Field the
+    // same record writes without any attribute: the lock name in brackets is
+    // not repeated inside the field and the mode stays before the name.
+    // THE RECORD HAS SEVEN CHILDREN: `type`, the name, `{`, the lock field,
+    // the attribute, the guarded field, `}`. The CONTROL is the same record
+    // with the attribute line's attribute taken out: six children, and its
+    // second field stands at index 4. `ro first Mutex` reads `ro id id `
+    // and `mut first_data Vec[int]` reads `mut id id Generics ` (the
+    // brackets and their content are ONE Generics child, not leaves).
+    ro lock = "first"
+    ro plain = "type Cell {\n    ro first Mutex\n    mut first_data Vec[int]\n}\n"
+    ro guarded = "type Cell {\n    ro first Mutex\n    #guarded_by(first) mut first_data Vec[int]\n}\n"
+    ro c = parse(lex(plain))
+    assert(roundtrip(plain), "the control lost bytes")
+    assert(count_err(c) == 0, "the control was recovered: ${count_err(c)} Err")
+    ro pck = branch_children_of(gf_record(c))
+    ro pshape = gf_shape(gf_record(c))
+    assert(pck.len() == 6, "the control's children: ${pck.len()}")
+    assert(pshape == "type id { Field Field } ", "the control: ${pshape}")
+    if pck.len() == 6 {
+        assert(gf_shape(pck[3]) == "ro id id ", "the control's lock field: ${gf_shape(pck[3])}")
+        assert(gf_name(pck[4]) == "first_data", "the control's second field: ${gf_name(pck[4])}")
+    } else {
+        // The length assertion above already failed at its own line.
+    }
+    ro g = parse(lex(guarded))
+    assert(roundtrip(guarded), "the tree lost bytes")
+    assert(count_err(g) == 0, "a well-formed form was recovered: ${count_err(g)} Err")
+    ro td = gf_record(g)
+    ro ck = branch_children_of(td)
+    ro shape = gf_shape(td)
+    assert(ck.len() == 7, "the record's children: ${ck.len()}")
+    assert(shape == "type id { Field Attr Field } ", "the record: ${shape}")
+    assert(gf_pairs(td) == 1, "attribute-before-field pairs: ${gf_pairs(td)}")
+    if ck.len() == 7 {
+        assert(ck[3].kind_of() == NodeKind.Field, "child 3 is no Field: ${gf_tag(ck[3])}")
+        ro a = ck[4]
+        assert(a.kind_of() == NodeKind.AttrDecl, "child 4 is no AttrDecl: ${gf_tag(a)}")
+        ro ashape = gf_shape(a)
+        assert(ashape == "# id ( id ) ", "the attribute's children: ${ashape}")
+        assert(gf_name(a) == "guarded_by", "the attribute's word: ${gf_name(a)}")
+        ro ak = branch_children_of(a)
+        if ak.len() == 5 {
+            assert(leaf_text_of(ak[3]) == lock, "the lock named: ${leaf_text_of(ak[3])}")
+        } else {
+            // The shape assertion above already failed at its own line.
+        }
+        ro fld = ck[5]
+        assert(fld.kind_of() == NodeKind.Field, "child 5 is no Field: ${gf_tag(fld)}")
+        assert(gf_name(fld) == "first_data", "the guarded field's name: ${gf_name(fld)}")
+        // THE FIELD IS UNCHANGED BY ITS ATTRIBUTE: the same field, read from
+        // the record without one, has the same child for child.
+        assert(gf_shape(fld) == "mut id id Generics ", "the guarded field: ${gf_shape(fld)}")
+        if pck.len() == 6 {
+            assert(gf_shape(fld) == gf_shape(pck[4]), "the field differs from the control: ${gf_shape(fld)}")
+        } else {
+            // The control's length assertion already failed at its own line.
+        }
+    } else {
+        // The length assertion above already failed at its own line.
+    }
+}
+
+test "guarded field: several attributes in a row, with `mut`, `[]Elem`, and the fields after the first one" {
+    // Three guarded fields one after another: the fields AFTER the first
+    // attribute are still read as fields (the loop does not stop at the
+    // first `#`), each attribute binds the field that follows it, and the
+    // type of every field is read by the ordinary type door.
+    // THE RECORD HAS TWELVE CHILDREN: `type`, the name, `{`, the two lock
+    // fields, then attribute/field three times, then `}`. The attribute
+    // number `j` stands at 5 + 2*j, its field at 6 + 2*j. The CONTROL is the
+    // same record with the three attributes taken out: nine children, its
+    // fields at 5 + j (the two lock fields stand at 3 and 4), and every
+    // guarded field equals its own child for child.
+    ro src = "type Cache {\n    ro entries_lock Mutex\n    ro stats_lock Mutex\n    #guarded_by(entries_lock) mut entries Vec[int]\n    #guarded_by(stats_lock) mut stats int\n    #guarded_by(entries_lock) mut tail []Elem\n}\n"
+    ro plain = "type Cache {\n    ro entries_lock Mutex\n    ro stats_lock Mutex\n    mut entries Vec[int]\n    mut stats int\n    mut tail []Elem\n}\n"
+    ro c = parse(lex(plain))
+    assert(roundtrip(plain), "the control lost bytes")
+    assert(count_err(c) == 0, "the control was recovered: ${count_err(c)} Err")
+    ro pck = branch_children_of(gf_record(c))
+    ro pshape = gf_shape(gf_record(c))
+    assert(pck.len() == 9, "the control's children: ${pck.len()}")
+    assert(pshape == "type id { Field Field Field Field Field } ", "the control: ${pshape}")
+    if pck.len() == 9 {
+        // The two lock fields, then the three fields the attributes guard.
+        // The type door writes a slice's brackets BEFORE the element type
+        // (`[]` is one lexeme); `Vec[int]` is the name and ONE Generics
+        // child holding the brackets and their content.
+        assert(gf_name(pck[3]) == "entries_lock", "the control's lock 0: ${gf_name(pck[3])}")
+        assert(gf_name(pck[4]) == "stats_lock", "the control's lock 1: ${gf_name(pck[4])}")
+        assert(gf_shape(pck[5]) == "mut id id Generics ", "the control's field 0: ${gf_shape(pck[5])}")
+        assert(gf_shape(pck[6]) == "mut id id ", "the control's field 1: ${gf_shape(pck[6])}")
+        assert(gf_shape(pck[7]) == "mut id [] id ", "the control's slice field: ${gf_shape(pck[7])}")
+    } else {
+        // The length assertion above already failed at its own line.
+    }
+    ro f = parse(lex(src))
+    assert(roundtrip(src), "the tree lost bytes")
+    assert(count_err(f) == 0, "a well-formed form was recovered: ${count_err(f)} Err")
+    ro td = gf_record(f)
+    ro ck = branch_children_of(td)
+    ro shape = gf_shape(td)
+    assert(ck.len() == 12, "the record's children: ${ck.len()}")
+    assert(shape == "type id { Field Field Attr Field Attr Field Attr Field } ", "the record: ${shape}")
+    assert(gf_pairs(td) == 3, "attribute-before-field pairs: ${gf_pairs(td)}")
+    if ck.len() == 12 {
+        // The FIRST attribute names the first lock, the SECOND the second,
+        // the THIRD the first again: order is source order, not sorted.
+        ro locks = []str.of("entries_lock", "stats_lock", "entries_lock")
+        ro names = []str.of("entries", "stats", "tail")
+        for j in 0..3 {
+            ro ai = 5 + j * 2
+            ro fi = 6 + j * 2
+            ro a = ck[ai]
+            ro fld = ck[fi]
+            assert(a.kind_of() == NodeKind.AttrDecl, "child ${ai} is no AttrDecl: ${gf_tag(a)}")
+            assert(fld.kind_of() == NodeKind.Field, "child ${fi} is no Field: ${gf_tag(fld)}")
+            assert(gf_name(a) == "guarded_by", "attribute ${j}'s word: ${gf_name(a)}")
+            ro ak = branch_children_of(a)
+            if ak.len() == 5 {
+                assert(leaf_text_of(ak[3]) == locks[j], "lock ${j}: ${leaf_text_of(ak[3])}")
+            } else {
+                assert(false, "attribute ${j} has ${ak.len()} children: ${gf_shape(a)}")
+            }
+            assert(gf_name(fld) == names[j], "field ${j}: ${gf_name(fld)}")
+            assert(gf_shape(fld).starts_with("mut id "), "the mode is not before the name: ${gf_shape(fld)}")
+            if pck.len() == 9 {
+                // The guarded field is the control's field of the same
+                // number (5 + j), child for child -- the slice one too.
+                assert(gf_shape(fld) == gf_shape(pck[5 + j]), "field ${j} differs from the control: ${gf_shape(fld)}")
+            } else {
+                // The control's length assertion already failed at its own line.
+            }
+        }
+        assert(gf_shape(ck[6]) == "mut id id Generics ", "field 0: ${gf_shape(ck[6])}")
+        assert(gf_shape(ck[8]) == "mut id id ", "field 1: ${gf_shape(ck[8])}")
+        assert(gf_shape(ck[10]) == "mut id [] id ", "field 2, the slice: ${gf_shape(ck[10])}")
+    } else {
+        assert(false, "the record's children: ${ck.len()}")
+    }
+}
+
+test "guarded field: the control -- a record without attributes holds no AttrDecl" {
+    // The same record with the attributes taken out: no AttrDecl anywhere
+    // (the reader does not invent one for an ordinary field), no Err, the
+    // two guarded fields still ordinary fields with `mut` before the name.
+    for src in []str.of(
+        "type Cell {\n    ro first Mutex\n    mut first_data Vec[int]\n    mut second_data Vec[int]\n}\n",
+        "type Cache value priv {\n    ro entries_lock Mutex\n    mut entries Vec[int]\n    mut tail []Elem\n}\n") {
+        ro f = parse(lex(src))
+        assert(roundtrip(src), "the tree lost bytes")
+        assert(count_err(f) == 0, "the control was recovered: ${count_err(f)} Err")
+        ro attrs = gf_kind_count(f, NodeKind.AttrDecl)
+        assert(attrs == 0, "an attribute without a `#`: ${attrs}")
+        ro fields = gf_kind_count(f, NodeKind.Field)
+        assert(fields == 3, "three fields in the tree: ${fields}")
+        ro td = gf_record(f)
+        assert(gf_pairs(td) == 0, "pairs without an attribute: ${gf_pairs(td)}")
+        assert(!gf_shape(td).contains("Attr"), "the record's children: ${gf_shape(td)}")
+    }
+}
+
+test "guarded field: a malformed attribute is a parse error, never a silent field -- no loop" {
+    // Each run RETURNS (this test finishing is the proof against a loop),
+    // reserializes to its source, and is either recovered (an Err node) or
+    // not accepted in the full form (no AttrDecl before a Field).
+    // The cases: no lock inside the brackets, empty brackets with a space,
+    // the word `mut` and a literal where the lock belongs, no brackets at
+    // all, TWO names in the brackets, and attributes that are not
+    // `guarded_by` before a field. Every one is NAMED by an Err node: a
+    // reader that drops the bytes silently fails here even with no pair.
+    // The checker's refusal of an unknown attribute is not this reader's
+    // admission.
+    for body in []str.of(
+        "#guarded_by() mut data Vec[int]\n",
+        "#guarded_by( ) mut data Vec[int]\n",
+        "#guarded_by(mut data) Vec[int]\n",
+        "#guarded_by(1) mut data Vec[int]\n",
+        "#guarded_by lock mut data Vec[int]\n",
+        "#guarded_by(lock, other) mut data Vec[int]\n",
+        "#inline(lock) mut data Vec[int]\n",
+        "#realtime mut data Vec[int]\n",
+        "#impl(Lock) mut data Vec[int]\n") {
+        ro src = "type Cell {\n    ro lock Mutex\n    ${body}}\n"
+        ro f = parse(lex(src))
+        assert(roundtrip(src), "bytes lost: ${body}")
+        ro td = gf_record(f)
+        assert(count_err(f) > 0, "a malformed attribute is silent: ${body}")
+        assert(gf_pairs(td) == 0, "accepted in full: ${body}")
+    }
+}
+
+test "guarded field: an attribute with no field after it is recovered, not kept" {
+    // The attribute is read, and the body ends: nothing follows that the
+    // attribute could belong to. The attribute is not kept as a child of the
+    // record on its own -- the loss is named by an Err node. The body closes
+    // on the next line, after a blank line, and on the attribute's own line.
+    for src in []str.of(
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock)\n}\n",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock)\n\n}\n",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock) }\n") {
+        ro f = parse(lex(src))
+        assert(roundtrip(src), "bytes lost: ${src}")
+        assert(count_err(f) > 0, "an attribute with no field is silent: ${src}")
+        assert(gf_pairs(gf_record(f)) == 0, "a pair without a field: ${src}")
+    }
+}
+
+test "guarded field: an attribute cut by the end of input is a parse error, no loop" {
+    // The refusals where the input ENDS before the form is whole. Every run
+    // returns, round-trips, and is named by an Err node (the body's `}` is
+    // missing at least). The recovery shape is NOT fixed: a reader may keep
+    // a complete attribute with the field that started (then the pair is
+    // whole -- the attribute reads `# id ( id )` and names `lock`, its
+    // Field is next, nothing stands between them) or may give the cut back
+    // as an Err without a pair. Both are refused in full: an Err stands.
+    for src in []str.of(
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock) mut",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock) mut data Vec[int]") {
+        ro f = parse(lex(src))
+        assert(roundtrip(src), "bytes lost at EOF: ${src}")
+        assert(count_err(f) > 0, "nothing names the cut: ${src}")
+        ro td = gf_record(f)
+        ro p = gf_pairs(td)
+        assert(p == 0 || p == 1, "the pairs at EOF: ${p}")
+        if p == 1 {
+            ro ck = branch_children_of(td)
+            mut i = 0
+            while i + 1 < ck.len() {
+                ro pair = ck[i].kind_of() == NodeKind.AttrDecl
+                if pair && ck[i + 1].kind_of() == NodeKind.Field { break }
+                i += 1
+            }
+            ro a = ck[i]
+            assert(gf_shape(a) == "# id ( id ) ", "the attribute at EOF: ${gf_shape(a)}")
+            assert(gf_name(a) == "guarded_by", "the attribute's word at EOF: ${gf_name(a)}")
+            ro ak = branch_children_of(a)
+            if ak.len() == 5 {
+                ro lk = leaf_text_of(ak[3])
+                assert(lk == "lock", "the lock named at EOF: ${lk}")
+            } else {
+                assert(false, "the attribute at EOF has ${ak.len()} children: ${gf_shape(a)}")
+            }
+        } else {
+            // The cut is given back as an Err without a pair.
+        }
+    }
+    // The input ends before any field could start: inside the word, inside
+    // the brackets, right after them, and with the lock missing. No pair.
+    for src in []str.of(
+        "type Cell {\n    ro lock Mutex\n    #guarded_by",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by(lock)",
+        "type Cell {\n    ro lock Mutex\n    #guarded_by()") {
+        ro f = parse(lex(src))
+        assert(roundtrip(src), "bytes lost at EOF: ${src}")
+        assert(count_err(f) > 0, "nothing names the cut: ${src}")
+        assert(gf_pairs(gf_record(f)) == 0, "a pair without a field at EOF: ${src}")
+    }
+}

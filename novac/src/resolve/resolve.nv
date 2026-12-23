@@ -974,20 +974,15 @@ fn at_subst(ctx Ctx, x TyId, ids []TyId) -> TyId {
 // rustc lists the candidate impls, clang the candidate functions), it comes
 // back with a test that reads the rows back.
 
-/// The module a PRIVATE field of `owner_id` is visible from, or None when the
-/// field is public or absent (274.11 E.10 step 4c-2: a handed record's private
-/// fields are registered for its own module's bodies).
+/// The row of `owner_id`.`fname`, or no row when the type has no such field.
+/// THE door a check that reads more than one property of a field goes through:
+/// one chain walk answers for the row, and the row for everything else.
 #realtime nogc
-export fn FieldIndex @field_private_to(fields FieldTable, owner_id TyId, fname str) -> Option[str] {
+export fn FieldIndex @field_row_of(fields FieldTable, owner_id TyId, fname str) -> FieldRow {
     mut r = FieldRow(@names.find(fname))
     while is_frow(r) {
-        ro fd = fields.rows[raw_frow(r)]
-        if fd.owner_id == owner_id {
-            return if fd.private { Some(fd.private_to) } else { None }
-        } else {
-            // Another type's field of this name: keep walking.
-        }
+        if fields.rows[raw_frow(r)].owner_id == owner_id { return r }
         r = @next[raw_frow(r)]
     }
-    None
+    no_frow()
 }

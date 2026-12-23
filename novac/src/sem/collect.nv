@@ -825,8 +825,20 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
     ro tps = generic_names(branch_children(c))
     mut prow = []TyId.new()
     for i in 0..tps.len() { prow.push(tys.param(i)) }
+    // D446: the attribute stands directly before ITS field. The row is kept
+    // whatever the declaration's file, so the layout is complete and the
+    // access check (check/field_access.nv) can refuse the field; a handed
+    // body is never judged by `@judge_attr`, which is exactly why the flag
+    // cannot live in a diagnostic alone.
+    mut guarded = false
     for f in branch_children(c) {
+        if f.kind_of() == NodeKind.AttrDecl {
+            guarded = is_guard_attribute(f)
+            continue
+        }
         if f.kind_of() != NodeKind.Field { continue }
+        ro under_guard = guarded
+        guarded = false
         ro fk = branch_children(f)
         // BY DOOR, not by index: a field may carry a MODE (`mut n int`), and
         // index zero is then the mode. Read positionally, the mode became the
@@ -864,11 +876,14 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
         ro owned = field_marked_consume(fk, fnat)
         ro ro_view = is_leaf_kind(fk[ftat], TokenKind.KwRo)
         if Some(where_at) = restriction {
-            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, where_at, owned: owned)
+            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, where_at, owned: owned,
+                               guard: under_guard)
         } else if !exported && !same_module {
-            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, home, owned: owned)
+            fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, home, owned: owned,
+                               guard: under_guard)
         } else {
-            fields.add(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view: ro_view, owned: owned)
+            fields.add(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view: ro_view, owned: owned,
+                       guard: under_guard)
         }
         fields.safety[fields.rows.len() - 1] = slot_forbids(fk, branch_children(c))
         cnt += 1

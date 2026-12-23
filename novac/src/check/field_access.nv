@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: D220 and D281, own-type methods share a field visibility scope.
 // Role: resolve record field visibility without exporting private fields.
-// Used by: projection, construction and record patterns.
+// Used by: projection, construction, record patterns and constructor spreads.
 // Guarded by: acceptance with pipeline/handed_fields_test.nv and d281_string_matches.nv.
 
 module novac.check
@@ -10,7 +10,7 @@ import ../builtins.{TypeKind, RECV_BINDING, PRIV_MARKER}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, is_ty}
-import ../sem.{raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of, raw_frow, no_frow}
+import ../sem.{raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of, raw_frow, no_frow, is_frow}
 
 /// A malformed qualifier can contain a recovery node.
 fn priv_token(c Node, k TokenKind) -> bool =>
@@ -45,10 +45,12 @@ fn Checker mut @check_priv_qualifier(kids []Node, is_field bool) -> () {
 /// Public and missing fields have no visibility error. The caller still
 /// checks membership before it asks the field index to read a type.
 fn Checker @field_denial(owner TyId, name str, action str) -> str {
-    ro home = match @fres.field_private_to(@ctx.fields, @field_owner(owner), name) {
-        None => return ""
-        Some(m) => m
-    }
+    ro row = @fres.field_row_of(@ctx.fields, @field_owner(owner), name)
+    if !is_frow(row) { return "" }
+    ro f = @ctx.fields.rows[raw_frow(row)]
+    if f.guard && action != "E_PRIV_FIELD_INIT" { return guard_denial(name, action) }
+    if !f.private { return "" }
+    ro home = f.private_to
     if home == RECV_BINDING {
         if @owns_field_scope(owner) { return "" }
         return "private field `${name}` is only accessible from methods of its type (D281, ${action})"
@@ -67,6 +69,14 @@ fn Checker @field_denial(owner TyId, name str, action str) -> str {
     "unknown field in this module: `${name}` is module-private (D281, E_FIELD_MODULE_PRIVATE)"
 }
 
+/// D446 (M39): a field declared under `#guarded_by` is reachable only with a
+/// proof that its lock is held, and this compiler proves none yet. So the
+/// answer does not depend on the module, the receiver or `handed`: a body of
+/// the handed std is refused the same way as this file's own. The boundary
+/// stops at construction from fresh values (`E_PRIV_FIELD_INIT`).
+fn guard_denial(name str, action str) -> str =>
+    "field `${name}` needs a proven guard (#guarded_by, D446), not checked here yet (${action})"
+
 /// Copying unnamed fields through a spread still requires access (D221).
 fn Checker @spread_denial(owner TyId) -> Option[str] {
     ro k = @ctx.tys.kind_of(owner)
@@ -74,6 +84,8 @@ fn Checker @spread_denial(owner TyId) -> Option[str] {
     ro span = field_range_of(decl_of_ty(@ctx, owner)) ?? (no_frow(), 0)
     for i in 0..span.1 {
         ro f = @ctx.fields.rows[raw_frow(span.0) + i]
+        // A guarded field is copied by the spread like any other (D446, M39).
+        if f.guard { return Some(guard_denial(f.name, "E_PRIV_FIELD_INIT_SPREAD")) }
         if !f.private { continue }
         ro denial = @field_denial(owner, f.name, "E_PRIV_FIELD_INIT_SPREAD")
         if denial != "" { return Some(denial) }

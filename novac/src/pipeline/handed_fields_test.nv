@@ -142,3 +142,38 @@ test "D281: a spread, constructor, write or pattern cannot bypass a foreign modu
         assert(d[0].message.contains("E_FIELD_MODULE_PRIVATE"), "${form}${messages(d)}")
     }
 }
+
+/// A handed record with one `#guarded_by` field between two plain ones.
+fn guard_decls() -> []str {
+    mut decls = std_decls()
+    decls.push("module std.runtime.sync\nexport type Mutex(*())\n")
+    decls.push("module std.hx\nimport std.runtime.sync.{Mutex}\n\
+export type ProbeBox value {\n\
+    ro mutex Mutex\n\
+    #guarded_by(mutex) mut checked int\n\
+    visible int\n\
+}\n")
+    decls
+}
+
+test "D446: a #guarded_by field of a handed record is refused, its plain neighbours read" {
+    ro prefix = "module client\nimport std.hx.{ProbeBox}\n"
+    ro end = "\nfn main() {\n println(1)\n}"
+    ro plain = "fn see(b ProbeBox) -> int => b.visible"
+    ro ok = compile_with("${prefix}${plain}${end}", parse_decls(guard_decls()), interop_surface())
+    assert(ok.len() == 0, messages(ok))
+    // One access form per row: the head, and the code its refusal carries.
+    ro read = "fn get(b ProbeBox) -> int => b.checked"
+    ro write = "fn set(mut b ProbeBox) -> () {\n b.checked = 3\n}"
+    ro pat = "fn get(b ProbeBox) -> int {\n ro ProbeBox { checked } = b\n checked\n}"
+    ro spread = "fn copy(b ProbeBox) -> ProbeBox => ProbeBox { ...b }"
+    ro heads = []str.of(read, write, pat, spread)
+    ro codes = []str.of("E_PRIV_FIELD_READ", "E_PRIV_FIELD_WRITE", "E_PRIV_FIELD_PATTERN",
+        "E_PRIV_FIELD_INIT_SPREAD")
+    for i in 0..heads.len() {
+        ro d = compile_with("${prefix}${heads[i]}${end}", parse_decls(guard_decls()), interop_surface())
+        assert(d.len() == 1, "${heads[i]}${messages(d)}")
+        assert(d[0].message.contains("needs a proven guard (#guarded_by, D446)"), "${heads[i]}${messages(d)}")
+        assert(d[0].message.contains(codes[i]), "${heads[i]}${messages(d)}")
+    }
+}

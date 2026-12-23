@@ -25,6 +25,9 @@ import ../builtins.{ALIAS_MARKER, PROTOCOL_MARKER, VALUE_MARKER, PRIV_MARKER, SU
 import ../builtins.{is_field_visibility_word}
 import ../tree.{Node, NodeKind}
 
+/// The word of the field attribute D446 writes, `#guarded_by(lock_field)`.
+const GUARDED_BY_ATTR = "guarded_by"
+
 /// `type Name { field type ... }` — fields are pairs of idents, separated by
 /// a newline, a comma, or both (registry #1227: the comma used to be
 /// refused, contradicting the spec and the oracle). `type Name` followed by
@@ -242,7 +245,26 @@ fn Cursor mut @type_decl() -> Node {
         // with `mut` starts with KwMut, so a condition testing only for an
         // identifier stopped before the first field and dropped the whole body
         // into the junk bucket.
-        while @peek() == TokenKind.Ident || @at_mode_word() {
+        //
+        // `#guarded_by(lock_field)` (D446) stands before the field, ahead of
+        // its modifiers: the attribute is kept as its own AttrDecl (the
+        // `@attr_decl` door) directly before the ordinary `Field`. Whether the
+        // named lock protects the field is the checker's question, not this
+        // reader's.
+        while @peek() == TokenKind.Ident || @at_mode_word() || @at_guarded_by() {
+            if @peek() == TokenKind.Hash {
+                kids.push(@attr_decl())
+                // The attribute belongs to a field: with no field name or
+                // modifier behind it, the missing name is an Err, exactly the
+                // one `@push_name` makes. A bare `}` would otherwise be taken
+                // as the body's end and the attribute accepted unread.
+                if @peek() != TokenKind.Ident && !@at_mode_word() {
+                    kids.push(@error_node(TokenKind.Ident))
+                    break
+                }
+            } else {
+                // An ordinary field, read below.
+            }
             mut fk = []Node.new()
             @push_field_visibility(fk)
             if @at_mode_word() {
@@ -367,6 +389,14 @@ fn Cursor mut @variant_record_fields(mut vk []Node) -> () {
     }
     @push_expected(vk, TokenKind.RBrace)
 }
+
+/// Is the cursor at the one attribute a record field carries, `#guarded_by(x)`
+/// (D446): `#`, the word, `(`, one identifier, `)`. Only that exact spelling
+/// enters the record body's loop; anything else ends it as before.
+fn Cursor @at_guarded_by() -> bool =>
+    @peek() == TokenKind.Hash && @peek_text(skip: 1) == GUARDED_BY_ATTR &&
+        @peek(skip: 2) == TokenKind.LParen && @peek(skip: 3) == TokenKind.Ident &&
+        @peek(skip: 4) == TokenKind.RParen
 
 /// Does a protocol signature start here: `@`, `.`, or a mode word before one?
 fn Cursor @at_proto_sig() -> bool {

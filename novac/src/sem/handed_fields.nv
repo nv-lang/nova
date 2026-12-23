@@ -110,6 +110,16 @@ fn fill_one_handed(c Node, exported bool, same_module bool, foreign_cnt int, mut
                        same_module: same_module, exported: exported)
 }
 
+/// Is the node a `#guarded_by(...)` attribute (D446)? Only its NAME is read
+/// here: the argument is not judged at all (`@judge_attr` refuses an unknown
+/// attribute of this file's own sources and proves nothing about the lock),
+/// so a field under ANY `#guarded_by` is closed until a proof exists.
+fn is_guard_attribute(n Node) -> bool {
+    if n.kind_of() != NodeKind.AttrDecl { return false }
+    ro kids = branch_children(n)
+    kids.len() > 1 && leaf_text(kids[1]) == "guarded_by"
+}
+
 /// D281. A field's explicit visibility takes precedence over its owner's.
 /// RECV_BINDING cannot name a module or file. At lookup it asks for the
 /// declaring type, including static methods and cross-instance reads.
