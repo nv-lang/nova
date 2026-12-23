@@ -212,8 +212,10 @@ fn requires_local_graph(tree Node, link InteropTable) -> bool {
 
 /// Check a direct entry before narrowing its peers. An application under
 /// a nested src owns every folder name, including the entry's (D78 rev-6).
-export fn inspect_input(tree Node, link InteropTable, path str, text str, mut errors []Diagnostic) -> bool {
-    if !link.nested_root { return requires_local_graph(tree, link) }
+/// None keeps a standalone input. Some(true) requests the graph and
+/// Some(false) leaves folder membership to the driver.
+export fn inspect_input(tree Node, link InteropTable, path str, text str, mut errors []Diagnostic) -> Option[bool] {
+    if !link.nested_root { return input_scope(tree, path, link) }
     ro wanted = expected_module(embed_dir_of(path), link.package_root, link.package_name)
     if module_dotted(tree) != wanted {
         ro src = SourceText { text }
@@ -234,9 +236,28 @@ export fn inspect_input(tree Node, link InteropTable, path str, text str, mut er
         }
         errors.push(Diagnostic { code: "E_D78_MODULE_PATH_MISMATCH", severity: Severity.ErrorSev, lo: start, hi: end,
             message: "module declaration does not match import path (E_D78_MODULE_PATH_MISMATCH), expected `module ${wanted}` (D78)", file: path })
-        return false
+        return None
     } else {
         // The current unit agrees with its directory. Follow local imports.
     }
-    requires_local_graph(tree, link)
+    input_scope(tree, path, link)
+}
+/// Choose the declarations needed by a validated entry.
+fn input_scope(tree Node, path str, link InteropTable) -> Option[bool] {
+    if path.ends_with("_test.nv") && only_test_blocks(tree) { return None }
+    Some(requires_local_graph(tree, link))
+}
+
+/// Direct emit excludes inline tests (D29). If nothing else remains,
+/// keep the standalone path after checking the entry module. A helper
+/// declaration needs the real graph even if no test calls it.
+fn only_test_blocks(tree Node) -> bool {
+    mut found = false
+    for part in file_decls(tree) {
+        ro k = part.kind_of()
+        if k == NodeKind.ModuleDecl || k == NodeKind.ImportDecl || k == NodeKind.LeafNode { continue }
+        if k != NodeKind.TestDecl { return false }
+        found = true
+    }
+    found
 }

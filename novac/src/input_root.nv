@@ -30,13 +30,14 @@ fn input_root(explicit Option[str], files []str, target str, mut peers []str,
     mut link = InteropTable.new()
     describe_package(dir, link)
     ro needs_graph = inspect_input(tree, link, real, text, errors)
-    if errors.len() > 0 || explicit.is_some() || entry.ends_with("_test.nv") || name == "" {
-        return explicit_root(explicit)
-    }
-    if needs_graph { return Some(link.package_root) }
+    if errors.len() > 0 || explicit.is_some() || name == "" { return explicit_root(explicit) }
+    if !needs_graph.is_some() { return None }
+    // A test with local imports is an entry like any other: the door adds
+    // that one file to the program it reaches, and no other test (D29).
+    if needs_graph ?? false { return Some(link.package_root) }
     if !folder_member(dir, link, name, name) { return None }
     mut paths = []str.new()
-    ro texts = read_decls(dir, paths, target, recursive: false)
+    ro texts = read_decls(dir, paths, target, recursive: false, wanted: requested_test(real))
     ro trees = parse_decls(texts, target_os: target)
     mut active = []str.new()
     for i in 0..paths.len() {
@@ -44,7 +45,7 @@ fn input_root(explicit Option[str], files []str, target str, mut peers []str,
         // Resolve the entry once. Its real peer already represents any
         // directory alias, and a symlink outside this directory is not a peer.
         if (canon_text(paths[i]) ?? "") != paths[i] { continue }
-        if inspect_input(trees[i], link, paths[i], texts[i], errors) { return Some(link.package_root) }
+        if inspect_input(trees[i], link, paths[i], texts[i], errors) ?? false { return Some(link.package_root) }
         // nova:allow W_MANUAL_SLICE_COPY -- peers need not be adjacent
         active.push(paths[i])
     }
@@ -60,4 +61,11 @@ fn input_root(explicit Option[str], files []str, target str, mut peers []str,
 fn explicit_root(value Option[str]) -> Option[str] {
     if Some(path) = value { return Some(path) }
     None
+}
+
+/// Resolve a direct test exactly once. Automatic roots are canonical, so
+/// aliases encountered during enumeration cannot select a second test.
+fn requested_test(path str) Fs -> str {
+    if !path.ends_with("_test.nv") { return "" }
+    canon_text(path) ?? ""
 }

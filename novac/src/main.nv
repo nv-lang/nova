@@ -93,6 +93,7 @@ fn entry_file(entry str, paths []str) Fs -> int {
     0 - 1
 }
 
+
 /// Emit the PROGRAM whose entry is `entry` (274.11 E.10 step 2b): the files of
 /// the program's root, grouped into modules -- peers share a directory and module,
 /// as `check` groups them -- and handed to the pipeline with the entry's unit
@@ -470,7 +471,8 @@ fn project_root_of(dir str) Fs -> str {
 
 /// Read active declaration texts in path order. Standard and explicit
 /// program roots recurse. A folder module never includes a child directory.
-fn read_decls(dir str, mut names []str, target_os str, recursive bool = true) Fs -> []str {
+/// Every `_test.nv` is left out except `wanted`, the one test asked for by name.
+fn read_decls(dir str, mut names []str, target_os str, recursive bool = true, wanted str = "") Fs -> []str {
     mut out = []str.new()
     if dir == "" { return out }
     match read_dir(dir.to_path()) {
@@ -506,18 +508,18 @@ fn read_decls(dir str, mut names []str, target_os str, recursive bool = true) Fs
                 ro nm = entry_names[i]
                 if entry_dirs[i] {
                     if !recursive { continue }
-                    out.append(read_decls("${dir}/${nm}", names, target_os))
+                    out.append(read_decls("${dir}/${nm}", names, target_os, wanted: wanted))
                     continue
                 } else {
-                    // A file: the two tests that decide its fate are the
-                    // next two lines of THIS loop -- the `.nv` suffix and
-                    // the `_test.nv` house rule. No other door sees it.
+                    // A file: the tests that decide its fate are the lines of
+                    // THIS loop -- the `.nv` suffix, the target peer and the
+                    // `_test.nv` house rule. No other door sees it.
                 }
                 if !nm.ends_with(".nv") { continue }
                 if !target_peer_active(nm, target_os) { continue }
                 // Tests live beside the module (house rule), and a test is not
                 // an interface: it declares nothing a signature could name.
-                if nm.ends_with("_test.nv") { continue }
+                if nm.ends_with("_test.nv") && "${dir}/${nm}" != wanted { continue }
                 ro full = "${dir}/${nm}"
                 match read(full.to_path()) {
                     Ok(bytes) => {
@@ -756,7 +758,8 @@ fn run(a []str) -> int {
         mut in_program = false
         mut peers = []str.new()
         mut input_errors = []Diagnostic.new()
-        ro root = input_root(env("NOVAC_SELF_PATH"), files, target_os, peers, input_errors)
+        ro explicit = env("NOVAC_SELF_PATH")
+        ro root = input_root(explicit, files, target_os, peers, input_errors)
         if input_errors.len() > 0 {
             println(to_json(input_errors[0], 0, input_errors[0].file))
             return Verdict.Refused.code()
@@ -770,9 +773,16 @@ fn run(a []str) -> int {
                 // signature and named by its owner (274.11 E.10 step 2a).
                 in_program = true
                 mut paths = []str.new()
-                ro texts = read_decls(self_dir, paths, target_os)
+                // A single test is an entry too: it joins the program's own
+                // files, in path order, and no other test does (D29).
+                ro wanted = if files.len() == 1 && !explicit.is_some() { requested_test(files[0]) } else { "" }
+                ro texts = read_decls(self_dir, paths, target_os, wanted: wanted)
                 ro trees = parse_decls(texts, target_os: target_os)
                 ro entry = if files.len() == 1 { entry_file(files[0], paths) } else { 0 - 1 }
+                if wanted != "" && entry < 0 {
+                    println("novac: test entry is absent from the active program: ", wanted)
+                    return Verdict.DoorError.code()
+                }
                 if entry >= 0 {
                     files[0] = paths[entry]
                     describe_package(embed_dir_of(files[0]), interop)
