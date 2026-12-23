@@ -16,36 +16,27 @@ read_operator() {
     fi
     state=$(jq -er '.thread.status | strings | select(length > 0)' <<<"$operator") || return 2
 }
+# A personal acceptance may include fixes on top of the reviewed delta.
+# Every candidate path must still be represented in the committed changes.
+covers_candidate() {
+    local wave patch path
+    wave=$(awk -F '\t' '$1=="wave" {print $2}' "$root/run/decision")
+    [[ $wave =~ ^[1-9][0-9]*$ && -f $root/run/base && $(<"$root/run/base") == "$base" ]] || return 1
+    patch=$root/run/wave-$wave/candidate.patch
+    git -C "$(git rev-parse --show-toplevel)" apply --numstat -- "$patch" > "$session/paths" || return 1
+    [[ -s $session/paths ]] || return 1
+    while IFS=$'\t' read -r added removed path; do
+        [[ $path =~ ^[a-zA-Z0-9_./-]+$ ]] || return 1
+        local rc=0
+        git diff --quiet "$base" "$head" -- ":(top,literal)$path" || rc=$?
+        [[ $rc == 1 ]] || return 1
+    done < "$session/paths"
+}
 exec 9>"$home/managed.lock"
 flock -n 9 || { echo "Pilot уже работает в этом каталоге."; exit 1; }
 mode=${PILOT_MODE:-continuous}
 [[ $mode == once || $mode == continuous ]] || exit 2
 trap 'echo "Pilot остановлен. Уже выданная работа продолжится в чате."; exit 0' INT TERM
-previous="начальная партия"
-run_batch() {
-read_operator
-if [[ $state != idle ]]; then
-    echo "Поток $thread в состоянии $state. Вторую партию не запускаю."
-    exit 1
-fi
-project=$(jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))' <<<"$operator")
-base=$(git rev-parse HEAD)
-root=$(mktemp -d "$home/managed.XXXXXXXX")
-echo "Carina Pilot · $root"
-bb thread tell "$thread" --mode auto --message-file - <<MSG
-Старт Carina Pilot. Режим $mode. Выполни очередную партию для достижения 100/118 актуализированных примеров с C. Ты управляешь ей целиком.
-Предыдущий запуск — $previous. Проверь последние измерения, выбери класс по канону, подготовь задания и общий тест.
-Каталог запуска $root. Подготовь в нём plan и пиши краткие обновления в operator.log.
-Выполни PILOT_PROJECT=$project bash "$here/run-cycle.sh" "$pilot" "$root/plan" "$root/run".
-Лично проверь дельты и результаты, исправь замечания, коммить по задачам. Без push, публикации и тегов.
-В этом чате показывай этапы, итог, измерения и остаток. Не отправляй новый сигнал запуска себе.
-Архивируй завершённые дочерние потоки этой партии и освободи временные копии, сохранив дельты и отчёты.
-После личной приёмки, успешной проверки и коммита, если цель ещё не достигнута,
-выполни git rev-parse HEAD > "$root/accepted". Следующую партию запустит оболочка.
-При достижении цели или указании владельца остановиться создай "$root/stop".
-При блокировке опиши причину в operator.log и не подтверждай приёмку.
-MSG
-echo 'Запрос передан. Ctrl+C остановит цикл после текущего запроса.'
 declare -A seen=()
 flush() {
     for f in "$root/operator.log" "$root/run/progress" "$root/run/decision"; do
@@ -55,38 +46,57 @@ flush() {
         if ((n > old)); then sed -n "$((old+1)),${n}p" "$f"; seen[$f]=$n; fi
     done
 }
-started=0
+session=$(mktemp -d "$home/series.XXXXXXXX")
+export session thread here home pilot mode state project previous
+previous="начальная партия"
+initial=1
+once=0
+if [[ $mode == once ]]; then once=1; fi
+observed=0
 reported=0
-for ((poll=0; ;poll++)); do
-    flush
-    if [[ -e $root/stop ]]; then echo "Цикл завершён оператором."; exit 0; fi
+while true; do
     read_operator
+    project=$(jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))' <<<"$operator")
+    idle=0 failed=0 stop=0 ready=0 accepted=0
     case $state in
-        idle)
-            if ((started)) || [[ -s $root/operator.log || -s $root/run/decision ]]; then
-                if ((!reported)); then
-                    bb thread output "$thread"
-                    reported=1
-                    if [[ $mode == once ]]; then exit 0; fi
-                    if [[ ! -s $root/accepted ]]; then echo "Ожидаю подтверждения приёмки партии в $root/accepted"; fi
-                fi
-                if [[ -s $root/accepted ]] && grep -Fxq $'next\tReadyForIntegrator' "$root/run/decision"; then
-                    head=$(git rev-parse HEAD)
-                    if [[ $head != "$base" && $(<"$root/accepted") == "$head" ]] &&
-                        git merge-base --is-ancestor "$base" "$head"; then
-                        echo "Принята партия $head. Перехожу к следующей."
-                        previous=$root
-                        return 0
-                    fi
-                fi
-                if ((poll == 10)); then echo "Жду совпадения решения Pilot и подтверждённого коммита."; fi
-            elif ((poll == 10)); then
-                echo "Запуск пока не подтверждён. Жду без повторной отправки."
-            fi ;;
-        error|interrupted|blocked) echo "Состояние потока $state"; exit 1 ;;
-        *) started=1 ;;
+        idle) idle=1 ;;
+        error|interrupted|blocked) failed=1 ;;
     esac
-    sleep 4
+    if [[ -s $session/current ]]; then
+        root=$(<"$session/current")
+        flush
+        if [[ -e $root/stop ]]; then stop=1; fi
+        if [[ $idle == 0 || -s $root/operator.log || -s $root/run/decision ]]; then observed=1; fi
+        if ((idle && observed && !reported)); then
+            bb thread output "$thread"
+            reported=1
+        fi
+        if [[ -f $root/run/decision ]] && grep -Fxq $'next\tReadyForIntegrator' "$root/run/decision"; then ready=1; fi
+        if [[ -s $root/accepted ]]; then
+            head=$(git rev-parse HEAD)
+            base=$(<"$root/base")
+            if [[ $head != "$base" && $(<"$root/accepted") == "$head" ]] &&
+                git merge-base --is-ancestor "$base" "$head" && covers_candidate; then accepted=1; fi
+        fi
+    fi
+    for key in initial idle failed stop once observed ready accepted; do
+        printf '%s\t%s\n' "$key" "${!key}"
+    done > "$session/facts"
+    "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/series.md" \
+        "$session/facts" "$here/series-action.sh" >"$session/result" || { cat "$session/result" >&2; exit 1; }
+    case $(awk -F '\t' '$1=="next" {print $2}' "$session/result") in
+        Start|Next)
+            previous=$(<"$session/current")
+            echo "Carina Pilot · $previous"
+            echo "Запрос передан. Ctrl+C остановит выдачу следующих партий."
+            seen=()
+            initial=0 observed=0 reported=0 ;;
+        Wait)
+            if ((reported == 1)); then
+                echo "Жду подтверждения приёмки в $root/accepted и решения ReadyForIntegrator."
+                reported=2
+            fi ;;
+        Finish|Stop) echo "Pilot завершён."; exit 0 ;;
+        *) exit 2 ;;
+    esac
 done
-}
-while true; do run_batch; done

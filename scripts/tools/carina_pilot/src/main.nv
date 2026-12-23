@@ -5,65 +5,47 @@ import std.text
 import std.encoding.json.{Json, JsonValue}
 import std.fs.{Fs, Path, read}
 import std.os.{args, exit_process, Command, real_os}
-import alula.machine.{Value, Int, Null, List, RecordField, make_record, EvalError, ToolFailed, load_host}
+import alula.machine.{Value, Int, Null, List, RecordField, make_record, load_host}
 import alula.machine_text.{translate_report}
 import alula.machine_run.{alula_step, load_alula_machine}
+import alula.host.{Host, ReadEnv, ActEnv, new_host}
+import alula.host_impls.{new_id}
 import alula.engine.{Incoming, EventKind, StepEnvironment}
 
-type Sample { key str, n int }
-type PilotHost { count int, rows []Value, samples []Sample, runner str, mut delivered bool, mut failed bool }
+fn read_count(env ReadEnv, argv []Value) -> Value => env.read("count")
+fn read_rows(env ReadEnv, argv []Value) -> Value => env.read("rows")
 
-fn PilotHost mut @call_tool(name str, argv []Value) -> Result[Value, EvalError] {
-    if name == "task_count" { return Ok(Int(@count)) }
-    if name == "perform" && argv.len() == 4 && @count >= 0 {
-        mut cmd = Command.new(@runner)
+fn measure(env ReadEnv, argv []Value) -> Value {
+    if Text(key) = argv[0] {
+        if env.has("fact/${key}") { return env.read("fact/${key}") }
+    }
+    Int(-1)
+}
+
+fn invoke(mut env ActEnv, argv []Value) -> Value {
+    if Text(path) = env.read("runner") {
+        mut cmd = Command.new(path)
         for v in argv {
             match v {
                 Text(t) => { cmd.arg(t) }
                 Int(n) => { cmd.arg("${n}") }
-                _ => return Err(EvalError { kind: ToolFailed, message: "Invalid job argument", path: name })
+                _ => return Int(255)
             }
         }
         with Os = real_os() {
-            match cmd.run() {
-                Ok(status) => {
-                    if status.sig != 0 { return Ok(Int(255)) }
-                    return Ok(Int(status.code))
-                }
-                Err(_) => return Ok(Int(255))
+            if Ok(status) = cmd.run() {
+                if status.sig == 0 { return Int(status.code) }
             }
         }
     }
-    if name == "observations" { return Ok(List(@rows)) }
-    if name == "measure" && argv.len() == 1 {
-        match argv[0] {
-            Text(key) => {
-                for s in @samples {
-                    if s.key == key { return Ok(Int(s.n)) }
-                }
-                return Ok(Int(-1))
-            }
-            _ => ()
-        }
-    }
-    if name == "dispatch" && argv.len() == 1 && !@delivered {
-        match argv[0] {
-            Text(job) => {
-                @delivered = true
-                if @runner != "" {
-                    with Os = real_os() {
-                        match Command.new(@runner).arg(job).run() {
-                            Ok(status) => { @failed = !status.success() }
-                            Err(_) => { @failed = true }
-                        }
-                    }
-                }
-                return Ok(Null)
-            }
-            _ => ()
-        }
-    }
-    Err(EvalError { kind: ToolFailed, message: "Invalid tool request", path: name })
+    Int(255)
+}
+
+fn dispatch(mut env ActEnv, argv []Value) -> Value {
+    mut result Value = Int(0)
+    if env.has("delivery") { result = Value.Int(1) } else if env.has("runner") { result = invoke(env, argv) }
+    env.write("delivery", result)
+    Null
 }
 
 fn validate(ok bool, why str) Os Io -> () {
@@ -146,32 +128,34 @@ fn observations(manifest []str, prior []str, dir str) Fs Os Io -> []Value {
     rows
 }
 
-fn collect_samples(facts []str) Os Io -> []Sample {
-    mut data = []Sample.new()
+fn collect_samples(mut host Host, facts []str) Os Io -> () {
     for row in facts {
         if row == "" { continue }
         ro pair = row.split("\t").collect()
         validate(pair.len() == 2, "fact width")
         validate(!["size", "ice", "current", "original", "d78", "losses"].contains(pair[0]), "reserved ${pair[0]}")
-        for s in data { validate(s.key != pair[0], "duplicate ${pair[0]}") }
+        ro key = "fact/${pair[0]}"
+        if Int(prior) = host.world_get(key) { validate(false, "duplicate ${pair[0]}") }
         ro n = pair[1].to_int() ?? -1
         validate(n >= 0, "value for ${pair[0]}")
-        data.push(Sample { key: pair[0], n })
+        host.world_put(key, Int(n))
     }
-    data
 }
 
 fn main() Os Fs Io -> () {
     ro a = args()
     ro cycle = a.len() > 1 && a[1] == "--cycle"
-    if (cycle && a.len() != 6) || (!cycle && a.len() != 7 && a.len() != 8) {
+    ro series = a.len() > 1 && a[1] == "--supervise"
+    ro width = if cycle { 6 } else if series { 5 } else { 7 }
+    if a.len() != width && (cycle || a.len() != width + 1) {
         println("Usage: pilot --cycle MACHINE REGISTRY COUNT RUNNER")
+        println("Usage: pilot --supervise MACHINE REGISTRY FACTS [RUNNER]")
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
         exit_process(2)
     }
-    ro runner = if cycle { a[5] } else if a.len() == 8 { a[7] } else { "" }
+    ro runner = if cycle || a.len() > width { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if cycle { 1 } else { 0 }
+    ro offset = if cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -187,15 +171,29 @@ fn main() Os Fs Io -> () {
         Err(err) => { println(err)
             exit_process(2) }
         Ok(machine) => {
-            ro rows = if cycle { []Value.new() } else { observations(table(a[3]), table(a[4]), a[5]) }
-            ro samples = if cycle { []Sample.new() } else { collect_samples(table(a[6])) }
-            mut host = PilotHost { count, rows, samples, runner, delivered: false, failed: false }
+            mut host = new_host()
+            host.bind_volatile("new_id", new_id)
+            if runner != "" { host.world_put("runner", Text(runner)) }
+            if cycle {
+                host.world_put("count", Int(count))
+                host.bind_volatile("task_count", read_count)
+                host.bind_acting("perform", invoke)
+            } else {
+                if !series {
+                    host.world_put("rows", List(observations(table(a[3]), table(a[4]), a[5])))
+                    host.bind_volatile("observations", read_rows)
+                }
+                collect_samples(host, table(a[width - 1]))
+                host.bind_volatile("measure", measure)
+                host.bind_acting("dispatch", dispatch)
+            }
+            for issue in host.check_bindings(registry) { validate(false, issue) }
             mut env = StepEnvironment.new()
             ro start = Incoming.incoming(EventKind.Input, "start", None, "")
             ro step = alula_step(machine, machine.initial(), start, env, host)
-            if host.failed {
-                println("Runner failed")
-                exit_process(1)
+            if Int(code) = host.world_get("delivery") {
+                if code != 0 { println("Runner failed")
+                    exit_process(1) }
             }
             ro state = match step.state_value() {
                 Some(st) => st
