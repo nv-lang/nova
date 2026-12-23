@@ -11,7 +11,7 @@ mkdir "$out"
 cd "$out"
 out=$PWD
 cp "$here/machines/series.alula.md" machine
-cp "$here/registry/series.md" registry
+cp "$here/registry/observer.md" registry
 
 # Bit i of a snapshot is the value of keys[i].
 keys=(initial idle failed stop once observed ready receipt advanced ancestor covered)

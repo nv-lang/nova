@@ -206,6 +206,7 @@ fn main() Os Fs Io -> () {
             host.bind_volatile("new_id", new_id)
             for tool in registry.tools {
                 if tool.name == "input_text" { host.bind_volatile(tool.name, input_text) }
+                if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
             if storage {

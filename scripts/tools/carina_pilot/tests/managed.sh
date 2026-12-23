@@ -49,6 +49,7 @@ tell)
         failed) printf 'next\tBatchExhausted\n' > "$root/run/decision" ;;
         unrelated) sed -i 's|/fixture|/another|g' "$root/run/wave-1/candidate.patch" ;;
         missing) exit ;;
+        partial) printf "abc\nancestor\t1" > "$root/accepted"; exit ;;
         stale) git rev-parse HEAD^ > "$root/accepted"; exit ;;
     esac
     git rev-parse HEAD > "$root/accepted" ;;
@@ -66,7 +67,7 @@ echo 'Test launcher receipt' > message
 echo seed > fixture
 git add -- fixture
 git -C "$PWD" commit -qs -F message --only -- fixture
-for scenario in continue moved lost missing stale failed empty unrelated once; do
+for scenario in continue moved lost missing partial stale failed empty unrelated once; do
     export scenario PILOT_MODE=continuous
     if [[ $scenario == once ]]; then PILOT_MODE=once; fi
     : > requests
@@ -88,6 +89,7 @@ grep -q "отчёт без изменений" empty.log
 grep -q "Итог партии — BatchExhausted" failed.log
 if grep -q "Жду подтверждения" empty.log failed.log; then exit 1; fi
 grep -q "Жду подтверждения" missing.log
+grep -q "Жду подтверждения" partial.log
 
 for scenario in busy transport; do
     export scenario PILOT_MODE=continuous

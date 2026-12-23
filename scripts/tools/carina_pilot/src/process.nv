@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.os.{Command, Stdio, Tree, Child, real_proc}
+import std.time.duration
+import alula.machine.{Value, Int}
+import alula.host.{ActEnv}
+
+/// Status-only commands never inherit terminal handles. On timeout the
+/// owning scope releases the running process group before returning.
+/// Codes 0..255 are reserved for child exits, 256 for timeout and 257 for host failure.
+fn bounded_status(cmd Command) Proc -> int {
+    match cmd.start() {
+        Err(_) => 257
+        Ok(consume started) => {
+            consume child = started
+            wait_status(child)
+        }
+    }
+}
+
+fn wait_status(mut child Child) Proc -> int {
+    match child.wait_timeout(10.to_seconds()) {
+        Ok(Some(st)) => if st.sig == 0 { st.code } else { 257 }
+        Ok(None) => 256
+        Err(_) => 257
+    }
+}
+
+fn full_oid(s str) -> bool {
+    if s.byte_len() != 40 && s.byte_len() != 64 { return false }
+    for ch in s { if !"0123456789abcdef".contains(ch) { return false } }
+    true
+}
+
+/// The operator selects a command profile. Machine data cannot supply a
+/// program, flag, working directory or environment. Replay has no runner.
+fn probe_status(mut env ActEnv, argv []Value) -> Value {
+    if !env.has("runner") || argv.len() != 3 { return Int(257) }
+    if Text(id) = argv[0] {
+        if id != "git.ancestor" { return Int(257) }
+    } else { return Int(257) }
+    mut cmd = Command.new("/usr/bin/git")
+    cmd.env_clear().env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+    cmd.env("GIT_NO_REPLACE_OBJECTS", "1").env("GIT_NO_LAZY_FETCH", "1")
+    cmd.stdin(Stdio.Null).stdout(Stdio.Null).stderr(Stdio.Null).tree(Tree.Group)
+    cmd.arg("merge-base").arg("--is-ancestor")
+    for i in 1..3 {
+        if Text(s) = argv[i] {
+            if !full_oid(s) { return Int(257) }
+            cmd.arg(s)
+        } else { return Int(257) }
+    }
+    with Proc = real_proc() { Int(bounded_status(cmd)) }
+}
