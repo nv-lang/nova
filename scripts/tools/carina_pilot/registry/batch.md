@@ -7,7 +7,7 @@ language: en
 ## Types
 
 ```alula
-Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, ice int }
+Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, old_flag str, original_codes []str, current_codes []str }
 ```
 
 ## Tools

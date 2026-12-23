@@ -67,15 +67,14 @@ fn source(path str) Fs Os Io -> str {
 
 fn table(path str) Fs Os Io -> []str => source(path).trim().split("\n").collect()
 
-fn inspect(dir str, key str, side str, status str) Fs Os Io -> int {
+fn inspect(dir str, key str, side str, status str) Fs Os Io -> Value {
     ro base = "${dir}/${key}-${side}"
     if status == "C" {
         validate(source("${base}.c").starts_with("/* nova-effect-count:"), "${base}.c header")
-        return 0
+        return List([]Value.new())
     }
     ro log = source("${base}.log")
-    mut ice = 0
-    mut mismatch = false
+    mut codes = []Value.new()
     for line in log.trim().split("\n") {
         match Json.parse(line) {
             Err(_) => validate(false, "${base}.log malformed JSON")
@@ -85,14 +84,12 @@ fn inspect(dir str, key str, side str, status str) Fs Os Io -> int {
                     ro code = (obj.get("code") ?? JsonValue.null()).str() ?? ""
                     ro severity = (obj.get("severity") ?? JsonValue.null()).str() ?? ""
                     validate(code != "" && severity == "error", "${base}.log diagnostic")
-                    if code == "E_NOVAC_ICE" { ice = 1 }
-                    if code == "E_D78_MODULE_PATH_MISMATCH" { mismatch = true }
+                    codes.push(Text(code))
                 }
             }
         }
     }
-    validate(ice == 1 || (status == "D78") == mismatch, "${base}.log D78")
-    ice
+    List(codes)
 }
 
 fn observations(manifest []str, prior []str, dir str) Fs Os Io -> []Value {
@@ -114,14 +111,14 @@ fn observations(manifest []str, prior []str, dir str) Fs Os Io -> []Value {
         paths.push(b[1])
         for r in [a, b] {
             validate(r[3].byte_len() == 64, "row ${i} hash")
-            validate(r[4] == "C" || r[4] == "D78" || r[4] == "reject", "row ${i} original")
-            validate(r[5] == "C" || r[5] == "reject", "row ${i} current")
-            validate(r[6] == "0" || r[6] == "1", "row ${i} regression")
         }
-        ro ice = inspect(dir, b[0], "original", b[4]) + inspect(dir, b[0], "current", b[5])
-        mut fields = [RecordField { name: "ice", value: Int(ice) }]
-        ro keys = ["baseline", "modern", "prior", "previous", "original", "current", "flag"]
-        ro values = [m[3], m[6], a[4], a[5], b[4], b[5], b[6]]
+        mut fields = []RecordField.new()
+        for j in 0..2 {
+            ro side = if j == 0 { "original" } else { "current" }
+            fields.push(RecordField { name: "${side}_codes", value: inspect(dir, b[0], side, b[4 + j]) })
+        }
+        ro keys = ["baseline", "modern", "prior", "previous", "original", "current", "flag", "old_flag"]
+        ro values = [m[3], m[6], a[4], a[5], b[4], b[5], b[6], a[6]]
         for j in 0..keys.len() { fields.push(RecordField { name: keys[j], value: Text(values[j]) }) }
         rows.push(make_record("Observation", fields))
     }
@@ -209,7 +206,7 @@ fn main() Os Fs Io -> () {
                     for field in fields {
                         match field.value {
                             Int(n) => {
-                                if cycle && field.name == "result_code" { rc = n }
+                                if field.name == "result_code" { rc = n }
                                 if n >= 0 { println("${field.name}\t${n}") }
                             }
                             _ => ()

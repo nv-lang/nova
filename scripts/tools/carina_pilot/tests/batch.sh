@@ -139,3 +139,11 @@ expect BisectBatch
 grep -Fxq $'d78\t15' actual
 cp prior results.tsv
 reject mismatched-d78-log
+cp prior results.tsv
+sed -i '2s/0$/9/' prior
+reject malformed-previous-flag
+sed -i '2s/9$/0/' prior
+awk -F '\t' -v OFS='\t' -v k="$k" '$1==k {$6="reject"} {print}' prior > results.tsv
+printf '{"severity":"error","code":"E_D78_MODULE_PATH_MISMATCH"}\n' > "$k-original.log"
+cp "$k-original.log" "$k-current.log"
+reject unexpected-current-d78

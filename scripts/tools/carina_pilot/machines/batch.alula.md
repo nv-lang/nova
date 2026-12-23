@@ -1,14 +1,14 @@
 # Machine: CarinaBatch
 
 - machine: CarinaBatch
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
 ## Types
 
 ```alula
-Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, ice int }
+Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, old_flag str, original_codes []str, current_codes []str }
 ```
 
 ## Tools
@@ -22,6 +22,17 @@ dispatch(job str) acting
 ## Functions
 
 ```
+contains_code(codes []str, code str) -> bool => length(codes.filter{|c| c == code}) > 0
+crashed(codes []str) -> bool => contains_code(codes, "E_NOVAC_ICE")
+ice_seen(r Observation) -> bool => crashed(r.original_codes) || crashed(r.current_codes)
+status_ok(s str) -> bool => s == "C" || s == "reject"
+flag_ok(s str) -> bool => s == "0" || s == "1"
+consistent(s str, codes []str) -> bool =>
+    crashed(codes) || ((s == "D78") == contains_code(codes, "E_D78_MODULE_PATH_MISMATCH"))
+valid(r Observation) -> bool =>
+    flag_ok(r.flag) && flag_ok(r.old_flag) && status_ok(r.current) && status_ok(r.previous) &&
+    (status_ok(r.original) || r.original == "D78") && (status_ok(r.prior) || r.prior == "D78") &&
+    consistent(r.original, r.original_codes) && consistent(r.current, r.current_codes)
 regressed(r Observation) -> bool =>
     r.flag == "1" ||
     ((r.prior == "C" || r.baseline == "C") && r.original != "C") ||
@@ -33,6 +44,7 @@ regressed(r Observation) -> bool =>
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| result_code | int | 0 | — |
 | rows | []Observation | [] | — |
 | original | int | -1 | — |
 | d78 | int | -1 | — |
@@ -59,12 +71,13 @@ regressed(r Observation) -> bool =>
 
 | Actions | To |
 |---|---|
-| rows = observations()<br>size = length(rows)<br>original = length(rows.filter{\|r\| r.original == "C"})<br>d78 = length(rows.filter{\|r\| r.original == "D78"})<br>current = length(rows.filter{\|r\| r.current == "C"})<br>losses = length(rows.filter{\|r\| regressed(r)})<br>ice = length(rows.filter{\|r\| r.ice > 0}) | Integrity |
+| rows = observations()<br>size = length(rows)<br>original = length(rows.filter{\|r\| r.original == "C"})<br>d78 = length(rows.filter{\|r\| r.original == "D78"})<br>current = length(rows.filter{\|r\| r.current == "C"})<br>losses = length(rows.filter{\|r\| regressed(r)})<br>ice = length(rows.filter{\|r\| ice_seen(r)}) | Integrity |
 
 ### Integrity — fork
 
 | Condition | Actions | To |
 |---|---|---|
+| length(rows.filter{\|r\| !valid(r)}) > 0 | result_code = 2 | InvalidEvidence |
 | size != 118 | | RepairCorpus |
 | ice > 0 | | ReproduceIce |
 | losses > 0 | | BisectBatch |
@@ -155,6 +168,8 @@ regressed(r Observation) -> bool =>
 
 ### OwnerReview — end
 
+### InvalidEvidence — end
+
 ## Output
 
 - Result: str
@@ -176,4 +191,5 @@ regressed(r Observation) -> bool =>
 | RemainingExamples | true | Response("RemainingExamples") |
 | VerifyPackages | true | Response("VerifyPackages") |
 | AuditCanon | true | Response("AuditCanon") |
+| InvalidEvidence | true | Response("InvalidEvidence") |
 | OwnerReview | true | Response("OwnerReview") |
