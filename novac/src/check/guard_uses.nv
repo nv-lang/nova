@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D446, checked access to protected state.
+// Role: separate projection typing from the obligation to prove its guard.
+// Used by: exprs.nv and both typing exits in run.nv.
+// Guarded by: acceptance with handed_fields_test.nv and guard_identity_test.nv.
+
+module novac.check
+
+import ../tree.{NodeId}
+import ../lex.{Token}
+import ../sem.{FieldRow, raw_frow}
+
+/// A resolved field on its declaring owner, with the original use site.
+type GuardUse value {
+    node NodeId /// Identity shared by inference and the final typing pass.
+    row FieldRow /// Field resolved on the receiver type.
+    t Token /// Name token for the source span.
+    writing bool /// True for a write through the projection.
+}
+
+/// Index inference may visit its base twice. There is only one obligation
+/// per projection, regardless of how often the typist asks for its type.
+fn Checker mut @note_guard_use(node NodeId, row FieldRow, t Token, writing bool) -> () {
+    for site in @guard_uses {
+        if site.node == node && site.writing == writing { return }
+    }
+    @guard_uses.push(GuardUse { node, row, t, writing })
+}
+
+/// Even when another expression failed, report each unresolved obligation.
+/// No typed body may proceed to lowering without discharging every use.
+fn Checker mut @finish_guard_uses() -> () {
+    for site in @guard_uses {
+        ro action = if site.writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
+        @reject(site.t, @guard_denial(@ctx.fields.rows[raw_frow(site.row)], action))
+    }
+}

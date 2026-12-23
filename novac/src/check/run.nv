@@ -82,6 +82,7 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         gap_at: -1,
         gap_kind: TokenKind.ErrorTok,
         out: []Diagnostic.new(),
+        guard_uses: []GuardUse.new(),
         chan: CheckOut.new(raw_node(file.id_of()) + 1),
         entry_defers: []NodeId.new(), owner_native: false, owner_proven: false,
         pool_checked: 0, pool_attrs: []Node.new(), inactive_fn_nodes: []NodeId.new(),
@@ -152,6 +153,7 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         // The must-consume types, known before typing: the `mut` door asks (D476).
         c.consume_kinds = c.must_consume_kinds()
         c.type_file(file)
+        c.finish_guard_uses()
         c.finish_blob_views(file)
         if c.out.len() == 0 {
             c.check_fail_reach()
@@ -368,6 +370,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         gap_at: -1,
         gap_kind: TokenKind.ErrorTok,
         out: []Diagnostic.new(),
+        guard_uses: []GuardUse.new(),
         chan: CheckOut.new(cap),
         entry_defers: []NodeId.new(), owner_native: false, owner_proven: false,
         pool_checked: 0, pool_attrs: []Node.new(), inactive_fn_nodes: []NodeId.new(),
@@ -428,6 +431,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     if c.out.len() == 0 {
         c.consume_kinds = c.must_consume_kinds()
         c.type_fn(decl, node_among(file_exported_fns(body_file), decl))
+        c.finish_guard_uses()
         c.finish_blob_views(decl)
         // The consumption obligation of the instance's body (D133 step 1): the
         // file pass skipped the generic declaration, whose types exist only here.

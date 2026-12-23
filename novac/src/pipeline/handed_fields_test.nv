@@ -197,3 +197,60 @@ export type Boxed {\n\
         assert(d[0].message.contains(why[i]), messages(d))
     }
 }
+
+test "D446: denied queue reads retain element types for subsequent record patterns" {
+    mut decls = guard_decls()
+    decls.push("module std.v\n\
+export type Vec[T] { data *mut T, n int }\n\
+export fn Vec[T] @index(i int) -> T {\n unsafe { @data.read_at(i) }\n}\n")
+    decls.push("module std.demo\nimport std.runtime.sync.{Mutex}\n\
+export type Entry value {\n id int\n ok bool\n}\n\
+export type Table {\n ro mu Mutex\n #guarded_by(mu) mut entries []Entry\n}\n")
+    ro pre = "module client\nimport std.demo.{Table, Entry}\nfn get(t Table) -> int {\n ro e = t.entries[0]\n"
+    ro end = "\n id\n}\nfn main() {\n println(1)\n}"
+    ro good = compile_with("${pre} ro { id, ok } = e${end}", parse_decls(decls), interop_surface())
+    assert(good.len() == 1, messages(good))
+    assert(good[0].message.contains("E_PRIV_FIELD_READ"), messages(good))
+    // A real mistake in the same pattern must still be diagnosed.
+    ro bad = compile_with("${pre} ro { id, absent } = e${end}", parse_decls(decls), interop_surface())
+    assert(bad.len() == 2, messages(bad))
+    assert(messages(bad).contains("E_PRIV_FIELD_READ"), messages(bad))
+    assert(messages(bad).contains("D411"), messages(bad))
+}
+
+test "D446: the refusal names the lock's OWN binding -- immutable, or not" {
+    // The checker reads `fixed_binding` off the LOCK's row and only there do
+    // the two texts part. `mut lock` can be replaced, so it is no lock.
+    mut decls = guard_decls()
+    decls.push("module std.bonds\nimport std.runtime.sync.{Mutex}\n\
+export type Fixed {\n    ro lock Mutex\n    #guarded_by(lock) mut data int\n}\n\
+export type Loose {\n    mut lock Mutex\n    #guarded_by(lock) mut data int\n}\n")
+    ro prefix = "module client\nimport std.bonds.{Fixed, Loose}\n"
+    ro end = "\nfn main() {\n println(1)\n}"
+    ro fixed = compile_with("${prefix}fn get(b Fixed) -> int => b.data${end}", parse_decls(decls), interop_surface())
+    assert(fixed.len() == 1, messages(fixed))
+    assert(fixed[0].message.contains("E_PRIV_FIELD_READ"), messages(fixed))
+    assert(fixed[0].message.contains("lock field `lock` on this receiver has immutable binding but no live guard proof (D446)"), messages(fixed))
+    assert(!fixed[0].message.contains("requires an immutable binding"), messages(fixed))
+    // Even an immutable lock is only the precondition: the access stays refused.
+    assert(fixed[0].message.contains("needs a proven guard (#guarded_by, D446)"), messages(fixed))
+    ro loose = compile_with("${prefix}fn get(b Loose) -> int => b.data${end}", parse_decls(decls), interop_surface())
+    assert(loose.len() == 1, messages(loose))
+    assert(loose[0].message.contains("E_PRIV_FIELD_READ"), messages(loose))
+    assert(loose[0].message.contains("lock field `lock` on this receiver requires an immutable binding (D446)"), messages(loose))
+    assert(!loose[0].message.contains("no live guard proof"), messages(loose))
+}
+
+test "D446: an imported generic body must discharge its own guard obligations" {
+    // The integer is a placeholder for the field identity, never proof of a lock.
+    mut decls = std_decls()
+    decls.push("module std.demo\n\
+export type Table {\n ro mu int\n #guarded_by(mu) mut data int\n}\n\
+export fn look[T](b Table, marker T) -> int => b.data\n")
+    ro src = "module client\nimport std.demo.{Table, look}\nfn main() {\n\
+    ro b = Table { mu: 1, data: 2 }\n println(look(b, 1))\n}"
+    ro d = compile_with(src, parse_decls(decls), described_surface(decls))
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("in the instance of `look`"), messages(d))
+    assert(d[0].message.contains("E_PRIV_FIELD_READ"), messages(d))
+}

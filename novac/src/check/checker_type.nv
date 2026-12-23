@@ -48,6 +48,7 @@ type Checker {
     /// of the language -- the message this field exists to improve on (#850).
     gap_kind TokenKind
     out []Diagnostic /// diagnostics collected by this run
+    guard_uses []GuardUse /// resolved projections awaiting D446 proof after typing
     chan CheckOut /// THE channel this run publishes: what the checker decided (sem.CheckOut)
     entry_defers []NodeId /// Leading cleanup nodes armed by dedicated wrappers.
     owner_native bool /// D441 scalar transfer after a complete local proof
