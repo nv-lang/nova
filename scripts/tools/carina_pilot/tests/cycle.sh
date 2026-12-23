@@ -7,7 +7,7 @@ pilot=$(realpath "${1:?pilot}")
 mkdir "${2:?new session scratch directory}"
 cd "$2"
 sandbox=$PWD
-export PILOT_PROJECT=local-test PATH="$sandbox:$PATH" LC_ALL=C.UTF-8
+export PILOT_PROJECT=local-test PATH="$sandbox:$PATH" LC_ALL=C.UTF-8 BB_THREAD_ID=thr_testparent
 mkdir plan repo
 cd repo
 git init -q
@@ -85,6 +85,7 @@ spawn)
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
     fi
+    if [[ $CASE == extra && $tree == */review ]]; then echo keep > "$tree/unexpected"; fi
     echo "$tree" > "$PILOT_ROOT/$id.path"
     jq -nc --arg id "$id" '{id:$id}'
     ;;
@@ -117,13 +118,29 @@ show)
     failure=${failure:-null}
     if [[ $CASE == wrongdir ]]; then path=/wrong; fi
     if [[ $CASE == quota ]]; then failure='{"code":1308}'; fi
+    if [[ $path == */work && $(wc -l < "$shows") -gt 1 && $CASE == active-after-review ]]; then
+        state=running
+    fi
+    parent=$BB_THREAD_ID
+    # foreign: the author thread names another parent when the worker looks again at retire
+    # (the first show of an author is collect). No archive may follow.
+    if [[ $CASE == foreign && $path == */work && $(wc -l < "$shows") -gt 1 ]]; then parent=thr_other; fi
     jq -nc --arg id "$1" --arg path "$path" --arg state "$state" --arg provider "$provider" \
-        --arg model "$model" --argjson failure "$failure" --argjson queue "$queue" '
+        --arg parent "$parent" --arg model "$model" --argjson failure "$failure" --argjson queue "$queue" '
         {thread:{id:$id,status:$state,runtime:{failure:$failure},queuedMessageCount:$queue,
-          providerId:$provider},environment:{path:$path},
+          providerId:$provider,parentThreadId:$parent,activeBackgroundAgentCount:0,
+          pinnedAt:null,archivedAt:null},environment:{path:$path},
           executionOptions:{model:$model,reasoningLevel:"low"}}'
     ;;
 output) jq -n --rawfile output "$PILOT_ROOT/$1" '{output:$output}' ;;
+list)
+    [[ $1 == --parent-thread ]]
+    echo "$2" >> "$PILOT_ROOT/listed"
+    jq -nc '[]' ;;
+archive)
+    echo "$1" >> "$PILOT_ROOT/archives"
+    [[ $CASE != archive-fail ]] || { jq -nc --arg id "$1" '{ok:false,threadId:$id,archivedThreadIds:[]}'; exit 1; }
+    jq -nc --arg id "$1" '{ok:true,threadId:$id,archivedThreadIds:[$id]}' ;;
 *) exit 2 ;;
 esac
 DOUBLE
@@ -179,9 +196,38 @@ if grep -Fq -- "${long:0:121}" ../bare/progress; then exit 1; fi
 iconv -f UTF-8 -t UTF-8 ../bare/progress > /dev/null
 test "$(events bare)" = "$(events happy)"
 events() { cut -f1 "../$1/events" | paste -sd,; }
-test "$(events happy)" = assign,assign,collect,review,collect,review,merge,accept
+# retire follows every review with a valid verdict and keeps its code; events stay strict.
+cycle1=assign,assign,collect,review,retire,collect,review,retire,merge,accept
+test "$(events happy)" = "$cycle1"
+test "$(events bare)" = "$cycle1"
+# Every work and review clone is gone, the candidate, patches and reports stay.
+retired() {
+    local root=../$1
+    test -z "$(find "$root" -type d \( -name work -o -name review \) -print -quit)"
+    test -d "$root/wave-1/candidate"
+    for slot in 1 2; do
+        test -s "$root/wave-1/task-$slot/approved.patch"
+        test -s "$root/wave-1/task-$slot/try-1/change.patch"
+        test -s "$root/wave-1/task-$slot/try-1/author.report"
+        test -s "$root/wave-1/task-$slot/try-1/reviewer.report"
+    done
+}
+retired happy
+# Author and reviewer of both tasks: four archives, four child lists.
+test "$(wc -l < ../happy/archives)" = 4
+test "$(sort ../happy/archives | uniq | wc -l)" = 4
+test "$(wc -l < ../happy/listed)" = 4
 run_case revise ReadyForIntegrator 0
+test "$(events revise)" = assign,assign,collect,review,retire,revise,collect,review,retire,collect,review,retire,merge,accept
 test "$(grep -c '^revise' ../revise/events)" = 1
+retired revise
+# Both attempts of task 1 and the one of task 2: six archives.
+test "$(wc -l < ../revise/archives)" = 6
+test -s ../revise/wave-1/task-1/try-1/reviewer.report
+test -s ../revise/wave-1/task-1/try-2/change.patch
+test ! -e ../revise/wave-1/task-1/try-1/work
+test ! -e ../revise/wave-1/task-1/try-2/work
+test ! -e ../revise/wave-1/task-1/try-2/review
 grep -Eq '^[[][0-9]+/1 · 2[]] Возвращаю правку с замечаниями: Правка a: ' ../revise/progress
 run_case retry ReadyForIntegrator 0
 test "$(grep -c '^accept' ../retry/events)" = 2
@@ -191,6 +237,30 @@ run_case exhaust BatchExhausted 1
 for fault in quota wrongdir timeout stale forged scope same swap mismatch dirty; do
     run_case "$fault" TransportFailure 2
 done
+# A refused archive keeps the review code and the batch ready, but the clone stays.
+run_case archive-fail ReadyForIntegrator 0
+test "$(events archive-fail)" = "$cycle1"
+test "$(wc -l < ../archive-fail/archives)" = 4
+test -n "$(find ../archive-fail -type d -name work -print -quit)"
+test -d ../archive-fail/wave-1/candidate
+test -s ../archive-fail/wave-1/task-2/try-1/change.patch
+test -s ../archive-fail/wave-1/task-2/try-1/author.report
+# A thread that names another parent is not archived at retire and its clone stays.
+run_case extra ReadyForIntegrator 0
+test "$(cat ../extra/wave-1/task-1/try-1/review/unexpected)" = keep
+test "$(wc -l < ../extra/archives)" = 2
+run_case active-after-review ReadyForIntegrator 0
+test "$(wc -l < ../active-after-review/archives)" = 2
+test -d ../active-after-review/wave-1/task-1/try-1/work
+run_case foreign ReadyForIntegrator 0
+test "$(events foreign)" = "$cycle1"
+test "$(wc -l < ../foreign/archives)" = 2
+for id in ../foreign/wave-1/task-*/try-1/author.id; do
+    if grep -Fxq "$(cat "$id")" ../foreign/archives; then exit 1; fi
+done
+test -n "$(find ../foreign -type d -name work -print -quit)"
+test -d ../foreign/wave-1/candidate
+
 # An explicit but wrong DONE and the transport faults never reach the confirm fork.
 for fault in stale forged quota wrongdir; do
     test "$(events "$fault")" = assign,assign,collect
@@ -198,7 +268,7 @@ done
 
 # Without a DONE line the author is confirmed once, no thread is spawned for it, and the
 # same patch goes to the mandatory review: two tasks, so two confirms and four spawns.
-silent=assign,assign,collect,confirm,review,collect,confirm,review,merge,accept
+silent=assign,assign,collect,confirm,review,retire,collect,confirm,review,retire,merge,accept
 run_case silent ReadyForIntegrator 0
 test "$(events silent)" = "$silent"
 test "$(ls ../silent/*.path | wc -l)" = 4
@@ -240,5 +310,5 @@ for count in 0 26; do
 done
 cycle 25 > result
 grep -Fxq $'next\tReadyForIntegrator' result
-test "$(wc -l < trace)" = 454
+test "$(wc -l < trace)" = 604
 echo 'PASS capacity and invalid counts'

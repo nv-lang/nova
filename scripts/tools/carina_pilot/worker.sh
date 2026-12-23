@@ -180,6 +180,13 @@ review)
     cp "$dir/change.patch" "$task/approved.patch"
     printf '%s  task-%s/approved.patch\n' "$digest" "$slot" >> "$batch/approved"
     ;;
+retire)
+    # Keep the verdict intact if bb or local storage is unavailable.
+    if ! bash "$(dirname "$0")/retire.sh" "$dir" 2>> "$dir/retire.log" |
+        tee -a "$root/progress" >&2; then
+        progress "Не удалось завершить уборку, проверьте $dir/retire.log"
+    fi
+    ;;
 merge)
     cd "$batch"
     sha256sum --check approved

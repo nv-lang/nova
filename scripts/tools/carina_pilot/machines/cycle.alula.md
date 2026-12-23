@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 2
+- revision: 3
 - alula_version: 0.34
 - language: en
 
@@ -20,6 +20,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | slot | int | 1 | — |
 | attempt | int | 1 | — |
 | wave | int | 1 | — |
+| cleanup | int | 0 | — |
 | status | int | 0 | — |
 | result_code | int | 2 | — |
 
@@ -65,6 +66,14 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | else | status = perform("review", slot, attempt, wave) | Reviewed |
 
 ### Reviewed — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 0 | cleanup = perform("retire", slot, attempt, wave) | Retired |
+| status == 10 | cleanup = perform("retire", slot, attempt, wave) | Retired |
+| else | | TransportFailure |
+
+### Retired — fork
 
 | Condition | Actions | To |
 |---|---|---|
