@@ -459,18 +459,39 @@ If GitHub cannot display a linked entry, search the
 [raw registry](https://raw.githubusercontent.com/nv-lang/nova/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md)
 by number.
 
-### Shared test process crash (2622) — blocks the tag
+### Handler value written past its object (2622) — fixed
 
 [2622](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3102)
-is a rare SIGSEGV in the shared Linux test process, observed in about
-0.1–0.5 percent of process runs. The site is deterministic across the
-observed crashes: runs have aborted on the same output byte. In one
-captured run the process aborted in `GC_clear_fl_marks` during a
-`NovaEffectSnapshot` allocation, and the collector's list held a fiber
-stack address. The cause is not established. The
-single-test and GC-stress reductions did not reproduce it. **This defect
-blocks the oracle-v0.1.19 tag.** The release stops before tagging until it
-is resolved.
+was a rare SIGSEGV in the shared Linux test process, observed in about
+0.1–0.5 percent of process runs, and the same defect was present in
+0.1.18. The cause is a code generator defect, not a race and not the
+garbage collector. A `with` block whose handler is a function value, as
+in `ro h = fn(e int) -> never { … }` followed by `with Fail[int] = h { … }`,
+installed the 16-byte closure object as if it were the 48-byte handler
+table. The link fields were written through it on every installation of
+such a handler, and two of them landed in the next heap object. When the
+handler was invoked, a word of the closure was called as code. The crash
+was rare only because it needs a particular heap neighbour. Three
+fixtures of the corpus carry the form; a search of `std`, `examples`,
+`nova_tests` and `novac` by source pattern found no other site.
+
+A function value used as a handler now gets its own handler table whose
+operation forwards to the closure. `Effect[E]` values are unchanged.
+A new conformance test invokes such a handler: without the fix it
+crashes the merged test unit, with the fix the unit and the previously
+failing `exclusive_carrier_handler_pos` fixture pass. The fix was
+verified with a page watchpoint on a forensic build (3 hits in 12 000
+runs before, 0 in 18 000 after) and with 3 000 clean runs of the
+carrying test under the two-process recipe.
+
+What the fix does not cover: a handler value whose function type was
+erased to `void*` is neither adapted nor rejected, `interrupt` inside a
+precomputed closure passes the checker and fails in C, and a function
+value for an effect with several operations stops with a code generator
+message instead of a diagnostic. The specification says that only an
+`Effect[E]` value is used as is, while the compiler and a positive
+fixture accept the function value; which of the two is the norm is an
+open decision. The defect no longer blocks the tag.
 
 ### Reported and not reproduced (2635)
 
