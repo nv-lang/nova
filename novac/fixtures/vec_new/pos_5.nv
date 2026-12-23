@@ -1,0 +1,28 @@
+module vec_new.pos_5
+
+// `[]T.new(cap: n)` -- the vector constructor WITH a named capacity
+// (registry 221.1 #1457, rest). Until M40 the checker refused it by name. The
+// capacity is NOT an element: the vector is built empty (length 0), and the
+// capacity expression is evaluated EXACTLY ONCE -- observed through a `mut`
+// parameter that the callee increments, so a second evaluation would print 2.
+// Then the vector is pushed to, counted, indexed and walked. The name `cap`
+// is keyword-only (D102): `new(5)` stays refused (neg_2.nv).
+
+fn bump(mut c int) -> int {
+    c += 1
+    c
+}
+
+fn main() {
+    mut calls = 0
+    mut xs = []int.new(cap: bump(calls))
+    println(calls)
+    println(xs.len())
+    xs.push(4)
+    xs.push(5)
+    println(xs.len())
+    println(xs[1])
+    for x in xs {
+        println(x)
+    }
+}

@@ -1,0 +1,22 @@
+module vec_new.pos_6
+
+// `[]T.new(cap: n)` where T is ITSELF a `Vec` instance (registry 221.1
+// #1457, rest): `[]Vec[u8].new(cap: 2)`. The shell novac links into carries only
+// the static constructor of the byte-vector instance, so this file demands
+// nothing of the value: no `push`, no `len`, no index. What IS observed is
+// the capacity expression -- evaluated EXACTLY ONCE, through a `mut` parameter
+// the callee increments -- and the control: the EMPTY constructor of the same
+// instance evaluates nothing and leaves the counter untouched.
+
+fn bump(mut c int) -> int {
+    c += 1
+    c
+}
+
+fn main() {
+    mut calls = 0
+    mut rows = []Vec[u8].new(cap: bump(calls))
+    println(calls)
+    mut none = []Vec[u8].new()
+    println(calls)
+}

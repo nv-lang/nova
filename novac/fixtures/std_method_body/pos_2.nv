@@ -1,0 +1,11 @@
+module std_method_body.pos_2
+
+// A named integer capacity in a handed method must leave the vector usable
+// by the following cast and unsafe read. See neg_2 for a poisoned binding.
+fn lower(s str) -> str => s.cascade_probe()
+
+fn main() {
+    ro n = 1
+    println(n)
+    println(lower("MiXeD"))
+}

@@ -1,0 +1,16 @@
+module std.fixture_handed
+
+export fn str @cascade_probe() -> str {
+    ro n = @byte_len()
+    mut out []u8 = []u8.new(cap: n)
+    out.append(@bytes())
+    for i in 0..n {
+        ro b = out[i] as int
+        if b >= 65 && b <= 90 { out[i] = (b + 32) as u8 }
+    }
+    if n > 0 {
+        ro first = unsafe { out.ptr().read_at(0) }
+        if first == 0 { return "" }
+    }
+    @
+}

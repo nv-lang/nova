@@ -141,12 +141,28 @@ export fn literal_head_name(kids []Node) -> Option[str] {
 }
 
 /// The CONSTRUCTOR name a typed literal was written with (`of`), or `None`.
+///
+/// The head may stand instantiated (`[]Box[int].new(cap: n)`): ONE Generics node
+/// sits in slot 2 and the dot moves to slot 3. Only the two shapes are read --
+/// the dot is at slot 2 or at slot 3, never searched for.
 export fn literal_ctor_name(kids []Node) -> Option[str] {
-    if kids.len() < 4 { return None }
-    if kids[3].kind_of() != NodeKind.LeafNode || leaf_kind(kids[3]) != TokenKind.Ident { return None }
-    Some(leaf_text(kids[3]))
+    if kids.len() < 2 { return None }
+    if kids[1].kind_of() != NodeKind.LeafNode || leaf_kind(kids[1]) != TokenKind.Ident { return None }
+    if kids.len() > 2 && kids[2].kind_of() == NodeKind.Generics {
+        return ctor_after_dot(kids, 3)
+    }
+    ctor_after_dot(kids, 2)
 }
 
+/// The identifier standing after the dot at `at`, or `None` when the child at
+/// `at` is not a dot or no name follows it (check names the shape).
+fn ctor_after_dot(kids []Node, at int) -> Option[str] {
+    if kids.len() <= at + 1 { return None }
+    if kids[at].kind_of() != NodeKind.LeafNode || leaf_kind(kids[at]) != TokenKind.Dot { return None }
+    ro name = kids[at + 1]
+    if name.kind_of() != NodeKind.LeafNode || leaf_kind(name) != TokenKind.Ident { return None }
+    Some(leaf_text(name))
+}
 
 /// How many ARGUMENTS a call writes, counting from child `from`.
 ///

@@ -119,8 +119,8 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
     }
     // ELEMENT TYPE: the written one for `[]T.of`, the first element's for `[..]`.
     mut elem_t = no_ty()
-    if Some(hn) = literal_head_name(kids) {
-        elem_t = @ctx.ty_of_name(hn) ?? no_ty()
+    if literal_head_name(kids).is_some() {
+        elem_t = @literal_elem_written(kids)
         if !is_ty(elem_t) {
             @report_first_leaf_of(kids, UNKNOWN_ELEM_MSG)
             return no_ty()
@@ -291,25 +291,23 @@ fn no_shell_vec_msg(ty str) -> str =>
 /// builds `[]T.new()` as `Vec[T].new(cap: 0)`, an empty vector, with no run-time
 /// question at all.
 ///
-/// Two refusals, each named: an argument (`new(cap)` -- a capacity, or the
-/// unsafe raw-parts overloads -- the emitter's capacity is the literal's
-/// element count, so a written one has nowhere to go yet), and an element type
-/// the shell carries no constructor for. Only the CONSTRUCTOR is asked of the
-/// shell: nothing here pushes, and every later `push`/`len`/`for` on the value
-/// asks the shell for its own method at its own call site.
+/// `new` takes no argument, or exactly one -- the capacity `cap: n`, an
+/// integer (D38: `[]T.new(cap: n)`). Any other argument list is the one
+/// refusal: a positional argument, the unsafe raw-parts overloads, an unknown
+/// name, a second argument, a capacity of another type.
+/// Only the CONSTRUCTOR is asked of the shell:
+/// nothing here pushes, and every later `push`/`len`/`for` on the value asks
+/// the shell for its own method at its own call site.
 fn Checker mut @type_empty_vec(kids []Node, elems []Node) -> TyId {
-    if elems.len() > 0 {
-        @report_first_leaf_of(kids, "outside the subset: `[]T.${EMPTY_CTOR}(...)` takes no arguments here -- a capacity (or the raw-parts form) is not compiled yet; write `[]T.${EMPTY_CTOR}()` (274.5 P3, registry 221.1 #1457)")
+    ro before = @out.len()
+    @type_new_capacity(kids, elems)
+    if @out.len() > before {
+        // SILENT-OK: refused by name above, or the capacity's own typing refused it.
         return no_ty()
     } else {
-        // The empty constructor: its element type is the written one.
+        // The empty constructor, with or without a capacity: its element type is the written one.
     }
-    mut elem_t = no_ty()
-    if Some(hn) = literal_head_name(kids) {
-        elem_t = @ctx.ty_of_name(hn) ?? no_ty()
-    } else {
-        // No written element name: refused just below.
-    }
+    ro elem_t = @literal_elem_written(kids)
     if !is_ty(elem_t) {
         @report_first_leaf_of(kids, UNKNOWN_ELEM_MSG)
         return no_ty()
@@ -332,3 +330,80 @@ fn Checker mut @type_empty_vec(kids []Node, elems []Node) -> TyId {
     vec_t
 }
 
+/// The capacity of `[]T.new(...)`: no argument, or exactly one `cap: n` whose
+/// value is an `int` -- the PARAMETER's own type, matched as a type, not as a
+/// family (a `u8` is not it) -- typed HERE with that expectation (the emitter
+/// computes it once, into a local of the recorded type). Every other argument list is
+/// the one refusal `new` always raised -- the emitter's capacity has nowhere
+/// else to go. Refused arguments are named; nothing is returned.
+fn Checker mut @type_new_capacity(kids []Node, elems []Node) -> () {
+    mut ok = elems.len() == 0
+    if elems.len() == 1 {
+        ro a = elems[0]
+        ok = a.kind_of() == NodeKind.NamedArg && arg_name_of(a) == NEW_CAPACITY_ARG
+    } else {
+        // No argument, or more than one: judged by `ok` alone.
+    }
+    if !ok {
+        @report_first_leaf_of(kids, NEW_ARGS_MSG)
+        return
+    } else if elems.len() == 0 {
+        // No capacity: the emitter's own zero.
+        return
+    } else {
+        // One named capacity: its value is judged below.
+    }
+    ro v = arg_expr_of(elems[0])
+    ro before = @out.len()
+    @type_arg_expecting(v, @ctx.prims.int_id)
+    if @out.len() > before {
+        // SILENT-OK: the capacity's own typing refused it.
+        return
+    } else {
+        // Typed without a refusal: its type is judged below.
+    }
+    ro want = @ctx.prims.int_id
+    ro t = @concrete(@tail_type_of(v, TypeRead.Tail))
+    if !is_ty(t) || t != want {
+        @report_first_leaf_of(kids, NEW_ARGS_MSG)
+    } else {
+        // An integer capacity, recorded with its type.
+    }
+}
+
+/// The name of `new`'s capacity argument (D38 keyword-only, D102).
+const NEW_CAPACITY_ARG = "cap"
+
+/// What `[]T.new(...)` takes here: nothing, or the one named integer capacity.
+const NEW_ARGS_MSG = "outside the subset: `[]T.new(...)` takes either no arguments or exactly one `cap: n` with an `int` value here -- a positional capacity, a capacity of another type (or the raw-parts form) is not compiled yet (274.5 P3, registry 221.1 #1457)"
+
+/// The WRITTEN element type of a typed literal -- `[]int.of(1)`, `[]Box[int].new()`,
+/// `[]ChanCell[T].new(cap: n)` -- or `no_ty()` when the head names no type
+/// novac knows, or for the bracket form.
+///
+/// One door for `.new` and `.of`, and the one reference door of the tree
+/// (`ty_of_type_ref`) for the head: with or without type arguments, and with
+/// the instance's type parameters read as their substitutions -- `T` under
+/// `T = int` is `int`, so `[]ChanCell[T]` is `[]ChanCell[int]` there.
+fn Checker mut @literal_elem_written(kids []Node) -> TyId {
+    if literal_head_name(kids).is_none() {
+        // The bracket form: its element type comes from its elements, elsewhere.
+        return no_ty()
+    }
+    mut tps = []str.new()
+    if raw_row(@inst_row) >= 0 {
+        tps.append(@row_type_params(@inst_row))
+    } else {
+        // Not an instance: no type parameter of an enclosing declaration is in scope.
+    }
+    // ONLY the name and its optional type arguments reach the door: with the
+    // dot and the constructor after it, the door read `int.new` as a
+    // qualified path's second segment and answered no type.
+    mut head = []Node.of(kids[1])
+    if kids.len() > 2 && kids[2].kind_of() == NodeKind.Generics {
+        head.push(kids[2])
+    } else {
+        // No type arguments written: the bare name is the head.
+    }
+    ty_of_type_ref(head, 0, @self_ty, tps, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+}

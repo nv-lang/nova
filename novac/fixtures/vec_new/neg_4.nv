@@ -1,0 +1,12 @@
+module vec_new.neg_4
+
+// `[]T.new(cap: 1, cap: 2)` -- the capacity TWICE (registry 221.1 #1457,
+// M40). Each argument alone is the legal form (pos_5.nv); together they are
+// not "exactly one `cap: n`", and the emitter has one slot for the capacity,
+// so the list is refused as a whole -- by the one text, at its first leaf.
+
+// NOVAC_EXPECT takes either no arguments or exactly one
+
+fn main() {
+    ro xs = []int.new(cap: 1, cap: 2)
+}

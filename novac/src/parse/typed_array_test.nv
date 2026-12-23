@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: shape tests of the typed array literal's INSTANTIATED head
+//   (`[]Box[int].new(cap: n)`, M40): one Generics node between the element
+//   type and the dot, the named argument kept as an argument, and the statement
+//   boundary after `[]` intact (D49).
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// novac/src/parse/typed_array_test.nv -- `[]T[U].name(args)`.
+
+module novac.parse
+
+import ../lex.{lex}
+import ../tree.{Node, NodeKind, tree_reserialize}
+
+/// How many DIRECT children of `kind` the LAST array literal in the tree
+/// holds; -1 when the tree holds no array literal.
+fn last_lit_children(n Node, kind NodeKind) -> int {
+    mut w = 0 - 1
+    if n.kind_of() == NodeKind.ArrayLit {
+        w = 0
+        match n {
+            Branch { children, .. } => {
+                for c in children {
+                    if c.kind_of() == kind { w += 1 }
+                }
+            }
+            Leaf(_) => {}
+        }
+    }
+    match n {
+        Branch { children, .. } => {
+            for c in children {
+                ro inner = last_lit_children(c, kind)
+                if inner >= 0 { w = inner }
+            }
+        }
+        Leaf(_) => {}
+    }
+    w
+}
+
+test "shape: an instantiated head carries ONE Generics node and the named argument stays an argument" {
+    // Nested brackets and commas: the whole run is one Generics child, and
+    // it is NOT an element of the literal. Reserialization is lossless.
+    for call in []str.of(
+        "ro v = []Box[int].new(cap: n)",
+        "ro v = []Box[Vec[int]].new(cap: n)",
+        "ro v = []Box[int].of(7, 8)",
+    ) {
+        ro src = "fn f(n int) {\n    ${call}\n    1\n}\n"
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src)
+        assert(last_lit_children(f, NodeKind.Generics) == 1)
+    }
+    for call in []str.of("[]Box[int].new(cap: n)", "[]int.new(cap: n)", "[]Box[int].of(7, 8)") {
+        ro src = "fn f(n int) {\n    ro v = ${call}\n    1\n}\n"
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src)
+        // `cap: n` is one NamedArg; `.of(..)` writes none.
+        ro named = if call.contains("new") { 1 } else { 0 }
+        assert(last_lit_children(f, NodeKind.NamedArg) == named)
+    }
+}
+
+test "shape: a bracket run without a dot after it leaves the bare `[]` alone" {
+    // Only a `.` standing after the bracket run makes a head. An index of the
+    // next statement, a name without a call, EOF and a `[]` on its own line
+    // leave the literal with brackets only and eat nothing.
+    for sep in []str.of("\n", "\n\n", ";") {
+        ro src = "fn main() {\n    mut v []int = []${sep}    v[0] = 7\n    println(1)\n}\n"
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src)
+        assert(last_lit_children(f, NodeKind.Generics) == 0)
+    }
+    ro eof = "fn f() {\n    mut v = []"
+    assert(tree_reserialize(parse(lex(eof))) == eof)
+    ro line = "fn f() {\n    mut v []int = []\n    Box[int].new()\n}\n"
+    ro f = parse(lex(line))
+    assert(tree_reserialize(f) == line)
+    assert(last_lit_children(f, NodeKind.Generics) == 0)
+    ro index = "fn f(v Box[int]) {\n    g([]v[0])\n}\n"
+    assert(tree_reserialize(parse(lex(index))) == index)
+}

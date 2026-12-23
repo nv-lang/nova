@@ -1,0 +1,13 @@
+module vec_new.neg_3
+
+// `[]T.new(capacity: 3)` -- the capacity under ANOTHER NAME (registry 221.1
+// #1457, M40). `new`'s one argument is keyword-only (D102, D38) and its name
+// is `cap`; any other name is not a capacity, and the oracle's taking of this
+// form is its own open defect. The same refusal as the positional form
+// (neg_2.nv): `new` takes either no arguments or exactly one `cap: n`.
+
+// NOVAC_EXPECT takes either no arguments or exactly one
+
+fn main() {
+    ro xs = []int.new(capacity: 3)
+}

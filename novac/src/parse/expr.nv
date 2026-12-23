@@ -802,8 +802,24 @@ fn Cursor mut @atom() -> Node {
         // `v.push(7)` -- for the head of `[]v.push(7)`, and check then refused
         // the `push` as "not the literal form" (registry 2140). The same
         // question the index form below asks of `[` (registry #1232).
-        if @peek() == TokenKind.Ident && @peek_same_line() && @peek(skip: 1) == TokenKind.Dot {
+        // THE INSTANTIATED HEAD `[]Box[int].new(cap: n)` carries ONE Generics
+        // node between the element type and the dot. The bracket run is read
+        // without consuming (`after_bracket_run`): only a `.` standing after
+        // its closing bracket makes it a head -- `[]v[0] = 7` stays a bare `[]`
+        // and an index of its own, and nothing of the next statement is eaten.
+        ro plain = @peek() == TokenKind.Ident && @peek_same_line() && @peek(skip: 1) == TokenKind.Dot
+        ro inst = @peek() == TokenKind.Ident && @peek_same_line() &&
+            @peek(skip: 1) == TokenKind.LBracket && @peek_same_line(skip: 1) &&
+            @after_bracket_run() == TokenKind.Dot
+        if plain || inst {
             kids.push(@take()) // element type
+            if inst {
+                // The SAME flat node a type reference builds (`@generics`, as in
+                // `type_ref.nv`): the leaves are the type's own tokens.
+                kids.push(@generics())
+            } else {
+                // The plain head: no argument list was written, none is built.
+            }
             kids.push(@take()) // '.'
             @push_expected(kids, TokenKind.Ident) // the constructor's name -- check judges it
             if @peek() == TokenKind.LParen {

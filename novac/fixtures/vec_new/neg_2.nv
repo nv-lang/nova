@@ -1,12 +1,13 @@
 module vec_new.neg_2
 
-// `[]T.new(cap)` -- the constructor WITH an argument (registry 221.1 #1457).
-// The oracle takes it (`Vec[T].new(cap int = 0)`), novac takes only the empty
-// call: its emitter sizes a vector by the element count it builds, and a
-// written capacity has nowhere to go yet. Refused by name, not as "not the
-// literal form" and not as an empty literal.
+// `[]T.new(4)` -- the constructor with a POSITIONAL capacity (registry 221.1
+// #1457). Since M40 novac takes the named form `[]T.new(cap: n)` (pos_5.nv,
+// pos_6.nv); this file stays refused. The oracle takes `[]int.new(4)` through
+// the positional default `cap int = 0` of `Vec[T].new`, which D102 (keyword-only
+// `new` arguments) and D239 retire: the capacity is passed by name, and a
+// positional capacity is not the literal form and not an empty literal.
 
-// NOVAC_EXPECT takes no arguments here
+// NOVAC_EXPECT takes either no arguments or exactly one
 
 fn main() {
     ro xs = []int.new(4)

@@ -22,6 +22,7 @@ import ../sem.{ParamDef, FnRow, raw_row, decl_fn_row, decl_name_at, param_name_a
 import ../sem.{carrier_of, CNames}
 import ../sem.{CheckOut, branch_children, leaf_text, leaf_kind, is_expr_kind, expr_leaf_name, call_callee_text, c_type}
 import ../sem.{interp_slices, ctor_field_name}
+import ../sem.{arg_expr_of}
 import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
@@ -56,6 +57,12 @@ fn array_literal_items(e Node) -> Option[[]Node] {
 /// and the value is the same vector). Both names are the shell's -- INTEROP,
 /// and check has already asked the surface whether it carries them, so nothing
 /// printed here can be missing at link time.
+/// `[]T.new(cap: n)` (M40) is the same door with ONE difference: the named
+/// argument is the capacity, the constructor is called ONCE with the length
+/// zero and that value, and no element is pushed. The capacity expression is
+/// read as any argument is -- from the local the lowering laid down when it
+/// did, from the tree otherwise -- and ONLY inside the constructor's argument
+/// list, so it runs exactly once.
 fn Emitter mut @emit_array_lit(elems []Node, vtype TyId) -> str {
     ro tmp = "_novac_tmp_t${@fresh_uniq()}"
     // CAPACITY IS EXACT (owner, 2026-08-27): the literal knows its element
@@ -83,7 +90,28 @@ fn Emitter mut @emit_array_lit(elems []Node, vtype TyId) -> str {
         @emit_expr(inner)
         @body.append(";\n")
     }
-    @body.append("    ${c_type(@ctx, vtype)} ${tmp} = ${vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))}(${fixed});\n")
+    // The common prefix of both constructor calls.
+    ro prefix = "    ${c_type(@ctx, vtype)} ${tmp} = ${vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))}("
+    ro has_cap = elems.len() == 1 && elems[0].kind_of() == NodeKind.NamedArg
+    if !has_cap {
+        @body.append("${prefix}${fixed});\n")
+    } else {
+        // The capacity's constructions are laid down before the line that
+        // reads it, as an argument's are.
+        ro cap_expr = arg_expr_of(elems[0])
+        @hoist_array_lits(cap_expr)
+        @body.append(prefix)
+        ro hl = @lo.ir.local_of_node(cap_expr.id_of())
+        if hl != no_local() {
+            @body.append(@lo.ir.decl_of(hl).name)
+        } else {
+            @emit_expr(cap_expr)
+        }
+        // The length is zero: the named argument is the capacity, and the
+        // push loop below must not read it as an element.
+        @body.append(");\n")
+        return tmp
+    }
     mut k = 0
     for e in elems {
         if e.kind_of() == NodeKind.ArraySpread {

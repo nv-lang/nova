@@ -1,9 +1,10 @@
 module std_method_body.neg_2
 
 // The local handed std method is absent from the shell. Its body seeds one
-// refused capacity argument; the dependent cast and unsafe read must add
-// no diagnostics after the vector binding is poisoned.
-// NOVAC_EXPECT takes no arguments here
+// refused capacity argument (the NAME is right, the VALUE is not an `int` --
+// the legal `cap: n` is pos_5 of `vec_new`); the dependent cast and unsafe
+// read must add no diagnostics after the vector binding is poisoned.
+// NOVAC_EXPECT takes either no arguments or exactly one
 fn lower(s str) -> str => s.cascade_probe()
 
 fn main() {
