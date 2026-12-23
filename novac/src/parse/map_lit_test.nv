@@ -364,3 +364,47 @@ test "map literal: input ending inside the literal is refused, not accepted in s
         assert(map_pairs(lits[0]) < 1, "${tail} reads as no map")
     }
 }
+
+test "map literal: several spreads in a row before and after a pair stay separate direct children" {
+    // L103. A spread decides nothing: it is neither a pair nor a plain element,
+    // so the body stays undecided until an expression meets a colon or a comma.
+    // Several spreads in a row keep ONE ArraySpread node each, in the written
+    // order, around the pair(s); every comma is a leaf of its own. The tag line
+    // is compared whole, so a spread that swallows its neighbour or the comma
+    // after it, a spread read as a plain element (the pair then loses its
+    // colon or plants an Err), a spread dropped or moved, and a wrapper around
+    // a pair all redden it. A literal with spreads and pairs is NOT a refusal.
+    ro srcs = []str.of(
+        "[...xs, ...ys, 1: 2, ...zs, ...ws]",
+        "[...xs, ...ys, ...zs, 1: 2, 3: 4, ...ws, ...qs, ...rs]",
+        "[...xs, 1: 2, ...ys, ...zs, 3: 4, ...ws]",
+        "[...xs, ...ys, 1: 2, ...zs, ...ws,]",
+        "[...xs, ...ys, 1: 2, ...zs]",
+    )
+    ro lines = []str.of(
+        "[ [ SPREAD , SPREAD , E : E , SPREAD , SPREAD ] ]",
+        "[ [ SPREAD , SPREAD , SPREAD , E : E , E : E , SPREAD , SPREAD , SPREAD ] ]",
+        "[ [ SPREAD , E : E , SPREAD , SPREAD , E : E , SPREAD ] ]",
+        "[ [ SPREAD , SPREAD , E : E , SPREAD , SPREAD , ] ]",
+        "[ [ SPREAD , SPREAD , E : E , SPREAD ] ]",
+    )
+    ro spreads = []int.of(4, 6, 4, 4, 3)
+    ro colons = []int.of(1, 2, 2, 1, 1)
+    for i in []int.of(0, 1, 2, 3, 4) {
+        ro src = srcs[i]
+        // map_lit_of: the tree round-trips, holds no Err, holds ONE literal.
+        ro lit = map_lit_of(src)
+        assert(map_tags(lit) == lines[i], "${src}: ${map_tags(lit)}")
+        assert(map_count(lit, NodeKind.ArraySpread) == spreads[i], "${src}: one node per written spread")
+        assert(map_count(lit, NodeKind.ArrayLit) == 1, "${src}: no nested literal, no wrapper of the same kind")
+        assert(map_count(lit, NodeKind.Name) == spreads[i], "${src}: every spread holds its own name and no other")
+        assert(map_count(lit, NodeKind.Err) == 0, "${src}: a spread beside a pair is no refusal")
+        // The colons are leaves of the literal itself, one per pair -- not
+        // inside a spread, not inside a key or a value.
+        mut seen = 0
+        for c in branch_children_of(lit) {
+            if map_tag(c) == ":" { seen += 1 }
+        }
+        assert(seen == colons[i], "${src}: colon leaves, got ${seen}")
+    }
+}
