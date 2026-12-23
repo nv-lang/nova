@@ -327,3 +327,41 @@ cycle 25 > result
 grep -Fxq $'next\tReadyForIntegrator' result
 test "$(wc -l < trace)" = 604
 echo 'PASS capacity and invalid counts'
+
+# A managed cycle must verify its frozen revision before changing the ledger
+# or issuing the first command. All worker activity stays in the bb double.
+mkdir "$sandbox/managed"
+echo thr_testparent > "$sandbox/managed/focus.owner"
+echo L001 > "$sandbox/plan/focus"
+echo L002 > "$sandbox/thr_testparent.focus"
+git rev-parse HEAD > "$sandbox/managed/base"
+run_managed() {
+    CASE=happy bash "$here/run-cycle.sh" "$pilot" "$sandbox/plan" "$sandbox/managed/$1" > "$sandbox/$1.log" 2>&1
+}
+echo 'stale-revision' > "$sandbox/managed/base"
+rc=0
+run_managed stale-base || rc=$?
+test "$rc" = 2
+grep -Fxq $'next\tRevisionMismatch' "$sandbox/managed/stale-base/decision"
+test ! -e "$sandbox/managed/stale-base/events"
+test ! -e "$sandbox/managed/focus.key"
+grep -Fxq L002 "$sandbox/thr_testparent.focus"
+git rev-parse HEAD > "$sandbox/managed/base"
+run_managed aligned
+grep -Fxq $'next\tReadyForIntegrator' "$sandbox/managed/aligned/decision"
+grep -Fxq L001 "$sandbox/thr_testparent.focus"
+grep -Fxq L001 "$sandbox/managed/focus.key"
+test "$(head -1 "$sandbox/managed/aligned/events" | cut -f1)" = pin
+test "$(grep -c '^pin' "$sandbox/managed/aligned/events")" = 1
+echo 'PASS frozen revision before focus and assignment'
+# A retry wave reuses the already pinned focus. Invert only the revision
+# comparison and prove that the same mismatch now reaches the local double.
+: > trace
+"$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" 1 same same "$sandbox/load" > result
+test "$(grep -c '^pin ' trace)" = 1
+grep -Fxq 'accept 0 0 2' trace
+sed 's/^| expected != actual |/| expected == actual |/' "$here/machines/cycle.alula.md" > inverted
+: > trace
+"$pilot" --cycle inverted "$here/registry/cycle.md" 1 before after "$sandbox/load" > result
+grep -Fxq 'assign 1 1 1' trace
+echo 'PASS one pin across waves and revision comparison mutation'

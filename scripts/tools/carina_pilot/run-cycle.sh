@@ -9,11 +9,13 @@ export PILOT_BIN=$(realpath "$pilot")
 plan=${2:?trusted plan directory}
 root=${3:?new absolute directory in session scratch}
 export PILOT_REPO=$(git rev-parse --show-toplevel)
-export PILOT_BASE=$(git rev-parse --verify HEAD)
+PILOT_BASE=$(git rev-parse --verify HEAD)
+export PILOT_BASE
 export PILOT_ROOT=$root
 : "${PILOT_PROJECT:?bb project id required}"
 [[ $root == /* && -x $plan/accept && -x $pilot ]]
 batch=$(dirname "$root")
+revisions=()
 if [[ -f $batch/focus.owner ]]; then
     owner=$(<"$batch/focus.owner")
     [[ $owner =~ ^thr_[a-z0-9]+$ && -s $plan/focus ]] || exit 2
@@ -74,18 +76,15 @@ if [[ -s $root/plan/overview ]]; then
     } | tee -a "$root/progress" >&2
 fi
 if [[ -f $batch/focus.owner ]]; then
-    printf '%s\n' "$key" > "$batch/focus.key"
-    cp "$batch/focus.key" "$root/plan/focus"
-    ledger=$(dirname "$batch")/$owner.focus
-    tmp=$(mktemp "$ledger.XXXXXXXX")
-    cp "$batch/focus.key" "$tmp"
-    mv -T "$tmp" "$ledger"
+    revisions=("$(cat "$batch/base")" "$PILOT_BASE")
+    printf '%s\n' "$key" > "$root/plan/focus"
+    export PILOT_LEDGER="$(dirname "$batch")/$owner.focus"
     echo "Целевой пример $key — $focus_path" | tee -a "$root/progress" >&2
 fi
 # Parse the exit together with the long-running pipeline. The working tree
 # may change during review, so Bash must not read the file again afterwards.
 {
-    "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "$here/worker.sh" |
+    "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "${revisions[@]}" "$here/worker.sh" |
         tee "$root/decision"
     exit 0
 }

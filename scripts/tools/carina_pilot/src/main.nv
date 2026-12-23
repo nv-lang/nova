@@ -12,6 +12,13 @@ import alula.host.{Host, ReadEnv, ActEnv, new_host}
 import alula.host_impls.{new_id}
 import alula.engine.{Incoming, EventKind, StepEnvironment}
 
+fn input_text(env ReadEnv, argv []Value) -> Value {
+    if Text(key) = argv[0] {
+        if env.has("input/${key}") { return env.read("input/${key}") }
+    }
+    Text("")
+}
+
 fn read_count(env ReadEnv, argv []Value) -> Value => env.read("count")
 fn read_rows(env ReadEnv, argv []Value) -> Value => env.read("rows")
 
@@ -168,11 +175,11 @@ fn main() Os Fs Io -> () {
     ro series = a.len() > 1 && a[1] == "--supervise"
     ro review = a.len() > 1 && a[1] == "--review"
     ro storage = a.len() > 1 && a[1] == "--storage"
-    ro width = if storage { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
+    ro width = if storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
     if a.len() != width && (storage || cycle || review || a.len() != width + 1) {
         println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
-        println("Usage: pilot --cycle MACHINE REGISTRY COUNT RUNNER")
+        println("Usage: pilot --cycle MACHINE REGISTRY COUNT [EXPECTED ACTUAL] RUNNER")
         println("Usage: pilot --supervise MACHINE REGISTRY FACTS [RUNNER]")
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
         exit_process(2)
@@ -205,6 +212,12 @@ fn main() Os Fs Io -> () {
             } else if review {
                 review_input(host, a[4], a[5])
             } else if cycle {
+                if width == 8 {
+                    validate(a[5] != "" && a[6] != "", "empty revision")
+                    host.world_put("input/expected", Text(a[5]))
+                    host.world_put("input/actual", Text(a[6]))
+                }
+                host.bind_volatile("input_text", input_text)
                 host.world_put("count", Int(count))
                 host.bind_volatile("task_count", read_count)
                 host.bind_acting("perform", invoke)

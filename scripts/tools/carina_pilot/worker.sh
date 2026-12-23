@@ -115,6 +115,13 @@ TEXT
 }
 
 case "$stage" in
+pin)
+    ledger=${PILOT_LEDGER:?}
+    cp "$plan/focus" "$root/../focus.key"
+    tmp=$(mktemp "$ledger.XXXXXXXX")
+    cp "$plan/focus" "$tmp"
+    mv -T "$tmp" "$ledger"
+    ;;
 assign|revise)
     mkdir -p "$dir"
     checkout "$dir/work"

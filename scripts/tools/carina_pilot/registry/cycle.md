@@ -7,6 +7,7 @@ language: en
 ## Tools
 
 ```alula
+input_text(key str) volatile -> str
 task_count() volatile -> int
 perform(stage str, slot int, attempt int, wave int) acting -> int
 ```
@@ -15,5 +16,6 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | name | reads | writes |
 |---|---|---|
+| input_text | objects: immutable launch arguments | — |
 | task_count | objects: immutable work list | — |
 | perform | — | objects: isolated batch directory and worker threads |

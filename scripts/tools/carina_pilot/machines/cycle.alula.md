@@ -1,13 +1,14 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 3
+- revision: 4
 - alula_version: 0.35
 - language: en
 
 ## Tools
 
 ```
+input_text(key str) volatile -> str
 task_count() volatile -> int
 perform(stage str, slot int, attempt int, wave int) acting -> int
 ```
@@ -16,6 +17,9 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| expected | str | "" | — |
+| actual | str | "" | — |
+| notice | str | "" | — |
 | total | int | 0 | — |
 | slot | int | 1 | — |
 | attempt | int | 1 | — |
@@ -32,14 +36,23 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Actions | To |
 |---|---|
-| total = task_count() | Validate |
+| total = task_count()<br>expected = input_text("expected")<br>actual = input_text("actual") | Validate |
 
 ### Validate — fork
 
 | Condition | Actions | To |
 |---|---|---|
+| expected != actual | notice = "Pilot: база серии и рабочая ревизия различаются. Задания не выданы." | RevisionMismatch |
 | total < 1 | | InvalidPlan |
 | total > 25 | | InvalidPlan |
+| wave == 1 && actual != "" | status = perform("pin", slot, attempt, wave) | Pinned |
+| else | status = perform("assign", slot, attempt, wave) | FanOut |
+
+### Pinned — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 | | TransportFailure |
 | else | status = perform("assign", slot, attempt, wave) | FanOut |
 
 ### FanOut — fork
@@ -113,6 +126,8 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | wave >= 2 | result_code = 1 | BatchExhausted |
 | else | wave = wave + 1<br>slot = 1<br>attempt = 1 | Validate |
 
+### RevisionMismatch — end
+
 ### InvalidPlan — end
 
 ### TransportFailure — end
@@ -129,6 +144,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | end | when | response |
 |---|---|---|
+| RevisionMismatch | true | Response("RevisionMismatch") |
 | InvalidPlan | true | Response("InvalidPlan") |
 | TransportFailure | true | Response("TransportFailure") |
 | ReviewExhausted | true | Response("ReviewExhausted") |
