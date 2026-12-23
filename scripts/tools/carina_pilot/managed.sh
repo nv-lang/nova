@@ -93,6 +93,7 @@ while true; do
     read_operator
     project=$(jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))' <<<"$operator")
     missing_path=
+    decision=
     idle=0 failed=0 stop=0 ready=0 receipt=0 advanced=0 ancestor=0 covered=0
     case $state in
         idle) idle=1 ;;
@@ -107,7 +108,10 @@ while true; do
             bb thread output "$thread"
             reported=1
         fi
-        if [[ -f $root/run/decision ]] && grep -Fxq $'next\tReadyForIntegrator' "$root/run/decision"; then ready=1; fi
+        if [[ -s $root/run/decision ]]; then
+            decision=$(awk -F "\t" '$1=="next" {n++; v=$2; if(NF!=2) bad=1} END {if(n==1 && !bad && v~/^[A-Za-z]+$/) print v}' "$root/run/decision")
+            [[ -z $decision ]] || ready=1
+        fi
         if [[ -s $root/accepted ]]; then
             head=$(git rev-parse HEAD)
             base=$(<"$root/base")
@@ -120,6 +124,8 @@ while true; do
     for key in initial idle failed stop once observed ready receipt advanced ancestor covered; do
         printf '%s\t%s\n' "$key" "${!key}"
     done > "$session/facts"
+    [[ -z $decision ]] || printf "input/decision\t%s\n" "$decision" >> "$session/facts"
+    [[ -z $missing_path ]] || printf "input/missing\t%s\n" "$missing_path" >> "$session/facts"
     "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/series.md" \
         "$session/facts" "$here/series-action.sh" >"$session/result" || { if [[ -s $session/delivery.err ]]; then cat "$session/delivery.err" >&2; fi; cat "$session/result" >&2; echo "Pilot: см. $session" >&2; exit 1; }
     case $(awk -F '\t' '$1=="next" {print $2}' "$session/result") in
@@ -131,19 +137,8 @@ while true; do
             initial=0 observed=0 reported=0 ;;
         Wait)
             if ((reported == 1)); then
-                if [[ $ready == 0 ]]; then
-                    decision=$(awk -F "\t" '$1=="next" {print $2}' "$root/run/decision" 2>/dev/null || true)
-                    if [[ $decision == NoDelta ]]; then
-                        echo "Пауза. Исполнитель сдал отчёт без изменений. Отчёт сохранён в $root/run."
-                    else
-                        echo "Пауза. Итог партии — ${decision:-нет решения}. Подробности в $root/operator.log."
-                    fi
-                    echo "Партия не готова к приёмке. Новых заданий не выдаю."
-                elif [[ -n $missing_path ]]; then
-                    echo "Переход приостановлен. В коммитах нет файла кандидата $missing_path. Проверьте перенос тестов."
-                else
-                    echo "Жду подтверждения приёмки в $root/accepted и решения ReadyForIntegrator."
-                fi
+                awk -F "\t" 'NF==1' "$session/result"
+                echo "Каталог партии $root"
                 reported=2
             fi ;;
         Finish|Stop) rm -- "$pointer"; echo "Pilot завершён."; exit 0 ;;

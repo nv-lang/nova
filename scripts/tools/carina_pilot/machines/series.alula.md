@@ -1,13 +1,14 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 2
+- revision: 3
 - alula_version: 0.35
 - language: en
 
 ## Tools
 
 ```
+input_text(key str) volatile -> str
 measure(key str) volatile -> int
 dispatch(job str) acting
 ```
@@ -28,6 +29,9 @@ bit(n int) -> bool => n == 0 || n == 1
 | stop | int | -1 | — |
 | once | int | -1 | — |
 | observed | int | -1 | — |
+| decision | str | "" | — |
+| missing | str | "" | — |
+| notice | str | "" | — |
 | ready | int | -1 | — |
 | advanced | int | -1 | — |
 | ancestor | int | -1 | — |
@@ -42,7 +46,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt") | Lifecycle |
+| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt") | Lifecycle |
 
 ### Lifecycle — fork
 
@@ -61,11 +65,14 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Condition | Actions | To |
 |---|---|---|
-| ready == 0 | | Wait |
-| receipt == 0 | | Wait |
-| advanced == 0 | | Wait |
-| ancestor == 0 | | Wait |
-| covered == 0 | | Wait |
+| decision == "NoDelta" | notice = "Пауза. Исполнитель сдал отчёт без изменений. Новых заданий не выдаю." | Wait |
+| decision != "" && decision != "ReadyForIntegrator" | notice = concat("Пауза. Итог партии — ", decision) | Wait |
+| ready == 0 \|\| decision == "" | notice = "Пауза. Пока нет решения о готовности партии." | Wait |
+| missing != "" | notice = concat("Переход приостановлен. В коммитах нет файла кандидата ", missing) | Wait |
+| receipt == 0 | notice = "Жду подтверждения приёмки текущей ревизии." | Wait |
+| advanced == 0 | notice = "Пауза. После начала партии нет новых коммитов." | Wait |
+| ancestor == 0 | notice = "Пауза. Текущая ветка не содержит исходной ревизии партии." | Wait |
+| covered == 0 | notice = "Пауза. Перенос кандидата в ветку не подтверждён." | Wait |
 | else | | Next |
 
 ### Stop — end

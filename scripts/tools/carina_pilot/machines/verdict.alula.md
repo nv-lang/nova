@@ -1,16 +1,15 @@
 # Machine: CarinaVerdict
 
 - machine: CarinaVerdict
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
 ## Tools
 
 ```
-digest() volatile -> str
+input_text(key str) volatile -> str
 report_lines() volatile -> []str
-final_line() volatile -> str
 ```
 
 ## Data
@@ -19,7 +18,6 @@ final_line() volatile -> str
 |---|---|---|---|
 | hash | str | "" | — |
 | lines | []str | [] | — |
-| closing | str | "" | — |
 | result_code | int | 0 | — |
 
 ## States
@@ -30,14 +28,14 @@ final_line() volatile -> str
 
 | Actions | To |
 |---|---|
-| hash = digest()<br>lines = report_lines()<br>closing = final_line() | Decide |
+| hash = input_text("digest")<br>lines = report_lines() | Decide |
 
 ### Decide — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | length(lines.filter{\|line\| line == concat("REVISE ", hash)}) > 0 | | Revise |
-| closing == concat("APPROVE ", hash) | | Approve |
+| lines.fold("", \|prior, line\| line) == concat("APPROVE ", hash) | | Approve |
 | else | result_code = 2 | Block |
 
 ### Approve — end

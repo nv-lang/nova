@@ -19,6 +19,7 @@ keys=(initial idle failed stop once observed ready receipt advanced ancestor cov
 # write_facts SNAPSHOT OMITTED_KEY: the facts of a snapshot, one key left out.
 write_facts() {
     local i
+    printf "input/decision\tReadyForIntegrator\n"
     for i in "${!keys[@]}"; do
         if [[ ${keys[i]} == "$2" ]]; then continue; fi
         local value=1
@@ -97,6 +98,20 @@ for proof in receipt advanced ancestor covered ready; do
     check "$(write_facts 226 '' | sed "/^$proof[[:space:]]/s/1$/0/")" "$out/runner" Wait 0
 done
 echo 'PASS each independent acceptance fact is required'
+for verdict in NoDelta TransportFailure BatchExhausted Unknown; do
+    check "$(write_facts 226 "" | sed "s/ReadyForIntegrator/$verdict/")" "$out/runner" Wait 0
+done
+check "$(write_facts 226 "" | grep -v input/decision)" "$out/runner" Wait 0
+check "$(write_facts 226 "")\ninput/decision\tNoDelta" "$out/runner" "" 2
+check "$(write_facts 226 "")\ninput/missing\tnew.nv" "$out/runner" Wait 0
+grep -q "new.nv" stdout || fail "missing path"
+echo "PASS blocked outcomes, missing and contradictory evidence"
+# A broken outcome guard would release a rejected cycle despite the receipt.
+cp machine exact
+sed -i '/^| decision != ""/d' machine
+check "$(write_facts 226 "" | sed 's/ReadyForIntegrator/TransportFailure/')" "$out/runner" Next 0
+mv exact machine
+echo "PASS mutation removing the outcome guard"
 touch fail
 for bits in 3 226; do
     write_facts "$bits" '' > facts

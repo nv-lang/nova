@@ -138,6 +138,11 @@ fn collect_samples(mut host Host, facts []str) Os Io -> () {
         if row == "" { continue }
         ro pair = row.split("\t").collect()
         validate(pair.len() == 2, "fact width")
+        if pair[0].starts_with("input/") {
+            if Text(_) = host.world_get(pair[0]) { validate(false, "duplicate ${pair[0]}") }
+            host.world_put(pair[0], Text(pair[1]))
+            continue
+        }
         validate(!["size", "ice", "current", "original", "d78", "losses"].contains(pair[0]), "reserved ${pair[0]}")
         ro key = "fact/${pair[0]}"
         if Int(prior) = host.world_get(key) { validate(false, "duplicate ${pair[0]}") }
@@ -147,25 +152,17 @@ fn collect_samples(mut host Host, facts []str) Os Io -> () {
     }
 }
 
-fn read_digest(env ReadEnv, argv []Value) -> Value => env.read("digest")
-fn closing(env ReadEnv, argv []Value) -> Value => env.read("closing")
-
 fn review_input(mut host Host, path str, hash str) Fs Os Io -> () {
     validate(hash.byte_len() == 64, "digest length")
     for ch in hash { validate("0123456789abcdef".contains(ch), "digest alphabet") }
     ro body = source(path)
     ro end = body.byte_len() - (if body.ends_with("\n") { 1 } else { 0 })
     mut rows = []Value.new()
-    mut last = ""
     for line in body[0..end].split("\n") {
         rows.push(Text(line))
-        last = line
     }
     host.world_put("rows", List(rows))
-    host.world_put("digest", Text(hash))
-    host.world_put("closing", Text(last))
-    host.bind_volatile("digest", read_digest)
-    host.bind_volatile("final_line", closing)
+    host.world_put("input/digest", Text(hash))
     host.bind_volatile("report_lines", read_rows)
 }
 
@@ -204,6 +201,9 @@ fn main() Os Fs Io -> () {
         Ok(machine) => {
             mut host = new_host()
             host.bind_volatile("new_id", new_id)
+            for tool in registry.tools {
+                if tool.name == "input_text" { host.bind_volatile(tool.name, input_text) }
+            }
             if runner != "" { host.world_put("runner", Text(runner)) }
             if storage {
                 storage_input(host, a)
@@ -217,7 +217,6 @@ fn main() Os Fs Io -> () {
                     host.world_put("input/expected", Text(a[5]))
                     host.world_put("input/actual", Text(a[6]))
                 }
-                host.bind_volatile("input_text", input_text)
                 host.world_put("count", Int(count))
                 host.bind_volatile("task_count", read_count)
                 host.bind_acting("perform", invoke)

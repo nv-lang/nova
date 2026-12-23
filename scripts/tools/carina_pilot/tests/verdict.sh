@@ -27,6 +27,10 @@ done
 for bad in stale "${digest:0:63}" "${digest}x" "A${digest:1}"; do
     check "APPROVE $bad" "$bad" 2 ''
 done
+cp machine exact
+sed -i "s/|prior, line\\\\| line/|prior, line\\\\| prior/" machine
+check "$approve" "$digest" 2 Block
+mv exact machine
 sed -i '/^| length(lines.filter/{N;s/\(.*\)\n\(.*\)/\2\n\1/;}' machine
 check "REVISE $digest\n$approve" "$digest" 0 Approve
 echo 'PASS review precedence, exact receipt and reversed-priority mutation'

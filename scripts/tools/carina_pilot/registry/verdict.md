@@ -7,15 +7,13 @@ language: en
 ## Tools
 
 ```alula
-digest() volatile -> str
+input_text(key str) volatile -> str
 report_lines() volatile -> []str
-final_line() volatile -> str
 ```
 
 ## Tool metadata
 
 | name | reads | writes |
 |---|---|---|
-| digest | objects: verified delta digest | — |
+| input_text | objects: verified delta digest | — |
 | report_lines | objects: immutable review | — |
-| final_line | objects: immutable review | — |

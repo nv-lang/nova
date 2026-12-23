@@ -7,6 +7,7 @@ language: en
 ## Tools
 
 ```alula
+input_text(key str) volatile -> str
 measure(key str) volatile -> int
 dispatch(job str) acting -> nothing
 ```
@@ -15,5 +16,6 @@ dispatch(job str) acting -> nothing
 
 | name | reads | writes |
 |---|---|---|
+| input_text | objects: immutable operator snapshot | — |
 | measure | objects: immutable operator snapshot | — |
 | dispatch | — | objects: one configured job |
