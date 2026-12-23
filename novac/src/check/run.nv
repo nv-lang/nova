@@ -341,8 +341,15 @@ fn duplicate_fn_message(name str) -> str =>
 /// are resolved from the body's module with its file's imports -- `helper()` in
 /// a method of `hp.geo` is `hp.geo`'s helper even when the unit compiling the
 /// instance (`hp`) declares one of its own.
+///
+/// THE THIRD RESULT (D446): `typed` is whether every check BEFORE the guard
+/// pass passed, that is, whether the body's calls may be walked for new
+/// instances. An unproved guard obligation refuses at the END, after all
+/// other checks, and never takes `typed` down: the walk needs the types the
+/// obligations read, and the refusal still reaches the verdict through the
+/// diagnostics. Lowering is gated on the diagnostics, not on `typed`.
 export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs []TyId,
-                         cap int, body_file Node, file_mod str) -> ([]Diagnostic, CheckOut)
+                         cap int, body_file Node, file_mod str) -> ([]Diagnostic, CheckOut, bool)
     requires cap > 0, "check: an instance channel needs the file's node capacity"
 {
     ro fd = ctx.fns.rows[raw_row(row)]
@@ -431,7 +438,6 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     if c.out.len() == 0 {
         c.consume_kinds = c.must_consume_kinds()
         c.type_fn(decl, node_among(file_exported_fns(body_file), decl))
-        c.finish_guard_uses()
         c.finish_blob_views(decl)
         // The consumption obligation of the instance's body (D133 step 1): the
         // file pass skipped the generic declaration, whose types exist only here.
@@ -461,7 +467,12 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     } else {
         // Keep the first refusal as the primary diagnostic.
     }
-    (c.out, c.chan)
+    // Fixed BEFORE the guard pass (D446): what the checks above decided.
+    ro typed = c.out.len() == 0
+    // Unconditional, refused body or not: every obligation still standing is
+    // reported, and a refusal here does not change `typed`.
+    c.finish_guard_uses()
+    (c.out, c.chan, typed)
 }
 
 /// `#impl` stands over a declaration ONCE (D186). Judged here and not in the

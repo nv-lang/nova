@@ -713,6 +713,9 @@ fn decl_of_row(tree Node, ctx Ctx, row FnRow) -> Option[Node] {
 /// own node capacity, its own file name for the contracts it prints. Its
 /// callees become known during typing. Repeat `Reach @grow` until the worklist
 /// stops growing: `Vec[Pt] @push` reaches `@reserve`, which reaches `@cap`.
+/// `Reach @grow` runs only for an instance whose `check_instance` third result
+/// is true: a body refused by any check before the guard pass is not walked
+/// (D446).
 fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
     decls []Node, file_out CheckOut) -> ([]Diagnostic, []Instantiation) {
     mut diags = []Diagnostic.new()
@@ -734,7 +737,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
             ro it = reach.instances()[k]
             match decl_of_row(tree, ctx, it.row) {
                 Some(decl) => {
-                    ro (idiags, ichan) = check_instance(decl, src, ctx, it.row, reach.subst_of(it), cap,
+                    ro (idiags, ichan, ityped) = check_instance(decl, src, ctx, it.row, reach.subst_of(it), cap,
                                                         tree, module_dotted(tree))
                     diags.append(idiags)
                     // What THIS instance calls is known under ITS substitution
@@ -745,10 +748,12 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     // walk saw the body once, under the abstract `T`, where no
                     // such instance exists; so the set grows here, from the
                     // concrete channel, through the door a handed body takes.
-                    if idiags.len() == 0 {
+                    // GATED ON `typed`, not on silence (D446): an unproved guard
+                    // obligation is reported and does not stop the walk.
+                    if ityped {
                         changed = reach.grow(decl, ctx, ichan) || changed
                     } else {
-                        // SILENT-OK: the body's refusals are the verdict; its callees are not walked.
+                        // SILENT-OK: the body was refused; its callees are not walked.
                     }
                     insts.push(Instantiation { decl, row: it.row, subst: reach.subst_of(it),
                                                ptypes: reach.ptypes_of(it), ret_id: it.ret_id, chan: ichan,
@@ -774,7 +779,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     ro hsrc = SourceText { text: htext }
                     ro hcap = raw_node(htree.id_of()) + 1
                     // The body's OWN file and module decide its names (#1521).
-                    ro (idiags, ichan) = check_instance(decl, hsrc, ctx, it.row, reach.subst_of(it), hcap,
+                    ro (idiags, ichan, ityped) = check_instance(decl, hsrc, ctx, it.row, reach.subst_of(it), hcap,
                                                         htree, module_dotted(tree))
                     // A refusal INSIDE a handed body is about the text the body
                     // was written in, not the unit's: its span is an offset into
@@ -786,10 +791,12 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                         diags.push(Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi, file: hname,
                                                 message: "in the instance of `${ctx.fns.rows[raw_row(it.row)].name}`: ${d.message}" })
                     }
-                    if idiags.len() == 0 {
+                    // GATED ON `typed`, not on silence (D446): an unproved guard
+                    // obligation is reported and does not stop the walk.
+                    if ityped {
                         changed = reach.grow(decl, ctx, ichan) || changed
                     } else {
-                        // SILENT-OK: the body's refusals are the verdict; its callees are not walked.
+                        // SILENT-OK: the body was refused; its callees are not walked.
                     }
                     insts.push(Instantiation { decl, row: it.row, subst: reach.subst_of(it),
                                                ptypes: reach.ptypes_of(it), ret_id: it.ret_id, chan: ichan,

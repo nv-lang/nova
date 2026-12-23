@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: a #guarded_by obligation that is NOT discharged does not stop the
+//   walk (D446): a handed generic body refused for a guarded read, and
+//   calling another handed generic body with a guarded read of its own, owes
+//   TWO refusals -- one per instance. The first refusal is about the caller's
+//   text; it says nothing about the callee, whose instance is concrete here.
+// Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+// Guarded by: check-novac-module-tests, check-novac-file-size.py.
+//
+// The integer `mu` is a placeholder for the lock's identity, never proof of a
+// lock -- the form of handed_fields_test.nv, the last D446 test.
+
+module novac.pipeline
+
+/// A handed module whose `Table` holds one guarded field, read by TWO handed
+/// generic bodies: `look`, and the `inner` that `look` calls.
+fn reach_decls() -> []str {
+    mut decls = std_decls()
+    decls.push("module std.demo\n\
+export type Table {\n ro mu int\n #guarded_by(mu) mut data int\n}\n\
+export fn inner[T](b Table, marker T) -> int => b.data\n\
+export fn look[T](b Table, marker T) -> int {\n ro first = b.data\n inner(b, marker) + first\n}\n")
+    decls
+}
+
+test "D446: a refused guarded read in an instance does not hide the one in the generic body it calls" {
+    // `T` follows the argument, so inside each body it is already concrete.
+    ro src = "module client\nimport std.demo.{Table, look}\nfn main() {\n\
+    ro b = Table { mu: 1, data: 2 }\n println(look(b, 1))\n}"
+    ro d = compile_with(src, parse_decls(reach_decls()), described_surface(reach_decls()))
+    // One refusal per instance -- the caller's does not retire the callee's.
+    assert(d.len() == 2, messages(d))
+    assert(messages(d).contains("in the instance of `look`"), messages(d))
+    assert(messages(d).contains("in the instance of `inner`"), messages(d))
+    mut refused = 0
+    for g in d {
+        assert(g.message.contains("E_PRIV_FIELD_READ"), messages(d))
+        assert(g.message.contains("needs a proven guard (#guarded_by, D446)"), messages(d))
+        if g.message.contains("in the instance of") {
+            refused += 1
+        }
+    }
+    assert(refused == 2, messages(d))
+}
+
+/// The same two bodies over a record WITHOUT a guard: nothing to prove.
+fn plain_decls() -> []str {
+    mut decls = std_decls()
+    decls.push("module std.plain\n\
+export type Row {\n ro mu int\n mut data int\n}\n\
+export fn inner[T](b Row, marker T) -> int => b.data\n\
+export fn look[T](b Row, marker T) -> int {\n ro first = b.data\n inner(b, marker) + first\n}\n")
+    decls
+}
+
+test "D446: the same nested generic call over an UNGUARDED record is clean" {
+    // CONTROL: the reach itself is legal; only the guard obligation refuses.
+    ro src = "module client\nimport std.plain.{Row, look}\nfn main() {\n\
+    ro b = Row { mu: 1, data: 2 }\n println(look(b, 1))\n}"
+    ro ok = compile_with(src, parse_decls(plain_decls()), described_surface(plain_decls()))
+    assert(ok.len() == 0, messages(ok))
+}

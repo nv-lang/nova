@@ -50,7 +50,9 @@ fn Checker mut @infer_handed_result(row FnRow) -> bool {
     }
     ro file = @ctx.handed.files[tree]
     @ctx.handed.visited[i] = true
-    ro (diags, _) = check_instance(decl, SourceText { text }, @ctx, row, []TyId.new(),
+    // Every refusal is judged here as before, an unproved guard obligation
+    // included; the walker's `typed` (D446) is not this door's.
+    ro (diags, _, _) = check_instance(decl, SourceText { text }, @ctx, row, []TyId.new(),
         raw_node(file.id_of()) + 1, file, @ctx.handed.caller_module)
     if diags.len() > 0 {
         // Discard any tentative result set before a later body error.

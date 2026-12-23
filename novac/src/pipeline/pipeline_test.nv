@@ -127,7 +127,7 @@ test "an instance types its body under the substitution, in its own channel (E2-
     ro ctx = context(tree, parse_decls(std_decls()), InteropTable.new())
     ro decl = generic_decl_of(tree, "twice")
     ro row = decl_fn_row(decl, ctx) ?? ice("test: `twice` owns no row")
-    ro (diags, chan) = check_instance(decl, SourceText { text: src }, ctx, row,
+    ro (diags, chan, _) = check_instance(decl, SourceText { text: src }, ctx, row,
         []TyId.of(ctx.prims.int_id), raw_node(tree.id_of()) + 1, tree, "")
     assert(diags.len() == 0)
     // The tail is `x + x`, and its recorded type is the SUBSTITUTED one: int.
