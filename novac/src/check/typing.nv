@@ -453,6 +453,11 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 @value_expect = @ret_expect
                 @type_if_value(e)
                 @value_expect = no_ty()
+            } else if e.kind_of() == NodeKind.SupervisedStmt {
+                // D14/D414: an arrow body has the same post-join result as a block tail.
+                @value_expect = @ret_expect
+                @type_supervised_value(e, as_value: true)
+                @value_expect = no_ty()
             } else if e.kind_of() == NodeKind.HandlerLit {
                 @type_handler_result(e)
             } else if is_value_tail_kind(e.kind_of()) {
@@ -474,7 +479,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                     @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
                 }
             } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body ||
-                       e.kind_of() == NodeKind.HandlerLit) {
+                       e.kind_of() == NodeKind.HandlerLit || e.kind_of() == NodeKind.SupervisedStmt) {
                 ro actual = @tail_type_of(e, TypeRead.Tail)
                 @check_record_prefix(e, true, is_ty(actual) && actual == @ret_expect)
                 if @out.len() == rmark {
