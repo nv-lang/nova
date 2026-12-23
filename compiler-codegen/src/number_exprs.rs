@@ -28,7 +28,7 @@ use std::collections::HashMap;
 pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::ResolvedType> {
     let mut n = Numberer {
         next: 1, lits: HashMap::new(), only_unset: false,
-        visit_only: false, record_defaults: None, empty_record_lits: None,
+        visit_only: false, record_defaults: None, empty_record_lits: None, bare_calls: None,
         aliases: collect_aliases(module),
         own_methods: collect_own_methods(module),
     };
@@ -54,7 +54,7 @@ pub fn number_unset_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::
     // коллизии исключены без скана.
     let mut n = Numberer {
         next: 1 << 30, lits: HashMap::new(), only_unset: true,
-        visit_only: false, record_defaults: None, empty_record_lits: None,
+        visit_only: false, record_defaults: None, empty_record_lits: None, bare_calls: None,
         aliases: Vec::new(), own_methods: Vec::new(),
     };
     for item in &mut module.items { n.item(item); }
@@ -139,6 +139,23 @@ struct Numberer<'d> {
     /// D512 as amended by D521: the empty-brace candidates the type check
     /// resolved to a record, by expression id.
     empty_record_lits: Option<&'d HashMap<ExprId, Vec<String>>>,
+    /// D521: the calls to a bare name met by the traversal, with the span of
+    /// the call. Set by `calls_to_bare_names` only.
+    bare_calls: Option<&'d std::cell::RefCell<Vec<(ExprId, String, crate::diag::Span)>>>,
+}
+
+/// D521. The calls to a bare name inside an expression, with each call's
+/// identity: a default copied to a construction keeps the ids of its
+/// declaration, and the callee channel is keyed by them.
+pub fn calls_to_bare_names(value: &Expr, out: &std::cell::RefCell<Vec<(ExprId, String, crate::diag::Span)>>) {
+    let mut n = Numberer {
+        next: 0, lits: HashMap::new(), only_unset: true,
+        aliases: Vec::new(), own_methods: Vec::new(),
+        visit_only: true, record_defaults: None,
+        empty_record_lits: None, bare_calls: Some(out),
+    };
+    let mut copy = value.clone();
+    n.expr(&mut copy);
 }
 
 /// D521. Append to each record literal the declared defaults it omitted.
@@ -162,7 +179,7 @@ pub fn add_record_lit_defaults(
         next: 0, lits: HashMap::new(), only_unset: true,
         aliases: Vec::new(), own_methods: Vec::new(),
         visit_only: true, record_defaults: Some(defaults),
-        empty_record_lits: Some(empty_records),
+        empty_record_lits: Some(empty_records), bare_calls: None,
     };
     for item in &mut module.items {
         n.item(item);
@@ -563,6 +580,11 @@ impl Numberer<'_> {
     }
 
     fn children(&mut self, e: &mut Expr) {
+        if let (Some(out), ExprKind::Call { func, .. }) = (&self.bare_calls, &e.kind) {
+            if let ExprKind::Ident(name) = &func.kind {
+                out.borrow_mut().push((e.id, name.clone(), e.span));
+            }
+        }
         match &mut e.kind {
             ExprKind::MapLit { elems, .. } => {
                 for me in elems.iter_mut() {
@@ -594,8 +616,13 @@ impl Numberer<'_> {
                     }
                 }
                 if let Some(extra) = self.record_defaults.and_then(|d| d.get(&e.id)).cloned() {
+                    // A copy of a default shares the id of its declaration,
+                    // so a literal met again already carries the field.
+                    let fresh: Vec<_> = extra.into_iter()
+                        .filter(|f| !fields.iter().any(|g| g.name == f.name))
+                        .collect();
                     let written = fields.len();
-                    fields.extend(extra);
+                    fields.extend(fresh);
                     for f in fields[written..].iter_mut() {
                         if let Some(v) = &mut f.value {
                             self.expr(v);

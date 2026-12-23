@@ -3,6 +3,8 @@
 // EXPECT_STDOUT call: a
 // EXPECT_STDOUT typed: 1 7
 // EXPECT_STDOUT items: 6 6
+// EXPECT_STDOUT items-empty: 0 0
+// EXPECT_STDOUT slot: ok
 // D512 as amended by D521 (owner decision 2026-12-23): `Name {}` is a record
 // literal when a record type `Name` is in view, and every field takes its
 // default. Explicit parentheses always name the function, even when a record
@@ -36,6 +38,13 @@ fn explicit() -> View => Column() {
     Row() { Text(3) }
 }
 
+// Exactly empty bodies, both spellings: a parameter `fn() -> ()`, and an
+// items builder with no item.
+fn Slot(body fn() -> ()) -> () { body() }
+
+fn emptyBare() -> View => Column {}
+fn emptyExplicit() -> View => Column() {}
+
 fn main() Io -> () {
     ro r = Config {}
     println("record: ${r.v} ${r.n}")
@@ -44,4 +53,8 @@ fn main() Io -> () {
     ro c Config = Config {}
     println("typed: ${c.v} ${c.n}")
     println("items: ${bare().n} ${explicit().n}")
+    println("items-empty: ${emptyBare().n} ${emptyExplicit().n}")
+    Slot {}
+    Slot() {}
+    println("slot: ok")
 }

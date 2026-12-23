@@ -2052,6 +2052,8 @@ fn check_module_impl(
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
     let peer_bounds = type_check_ctx.check_module(module, &mut errors);
+    // D521: every declared default, built or not, is checked where it is declared.
+    type_check_ctx.check_declared_record_defaults(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
@@ -2396,6 +2398,28 @@ fn check_module_impl(
     // chosen callee `FnDecl` span) out of the checker into the `ModuleEnv` so the pipeline
     // hands it to codegen. ADDITIVE substrate — codegen does not read it yet (U.4.3), so
     // byte-identical. Populated even when there are errors (harmless; only read on success).
+    // D521: a default copied to a construction calls the functions of the
+    // module that declared it. The walk of a construction met them under the
+    // constructor's names; the declaration's file names the callee again.
+    {
+        let defaults = type_check_ctx.record_lit_defaults_buf.borrow().clone();
+        let mut callees = type_check_ctx.resolved_callees.borrow_mut();
+        let calls = std::cell::RefCell::new(Vec::new());
+        for added in defaults.values() {
+            for field in added {
+                let Some(value) = &field.value else { continue };
+                calls.borrow_mut().clear();
+                crate::number_exprs::calls_to_bare_names(value, &calls);
+                for (id, name, _) in calls.borrow().iter() {
+                    let same_file: Vec<_> = sig.fn_decls.get(name).into_iter().flatten()
+                        .filter(|f| f.span.file_id == value.span.file_id).collect();
+                    if let [only] = same_file.as_slice() {
+                        callees.insert(*id, only.span);
+                    }
+                }
+            }
+        }
+    }
     env.resolved_callees = type_check_ctx.resolved_callees.take();
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
@@ -42467,8 +42491,10 @@ struct CapabilityCtx<'a> {
     /// merge-паттерн, что `TypeCheckCtx::build` (module.items + registry-only
     /// builtin-модули).
     type_decls: HashMap<String, &'a TypeDecl>,
-    /// D521: nesting of the defaults being walked for capture and effects.
-    default_walk_depth: std::cell::Cell<u32>,
+    /// D521: the literals whose omitted defaults are being walked, by id. A
+    /// literal met again along the chain is a cycle (the type check reports
+    /// it); a long finite chain is walked to its end.
+    default_active: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
     /// D521: the defaults each literal omitted, by the literal's id, as the
     /// type check resolved them. `None` in the first walk: it runs before the
     /// type check and cannot know an anonymous literal's record.
@@ -42659,6 +42685,12 @@ impl CapState {
     }
 }
 
+thread_local! {
+    /// D521: the report sinks of the default walks in progress, innermost last.
+    static DEFAULT_SINK: std::cell::RefCell<Vec<Vec<Diagnostic>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<'a> CapabilityCtx<'a> {
     /// D521: nesting of the defaults being walked for capture and effects.
     /// D521. The effects of the defaults a literal omitted, judged at the
@@ -42666,30 +42698,45 @@ impl<'a> CapabilityCtx<'a> {
     /// nothing; the second walk, `check_default_effects`, runs after the type
     /// check and reads what it resolved: the defaults by the literal's id. So
     /// every form of the literal is judged, named or not, by its resolved type.
-    fn walk_record_lit_defaults(
-        &self,
-        e: &Expr,
-        state: &mut CapState,
-    ) {
-        let Some(defaults) = &self.record_defaults else { return };
-        let Some(added) = defaults.get(&e.id) else { return };
-        if self.default_walk_depth.get() >= 32 {
-            return;
-        }
-        self.default_walk_depth.set(self.default_walk_depth.get() + 1);
-        for field in added {
-            if let Some(value) = &field.value {
-                // The obligation is the construction's: report it at the literal.
-                let mut own = Vec::new();
-                self.walk_expr(value, state, &mut own);
-                let at = e.span;
-                self.default_errors.borrow_mut().extend(own.into_iter().map(|mut d| {
-                    d.span = at;
-                    d
-                }));
+    /// Where a hook of the default walk reports: the walk of a default
+    /// expression in progress, otherwise the module's channel.
+    fn emit_default_diagnostics(&self, found: Vec<Diagnostic>) {
+        DEFAULT_SINK.with(|s| {
+            let mut sinks = s.borrow_mut();
+            match sinks.last_mut() {
+                Some(sink) => sink.extend(found),
+                None => self.default_errors.borrow_mut().extend(found),
             }
+        });
+    }
+
+    fn walk_record_lit_defaults(&self, e: &Expr, state: &mut CapState) -> Vec<Diagnostic> {
+        let Some(defaults) = &self.record_defaults else { return Vec::new() };
+        let Some(added) = defaults.get(&e.id) else { return Vec::new() };
+        if !self.default_active.borrow_mut().insert(e.id) {
+            return Vec::new();
         }
-        self.default_walk_depth.set(self.default_walk_depth.get() - 1);
+        let mut out = Vec::new();
+        for field in added {
+            let Some(value) = &field.value else { continue };
+            // The obligation is the construction's: every diagnostic of the
+            // chain is reported at the literal that started it. The whole
+            // default expression runs here: its explicit operands,
+            let at = e.span;
+            // and every literal in it, which the walk hooks for the defaults
+            // it omits. Each runs once.
+            DEFAULT_SINK.with(|s| s.borrow_mut().push(Vec::new()));
+            let mut own = Vec::new();
+            self.walk_expr(value, state, &mut own);
+            let inner = DEFAULT_SINK.with(|s| s.borrow_mut().pop()).unwrap_or_default();
+            own.extend(inner);
+            out.extend(own.into_iter().map(|mut d| {
+                d.span = at;
+                d
+            }));
+        }
+        self.default_active.borrow_mut().remove(&e.id);
+        out
     }
 
     /// D521. Walk the module once more with the defaults the type check
@@ -42733,7 +42780,7 @@ impl<'a> CapabilityCtx<'a> {
         }
         CapabilityCtx {
             sig, effect_decls, type_decls,
-            default_walk_depth: std::cell::Cell::new(0),
+            default_active: std::cell::RefCell::new(HashSet::new()),
             record_defaults: None,
             defaults_only: std::cell::Cell::new(false),
             default_errors: std::cell::RefCell::new(Vec::new()),
@@ -43067,6 +43114,14 @@ impl<'a> CapabilityCtx<'a> {
     }
 
     fn walk_expr(&self, e: &Expr, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
+        // D512 as amended by D521: an empty-brace candidate resolved to a
+        // record omitted every default.
+        if self.record_defaults.is_some()
+            && matches!(&e.kind, ExprKind::Call { func, args, .. }
+                if args.is_empty() && matches!(func.kind, ExprKind::Ident(_)))
+        {
+            self.emit_default_diagnostics(self.walk_record_lit_defaults(e, state));
+        }
         // Сначала проверяем сам узел (call-bound checks), потом
         // погружаемся внутрь с обновлённым state'ом для блочных
         // конструкций (forbid/realtime/with).
@@ -43367,7 +43422,7 @@ impl<'a> CapabilityCtx<'a> {
                 }
                 // D521: a default runs where the value is constructed, so this
                 // walk judges its captures and effects at the literal too.
-                self.walk_record_lit_defaults(e, state);
+                self.emit_default_diagnostics(self.walk_record_lit_defaults(e, state));
             }
             ExprKind::TaggedTemplate { tag, args, .. } => {
                 self.walk_expr(tag, state, errors);
@@ -45955,6 +46010,18 @@ impl NameResCtx {
                 Item::Const(c) => {
                     let mut scope: Vec<HashSet<String>> = vec![HashSet::new()];
                     self.walk_expr(&c.value, file_id, &mut scope, errors);
+                }
+                // D521: a record field default is checked where it is declared.
+                // Its names are the module's; no local of a constructor is in view.
+                Item::Type(td) => {
+                    if let TypeDeclKind::Record(fields) = &td.kind {
+                        let mut scope: Vec<HashSet<String>> = vec![HashSet::new()];
+                        for field in fields {
+                            if let Some(value) = &field.default {
+                                self.walk_expr(value, file_id, &mut scope, errors);
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }

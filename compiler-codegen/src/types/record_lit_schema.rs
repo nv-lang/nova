@@ -570,7 +570,13 @@ impl<'a> TypeCheckCtx<'a> {
                 stack.push(key);
             }
             if self.defaults_checked.borrow_mut().insert((lit_id, decl.name.clone(), value.span)) {
-                self.walk_expr(value, gs, errors);
+                // Names of a default resolve in the module of its declaration,
+                // never in the constructing function; that check ran there
+                // (`check_declared_record_defaults`). The site keeps the cycle.
+                let mut sink = Vec::new();
+                self.walk_expr(value, gs, &mut sink);
+                errors.extend(sink.into_iter().filter(|d|
+                    d.message.starts_with("[E_RECORD_FIELD_DEFAULT_CYCLE]")));
             }
             self.default_stack.borrow_mut().pop();
             added.push(RecordLitField {
@@ -589,6 +595,63 @@ impl<'a> TypeCheckCtx<'a> {
             .entry(lit_id)
             .or_insert_with(|| added.clone());
         Some(added)
+    }
+
+    /// D521. Every declared default is checked once, where it is declared:
+    /// in the scope of its module, with no local name of a constructor in
+    /// view. Its names must resolve there, and it initializes its own field
+    /// (`E7301`). A literal that omits it repeats nothing of this.
+    pub(super) fn check_declared_record_defaults(
+        &self,
+        module: &Module,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let items = module.items.iter()
+            .chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()));
+        for item in items {
+            let Item::Type(td) = item else { continue };
+            let TypeDeclKind::Record(fields) = &td.kind else { continue };
+            let mut added: Vec<RecordLitField> = Vec::new();
+            for field in fields {
+                let Some(value) = &field.default else { continue };
+                added.push(RecordLitField {
+                    name: field.name.clone(),
+                    value: Some((**value).clone()),
+                    is_spread: false,
+                    at_shorthand: false,
+                    span: field.span,
+                });
+            }
+            if added.is_empty() {
+                continue;
+            }
+            let gs = GenericScope::default();
+            let scope = HashMap::new();
+            // The module is checked more than once in one run; each default
+            // is judged once.
+            let fresh = added.iter().all(|f| {
+                self.defaults_checked.borrow_mut().insert((
+                    crate::ast::ExprId::UNSET, f.name.clone(), f.span,
+                ))
+            });
+            if !fresh {
+                continue;
+            }
+            let lit = Expr {
+                kind: ExprKind::RecordLit {
+                    type_name: Some(vec![td.name.clone()]),
+                    fields: added.clone(),
+                    inferred_map_v: None,
+                    inferred_target_type: None,
+                },
+                span: td.span,
+                id: crate::ast::ExprId::UNSET,
+                debug_only: false,
+            };
+            if let Some((schema, _)) = self.named_lit_schema(&[td.name.clone()], td.span) {
+                self.check_default_field_types(&schema, &added, lit.span, &gs, &scope, errors);
+            }
+        }
     }
 
     /// D521. A default initializes its own field: the ordinary field door
