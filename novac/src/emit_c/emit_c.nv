@@ -201,13 +201,9 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     // them, the initializers after every function they may call, and the
     // lines that run them before `main` into the shell's INIT slot.
     e.emit_module_value_cells()
-    if program {
-        // In a program the instance structs are TYPES of the types phase: a
-        // prototype of a unit printed before this one may name them.
-        e.emit_instance_structs(insts)
-    } else {
-        // A unit alone keeps them beside its instances (below).
-    }
+    // A handler, spawn or closure context can capture an instantiated record.
+    // Its layout must precede every context, including in a single-file unit.
+    e.emit_instance_structs(insts)
     ro at_protos = e.body.byte_len()
     // Handler literals (E.9 step 3): their context types and operation
     // prototypes before the functions that build them, the operation
@@ -220,13 +216,6 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     // handler's body/context prototypes before the functions that build it.
     e.collect_closures(file)
     e.emit_closure_protos()
-    // The structs of the generic records the unit's own instances use
-    // (274.11 E.10 step 4d), before any prototype names them.
-    if !program {
-        e.emit_instance_structs(insts)
-    } else {
-        // In a program they were printed with the types, above.
-    }
     // Which instances are this unit's to print: in a program, one another
     // unit printed is the program's already (one body per instance).
     ro ours = e.instances_ours(insts)

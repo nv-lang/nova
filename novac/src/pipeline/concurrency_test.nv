@@ -180,3 +180,15 @@ test "D441: a failed initializer leaves no capture type to query" {
     assert(d.len() == 1, messages(d))
     assert(d[0].message.contains("missing_maker"), messages(d))
 }
+
+test "D446: the concrete record type precedes its first capture in a spawn context" {
+    ro src = "type Parcel[T] { ro parcel_value T }\n\
+fn Parcel[T].make(item T) -> Parcel[T] => { parcel_value: item }\n\
+fn main() {\n    ro parcel = Parcel[int].make(7)\n    supervised {\n        spawn {\n\
+            println(parcel.parcel_value)\n        }\n    }\n}"
+    ro (d, c) = compile_to_c_with(src, parse_decls(std_decls()), interop_surface())
+    assert(d.len() == 0, messages(d))
+    ro def = c.find(" parcel_value;") ?? -1
+    ro use_at = c.find("* parcel;") ?? -1
+    assert(def >= 0 && use_at > def)
+}
