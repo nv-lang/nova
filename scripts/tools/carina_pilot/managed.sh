@@ -16,6 +16,28 @@ read_operator() {
     fi
     state=$(jq -er '.thread.status | strings | select(length > 0)' <<<"$operator") || return 2
 }
+# Explicit integration receipt for a new test file folded into a sibling.
+# Bind the reviewed patch and destination blob, and require every test title
+# to appear in the added lines of the committed destination.
+covers_test_move() {
+    local src=$1 dest digest target title
+    [[ $src == *_test.nv && -f $root/test-moves.tsv ]] || return 1
+    dest=$(awk -F '\t' -v src="$src" '$1==src {print $2}' "$root/test-moves.tsv") || return 1
+    [[ $dest =~ ^[a-zA-Z0-9_./-]+_test.nv$ && ${src%/*} == "${dest%/*}" ]] || return 1
+    digest=$(git hash-object "$patch") || return 1
+    target=$(git rev-parse --verify "$head:$dest") || return 1
+    grep -Fxq -- "$(printf '%s\t%s\t%s\t%s' "$src" "$dest" "$digest" "$target")" "$root/test-moves.tsv" || return 1
+    awk -v src="$src" '
+        /^diff --git / {active=($4=="b/" src); fresh=0}
+        active && /^new file mode / {fresh=1}
+        active && fresh && /^\+test "/ {print}
+    ' "$patch" > "$session/titles" || return 1
+    [[ -s $session/titles ]] || return 1
+    git diff --no-renames -U0 "$base" "$head" -- ":(top,literal)$dest" > "$session/added" || return 1
+    while IFS= read -r title; do
+        grep -Fxq -- "$title" "$session/added" || return 1
+    done < "$session/titles"
+}
 # A personal acceptance may include fixes on top of the reviewed delta.
 # Every candidate path must still be represented in the committed changes.
 covers_candidate() {
@@ -29,7 +51,9 @@ covers_candidate() {
         [[ $path =~ ^[a-zA-Z0-9_./-]+$ ]] || return 1
         local rc=0
         git diff --quiet "$base" "$head" -- ":(top,literal)$path" || rc=$?
-        [[ $rc == 1 ]] || return 1
+        if [[ $rc == 0 ]]; then
+            covers_test_move "$path" || { missing_path=$path; return 1; }
+        elif [[ $rc != 1 ]]; then return 1; fi
     done < "$session/paths"
 }
 exec 9>"$home/managed.lock"
@@ -66,6 +90,7 @@ reported=0
 while true; do
     read_operator
     project=$(jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))' <<<"$operator")
+    missing_path=
     idle=0 failed=0 stop=0 ready=0 accepted=0
     case $state in
         idle) idle=1 ;;
@@ -102,7 +127,11 @@ while true; do
             initial=0 observed=0 reported=0 ;;
         Wait)
             if ((reported == 1)); then
-                echo "Жду подтверждения приёмки в $root/accepted и решения ReadyForIntegrator."
+                if [[ -n $missing_path ]]; then
+                    echo "Переход приостановлен. В коммитах нет файла кандидата $missing_path. Проверьте перенос тестов."
+                else
+                    echo "Жду подтверждения приёмки в $root/accepted и решения ReadyForIntegrator."
+                fi
                 reported=2
             fi ;;
         Finish|Stop) rm -- "$pointer"; echo "Pilot завершён."; exit 0 ;;

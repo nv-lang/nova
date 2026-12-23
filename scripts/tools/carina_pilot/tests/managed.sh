@@ -27,10 +27,22 @@ tell)
     if [[ $(wc -l < requests) == 2 ]]; then touch "$root/stop"; exit; fi
     mkdir "$root/run/wave-1"
     git rev-parse HEAD > "$root/run/base"
+    if [[ $scenario == moved || $scenario == lost ]]; then
+        mkdir -p suite
+        echo "test \"$scenario\" {" > suite/new_test.nv
+        git diff --no-index /dev/null suite/new_test.nv > "$root/run/wave-1/candidate.patch" || test $? = 1
+        if [[ $scenario == moved ]]; then cat suite/new_test.nv >> suite/all_test.nv
+        else echo 'test "other" {' >> suite/all_test.nv; fi
+        git add -- suite/all_test.nv
+        git -C "$PWD" commit -qs -F message --only -- suite/all_test.nv
+        printf 'suite/new_test.nv\tsuite/all_test.nv\t%s\t%s\n' \
+            "$(git hash-object "$root/run/wave-1/candidate.patch")" "$(git rev-parse HEAD:suite/all_test.nv)" > "$root/test-moves.tsv"
+    else
     echo "$scenario" >> fixture
     git add -- fixture
     git -C "$PWD" commit -qs -F message --only -- fixture
     git diff HEAD^ HEAD -- fixture > "$root/run/wave-1/candidate.patch"
+    fi
     printf 'wave\t1\nnext\tReadyForIntegrator\n' > "$root/run/decision"
     case $scenario in
         failed) printf 'next\tBatchExhausted\n' > "$root/run/decision" ;;
@@ -53,18 +65,18 @@ echo 'Test launcher receipt' > message
 echo seed > fixture
 git add -- fixture
 git -C "$PWD" commit -qs -F message --only -- fixture
-for scenario in continue missing stale failed unrelated once; do
+for scenario in continue moved lost missing stale failed unrelated once; do
     export scenario PILOT_MODE=continuous
     if [[ $scenario == once ]]; then PILOT_MODE=once; fi
     : > requests
     : > polls
     timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" > "$scenario.log"
     case $scenario in
-        continue)
+        continue|moved)
             test "$(sort -u requests | wc -l)" = 2
             test "$(wc -l < requests)" = 2
             grep -Fq "$(head -1 requests)" request
-            grep -Fq "$(tail -1 requests)" continue.log ;;
+            grep -Fq "$(tail -1 requests)" "$scenario.log" ;;
         once) test "$(wc -l < requests)" = 1; test ! -s polls ;;
         *) test "$(wc -l < requests)" = 1; test "$(wc -l < polls)" = 2 ;;
     esac
