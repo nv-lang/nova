@@ -81,7 +81,15 @@ fn Checker @guard_denial(f FieldDef, action str) -> str {
     // generic instance. Finding a field is not evidence that a lock is held.
     ro lock = @fres.field_row_of(@ctx.fields, f.owner_id, f.guard_name)
     if !is_frow(lock) { return "${why}: no field `${f.guard_name}` on this receiver" }
-    "${why}: lock field `${f.guard_name}` on this receiver"
+    // D446 part 1: the lock must be an immutable field of the same receiver. An
+    // ordinary (`mut`) field can be replaced, so its identity is not stable and
+    // naming it proves nothing. An immutable one is only the precondition: this
+    // compiler still proves no live guard, and access stays refused.
+    ro lock_f = @ctx.fields.rows[raw_frow(lock)]
+    if !lock_f.fixed_binding {
+        return "${why}: lock field `${f.guard_name}` on this receiver requires an immutable binding (D446)"
+    }
+    "${why}: lock field `${f.guard_name}` on this receiver has immutable binding but no live guard proof (D446)"
 }
 
 /// Copying unnamed fields through a spread still requires access (D221).

@@ -198,6 +198,7 @@ export type FieldDef value {
     private_to str /// the module path (dotted) a private field is visible from; "" for a module with no `module` line
     guard bool /// declared `#guarded_by(lock)` (D446, M39): no access until the lock is proven held
     guard_name str /// the lock field's name as the attribute spells it (D446); "" when unknown
+    fixed_binding bool /// Prefix ro fixes the field binding, independently of its view (D446).
     owned bool /// declared `consume f T` (D133): the record holds the field's obligation, and a `consume` method of the record moves it out ("Field-aware flow", 02-types.md) -- registry #1719
 }
 
@@ -222,20 +223,21 @@ fn FieldTable.new() -> FieldTable =>
 /// Register one field of `owner_id`. The same-name chain is not grown here:
 /// the resolver builds its index FROM these rows (274.4 step 3).
 export fn FieldTable mut @add(owner_id TyId, name str, type_id TyId, ro_view bool = false, owned bool = false,
-                               guard bool = false, guard_name str = "") -> () {
+                               guard bool = false, guard_name str = "", fixed_binding bool = false) -> () {
     @safety.push(no_marks())
     @rows.push(FieldDef { name, type_id, owner_id, ro_view, private: false, private_to: "", guard, guard_name,
-                          owned })
+                          fixed_binding, owned })
 }
 
 /// A field of a handed record that its module keeps PRIVATE: registered, so the
 /// module's own bodies a unit instantiates can read it, and visible from
 /// `home` only (274.11 E.10 step 4c-2).
 fn FieldTable mut @add_private(owner_id TyId, name str, type_id TyId, ro_view bool, home str,
-                                      owned bool = false, guard bool = false, guard_name str = "") -> () {
+                                      owned bool = false, guard bool = false, guard_name str = "",
+                                      fixed_binding bool = false) -> () {
     @safety.push(no_marks())
     @rows.push(FieldDef { name, type_id, owner_id, ro_view, private: true, private_to: home, guard, guard_name,
-                          owned })
+                          fixed_binding, owned })
 }
 
 /// THE row of a sum's VARIANT in `Ctx.variant_rows` -- a space of its own since

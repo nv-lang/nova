@@ -889,17 +889,24 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
         }
         // THE `consume` MARKER (D133) heads the field like any mode word: the
         // record owns the field's obligation, and the P14 class door reads it.
-        ro owned = field_marked_consume(fk, fnat)
+        ro owned = field_marked_before_name(fk, fnat, TokenKind.KwConsume)
         ro ro_view = is_leaf_kind(fk[ftat], TokenKind.KwRo)
+        // D446 part 1: a lock is identified by an IMMUTABLE field, which is the
+        // binding -- the `ro` written before the name. `ro_view` is the other
+        // axis: the `ro` after the name, on the type.
+        ro fixed_binding = field_marked_before_name(fk, fnat, TokenKind.KwRo)
         if Some(where_at) = restriction {
             fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, where_at, owned: owned,
-                               guard: under_guard, guard_name: under_name)
+                               guard: under_guard, guard_name: under_name,
+                               fixed_binding: fixed_binding)
         } else if !exported && !same_module {
             fields.add_private(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view, home, owned: owned,
-                               guard: under_guard, guard_name: under_name)
+                               guard: under_guard, guard_name: under_name,
+                               fixed_binding: fixed_binding)
         } else {
             fields.add(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view: ro_view, owned: owned,
-                       guard: under_guard, guard_name: under_name)
+                       guard: under_guard, guard_name: under_name,
+                       fixed_binding: fixed_binding)
         }
         fields.safety[fields.rows.len() - 1] = slot_forbids(fk, branch_children(c))
         cnt += 1
@@ -966,17 +973,17 @@ fn is_own_type_decl(c Node, shape DeclShape) -> bool {
     nk.len() >= 2 && nk[1].kind_of() == NodeKind.LeafNode && shape_of_decl(c) == shape
 }
 
-/// Is the field written `consume f T` (D133)? The mode word heads the field,
-/// before its name -- among the leaves `field_name_at` steps over.
-fn field_marked_consume(fk []Node, name_at int) -> bool {
+/// The mode word `kind` standing before the field's name: `consume` (D133) or
+/// the binding `ro` (D446 part 1). Read from the field's own tokens, wherever
+/// the visibility qualifier shifts it. A `ro` after the name is `ro_view`.
+fn field_marked_before_name(fk []Node, name_at int, kind TokenKind) -> bool {
     for i in 0..name_at {
-        if is_leaf_kind(fk[i], TokenKind.KwConsume) { return true }
+        if is_leaf_kind(fk[i], kind) { return true }
     }
     false
 }
 
-/// The VISIBILITY modifier a field is written with (D220) -- `priv`, `pub` --
-/// or "" when it has none. The parser keeps it as the field's first leaf.
+/// The visibility modifier (D220) is the first leaf when present.
 fn field_visibility_of(fk []Node) -> str {
     if fk.len() == 0 || fk[0].kind_of() != NodeKind.LeafNode { return "" }
     ro w = leaf_text(fk[0])

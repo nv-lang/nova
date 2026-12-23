@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: D446 part 1 -- the `ro` BEFORE A FIELD'S NAME is what makes the field a
+//   lock ("exactly one immutable field `ro lock Mutex`", 06-concurrency.md);
+//   a plain `lock Mutex` keeps D33 and is no lock for a guard. That `ro` is
+//   the L1 binding (D246, D36) and is NOT the L2 view `d ro T` (D176). The row keeps
+//   the two apart: `FieldDef.fixed_binding` (binding) and `FieldDef.ro_view`
+//   (view). The rows are read off real declarations after the collection, on
+//   both roads that fill them: the file's own (sem/collect.nv) and the HANDED
+//   ones (sem/handed_fields.nv), public, record-private (D281) and with a
+//   field's own `priv`/`pub` (D220).
+// Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+// Guarded by: check-novac-module-tests, check-novac-file-size.py.
+//
+// No table row is written by hand here and no diagnostic text is expected: the
+// declarations go through the parser and the collector, and the rows answer.
+// The context and the type door are the neighbour's `gi_context` / `gi_ty`.
+
+module novac.pipeline
+
+import ../sem.{raw_frow, field_range_of, decl_of_ty}
+import ../types.{is_ty}
+
+/// The RAW index of record `rec`'s field `field`, or -1 when either is absent.
+fn gb_at(ctx Ctx, rec str, field str) -> int {
+    ro t = gi_ty(ctx, rec)
+    if !is_ty(t) { return 0 - 1 }
+    match field_range_of(decl_of_ty(ctx, t)) {
+        None => 0 - 1
+        Some(span) => {
+            for i in 0..span.1 {
+                ro at = raw_frow(span.0) + i
+                if ctx.fields.rows[at].name == field { return at }
+            }
+            0 - 1
+        }
+    }
+}
+
+/// `gi_context` and `gi_ty` are the neighbour's (guard_identity_test.nv).
+
+/// `fixed_binding|ro_view` of ONE field, as the row says; `none` when absent.
+fn gb_pair(ctx Ctx, rec str, field str) -> str {
+    ro at = gb_at(ctx, rec, field)
+    if at < 0 { return "none" }
+    ro f = ctx.fields.rows[at]
+    if f.fixed_binding && f.ro_view { return "true|true" }
+    if f.fixed_binding { return "true|false" }
+    if f.ro_view { return "false|true" }
+    "false|false"
+}
+
+/// `fixed_binding` of the field's row alone: `true`, `false` or `none`.
+fn gb_fixed(ctx Ctx, rec str, field str) -> str {
+    ro at = gb_at(ctx, rec, field)
+    if at < 0 { return "none" }
+    if ctx.fields.rows[at].fixed_binding { "true" } else { "false" }
+}
+
+/// `fixed_binding` of the LOCK a guarded field names, read off the lock's own
+/// row: the proof of a guard (D446 part 1) is about the lock, not the field
+/// under it. `no lock` when the field names none, `none` when nothing is found.
+fn gb_lock_fixed(ctx Ctx, rec str, guarded str) -> str {
+    ro at = gb_at(ctx, rec, guarded)
+    if at < 0 { return "none" }
+    ro lock = ctx.fields.rows[at].guard_name
+    if lock == "" { return "no lock" }
+    gb_fixed(ctx, rec, lock)
+}
+
+/// The REAL rows of record `name`, one per line, in declaration order:
+/// `name|fixed_binding|ro_view|guard|guard_name|private`.
+fn gb_rows(ctx Ctx, name str) -> str {
+    ro t = gi_ty(ctx, name)
+    if !is_ty(t) { return "no record ${name}" }
+    match field_range_of(decl_of_ty(ctx, t)) {
+        None => "no record ${name}"
+        Some(span) => {
+            mut out = ""
+            for i in 0..span.1 {
+                ro f = ctx.fields.rows[raw_frow(span.0) + i]
+                out = "${out}${f.name}|${f.fixed_binding}|${f.ro_view}|${f.guard}|${f.guard_name}|${f.private}\n"
+            }
+            out
+        }
+    }
+}
+
+/// The declarations of every test: std's own plus `Vec[T]`. A field of a slice
+/// type (`d ro []int`) is read through `ty_of_type_ref`, and without `Vec[T]`
+/// the element is no type -- the collector then drops the field from the table
+/// (`fields.omitted`, sem/collect.nv) and the row is never there to read.
+fn gb_decls() -> []str {
+    mut decls = std_decls()
+    decls.push("module std.v\nexport type Vec[T] { n int }\n")
+    decls
+}
+
+/// One record of every kind this file tells apart. `lock` is the lock field's
+/// type: an `int` of the file's own, the handed `Mutex` elsewhere. `data` names
+/// the `ro` lock, `weak` an ordinary MUT field (`mut c`) of the same record.
+fn gb_body(lock str) -> str => "{\n\
+    ro a ${lock}\n\
+    b int\n\
+    mut c int\n\
+    d ro []int\n\
+    #guarded_by(a) mut data int\n\
+    #guarded_by(c) mut weak int\n\
+}\n"
+
+/// The rows `gb_body` must produce: ONE fixed binding (the `ro a`), the view
+/// on `d` alone, each guarded field naming its own lock, nothing private.
+const GB_WANT = "a|true|false|false||false\n\
+b|false|false|false||false\n\
+c|false|false|false||false\n\
+d|false|true|false||false\n\
+data|false|false|true|a|false\n\
+weak|false|false|true|c|false\n"
+
+const GB_MAIN = "\nfn main() {\n println(1)\n}"
+
+test "D446: the file's own record keeps the binding ro and the view ro apart" {
+    ro src = "type Guarded ${gb_body("int")}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(gb_decls()))
+    assert(gb_rows(ctx, "Guarded") == GB_WANT, gb_rows(ctx, "Guarded"))
+}
+
+test "D446: a binding ro is fixed without a view, a view ro is a view without a binding" {
+    ro ctx = gi_context("type Guarded ${gb_body("int")}${GB_MAIN}", parse_decls(gb_decls()))
+    // `ro a int`: the ro stands before the NAME.
+    assert(gb_pair(ctx, "Guarded", "a") == "true|false", gb_pair(ctx, "Guarded", "a"))
+    // `d ro []int`: the ro stands before the TYPE.
+    assert(gb_pair(ctx, "Guarded", "d") == "false|true", gb_pair(ctx, "Guarded", "d"))
+    // Neither word: an ordinary field is no lock.
+    assert(gb_pair(ctx, "Guarded", "b") == "false|false", gb_pair(ctx, "Guarded", "b"))
+    // An explicit `mut` is a binding too, and not a fixed one.
+    assert(gb_pair(ctx, "Guarded", "c") == "false|false", gb_pair(ctx, "Guarded", "c"))
+}
+
+test "D446: the lock a guard names is judged by ITS OWN binding, not by the guarded field" {
+    ro ctx = gi_context("type Guarded ${gb_body("int")}${GB_MAIN}", parse_decls(gb_decls()))
+    // `data` names `ro a int`: a fixed lock.
+    assert(gb_lock_fixed(ctx, "Guarded", "data") == "true", gb_lock_fixed(ctx, "Guarded", "data"))
+    // `weak` names `mut c int`: the attribute alone does not make a lock.
+    assert(gb_lock_fixed(ctx, "Guarded", "weak") == "false", gb_lock_fixed(ctx, "Guarded", "weak"))
+    // A field with no attribute names no lock.
+    assert(gb_lock_fixed(ctx, "Guarded", "a") == "no lock", gb_lock_fixed(ctx, "Guarded", "a"))
+    // The guarded rows themselves keep the binding they declare: `mut`.
+    assert(gb_fixed(ctx, "Guarded", "data") == "false", gb_fixed(ctx, "Guarded", "data"))
+}
+
+test "D446: a generic record of the file keeps a fixed lock and a view field apart" {
+    ro src = "type Cell[T] {\n\
+        ro lock int\n\
+        #guarded_by(lock) mut item T\n\
+        view ro T\n\
+        plain T\n\
+        mut spare int\n\
+    }${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(gb_decls()))
+    ro want = "lock|true|false|false||false\n\
+item|false|false|true|lock|false\n\
+view|false|true|false||false\n\
+plain|false|false|false||false\n\
+spare|false|false|false||false\n"
+    assert(gb_rows(ctx, "Cell") == want, gb_rows(ctx, "Cell"))
+    assert(gb_lock_fixed(ctx, "Cell", "item") == "true", gb_lock_fixed(ctx, "Cell", "item"))
+}
+
+/// A handed module with the `Mutex` mock.
+fn gb_mutex() -> []str {
+    mut decls = gb_decls()
+    decls.push("module std.runtime.sync\nexport type Mutex(*())\n")
+    decls
+}
+
+/// `std.chan`: one exported record of every kind, its lock the handed `Mutex`.
+fn gb_handed() -> []str {
+    mut decls = gb_mutex()
+    ro body = gb_body("Mutex")
+    decls.push("module std.chan\nimport std.runtime.sync.{Mutex}\nexport type Guarded ${body}")
+    decls
+}
+
+test "D446: a handed record of ANOTHER module keeps the binding ro on every kind of field" {
+    ro src = "module client\nimport std.chan.{Guarded}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(gb_handed()))
+    assert(gb_rows(ctx, "Guarded") == GB_WANT, gb_rows(ctx, "Guarded"))
+    assert(gb_lock_fixed(ctx, "Guarded", "data") == "true", gb_lock_fixed(ctx, "Guarded", "data"))
+    assert(gb_lock_fixed(ctx, "Guarded", "weak") == "false", gb_lock_fixed(ctx, "Guarded", "weak"))
+}
+
+test "D446: a handed GENERIC record with `ro mutex Mutex` keeps the fixed lock and the guard" {
+    mut decls = gb_mutex()
+    decls.push("module std.chan\nimport std.runtime.sync.{Mutex}\nexport type Box[T] {\n\
+        ro mutex Mutex\n\
+        #guarded_by(mutex) mut item T\n\
+        view ro T\n\
+        mutable Mutex\n\
+        mut spare int\n\
+    }\n")
+    ro src = "module client\nimport std.chan.{Box}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(decls))
+    ro want = "mutex|true|false|false||false\n\
+item|false|false|true|mutex|false\n\
+view|false|true|false||false\n\
+mutable|false|false|false||false\n\
+spare|false|false|false||false\n"
+    assert(gb_rows(ctx, "Box") == want, gb_rows(ctx, "Box"))
+    assert(gb_pair(ctx, "Box", "mutex") == "true|false", gb_pair(ctx, "Box", "mutex"))
+    assert(gb_pair(ctx, "Box", "view") == "false|true", gb_pair(ctx, "Box", "view"))
+    assert(gb_lock_fixed(ctx, "Box", "item") == "true", gb_lock_fixed(ctx, "Box", "item"))
+}
+
+/// `GB_WANT` on a private record: every row private, the rest the same.
+const GB_PRIVATE_WANT = "a|true|false|false||true\n\
+b|false|false|false||true\n\
+c|false|false|false||true\n\
+d|false|true|false||true\n\
+data|false|false|true|a|true\n\
+weak|false|false|true|c|true\n"
+
+test "D446: the file's OWN private record keeps the fixed binding on the private road" {
+    ro src = "type Hidden priv ${gb_body("int")}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(gb_decls()))
+    assert(gb_rows(ctx, "Hidden") == GB_PRIVATE_WANT, gb_rows(ctx, "Hidden"))
+    assert(gb_pair(ctx, "Hidden", "a") == "true|false", gb_pair(ctx, "Hidden", "a"))
+    assert(gb_pair(ctx, "Hidden", "d") == "false|true", gb_pair(ctx, "Hidden", "d"))
+}
+
+/// A handed private record: every kind of field of `gb_body`, its lock the
+/// handed `Mutex`, the module's ONE declaration line. `exported` says whether
+/// the module lets it out.
+fn gb_hidden(exported bool) -> []str {
+    mut decls = gb_mutex()
+    ro head = if exported { "export " } else { "" }
+    ro body = gb_body("Mutex")
+    decls.push("module std.chan\nimport std.runtime.sync.{Mutex}\n${head}type Hidden priv ${body}")
+    decls
+}
+
+test "D446: a handed record its module keeps PRIVATE keeps the fixed binding too" {
+    // Not exported, read from inside `std.chan` -- the private road of a handed file.
+    ro ctx = gi_context("module std.chan${GB_MAIN}", parse_decls(gb_hidden(false)))
+    assert(gb_rows(ctx, "Hidden") == GB_PRIVATE_WANT, gb_rows(ctx, "Hidden"))
+    assert(gb_pair(ctx, "Hidden", "a") == "true|false", gb_pair(ctx, "Hidden", "a"))
+    assert(gb_lock_fixed(ctx, "Hidden", "data") == "true", gb_lock_fixed(ctx, "Hidden", "data"))
+    assert(gb_lock_fixed(ctx, "Hidden", "weak") == "false", gb_lock_fixed(ctx, "Hidden", "weak"))
+}
+
+test "D446: a handed record marked priv is private from ANOTHER module, its fixed binding kept" {
+    ro ctx = gi_context("module client${GB_MAIN}", parse_decls(gb_hidden(true)))
+    assert(gb_rows(ctx, "Hidden") == GB_PRIVATE_WANT, gb_rows(ctx, "Hidden"))
+    assert(gb_lock_fixed(ctx, "Hidden", "data") == "true", gb_lock_fixed(ctx, "Hidden", "data"))
+}
+
+/// A record with a field of EVERY visibility (D220): `priv` and `pub` on the
+/// field itself, a plain one, and the ro lock under a `priv`.
+const GB_D220 = "{\n\
+    priv ro lock int\n\
+    #guarded_by(lock) mut data int\n\
+    priv mut secret int\n\
+    pub open int\n\
+    plain int\n\
+}\n"
+
+/// `GB_D220` in a PUBLIC record: the two `priv` rows private, `pub` and plain
+/// open. `data` is open too: `#guarded_by` closes nothing by itself.
+const GB_D220_WANT = "lock|true|false|false||true\n\
+data|false|false|true|lock|false\n\
+secret|false|false|false||true\n\
+open|false|false|false||false\n\
+plain|false|false|false||false\n"
+
+test "D446: a field's own priv (D220) keeps its binding and closes the row, pub stays open" {
+    ro src = "type Visible ${GB_D220}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(gb_decls()))
+    assert(gb_rows(ctx, "Visible") == GB_D220_WANT, gb_rows(ctx, "Visible"))
+    // The `priv` stands BEFORE the ro: the ro is still before the NAME.
+    assert(gb_pair(ctx, "Visible", "lock") == "true|false", gb_pair(ctx, "Visible", "lock"))
+    assert(gb_lock_fixed(ctx, "Visible", "data") == "true", gb_lock_fixed(ctx, "Visible", "data"))
+}
+
+test "D446: a HANDED record's own priv fields are private, a pub field of a priv record open" {
+    mut decls = gb_mutex()
+    ro sealed = "export type Sealed priv {\n    pub open int\n    closed int\n}\n"
+    decls.push("module std.chan\nexport type Visible ${GB_D220}${sealed}")
+    ro src = "module client\nimport std.chan.{Visible, Sealed}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(decls))
+    assert(gb_rows(ctx, "Visible") == GB_D220_WANT, gb_rows(ctx, "Visible"))
+    ro want = "open|false|false|false||false\n\
+closed|false|false|false||true\n"
+    assert(gb_rows(ctx, "Sealed") == want, gb_rows(ctx, "Sealed"))
+}
+
+// Each form below stands in no body above it: a probe of one field shape,
+// apart, so a divergence names its own line. The records are PUBLIC, the
+// first two of the file's own, the third handed.
+
+test "D446: a plain field right after a mut one is no lock -- the mut does not leak" {
+    ro body = "{\n    mut b int\n    c int\n    d int\n}\n"
+    ro ctx = gi_context("type Probe ${body}${GB_MAIN}", parse_decls(gb_decls()))
+    ro want = "b|false|false|false||false\n\
+c|false|false|false||false\n\
+d|false|false|false||false\n"
+    assert(gb_rows(ctx, "Probe") == want, gb_rows(ctx, "Probe"))
+}
+
+test "D446: a field named view of a read SLICE is a view and no lock" {
+    ro body = "{\n    view ro []int\n    plain int\n}\n"
+    ro ctx = gi_context("type Probe ${body}${GB_MAIN}", parse_decls(gb_decls()))
+    ro want = "view|false|true|false||false\n\
+plain|false|false|false||false\n"
+    assert(gb_rows(ctx, "Probe") == want, gb_rows(ctx, "Probe"))
+}
+
+test "D446: a read slice and a plain field right behind a mut lock, on a HANDED record" {
+    mut decls = gb_decls()
+    ro body = "export type Probe {\n    mut b int\n    c int\n    view ro []int\n}\n"
+    decls.push("module std.chan\n${body}")
+    ro src = "module client\nimport std.chan.{Probe}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(decls))
+    ro want = "b|false|false|false||false\n\
+c|false|false|false||false\n\
+view|false|true|false||false\n"
+    assert(gb_rows(ctx, "Probe") == want, gb_rows(ctx, "Probe"))
+}
+
+/// Two owners, the SAME field names, opposite bindings.
+const GB_LEFT = "{\n\
+    ro lock int\n\
+    #guarded_by(lock) mut data int\n\
+}\n"
+const GB_RIGHT = "{\n\
+    mut lock int\n\
+    #guarded_by(lock) mut data int\n\
+}\n"
+
+/// The rows of GB_LEFT and GB_RIGHT, public and then private (`std.chan`).
+const GB_TWO_WANT_L = "lock|true|false|false||false\ndata|false|false|true|lock|false\n"
+const GB_TWO_WANT_R = "lock|false|false|false||false\ndata|false|false|true|lock|false\n"
+const GB_TWO_WANT_L_PRIV = "lock|true|false|false||true\ndata|false|false|true|lock|true\n"
+const GB_TWO_WANT_R_PRIV = "lock|false|false|false||true\ndata|false|false|true|lock|true\n"
+
+test "D446: two owners with the same field names each keep their own binding" {
+    ro src = "type Left ${GB_LEFT}type Right ${GB_RIGHT}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(gb_decls()))
+    assert(gb_rows(ctx, "Left") == GB_TWO_WANT_L, gb_rows(ctx, "Left"))
+    assert(gb_rows(ctx, "Right") == GB_TWO_WANT_R, gb_rows(ctx, "Right"))
+    assert(gb_lock_fixed(ctx, "Left", "data") == "true", gb_lock_fixed(ctx, "Left", "data"))
+    assert(gb_lock_fixed(ctx, "Right", "data") == "false", gb_lock_fixed(ctx, "Right", "data"))
+}
+
+test "D446: two HANDED owners with the same field names, in two modules, keep their own binding" {
+    mut decls = gb_mutex()
+    decls.push("module std.chan\nexport type Left ${GB_LEFT}")
+    decls.push("module std.net\nexport type Right ${GB_RIGHT}")
+    ro src = "module client\nimport std.chan.{Left}\nimport std.net.{Right}${GB_MAIN}"
+    ro ctx = gi_context(src, parse_decls(decls))
+    assert(gb_rows(ctx, "Left") == GB_TWO_WANT_L, gb_rows(ctx, "Left"))
+    assert(gb_rows(ctx, "Right") == GB_TWO_WANT_R, gb_rows(ctx, "Right"))
+    assert(gb_lock_fixed(ctx, "Left", "data") == "true", gb_lock_fixed(ctx, "Left", "data"))
+    assert(gb_lock_fixed(ctx, "Right", "data") == "false", gb_lock_fixed(ctx, "Right", "data"))
+}
+
+test "D446: two handed PRIVATE owners of the same module keep their own binding" {
+    mut decls = gb_mutex()
+    decls.push("module std.chan\ntype Left priv ${GB_LEFT}type Right priv ${GB_RIGHT}")
+    ro ctx = gi_context("module std.chan${GB_MAIN}", parse_decls(decls))
+    assert(gb_rows(ctx, "Left") == GB_TWO_WANT_L_PRIV, gb_rows(ctx, "Left"))
+    assert(gb_rows(ctx, "Right") == GB_TWO_WANT_R_PRIV, gb_rows(ctx, "Right"))
+    assert(gb_lock_fixed(ctx, "Left", "data") == "true", gb_lock_fixed(ctx, "Left", "data"))
+    assert(gb_lock_fixed(ctx, "Right", "data") == "false", gb_lock_fixed(ctx, "Right", "data"))
+}
+
+test "D446: the file's own row shadows a handed namesake -- the OWN binding is kept" {
+    // Handed: `mut lock`; own: `ro lock`. A unit of `app` sees its own record.
+    mut decls = gb_mutex()
+    decls.push("module app\nexport type Twin ${GB_RIGHT}")
+    ro ctx = gi_context("module app\ntype Twin ${GB_LEFT}${GB_MAIN}", parse_decls(decls))
+    assert(gb_fixed(ctx, "Twin", "lock") == "true", gb_rows(ctx, "Twin"))
+    assert(gb_lock_fixed(ctx, "Twin", "data") == "true", gb_lock_fixed(ctx, "Twin", "data"))
+}
+
+test "D446: a handed record of the SAME module (a neighbour file) keeps the binding" {
+    mut decls = gb_mutex()
+    decls.push("module app\nexport type Twin ${GB_RIGHT}")
+    ro ctx = gi_context("module app${GB_MAIN}", parse_decls(decls))
+    assert(gb_rows(ctx, "Twin") == GB_TWO_WANT_R, gb_rows(ctx, "Twin"))
+    assert(gb_lock_fixed(ctx, "Twin", "data") == "false", gb_lock_fixed(ctx, "Twin", "data"))
+}
+
+test "D446: a handed record another module does NOT export is in the registry, private, binding kept" {
+    // No `priv`, no `export`: `std.chan` keeps `Left` to itself. Read from
+    // `client`, which does not import it -- the type is still registered.
+    mut decls = gb_mutex()
+    decls.push("module std.chan\ntype Left ${GB_LEFT}")
+    ro ctx = gi_context("module client${GB_MAIN}", parse_decls(decls))
+    assert(gb_rows(ctx, "Left") == GB_TWO_WANT_L_PRIV, gb_rows(ctx, "Left"))
+    assert(gb_pair(ctx, "Left", "lock") == "true|false", gb_pair(ctx, "Left", "lock"))
+    assert(gb_lock_fixed(ctx, "Left", "data") == "true", gb_lock_fixed(ctx, "Left", "data"))
+}
