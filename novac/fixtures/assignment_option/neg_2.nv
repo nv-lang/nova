@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module assignment_option.neg_2
+
+// NOVAC_EXPECT cannot mutate through
+// ONE seeded cause: a bare `None` written into an immutable PLACE -- a field
+// reached through a `ro` binding. The type fits: the assignment hands the
+// target's `Option[int]` to the right side, so `None` takes that instance and
+// nothing else refuses. Only the binding MODE is left: E_READONLY_FIELD (D175:
+// the binding dominates every field reached through it).
+//
+// Needs the assignment-expectation change (D489, the neighbouring lane's
+// patch) to type the right side under the target. Without it `None` is typed
+// with no expectation and the bare-variant door refuses first, so this pin is
+// red on the bare base and green only with the two changes together.
+type Cell {
+    mut slot Option[int]
+}
+
+fn main() {
+    ro c = Cell { slot: Some(7) }
+    c.slot = None
+}

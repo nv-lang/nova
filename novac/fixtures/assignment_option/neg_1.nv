@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module assignment_option.neg_1
+
+// NOVAC_EXPECT a bare `None` here has no type to take
+// ONE seeded cause: a bare `None` assigned to an `int` target, which names
+// no Option for `None` to take. The assignment hands the target's type to the
+// right side; an `int` target is no sum, so the bare-variant door refuses it
+// here -- not E7301 (D405), which judges two typed values. Same text before
+// and after the assignment-expectation change (D489).
+fn main() {
+    mut x = 5
+    x = None
+}

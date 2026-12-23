@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module assignment_option.pos_2
+
+// A `mut` FIELD `Option[int]` of a record emptied by assigning a bare
+// `None`, then filled again with `Some(9)` and read back. Every read goes
+// through `match`; expected stdout is three lines: 7, 0, 9. No marker: a
+// pos_* fixture is judged by the emit corpus, so the output is checked by
+// running it.
+//
+// Needs the assignment-expectation change (D489, the neighbouring lane's
+// patch), like pos_1: on the bare base the bare `None` below is refused.
+type Cell {
+    mut slot Option[int]
+}
+
+fn main() {
+    mut c = Cell { slot: Some(7) }
+    match c.slot {
+        Some(v) => { println(v) }
+        None => { println(0) }
+    }
+    c.slot = None
+    match c.slot {
+        Some(v) => { println(v) }
+        None => { println(0) }
+    }
+    c.slot = Some(9)
+    match c.slot {
+        Some(v) => { println(v) }
+        None => { println(0) }
+    }
+}

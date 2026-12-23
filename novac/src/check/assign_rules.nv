@@ -6,7 +6,8 @@
 // Role: layer 7 (check) -- the ASSIGNMENT DOOR (274.7 B7, registry #932): the
 // type a compound assignment runs in. Set apart from typing.nv when that file
 // crossed 1000 lines with the wave; the cut is the rule, by meaning.
-// Used by: typing.nv (the AssignStmt arm records what this door answers).
+// Used by: typing_stmt.nv (the AssignStmt arm types the right side under
+// `@assigned_value_expect` and records what `@assigned_operand_type` answers).
 // Guarded by: check-novac-file-size.py (this file exists because typing.nv
 // crossed 1000 lines), check-novac-no-silent-skip.py, and the fixtures
 // compound_target/ through check-novac-no-cascade and the differential.
@@ -186,6 +187,31 @@ fn Checker mut @assigned_operand_type(kids []Node) -> TyId {
             }
             adapted
         }
+    }
+}
+
+/// THE EXPECTATION THE RIGHT SIDE OF AN ASSIGNMENT IS TYPED UNDER: the
+/// target's type for a plain `=` (D489: the assignment is a position with a
+/// written type, a bare variant takes the place's instance), `no_ty()` for a
+/// compound one -- its right operand is judged by the door below against the
+/// target's carrier, and a value already typed as the target would hide a
+/// named-numeric mismatch (D405) from it. The door below compares by name
+/// afterwards, as before: the expectation judges, it does not convert. Only a
+/// CONCRETE target type is an expectation: `@concrete` substitutes the body's
+/// type arguments (a field of a generic instance), and a target that stays
+/// non-concrete names no place -- no reader plants a symbolic instance. Asked
+/// only of a target typed without a refusal, through the one read door
+/// (`@tail_type_of`, Expression: the channel first, then the lattice -- a
+/// bound NAME records no type of its own).
+fn Checker @assigned_value_expect(kids []Node) -> TyId {
+    match assign_op_of(leaf_kind(kids[1])) {
+        Set => {
+            ro tt = @tail_type_of(kids[0], TypeRead.Expression)
+            if !is_ty(tt) { return no_ty() }
+            ro ct = @concrete(tt)
+            if @ctx.tys.is_concrete(ct) { ct } else { no_ty() }
+        }
+        Update(_) => no_ty()
     }
 }
 

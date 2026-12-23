@@ -226,20 +226,35 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
             return
         }
         ro before = @out.len()
-        @type_expr(kids[2])
-        // The emitter needs the value's type to pick the form of a
-        // compound assignment (int helper, raw C, or fmod), and it may
-        // only READ it. The MARK, not the file's count: a refusal in an
-        // earlier declaration is not this assignment's business.
-        if @out.len() > before { return }
         // THE TARGET IS AN EXPRESSION TOO, and the emitter writes it as one --
         // so it needs the same answers. `a.n = 1` on a VALUE record must be
         // `a.n`, not `a->n`, and the arrow is chosen from the OPERAND's recorded
         // type: without this the target kept the pointer form while the reads of
         // the same field used the dot (measured 2026-08-23, clang: "expression
-        // is not assignable"). Typed BEFORE the right operand is recorded, so
-        // the target's type can decide it (below).
+        // is not assignable"). Typed FIRST and in the WRITE mode, so its type
+        // -- the place's -- is on record before the right side asks for it.
+        // Neither side is typed under the expectation of whatever encloses
+        // this STATEMENT (a tail's return type): it is not theirs, and a bare
+        // variant on the right would otherwise take the return's instance.
+        ro outer = @value_expect
+        @value_expect = no_ty()
         @type_expr(kids[0], writing: true)
+        if @out.len() > before {
+            // The target refused itself: its slot is not read (a refused node
+            // answers nothing trustworthy) and the right side is not typed.
+            @value_expect = outer
+            return
+        }
+        // THE PLACE'S TYPE is the right side's expectation (D489): a plain `=`
+        // hands the target's concrete type to a value that has none of its own;
+        // a compound assignment hands none (assign_rules.nv).
+        @value_expect = @assigned_value_expect(kids)
+        @type_expr(kids[2])
+        @value_expect = outer
+        // The emitter needs the value's type to pick the form of a
+        // compound assignment (int helper, raw C, or fmod), and it may
+        // only READ it. The MARK, not the file's count: a refusal in an
+        // earlier declaration is not this assignment's business.
         if @out.len() > before { return }
         // An ELEMENT target writes through its own overload (registry 1524).
         @judge_index_store(@chan.store_base(@ctx, kids[0]))

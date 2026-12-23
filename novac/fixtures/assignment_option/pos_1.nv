@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module assignment_option.pos_1
+
+// A `mut` LOCAL of `Option[int]` emptied by assigning a bare `None` (D55:
+// the target's declared type names the instance). Read through `match`
+// BEFORE and AFTER the assignment: `Some(7)` first, then `None`, printed as
+// two separate lines: expected stdout `7` then `0`. No marker: a pos_* fixture
+// is judged by the emit corpus, so the output is checked by running it.
+//
+// Needs the assignment-expectation change (D489, the neighbouring lane's
+// patch): without it the right side of `=` is typed with no expectation and
+// the bare `None` below is refused. Red on the bare base, green with the two
+// changes together.
+fn main() {
+    mut o Option[int] = Some(7)
+    match o {
+        Some(v) => { println(v) }
+        None => { println(0) }
+    }
+    o = None
+    match o {
+        Some(v) => { println(v) }
+        None => { println(0) }
+    }
+}
