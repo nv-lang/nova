@@ -11,9 +11,29 @@ import alula.machine_run.{alula_step, load_alula_machine}
 import alula.engine.{Incoming, EventKind, StepEnvironment}
 
 type Sample { key str, n int }
-type PilotHost { rows []Value, samples []Sample, runner str, mut delivered bool, mut failed bool }
+type PilotHost { count int, rows []Value, samples []Sample, runner str, mut delivered bool, mut failed bool }
 
 fn PilotHost mut @call_tool(name str, argv []Value) -> Result[Value, EvalError] {
+    if name == "task_count" { return Ok(Int(@count)) }
+    if name == "perform" && argv.len() == 4 && @count >= 0 {
+        mut cmd = Command.new(@runner)
+        for v in argv {
+            match v {
+                Text(t) => { cmd.arg(t) }
+                Int(n) => { cmd.arg("${n}") }
+                _ => return Err(EvalError { kind: ToolFailed, message: "Invalid job argument", path: name })
+            }
+        }
+        with Os = real_os() {
+            match cmd.run() {
+                Ok(status) => {
+                    if status.sig != 0 { return Ok(Int(255)) }
+                    return Ok(Int(status.code))
+                }
+                Err(_) => return Ok(Int(255))
+            }
+        }
+    }
     if name == "observations" { return Ok(List(@rows)) }
     if name == "measure" && argv.len() == 1 {
         match argv[0] {
@@ -143,15 +163,19 @@ fn collect_samples(facts []str) Os Io -> []Sample {
 
 fn main() Os Fs Io -> () {
     ro a = args()
-    if a.len() != 7 && a.len() != 8 {
+    ro cycle = a.len() > 1 && a[1] == "--cycle"
+    if (cycle && a.len() != 6) || (!cycle && a.len() != 7 && a.len() != 8) {
+        println("Usage: pilot --cycle MACHINE REGISTRY COUNT RUNNER")
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
         exit_process(2)
     }
-    ro runner = if a.len() == 8 { a[7] } else { "" }
-    ro report = translate_report(source(a[1]))
+    ro runner = if cycle { a[5] } else if a.len() == 8 { a[7] } else { "" }
+    ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
+    ro offset = if cycle { 1 } else { 0 }
+    ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
-    ro registry = match load_host(source(a[2]), "") {
+    ro registry = match load_host(source(a[2 + offset]), "") {
         Ok(r) => r
         Err(lines) => {
             for line in lines { println(line) }
@@ -163,9 +187,9 @@ fn main() Os Fs Io -> () {
         Err(err) => { println(err)
             exit_process(2) }
         Ok(machine) => {
-            ro rows = observations(table(a[3]), table(a[4]), a[5])
-            ro samples = collect_samples(table(a[6]))
-            mut host = PilotHost { rows, samples, runner, delivered: false, failed: false }
+            ro rows = if cycle { []Value.new() } else { observations(table(a[3]), table(a[4]), a[5]) }
+            ro samples = if cycle { []Sample.new() } else { collect_samples(table(a[6])) }
+            mut host = PilotHost { count, rows, samples, runner, delivered: false, failed: false }
             mut env = StepEnvironment.new()
             ro start = Incoming.incoming(EventKind.Input, "start", None, "")
             ro step = alula_step(machine, machine.initial(), start, env, host)
@@ -181,11 +205,15 @@ fn main() Os Fs Io -> () {
                     return
                 }
             }
+            mut rc = if cycle { 2 } else { 0 }
             match state.data {
                 Record { fields } => {
                     for field in fields {
                         match field.value {
-                            Int(n) => { if n >= 0 { println("${field.name}\t${n}") } }
+                            Int(n) => {
+                                if cycle && field.name == "result_code" { rc = n }
+                                if n >= 0 { println("${field.name}\t${n}") }
+                            }
                             _ => ()
                         }
                     }
@@ -193,6 +221,7 @@ fn main() Os Fs Io -> () {
                 _ => exit_process(2)
             }
             println("next\t${state.name}")
+            if rc != 0 { exit_process(rc) }
         }
     }
 }
