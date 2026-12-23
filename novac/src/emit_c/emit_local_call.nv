@@ -27,7 +27,7 @@
 
 module novac.emit_c
 
-import ../tree.{Node}
+import ../tree.{Node, NodeKind}
 import ../diag.{ice}
 import ../sem.{c_type, no_row}
 import ../types.{TyId, raw_ty}
@@ -37,6 +37,12 @@ import ../lower.{no_local}
 /// The indirect call: cast, fn read, env, then the written arguments in
 /// slot order through the one bound-args door (a local has no defaults).
 fn Emitter mut @emit_local_call(e Node, kids []Node, t TyId) -> () {
+    if kids[0].kind_of() == NodeKind.Paren {
+        @emit_field_call(e, kids, t)
+        return
+    } else {
+        // A named local reads the closure from its binding.
+    }
     ro binding = @out.binding_read(e.id_of())
     // A captured callee offers a binding row but NO standalone C name; the
     // capture is the name -- either way the ordinary reader prints it.
@@ -94,8 +100,15 @@ fn Emitter mut @emit_field_call(e Node, kids []Node, t TyId) -> () {
     @body.append("novac_field_${@tag}${raw_ty(t)}((")
     ro local = @lo.ir.local_of_node(kids[0].id_of())
     if local == no_local() { @emit_expr(kids[0]) } else { @body.append(@lo.ir.decl_of(local).name) }
-    @body.append(if is_value_record(@ctx, @out.type_if_known(kids[0].id_of())) { ")." } else { ")->" })
-    @body.append(c_ident(leaf_text(kids[2])))
-    @emit_bound_args(kids, 3, false, e.id_of(), no_row(), true)
+    if e.kind_of() == NodeKind.Call {
+        @body.append(")")
+        @emit_bound_args(kids, 1, false, e.id_of(), no_row(), true)
+    } else if e.kind_of() == NodeKind.MethodCall {
+        @body.append(if is_value_record(@ctx, @out.type_if_known(kids[0].id_of())) { ")." } else { ")->" })
+        @body.append(c_ident(leaf_text(kids[2])))
+        @emit_bound_args(kids, 3, false, e.id_of(), no_row(), true)
+    } else {
+        ice("emit_c: expected a grouped or field call")
+    }
     @body.append(")")
 }

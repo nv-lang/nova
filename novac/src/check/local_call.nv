@@ -56,7 +56,8 @@ fn Checker mut @type_local_call(e Node, kids []Node, cname str) -> bool {
 
 /// A field call has the same positional ABI. Its receiver has already
 /// been typed. The caller drops receiver and dot before passing the kids.
-fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> bool {
+fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str,
+                                     grouped bool = false) -> bool {
     // The signature must be CONCRETE: a slot still naming a type parameter
     // has no instance to call through. The declaration door BINDS a generic
     // fn-typed parameter (door A); this names the boundary at the call, for
@@ -117,7 +118,7 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> b
     // prints by, and the capture note a closure body's read needs. The read
     // rides the CALL node -- the parser leaves the callee a bare Ident LEAF
     // (parse/expr.nv:852), which carries no node identity of its own.
-    if e.kind_of() == NodeKind.MethodCall {
+    if e.kind_of() == NodeKind.MethodCall || grouped {
         for j in 0..arity {
             ro arg = call_arg_at(kids, 1, j)
             if !type_admits(@ctx.tys, @ctx.tys.arg(t, j), @tail_type_of(arg, TypeRead.Expression)) {
@@ -158,4 +159,21 @@ fn Checker mut @judge_local_args(kids []Node, t TyId, arity int) -> bool {
         }
     }
     true
+}
+
+/// A parenthesized callable is a value. Its expression owns the read and
+/// its signature supplies argument types, just as for a callable field.
+fn Checker mut @type_group_call(e Node, kids []Node) -> () {
+    ro before = @out.len()
+    @type_arg_expecting(kids[0], no_ty())
+    // SILENT-OK: the callee expression already reported its failure.
+    if @out.len() != before { return }
+    ro t = @tail_type_of(kids[0], TypeRead.Expression)
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkFn {
+        @reject_first_leaf_of(kids, "this parenthesized value is not a function")
+        return
+    }
+    mut args = []Node.new()
+    for i in 1..kids.len() { args.push(kids[i]) }
+    ro _ = @type_callable_value(e, args, t, "", grouped: true)
 }

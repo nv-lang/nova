@@ -725,6 +725,13 @@ fn Checker mut @record_arg_types(kids []Node, from int) -> () {
 /// reason and with the same property: it reads its own children and answers for the node.
 fn Checker mut @type_free_call(e Node) -> () {
     ro kids = branch_children(e)
+    if kids[0].kind_of() == NodeKind.Paren {
+        @type_group_call(e, kids)
+        // SILENT-OK: local_call.nv records the grouped call or reports a diagnostic.
+        return
+    } else {
+        // A bare name participates in lookup.
+    }
     ro cname = call_callee_text(kids)
     // D412 reserves the two bare names before lookup, never method names.
     if embed_is_fn(cname) {

@@ -366,7 +366,7 @@ Guard =
   'if' Expr
 
 Call =
-  'ident' Generics? '(' Arg* ')'
+  ('ident' Generics? | Paren) '(' Arg* ')'
 
 // D483: only before a member. The parser splits the single contiguous
 // pointer-dot token into the star run and the following member dot.

@@ -284,6 +284,13 @@ fn Cursor mut @primary() -> Node {
         return @node(NodeKind.Unary, kids)
     }
     mut e = @atom()
+    if e.kind_of() == NodeKind.Paren && @peek() == TokenKind.LParen && @peek_same_line() {
+        mut call = []Node.of(e, @take())
+        @call_args(call)
+        e = @node(NodeKind.Call, call)
+    } else {
+        // A grouped value without a call suffix.
+    }
     // Postfix loop: `.name(args)` chains left-to-right — `s.trim().len()`
     // nests MethodCall inside MethodCall; a dot WITHOUT a call is field
     // access (E2-records). Both are subset forms now; check judges the
