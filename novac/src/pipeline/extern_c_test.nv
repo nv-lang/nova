@@ -184,3 +184,103 @@ test "D424: raw calls justify unsafe and opaque handles alone do not" {
     assert(diags.len() == 1, messages(diags))
     assert(messages(diags).contains("E_UNSAFE_UNUSED"), messages(diags))
 }
+
+/// The type the prototype of the extern `name` RETURNS, cut out of the line
+/// the emitter wrote: the text between `extern ` and the runtime symbol
+/// `nova_fn_<name>` (D282).
+fn extern_proto_return(c str, name str) -> str {
+    ro proto = extern_proto_line(c, "nova_fn_${name}")
+    assert(proto != "", "no `extern` prototype of nova_fn_${name} in the emitted C:\n${c}")
+    // `extern <ret> nova_fn_<name>(...)`: the head before the symbol is the
+    // keyword and the return type, nothing else.
+    for word in proto.split(" ") {
+        if word != "extern" { return word }
+    }
+    assert(false, proto)
+    ""
+}
+
+/// The `typedef struct` line of the pair's record type `t`: declared, and
+/// with its fields `f0`, `f1` in that order.
+fn pair_typedef(c str, t str, f0 str, f1 str) -> str {
+    for line in c.lines() {
+        if line.starts_with("typedef struct ${t} {") {
+            // Fields in SOURCE order: the pointer-with-status pair is not the
+            // status-with-pointer pair, and a struct return crosses by layout.
+            assert(line == "typedef struct ${t} { ${f0} f0; ${f1} f1; } ${t};",
+                "fields of ${t} are not `${f0}, ${f1}` in order: ${line}")
+            return line
+        }
+    }
+    assert(false, "the return type ${t} of the extern is declared nowhere:\n${c}")
+    ""
+}
+
+test "an extern nova fn returning a pointer with a status is prototyped as a struct return (D214, D282)" {
+    // The carrier's shape and its call: `ro (raw, rc) = unsafe { mini_sqlite_open(path) }`
+    // over `mini_sqlite_open(path str) -> (*(), int)`.
+    ro head = "module extern_pair.ptr\nextern \"nova\" fn mini_open(path str) -> (*(), int)\n"
+    ro ptr_first = "${head}fn main() { ro (raw, rc) = unsafe { mini_open(\"x\") } }"
+    ro fr = front(ptr_first, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro (diags, _) = check(fr.tree, fr.src, fr.ctx)
+    assert(diags.len() == 0, messages(diags))
+    // THE UNSAFE BOUNDARY (D424): the returned pair CARRIES a raw pointer, so
+    // the call is unsafe-to-call -- the block above is its justified operation,
+    // and the same call without the block is refused, once, with the code.
+    ro bare_call = "${head}fn main() { ro r = mini_open(\"x\") }"
+    ro d0 = front(bare_call, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro (raw_diags, _) = check(d0.tree, d0.src, d0.ctx)
+    assert(raw_diags.len() == 1, messages(raw_diags))
+    assert(messages(raw_diags).contains("E_UNSAFE_REQUIRED"), messages(raw_diags))
+    ro (ediags, c) = compile_to_c_with_embeds(ptr_first, []Node.new(), InteropTable.new(),
+                                              "extern_c_test.nv", EmbedTable.new())
+    assert(ediags.len() == 0, messages(ediags))
+    // The prototype, under the runtime symbol: its RETURN type is a struct
+    // BY VALUE -- not a star (an out-parameter would be `void` + `*`), not
+    // the status alone.
+    ro proto = extern_proto_line(c, "nova_fn_mini_open")
+    assert(proto != "", c)
+    assert(proto.starts_with("extern "), proto)
+    ro ret = extern_proto_return(c, "mini_open")
+    assert(!ret.contains("*") && ret != "void" && ret != "int", proto)
+    // ...whose struct is the pair as written: `*()` then `int`.
+    pair_typedef(c, ret, "void*", "nova_int")
+    // The call names the declared symbol, and nobody defines it here: the
+    // runtime owns the body (D282).
+    assert(count_of(c, "nova_fn_mini_open(") == 2, c)
+    for line in c.lines() {
+        assert(!(line.contains("nova_fn_mini_open(") && line.ends_with("{")), line)
+    }
+}
+
+test "the components of an extern pair return cross in the written order (D214)" {
+    // The same pair the other way round: status first, handle second. No
+    // parameter -- the RESULT is the only thing under test here.
+    ro int_first = "module extern_pair.rev\nextern \"nova\" fn mini_step() -> (int, *())\nfn main() { ro r = unsafe { mini_step() } }"
+    ro (ediags, c) = compile_to_c_with_embeds(int_first, []Node.new(), InteropTable.new(),
+                                              "extern_c_test.nv", EmbedTable.new())
+    assert(ediags.len() == 0, messages(ediags))
+    ro ret = extern_proto_return(c, "mini_step")
+    pair_typedef(c, ret, "nova_int", "void*")
+    assert(count_of(c, "nova_fn_mini_step(") == 2, c)
+}
+
+test "controls: the C ABI gate and the unsafe boundary of a raw return (D282, D424)" {
+    // CONTROL, the C ABI: the declaration alone -- the same pair under
+    // `extern "C"` is refused by the subset gate BY NAME, once -- the nova
+    // ABI is not asked that question.
+    ro as_c = "module extern_pair.c\nextern \"C\" fn mini_open(path str) -> (*(), int)\nfn main() { }"
+    ro fr = front(as_c, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro (c_diags, _) = check(fr.tree, fr.src, fr.ctx)
+    assert(c_diags.len() == 1, messages(c_diags))
+    assert(messages(c_diags).contains("whose C ABI novac does not emit yet"), messages(c_diags))
+
+    // CONTROL, the unsafe boundary: a BARE raw pointer returned (no tuple)
+    // needs the
+    // `unsafe { }` block, and a call without one is refused with the code.
+    ro bare = "module extern_pair.raw\nextern \"C\" fn give() -> *()\nfn main() { ro p = give() }"
+    ro d2 = front(bare, []Node.new(), InteropTable.new(), EmbedTable.new())
+    ro (raw_diags, _) = check(d2.tree, d2.src, d2.ctx)
+    assert(raw_diags.len() == 1, messages(raw_diags))
+    assert(messages(raw_diags).contains("E_UNSAFE_REQUIRED"), messages(raw_diags))
+}

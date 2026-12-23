@@ -16,7 +16,7 @@ import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind, PrimFamily, BuiltinType}
 import ../sem.{declares_receiver, generic_names, prim_row_of, representation_of, extern_abi_at}
 import ../sem.{leaf_kind, leaf_text, branch_children}
-import ../sem.{FnRow, raw_row, decl_of_ty}
+import ../sem.{shape_of, RecordShape, FnRow, raw_row, decl_of_ty}
 import ../types.{TyId, is_ty}
 
 /// An `extern "ABI" fn` declaration: READ by the parser since 2026-10-20,
@@ -211,10 +211,18 @@ fn Checker @raw_ffi_type(t TyId) -> bool {
     if !is_ty(t) { return false }
     ro kind = @ctx.tys.kind_of(t)
     if kind == TypeKind.TkPtr { return true }
+    // D424 follows tuple components, including multi-value Nova ABI returns.
+    // Named handles, arrays and generic containers keep their own boundary.
+    if @structural_ffi_result(t) {
+        for i in 0..@ctx.tys.arg_count(t) {
+            if @raw_ffi_type(@ctx.tys.arg(t, i)) { return true }
+        }
+        return false
+    }
     kind == TypeKind.TkNewtype && decl_of_ty(@ctx, t).name == "CStr"
 }
 
-/// The extern ABI gate already excludes tuples and arrays by value.
+/// Check each declared parameter and result before lowering the ABI.
 fn Checker @extern_needs_unsafe(row FnRow) -> bool {
     ro fd = @ctx.fns.rows[raw_row(row)]
     if @raw_ffi_type(fd.ret_id) { return true }
@@ -234,3 +242,7 @@ fn Checker mut @extern_call_allowed(row FnRow, kids []Node) -> bool {
     @unsafe_ops += 1
     true
 }
+
+/// D214 applies to structural positional records, never to a named handle.
+fn Checker @structural_ffi_result(t TyId) -> bool =>
+    is_ty(t) && @ctx.tys.kind_of(t) != TypeKind.TkRecord && shape_of(@ctx, t) == RecordShape.AnonPositionalTuple

@@ -22,7 +22,7 @@ import ../types.{TyId, no_ty, is_ty, Interner}
 import ../sem.{decl_of_ty}
 import ../sem.{FnRow, raw_row, branch_children, ty_source_name, prim_row_of, LitArg}
 import ../sem.{carrier_of, Ctx, expr_leaf_name, is_value_record, ret_is_unit, is_never_ty}
-import ../sem.{coerce_row, coerce_shell_symbol, mode_admits}
+import ../sem.{coerce_row, coerce_shell_symbol, mode_admits, extern_abi_at}
 import ../builtins.{TypeKind, RECV_BINDING}
 
 /// A written `-> T` whose type the collector's reference door could not read
@@ -33,11 +33,21 @@ import ../builtins.{TypeKind, RECV_BINDING}
 /// `*T` since 274.11 E.10 step 3b for std's declarations, and a pointer in
 /// THIS file's own signature is not compiled yet -- its C spelling inside an
 /// instance or a tuple name is not measured on the shell.
+///
+/// THE ONE EXCEPTION IS A CLASS, not a form: the TUPLE RETURN of an `extern
+/// "nova" fn` whose every element the FFI class carries (D214 section 2 --
+/// `mini_open(path str) -> (*(), int)`, the pointer at any position), asked
+/// through the extern gate's own `@c_abi_ty`. An element outside it falls
+/// to the refusal below, the return door's own text; `extern "C"` stays
+/// with its own gate (`@extern_sig_is_c_abi`, which carries no tuple).
 fn Checker mut @report_if_return_unread(fkids []Node, rid TyId) -> () {
     // A direct pointer -- and a NEWTYPE over one (`-> CDbHandle`, D214): its
     // carrier is the pointer, and it returns through the pointer ABI.
     if is_ty(rid) && @ctx.tys.kind_of(carrier_of(@ctx, rid)) == TypeKind.TkPtr { return }
     if is_ty(rid) && !@holds_ptr(rid) { return }
+    // The FFI tuple class (D214 section 2): admitted, or refused below by the
+    // return door's own text, like every other form it does not read.
+    if @nova_abi_result(fkids, rid) { return }
     // A HANDED body this unit instantiates (274.11 E.10 step 4c-2: std's
     // `alloc_buf[T] -> *mut T`) is std's signature, not this file's: the
     // pointer's C spelling in an instance name is OURS (`ptr_tag`).
@@ -243,6 +253,29 @@ fn Checker mut @judge_return(e Node, t0 TyId) -> () {
         "cannot return value of type `${from}` from a function declared `-> ${to}` (E7301): no implicit conversion between named types (D405, spec/conversions.md) -- convert with `as`, or fix the declaration"
     }
     @reject_first_leaf_of([]Node.of(e), msg)
+}
+
+/// THE FFI TUPLE CLASS (D214 section 2, D282): is this the TUPLE RETURN of an
+/// `extern "nova" fn` whose every element crosses the FFI boundary -- each
+/// asked through the one C-ABI door the extern gate already keeps
+/// (`@c_abi_ty`, as a non-return position: a raw pointer at any position, a
+/// scalar, `str`, a newtype over one of those; no `()` element)? A tuple
+/// with no pointer never reaches here (the caller returned above), and
+/// `extern "C"` answers false: its gate is `@extern_sig_is_c_abi`, which
+/// carries no tuple.
+fn Checker @nova_abi_result(fkids []Node, rid TyId) -> bool {
+    match extern_abi_at(fkids) {
+        Some(abi) => {
+            if abi != "nova" { return false }
+        }
+        None => { return false }
+    }
+    if !@structural_ffi_result(rid) { return false }
+    if @ctx.tys.arg_count(rid) == 0 { return false }
+    for i in 0..@ctx.tys.arg_count(rid) {
+        if !@c_abi_ty(@ctx.tys.arg(rid, i), false) { return false }
+    }
+    true
 }
 
 /// A `ro` PARAMETER HANDED OUT THROUGH A NON-`ro` RESULT (D246 amendment,
