@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+cd "$(dirname "$0")/../../.."
+thread=${PILOT_THREAD:-${BB_THREAD_ID:-}}
+[[ $thread =~ ^thr_[a-z0-9]+$ ]] || { echo 'Set PILOT_THREAD to the operator thread id.' >&2; exit 2; }
+pilot="$PWD/target/carina-pilot/pilot"
+[[ -x $pilot ]] || { echo "Build and install $pilot first (see scripts/tools/carina-pilot/README.md)." >&2; exit 2; }
+scratch="$HOME/.bb-scratch/$thread/reclaim/pilot"
+mkdir -p "$scratch"
+exec bash scripts/tools/carina-pilot/managed.sh "$thread" "$scratch" "$pilot"

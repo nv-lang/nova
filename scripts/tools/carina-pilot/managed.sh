@@ -5,6 +5,8 @@ set -euo pipefail
 umask 077
 thread=${1:?operator thread id}
 home=${2:?absolute session scratch directory}
+pilot=${3:-$home/cycle/pilot}
+[[ $pilot == /* && -x $pilot ]] || { echo "Missing pilot binary: $pilot" >&2; exit 2; }
 [[ $home == /* && -d $home && $thread =~ ^thr_[a-z0-9]+$ ]]
 status() { bb thread show "$thread" --json | jq -er '.thread.status'; }
 if [[ $(status) != idle ]]; then
@@ -17,7 +19,7 @@ bb thread tell "$thread" --mode auto --message-file - <<MSG
 Старт Carina Pilot. Я владелец, запускаю одну рабочую партию. Ты управляешь ей целиком.
 Проверь последние измерения, выбери класс по канону, подготовь задания и общий тест.
 Каталог запуска $root. Подготовь в нём plan и пиши краткие обновления в operator.log.
-Выполни PILOT_PROJECT=proj_5cmsnjr5jv bash scripts/tools/carina-pilot/run-cycle.sh "$home/cycle/pilot" "$root/plan" "$root/run".
+Выполни PILOT_PROJECT=proj_5cmsnjr5jv bash scripts/tools/carina-pilot/run-cycle.sh "$pilot" "$root/plan" "$root/run".
 Лично проверь дельты и результаты, исправь замечания, коммить по задачам. Без push, публикации и тегов.
 В этом чате показывай этапы, итог, измерения и остаток. Не отправляй новый сигнал запуска себе.
 MSG
