@@ -31,19 +31,15 @@
 // Nova has no unbuffered channel (`Channel[T].new(0)` panics, registry
 // №513), so the rendezvous rows are the capacity-1 ping-pong above.
 //
-// What this file CANNOT show. `nova bench run` starts the benchmarked
-// process with NOVA_MAXPROCS=1 (nova-cli/src/bench/run.rs, Plan 83.1), so
-// every row here is the single-worker path: a handoff is a switch inside
-// one worker, and the contended rows are four fibers taking turns on one
-// worker, not four threads racing. The rows are comparable before and
-// after a change, and they are the throughput of the cheap path. The
-// multi-worker handoff, the real contention and the tail of one operation
-// are measured by the probe
+// Compare both channel implementations at the same worker count:
+// nova bench run bench/m_n/wait_primitives.nv --filter channel_,nvchan_ --maxprocs 1
+// Repeat with --maxprocs 4 to include cross-worker contention. The default
+// is one worker. Each sample covers a batch. For individual wait times see
 // docs/dev/hunts/vela/probes/2026-12-09-rework-perf/ (wait_tail.nv).
 
 module m_n.wait_primitives
 
-import std.runtime.sync.{Mutex, Semaphore, AtomicBoolCell, fiber_wake_token, fiber_wake, fiber_park_until}
+import std.runtime.sync.{Mutex, Semaphore, AtomicBoolCell, WakeToken, fiber_wake_token, fiber_wake, fiber_park_until}
 import std.concurrency.nvchan.{Chan}
 
 // Messages or rounds per `measure`: enough for the area's spawn and join
