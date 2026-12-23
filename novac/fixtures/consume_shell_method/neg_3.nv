@@ -1,0 +1,14 @@
+module consume_shell_method.neg_3
+import std.runtime.sync.{Mutex}
+
+// NOVAC_EXPECT this call writes more arguments than the callable declares
+// ONE seeded cause: `lock()` declares no parameters, and the call hands it
+// one. The shell's symbol is found first; the refusal is the arity of the
+// call against the declaration (D174).
+fn main() Io {
+    ro m = Mutex.new()
+    consume g = m.lock(2)
+    println(m.is_locked())
+    g.unlock()
+    println(m.is_locked())
+}

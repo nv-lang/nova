@@ -1,0 +1,18 @@
+module consume_shell_method.pos_4
+import std.runtime.sync.{RwLock}
+
+// A SECOND CONSUME PRIMITIVE THROUGH THE SAME SHELL (D174): RwLock read and
+// write guards, each released by an explicit `unlock()`. The write guard `w`
+// is bound after the read guard `g` is spent, so the two never overlap, and
+// neither is read after its release (D131). Both leave their scope consumed
+// (D432).
+fn main() Io {
+    ro m = RwLock.new()
+    consume g = m.read()
+    println(m.reader_count())
+    g.unlock()
+    consume w = m.write()
+    println(m.is_write_locked())
+    w.unlock()
+    println(m.is_write_locked())
+}

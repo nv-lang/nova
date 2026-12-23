@@ -1,0 +1,15 @@
+module consume_shell_method.neg_2
+import std.runtime.sync.{Mutex}
+
+// NOVAC_EXPECT `g` is used after it was consumed -- its value went to a `consume` call and is no longer here (D131)
+// ONE seeded cause: the second `unlock()` reads a guard that the first one
+// already spent (D174). The symbol itself is admitted -- the refusal is the
+// ownership of `g`, not the interop surface.
+fn main() Io {
+    ro m = Mutex.new()
+    consume g = m.lock()
+    println(m.is_locked())
+    g.unlock()
+    g.unlock()
+    println(m.is_locked())
+}

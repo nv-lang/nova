@@ -110,7 +110,7 @@ def main(root):
     # C10 -- the substance, not the word. A descriptor (D214, Plan 134:
     # `type X(*())`) is ONE pointer across the boundary: its constructor and
     # its scalar methods are proved like a record's; what stays shut is a
-    # descriptor that is not one pointer: a guard out of a lock, a CAS
+    # descriptor that is not one pointer: a guard without cleanup, a CAS
     # witness, a descriptor by value or back from a method.
     H, HU = "S Nova_Mutex_static_new", "S Nova_Mutex_static_new_unfair"
     LOCK, ISA, PAI, TLR = ("P Nova_Mutex_method_lock", "P Nova_Mutex_method_is_locked",
@@ -120,16 +120,35 @@ def main(root):
     results.append(("C10a a descriptor's constructor and scalar methods are admitted",
                     {H, ISA, PAI, TLR, RLOCK} <= base))
     locked = mod.resource(order, sync)
-    results.append(("C10b a lock that returns a guard is shut, a unit lock is not a guard",
-                    LOCK not in locked[0] and any("Mutex @lock" in l for l in locked[1])
-                    and RLOCK in base and not any("Guard" in r for r in base)))
+    # A consuming return needs both ways of releasing it. Lose any proof
+    # and remove precisely that family, leaving unrelated locks unchanged.
+    groups = [
+        (LOCK, "MutexGuard", "unlock"),
+        ("P Nova_RwLock_method_read", "ReadGuard", "unlock"),
+        ("P Nova_RwLock_method_write", "WriteGuard", "unlock"),
+        ("P Nova_Semaphore_method_acquire", "Permit", "release"),
+    ]
+    expected = set()
+    for acquire, owner, release in groups:
+        trio = {acquire, f"P Nova_{owner}_consume_{release}", f"P Nova_{owner}_consume_cleanup"}
+        expected.update(trio)
+        for method in (release, "cleanup"):
+            decl = f'export extern "nova" fn {owner} consume @{method}('
+            assert sync.count(decl) == 1
+            changed = sync.replace(decl, "// " + decl)
+            rows = set(mod.resource(order, changed)[0])
+            results.append((f"C10b missing {owner}.{method} closes its entire group",
+                            trio <= base and rows == base - trio and RLOCK in rows))
+    results.append(("C10b no unproved guard operation",
+                    {r for r in base if "Guard" in r} == {r for r in expected if "Guard" in r}))
     results.append(("C10c no CAS witness admitted", not any("cmpxchg" in r for r in base)))
     guard = sync.replace("export type Mutex(*())",
                          "export type MutexGuard(*())\nexport type DoorGuard(*())\n"
                          'export extern "nova" fn DoorGuard.new() -> Self\n'
                          "export type Mutex(*())", 1)
     results.append(("C10d a Guard declared a descriptor is not admitted on the Nova side alone",
-                    not any("Guard" in r or "Nova_DoorGuard" in r for r in mod.resource(order, guard)[0])))
+                    set(mod.resource(order, guard)[0]) == base - {
+                        LOCK, "P Nova_MutexGuard_consume_unlock", "P Nova_MutexGuard_consume_cleanup"}))
     declared = sync.replace('export extern "nova" fn Mutex @lock() -> MutexGuard',
                             'export extern "nova" fn Mutex @lock() -> int', 1)
     results.append(("C10e lock declared -> int, C still returns the guard: stays shut and is seen",

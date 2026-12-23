@@ -151,6 +151,126 @@ CASES = [
 ]
 
 
+# -- the lock triple (M41): take / drop / cleanup -------------------------------------
+# A lock handle `Latch` (the opaque X) and its guard `LatchGuard` (G), names
+# chosen to be no std name. The whole set is proved or nothing is:
+#   take     `Latch @seize() -> LatchGuard`       <->  `Nova_LatchGuard* Nova_Latch_method_seize(Nova_Latch* x)`
+#   drop     `LatchGuard consume @release() -> ()`<->  `nova_unit Nova_LatchGuard_consume_release(Nova_LatchGuard* g)`
+#   cleanup  `LatchGuard consume @cleanup(_outcome ScopeOutcome) -> ()`
+#                                                <->  `nova_unit Nova_LatchGuard_consume_cleanup(Nova_LatchGuard* g, void* outcome)`
+# `void*` is the runtime's own spelling of the erased ScopeOutcome (sync_primitives.h);
+# the structs are the runtime's form: `struct <T>_s { ... }; typedef struct <T>_s <T>;`,
+# the guard's one field `nova_int ptr`.
+# Every L-mutation changes exactly ONE fragment of the control `L0` (its text is
+# derived from the control's by `once`, which refuses a fragment seen twice), and
+# must close the WHOLE set: not one of the three rows.
+
+LATCH = "Latch"
+GUARD = "LatchGuard"
+TAKE = "seize"
+DROP = "release"
+TAKE_C = "Nova_%s_method_%s" % (LATCH, TAKE)
+DROP_C = "Nova_%s_consume_%s" % (GUARD, DROP)
+CLEANUP_C = "Nova_%s_consume_cleanup" % GUARD
+# Sorted, as `resource` returns them.
+LOCK_ROWS = ["P " + CLEANUP_C, "P " + DROP_C, "P " + TAKE_C]
+
+LOCK_TYPES = (
+    "export type %s(*())\n" % LATCH
+    + "export type %s consume { ptr int }\n" % GUARD
+)
+TAKE_NOVA = 'export extern "nova" fn %s @%s() -> %s\n' % (LATCH, TAKE, GUARD)
+DROP_NOVA = 'export extern "nova" fn %s consume @%s() -> ()\n' % (GUARD, DROP)
+CLEANUP_NOVA = 'export extern "nova" fn %s consume @cleanup(_outcome ScopeOutcome) -> ()\n' % GUARD
+LOCK_NOVA = LOCK_TYPES + TAKE_NOVA + DROP_NOVA + CLEANUP_NOVA
+
+LATCH_TYPEDEF = (
+    "struct Nova_%s_s { void* inner; };\n" % LATCH
+    + "typedef struct Nova_%s_s Nova_%s;\n" % (LATCH, LATCH)
+)
+GUARD_TYPEDEF = (
+    "struct Nova_%s_s { nova_int ptr; };\n" % GUARD
+    + "typedef struct Nova_%s_s Nova_%s;\n" % (GUARD, GUARD)
+)
+TAKE_PROTO = proto("Nova_%s*" % GUARD, TAKE_C, "Nova_%s* x" % LATCH)
+DROP_PROTO = proto("nova_unit", DROP_C, "Nova_%s* g" % GUARD)
+CLEANUP_PROTO = proto("nova_unit", CLEANUP_C, "Nova_%s* g, void* outcome" % GUARD)
+
+
+def lock_header():
+    """The control's C side, built anew (a mutation gets its own copy)."""
+    return head(LATCH_TYPEDEF, GUARD_TYPEDEF, TAKE_PROTO, DROP_PROTO, CLEANUP_PROTO)
+
+
+def once(text, old, new):
+    """`text` with its ONE `old` replaced by `new`; a fragment seen twice is a fault of the test."""
+    assert text.count(old) == 1, "the fragment is not unique: %r" % old
+    return text.replace(old, new)
+
+
+SHUT = ["CLOSED"]  # the report names what it closed
+LOCK = len(CASES)
+CASES += [
+    one("L0 lock triple: a full set with names of its own is admitted", LOCK_NOVA, lock_header(), LOCK_ROWS),
+    # -- the C side: the receiver and the types --------------------------------------
+    one("L1 take's receiver is another owner's handle", LOCK_NOVA,
+        once(lock_header(), "Nova_%s* x" % LATCH, "Nova_Widget* x"), [], SHUT, control=LOCK),
+    one("L2 drop's receiver is the lock, not the guard", LOCK_NOVA,
+        once(lock_header(), DROP_PROTO, proto("nova_unit", DROP_C, "Nova_%s* g" % LATCH)), [], SHUT, control=LOCK),
+    one("L3 take returns another owner's handle", LOCK_NOVA,
+        once(lock_header(), TAKE_PROTO, proto("Nova_Widget*", TAKE_C, "Nova_%s* x" % LATCH)), [], SHUT, control=LOCK),
+    one("L4 take returns the guard by value (a compound return)", LOCK_NOVA,
+        once(lock_header(), TAKE_PROTO, proto("Nova_%s" % GUARD, TAKE_C, "Nova_%s* x" % LATCH)), [], SHUT, control=LOCK),
+    one("L5 the guard struct's field is a pointer, not nova_int", LOCK_NOVA,
+        once(lock_header(), "{ nova_int ptr; }", "{ void* ptr; }"), [], SHUT, control=LOCK),
+    one("L6 the guard struct's field is int64_t, not the headers' nova_int", LOCK_NOVA,
+        once(lock_header(), "{ nova_int ptr; }", "{ int64_t ptr; }"), [], SHUT, control=LOCK),
+    one("L7 the guard struct carries an extra field", LOCK_NOVA,
+        once(lock_header(), "{ nova_int ptr; }", "{ nova_int ptr; nova_int tag; }"), [], SHUT, control=LOCK),
+    one("L8 the guard struct is not in the header at all", LOCK_NOVA,
+        once(lock_header(), GUARD_TYPEDEF, ""), [], SHUT, control=LOCK),
+    one("L9 the lock's typedef is not in the header at all", LOCK_NOVA,
+        once(lock_header(), LATCH_TYPEDEF, ""), [], SHUT, control=LOCK),
+    # -- the C side: the parameters and the set --------------------------------------
+    one("L10 drop takes an extra parameter", LOCK_NOVA,
+        once(lock_header(), DROP_PROTO, proto("nova_unit", DROP_C, "Nova_%s* g, void* extra" % GUARD)), [], SHUT, control=LOCK),
+    one("L11 cleanup has no outcome parameter", LOCK_NOVA,
+        once(lock_header(), CLEANUP_PROTO, proto("nova_unit", CLEANUP_C, "Nova_%s* g" % GUARD)), [], SHUT, control=LOCK),
+    one("L12 take's prototype is missing", LOCK_NOVA,
+        once(lock_header(), TAKE_PROTO, ""), [], SHUT, control=LOCK),
+    one("L13 drop's prototype is missing", LOCK_NOVA,
+        once(lock_header(), DROP_PROTO, ""), [], SHUT, control=LOCK),
+    one("L14 cleanup's prototype is missing", LOCK_NOVA,
+        once(lock_header(), CLEANUP_PROTO, ""), [], SHUT, control=LOCK),
+    one("L15 take's prototype is commented out", LOCK_NOVA,
+        once(lock_header(), TAKE_PROTO, "/* " + TAKE_PROTO.strip() + " */\n"), [], SHUT, control=LOCK),
+    one("L16 drop's prototype is commented out", LOCK_NOVA,
+        once(lock_header(), DROP_PROTO, "/* " + DROP_PROTO.strip() + " */\n"), [], SHUT, control=LOCK),
+    # -- the Nova side: the consume and the protocol ----------------------------------
+    one("L17 drop is not consume", once(LOCK_NOVA, DROP_NOVA, DROP_NOVA.replace(" consume", "")),
+        lock_header(), [], SHUT, control=LOCK),
+    one("L18 the guard is a plain record, not consume",
+        once(LOCK_NOVA, "export type %s consume { ptr int }" % GUARD,
+             "export type %s value priv { ptr int }" % GUARD), lock_header(), [], SHUT, control=LOCK),
+    one("L19 take is not declared", once(LOCK_NOVA, TAKE_NOVA, ""), lock_header(), [], control=LOCK),
+    one("L20 drop is not declared", once(LOCK_NOVA, DROP_NOVA, ""), lock_header(), [], control=LOCK),
+    one("L21 cleanup is not declared", once(LOCK_NOVA, CLEANUP_NOVA, ""), lock_header(), [], control=LOCK),
+    one("L22 cleanup has no outcome parameter", once(LOCK_NOVA, "@cleanup(_outcome ScopeOutcome)", "@cleanup()"),
+        lock_header(), [], SHUT, control=LOCK),
+    one("L23 cleanup's outcome is an int, not ScopeOutcome", once(LOCK_NOVA, "_outcome ScopeOutcome", "_outcome int"),
+        lock_header(), [], SHUT, control=LOCK),
+    one("L24 the lock is not an opaque handle", once(LOCK_NOVA, "export type %s(*())" % LATCH,
+        "export type %s value priv { v int }" % LATCH), lock_header(), [], SHUT, control=LOCK),
+    # A form nobody has to name: no CLOSED is asked, only the whole set gone.
+    one("L25 the owner's declaration stands inside a block comment", once(LOCK_NOVA, "export type %s(*())\n" % LATCH,
+        "/* the handle\nexport type %s(*())\n*/\n" % LATCH), lock_header(), [], control=LOCK),
+    one("L26 the owner's declaration is written twice", once(LOCK_NOVA, "export type %s(*())\n" % LATCH,
+        "export type %s(*())\n" % LATCH * 2), lock_header(), [], control=LOCK),
+    one("L27 take is not exported", once(LOCK_NOVA, TAKE_NOVA, TAKE_NOVA.replace("export ", "")),
+        lock_header(), [], control=LOCK),
+]
+
+
 def main():
     passed, failed = {}, []
     for name, sync, header, want, closed, control in CASES:

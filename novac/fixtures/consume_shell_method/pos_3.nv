@@ -1,0 +1,21 @@
+module consume_shell_method.pos_3
+import std.runtime.sync.{Mutex}
+
+// AN EARLY RETURN PAST A LIVE GUARD (D174): the `fast` branch returns while
+// `g` is still owned. The guard must not leak with the frame, and the slow
+// branch, which reaches the end of the scope unconsumed, is cleaned up the
+// same way (D432, cleanup by scope outcome). Neither branch uses `g` after
+// it is gone (D131). The mutex is unlocked after both calls.
+fn leave(m Mutex, fast bool) -> int {
+    consume g = m.lock()
+    if fast { return 1 }
+    2
+}
+
+fn main() Io {
+    ro m = Mutex.new()
+    println(leave(m, true))
+    println(m.is_locked())
+    println(leave(m, false))
+    println(m.is_locked())
+}

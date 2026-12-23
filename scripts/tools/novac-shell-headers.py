@@ -45,6 +45,27 @@ The second class is the opaque descriptor (D214, Plan 134 amend:
                 declared scalar or `nova_unit`;
   params     none or one scalar by value, `(void)` for none.
 
+The third class is a LOCK AND ITS GUARD (M41): a take of a lock, the
+release of what it handed back, and the scope-exit cleanup. They cross
+TOGETHER or not at all -- a lone row of an incomplete group is never written:
+
+  NOVA side  -- a descriptor X (`export type X(*())`) with a method
+                `fn X [mut] @take() -> G`, no parameter;
+                `export type G consume { ptr int }`, declared once;
+                `export extern "nova" fn G consume @drop()`, no parameter,
+                back `()` or nothing (drop: every such method, name free);
+                `export extern "nova" fn G consume @cleanup(_ ScopeOutcome)
+                -> ()` (cleanup: by protocol, the name fixed).
+  C side     -- `static inline Nova_G* Nova_X_method_take(Nova_X* x)`,
+                `struct Nova_G_s { nova_int ptr; }; typedef struct Nova_G_s
+                Nova_G;` (as in sync_primitives.h), and
+                `nova_unit Nova_G_consume_drop(Nova_G* g)`,
+                `nova_unit Nova_G_consume_cleanup(Nova_G* g, void* outcome)`:
+                the ScopeOutcome pointer is erased to `void*` HERE only.
+Any mismatch on either side shuts the WHOLE group: a foreign receiver, a
+wrong type, a missing `consume`, an extra parameter or field, a consume
+method of G this tool does not read, a commented-out declaration.
+
 An integer-width proof is not needed for a pointer, and none is claimed:
 what the two sides agree on is that a handle crosses as ONE pointer.
 Closed for a descriptor as for a record: an ordered overload, `unsafe`,
@@ -116,6 +137,24 @@ NOVA_STATIC = re.compile(r'^(?:export )?extern "nova" fn (\w+)\.(new\w*)\(([^)]*
 NOVA_METHOD = re.compile(r'^(?:export )?extern "nova" fn (\w+) (mut )?@(\w+)\(([^)]*)\)(?:[ \t]*->([^\n{]*?))?[ \t]*(?=\n|\{|$)', re.M)
 # Any `extern "nova" fn` line at all, read or not: what the two above leave is reported.
 NOVA_EXTERN = re.compile(r'^(?:export )?extern "nova" (?:fn (\w+)|(\w+))', re.M)
+# A lock and its guard (the third class). The guard: an exported consume
+# record of exactly one field `ptr int` (anything else does not match, and is
+# then reported as such). The outcome type of a cleanup, by protocol.
+NOVA_GUARD = re.compile(r'^export type (\w+) consume \{ ptr int \}', re.M)
+NOVA_TYPE_DECL = re.compile(r'^(?:export )?type (\w+)', re.M)
+NOVA_TAKE = re.compile(r'^export extern "nova" fn (\w+) (mut )?@(\w+)\(\)[ \t]*->[ \t]*(\w+)[ \t]*$', re.M)
+# A consume method of a type: `(mut )?` is not a form read here, nor is a
+# method that is not `@name(...)`; both are reported as unread.
+NOVA_CONSUME = re.compile(r'^(export )?extern "nova" fn (\w+) consume @(\w+)\(([^)]*)\)(?:[ \t]*->[ \t]*([^\n{]*?))?[ \t]*(?=\n|\{|$)', re.M)
+NOVA_CONSUME_ANY = re.compile(r'^(?:export )?extern "nova" fn (\w+) consume', re.M)
+# The guard's C layout, spelled as sync_primitives.h does: a tagged struct of
+# one field, then its typedef.
+C_GUARD_STRUCT = re.compile(
+    r"struct\s+(\w+)\s*\{\s*(\w+)\s+(\w+)\s*;\s*\}\s*;\s*typedef\s+struct\s+(\w+)\s+(\w+)\s*;")
+# A tagged struct's body, whatever its typedef says.
+C_TAGGED = re.compile(r"struct\s+(Nova_\w+_s)\s*\{[^{}]*\}\s*;")
+# A definition of a C name: an anonymous typedef's close, or a tagged one.
+C_DEFINED = re.compile(r"\}\s*(Nova_\w+)\s*;|struct\s+(\w+)\s*\{[^{}]*\}\s*;\s*typedef\s+struct\s+\w+\s+(Nova_\w+)\s*;")
 
 
 def blank_comments(text):
@@ -230,7 +269,7 @@ def c_params(text):
     return out
 
 
-def nova_side(sync):
+def nova_side(sync, taken=frozenset()):
     """(owners, fields, derived, closed): `owners` names each type of the two
     classes (`value priv` record, opaque descriptor), `fields` a record's
     scalar; `derived` is
@@ -255,7 +294,7 @@ def nova_side(sync):
         derived.append(("Nova_%s_static_%s" % (owner, name), None, [t for _, t in ps], "Self", owner, kind))
     for owner, mut, name, args, ret in NOVA_METHOD.findall(sync):
         kind = owners.get(owner)
-        if kind is None:
+        if kind is None or (owner, name) in taken:
             continue
         ps = params_of(args)
         if ps is None or any(t not in NOVA_SCALAR for _, t in ps) or (ret and ret.strip() not in NOVA_SCALAR):
@@ -331,13 +370,146 @@ def judge(owners, fields, derived, c):
     return admitted, closed
 
 
+def blank_nova(text):
+    """Block comments blanked, and a line that BEGINS with `//` (a commented-out
+    declaration) with it: what stands in a comment is not declared."""
+    return "\n".join("" if l.strip().startswith("//") else l
+                     for l in blank_comments(text).split("\n"))
+
+
+def c_defined_once(names, bodies, name, tagged):
+    """Is the C name defined exactly once -- a lock as one anonymous typedef
+    or one tagged pair, a guard as one tagged pair only -- and its tagged
+    body `name_s` seen exactly as many times as that spelling has."""
+    kinds = [k for k, _ in names.get(name, [])]
+    body = bodies.get(name + "_s", 0)
+    if tagged:
+        return kinds == ["struct"] and body == 1
+    return (kinds == ["anon"] and body == 0) or (kinds == ["struct"] and body == 1)
+
+
+def lock_groups(order, sync, owners, c):
+    """(rows, closed, taken) of the locks and their guards. `taken` is the set of
+    (owner, method) read HERE and so not reported by the scalar path; a group
+    that is not proved whole yields no row at all."""
+    typedefs, structs, protos = c
+    text = blank_nova(sync)
+    guards = set(NOVA_GUARD.findall(text))
+    decls = {}
+    for t in NOVA_TYPE_DECL.findall(text):
+        decls[t] = decls.get(t, 0) + 1
+    # How many times a C name is DEFINED in the headers: an anonymous
+    # `typedef struct { ... } NAME;` (a lock: its interior is not read) or
+    # the runtime's tagged spelling of a guard. A name defined twice, under
+    # two spellings included, is not proved. Both spellings are read with
+    # the struct and its typedef on one line or on two.
+    # Two counters, never one list: a tagged struct's BODY under its tag,
+    # and a NAME's definition (an anonymous typedef's close, or a tagged
+    # `struct T_s {...}; typedef struct T_s NAME;` pair).
+    bodies, names = {}, {}
+    for _, ctext in order:
+        for m in C_TAGGED.finditer(ctext):
+            bodies[m.group(1)] = bodies.get(m.group(1), 0) + 1
+        for m in C_DEFINED.finditer(ctext):
+            names.setdefault(m.group(1) or m.group(3), []).append(("struct" if m.group(2) else "anon", m.group(0)))
+    consumes, read = {}, set()
+    for m in NOVA_CONSUME.finditer(text):
+        owner, name, args, ret = m.group(2), m.group(3), m.group(4), (m.group(5) or "").strip()
+        read.add(text.count("\n", 0, m.start()) + 1)
+        # An unread parameter list (a pointer, a default) is kept as None: the
+        # guard is then reported, never iterated.
+        consumes.setdefault(owner, []).append((bool(m.group(1)), name, params_of(args), ret))
+    unread = {}
+    for m in NOVA_CONSUME_ANY.finditer(text):
+        if text.count("\n", 0, m.start()) + 1 not in read:
+            unread.setdefault(m.group(1), []).append(m.group(0))
+    rows, closed, taken, seen = [], [], set(), set()
+    for owner, mut, name, guard in NOVA_TAKE.findall(text):
+        if owners.get(owner) != "handle" or guard not in guards:
+            continue
+        # An ordered overload of the take, or a take written twice, is not read.
+        if sum(1 for o, _, n, _, _ in NOVA_METHOD.findall(sync) if o == owner and n == name) != 1 \
+                or (owner, name) in seen:
+            continue
+        seen.add((owner, name))
+        taken.add((owner, name))
+        take = "Nova_%s_method_%s" % (owner, name)
+        own = consumes.get(guard, [])
+        drops = sorted("Nova_%s_consume_%s" % (guard, n) for ex, n, _, _ in own if n != "cleanup")
+        cleanup = "Nova_%s_consume_cleanup" % guard
+        whole = ", ".join([take] + drops + [cleanup])
+        gptr = "Nova_%s*" % guard
+        if decls.get(owner) != 1:
+            why = "`%s` is declared %s, not once" % (owner, "not" if owner not in decls else "more than once")
+        elif decls.get(guard) != 1:
+            why = "`%s` is declared %s, not once" % (guard, "not" if guard not in decls else "more than once")
+        elif not c_defined_once(names, bodies, "Nova_%s" % guard, True):
+            why = "Nova_%s is not defined once in the headers" % guard
+        elif not c_defined_once(names, bodies, "Nova_%s" % owner, False):
+            why = "Nova_%s is not defined once in the headers" % owner
+        elif "Nova_%s" % guard in structs or typedefs.get("Nova_%s" % guard) not in (None, "struct Nova_%s_s" % guard):
+            why = "Nova_%s is also defined in another spelling" % guard
+        else:
+            m = C_GUARD_STRUCT.fullmatch(names["Nova_%s" % guard][0][1])
+            tag, fty, fname, ttag, tname = m.groups() if m else (None,) * 5
+            same = tag == ttag == "Nova_%s_s" % guard and tname == "Nova_%s" % guard
+            if not same or fname != "ptr" or not same_scalar(fty, "int", c):
+                why = "Nova_%s is not `struct Nova_%s_s { nova_int ptr; }; typedef struct Nova_%s_s Nova_%s`" \
+                      % ((guard,) * 4)
+            elif not [1 for ex, n, _, _ in own if n != "cleanup"]:
+                why = "%s declares no consume drop" % guard
+            elif not [1 for ex, n, _, _ in own if n == "cleanup"]:
+                why = "%s declares no consume `cleanup`" % guard
+            elif unread.get(guard):
+                why = "%s: a consume method this tool does not read: `%s`" % (guard, unread[guard][0])
+            elif len(set(n for _, n, _, _ in own)) != len(own):
+                why = "%s: a consume method is declared twice" % guard
+            else:
+                why = None
+                # Every consume method of the guard is a drop or the cleanup,
+                # each exported and back `()`, the outcome erased in the C alone.
+                for ex, n, ps, ret in own:
+                    if not ex or ps is None or ret not in ("", "()"):
+                        why = "%s @%s: a consume method that is neither a drop nor the cleanup" % (guard, n)
+                    elif n == "cleanup" and [t for _, t in ps] != ["ScopeOutcome"]:
+                        why = "%s @cleanup is not `consume @cleanup(_ ScopeOutcome) -> ()`" % guard
+                    elif n != "cleanup" and ps != []:
+                        why = "%s @%s: a drop with a parameter" % (guard, n)
+                    if why:
+                        break
+        if why is None:
+            # A reader's pointer may be const, a mut take's not; a guard is
+            # handed over by a plain pointer (it is consumed), never a const one.
+            receiver = [["const Nova_%s*" % owner], ["Nova_%s*" % owner]] if not mut else [["Nova_%s*" % owner]]
+            want = [(take, gptr, receiver)] + [(d, UNIT, [[gptr]]) for d in drops] + [(cleanup, UNIT, [[gptr, "void*"]])]
+            for sym, cret_want, params_want in want:
+                if sym not in protos:
+                    why = "%s: no such prototype in the headers" % sym
+                    break
+                cret, cparams = protos[sym]
+                got = c_params(cparams)
+                if got is None or " ".join(cret.split()) != cret_want or got not in params_want:
+                    why = "%s: prototype `(%s) -> %s` differs from the declaration" % (
+                        sym, cparams.strip(), " ".join(cret.split()))
+                    break
+        if why is None:
+            rows += ["P %s" % s for s in [take] + drops + [cleanup]]
+        else:
+            closed.append("%s @%s() -> %s: %s; the WHOLE group is shut (%s)" % (owner, name, guard, why, whole))
+    return rows, closed, taken
+
+
 def resource(order, sync_text):
     """(rows, report lines): the admitted symbols and every closed declaration."""
-    owners, fields, derived, closed = nova_side(sync_text)
     c = c_side(order)
+    # The handles are read off the comment-free text: a `type X(*())` that
+    # stands in a comment declares nothing.
+    handles = NOVA_HANDLE.findall(blank_nova(sync_text))
+    locked, lock_shut, taken = lock_groups(order, sync_text, dict((t, "handle") for t in handles), c)
+    owners, fields, derived, closed = nova_side(sync_text, taken)
     admitted, shut = judge(owners, fields, derived, c)
     rows = ["S %s" % s for s in admitted if "_static_" in s] + ["P %s" % s for s in admitted if "_static_" not in s]
-    return sorted(rows), ["CLOSED %s" % l for l in closed + shut]
+    return sorted(rows + locked), ["CLOSED %s" % l for l in closed + shut + lock_shut]
 
 
 def render(rows):
@@ -348,6 +520,7 @@ def render(rows):
         "// declaration and the C prototype prove the same interface on linux-x86_64 and",
         "// windows-x86_64 (integers, a receiver by pointer, a scalar back).",
         "// S <symbol>: a static, no receiver. P <symbol>: pointer receiver.",
+        "// A lock's take, its guard's drops and cleanup stand together or not at all.",
     ]
     return "\n".join(head + rows) + "\n"
 

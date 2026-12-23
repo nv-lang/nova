@@ -1,0 +1,14 @@
+module consume_shell_method.pos_2
+import std.runtime.sync.{Mutex}
+
+// AN EXPLICIT RELEASE OF A CONSUME-METHOD GUARD (D174): `consume g = m.lock()`
+// takes the guard's ownership, `g.unlock()` spends it. The guard is a value
+// that leaves its scope consumed, so no auto-cleanup is owed for it (D432).
+// No path reads `g` after `unlock()` (D131).
+fn main() Io {
+    ro m = Mutex.new()
+    consume g = m.lock()
+    println(m.is_locked())
+    g.unlock()
+    println(m.is_locked())
+}
