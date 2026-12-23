@@ -1,14 +1,20 @@
 # Machine: CarinaFocus
 
 - machine: CarinaFocus
-- revision: 3
+- revision: 4
 - alula_version: 0.35
 - language: en
+
+## Types
+
+```alula
+QueueRow { key str, outcome str, loss str, resolution str }
+```
 
 ## Tools
 
 ```
-queue_keys(key str) volatile -> []str
+queue_snapshot() volatile -> []QueueRow
 input_text(key str) volatile -> str
 measure(key str) volatile -> int
 dispatch(job str) acting
@@ -26,6 +32,7 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| snapshot | []QueueRow | [] | — |
 | held | []str | [] | — |
 | rejected | []str | [] | — |
 | released | []str | [] | — |
@@ -52,7 +59,7 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 
 | Actions | To |
 |---|---|
-| operator_id = input_text("owner")<br>key = input_text("key")<br>file = input_text("file")<br>cause = input_text("cause")<br>pinned = measure("pinned")<br>emitted = measure("emitted")<br>external = measure("external")<br>valid = measure("valid")<br>park = input_text("blocked")<br>held = queue_keys("held")<br>rejected = queue_keys("rejected")<br>released = queue_keys("released")<br>resume = released.filter{\|k\| listed(rejected, k) && !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>alternate = input_text("alternate") | Decide |
+| operator_id = input_text("owner")<br>key = input_text("key")<br>file = input_text("file")<br>cause = input_text("cause")<br>pinned = measure("pinned")<br>emitted = measure("emitted")<br>external = measure("external")<br>valid = measure("valid")<br>park = input_text("blocked")<br>snapshot = queue_snapshot()<br>held = snapshot.filter{\|r\| r.resolution == "-"}.map{\|r\| r.key}<br>rejected = snapshot.filter{\|r\| r.outcome == "reject" && r.loss == "0"}.map{\|r\| r.key}<br>released = snapshot.filter{\|r\| r.resolution != "" && r.resolution != "-"}.map{\|r\| r.key}<br>resume = released.filter{\|k\| listed(rejected, k) && !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>alternate = input_text("alternate") | Decide |
 
 ### Decide — fork
 

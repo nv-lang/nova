@@ -5,15 +5,18 @@ import std.text
 import std.os.{env}
 import std.fs.{read_dir, Path}
 import std.crypto.sha256.{Sha256}
-import alula.machine.{Value, List}
-import alula.host.{Host, ReadEnv}
+import alula.machine.{Value, List, RecordField, make_record}
+import alula.host.{Host}
 
-fn queue_keys(view ReadEnv, argv []Value) -> Value {
-    if Text(key) = argv[0] {
-        if view.has("queue/${key}") { return view.read("queue/${key}") }
-    }
-    List([]Value.new())
-}
+/// The two source tables remain distinct in the snapshot. Only the machines
+/// interpret a status or a resolution as an instruction to schedule work.
+fn queue_row(key str, outcome str, loss str, resolution str) -> Value =>
+    make_record("QueueRow", [
+        RecordField { name: "key", value: Text(key) },
+        RecordField { name: "outcome", value: Text(outcome) },
+        RecordField { name: "loss", value: Text(loss) },
+        RecordField { name: "resolution", value: Text(resolution) }
+    ])
 
 fn example_key(key str) -> bool {
     if key.byte_len() != 4 || !key.starts_with("L") { return false }
@@ -23,6 +26,7 @@ fn example_key(key str) -> bool {
 
 /// Read operator-owned records in order. Never use a ticket field as a file path.
 fn queue_input(mut host Host) Fs Os Io -> () {
+    host.world_put("rows", List([]Value.new()))
     if Int(idle) = host.world_get("fact/idle") { if idle != 1 { return } }
     if Int(stop) = host.world_get("fact/stop") { if stop == 1 { return } }
     ro dir = env("PILOT_QUEUE") ?? ""
@@ -32,26 +36,22 @@ fn queue_input(mut host Host) Fs Os Io -> () {
     ro name = checked_child(batch, "${home}managed.")
     ro data = "${batch}/verified/results.tsv"
     if !present(data) { return }
-    mut rejected = []Value.new()
+    mut rows = []Value.new()
     mut keys = []str.new()
     for line in table(data) {
         ro row = line.split("\t").collect()
         validate(row.len() == 7 && !keys.contains(row[0]), "measurement")
         keys.push(row[0])
-        if row[5] == "reject" && row[6] == "0" && example_key(row[0]) { rejected.push(Text(row[0])) }
+        if example_key(row[0]) { rows.push(queue_row(row[0], row[5], row[6], "")) }
     }
-    mut held = []Value.new()
-    mut released = []Value.new()
     mut seen = []str.new()
     for line in table("${dir}/queue.tsv") {
         ro t = line.split("\t").collect()
         validate(t.len() == 6 && example_key(t[1]) && example_key(t[2]) && t[4].trim() != "", "ticket")
         validate(!seen.contains(t[0]), "duplicate predecessor")
         seen.push(t[0])
-        if t[5] == "-" { held.push(Text(t[1])) } else {
-            validate(full_oid(t[5]), "resolution revision")
-            released.push(Text(t[1]))
-        }
+        validate(t[5] == "-" || full_oid(t[5]), "resolution revision")
+        rows.push(queue_row(t[1], "", "", t[5]))
         if t[0] != "managed.${name}" { continue }
         host.world_put("input/review", Text("external"))
         if present("${batch}/accepted") || present("${batch}/external.json") ||
@@ -71,9 +71,7 @@ fn queue_input(mut host Host) Fs Os Io -> () {
             host.world_put("input/alternate", Text(t[2]))
         }
     }
-    host.world_put("queue/rejected", List(rejected))
-    host.world_put("queue/held", List(held))
-    host.world_put("queue/released", List(released))
+    host.world_put("rows", List(rows))
 }
 
 fn has_candidate(batch str) Fs Os Io -> bool {

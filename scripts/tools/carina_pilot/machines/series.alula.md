@@ -1,14 +1,20 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 5
+- revision: 6
 - alula_version: 0.35
 - language: en
+
+## Types
+
+```alula
+QueueRow { key str, outcome str, loss str, resolution str }
+```
 
 ## Tools
 
 ```
-queue_keys(key str) volatile -> []str
+queue_snapshot() volatile -> []QueueRow
 input_text(key str) volatile -> str
 probe_status(id str, base str, head str) acting -> int
 measure(key str) volatile -> int
@@ -26,6 +32,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| snapshot | []QueueRow | [] | — |
 | held | []str | [] | — |
 | rejected | []str | [] | — |
 | released | []str | [] | — |
@@ -61,7 +68,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt")<br>source_kind = input_text("source")<br>review = input_text("review")<br>conflict = input_text("conflict")<br>blocked = input_text("blocked")<br>alternate = input_text("alternate")<br>accepted = input_text("accepted")<br>held = queue_keys("held")<br>rejected = queue_keys("rejected")<br>released = queue_keys("released") | Inputs |
+| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt")<br>source_kind = input_text("source")<br>review = input_text("review")<br>conflict = input_text("conflict")<br>blocked = input_text("blocked")<br>alternate = input_text("alternate")<br>accepted = input_text("accepted")<br>snapshot = queue_snapshot()<br>held = snapshot.filter{\|r\| r.resolution == "-"}.map{\|r\| r.key}<br>rejected = snapshot.filter{\|r\| r.outcome == "reject" && r.loss == "0"}.map{\|r\| r.key}<br>released = snapshot.filter{\|r\| r.resolution != "" && r.resolution != "-"}.map{\|r\| r.key} | Inputs |
 
 ### Inputs — fork
 
