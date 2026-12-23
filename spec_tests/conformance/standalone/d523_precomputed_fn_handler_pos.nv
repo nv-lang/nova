@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// D523 §5: a precomputed function invoked as a handler. The handler value
+// is bound before the `with` (`ro h = fn(e int) -> never { ... }`), is
+// installed for `Fail[int]`, and runs on `throw`: it records the payload
+// and rethrows into the outer lambda handler, whose `interrupt` is the
+// value of the whole `with` block.
+//
+// EXPECT_STDOUT d523 precomputed fn handler 7 8
+module standalone.d523_precomputed_fn_handler_pos
+
+fn main() Io -> () {
+    mut seen = 0
+    ro h = fn(e int) -> never { seen = e; throw e + 1 }
+    mut caught = 0
+    ro _ = with Fail[int] = |e| { caught = e; interrupt 0 } {
+        with Fail[int] = h { throw 7 }
+        0
+    }
+    assert(seen == 7)
+    assert(caught == 8)
+    println("d523 precomputed fn handler ${seen} ${caught}")
+}

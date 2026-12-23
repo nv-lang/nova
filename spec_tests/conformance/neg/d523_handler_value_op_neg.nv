@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// D523 §2: a function value handles an effect with EXACTLY ONE operation.
+// `Two` declares two operations, so a function cannot stand for its
+// handler -- a handler literal is required there (D31).
+//
+// EXPECT_COMPILE_ERROR E_HANDLER_VALUE_OP
+
+module neg.d523_handler_value_op_neg
+
+type Two effect {
+    fn get() -> int
+    fn put(v int) -> ()
+}
+
+fn main() Io -> () {
+    ro h = fn() -> int { 7 }
+    // nova:expect E_HANDLER_VALUE_OP -- a function value needs exactly one operation; Two declares 2 (D523 §2)
+    with Two = h {
+        ro _ = 1
+    }
+}
