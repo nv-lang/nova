@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_SYNTAX
+// D520 section 1 item 2: at least one target is required.
+module neg.d520_decl_syntax_none
+
+// nova:expect E_ATTR_DECLARATION_SYNTAX
+#attr()
+type Empty {
+    x int
+}
+
+fn main() -> () {}

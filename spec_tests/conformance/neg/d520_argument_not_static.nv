@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_NOT_STATIC
+// D520 section 2 item 5: a value is a constant expression without effects.
+module neg.d520_argument_not_static
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+fn fetch() Io -> str {
+    "f"
+}
+
+fn load() -> int {
+    1
+}
+
+type Task {
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    #ui(label = fetch())
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    #ui(order = load())
+    title str
+}
+
+fn main() -> () {}

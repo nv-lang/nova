@@ -37,6 +37,7 @@ mod unknown_type_name; // #971: a type name in an annotation must be visible fro
 pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
+mod attr_decls; // D520: attributes a library declares, `#attr` and their applications
 mod generic_sum; // #1337/#1338: a user generic sum's ctor, payload and expected type
 pub(crate) mod gen_result;
 mod raw_ptr_ops; // #1473: raw-pointer address arithmetic outside unsafe (D216 part 1)
@@ -2054,6 +2055,8 @@ fn check_module_impl(
     let peer_bounds = type_check_ctx.check_module(module, &mut errors);
     // D521: every declared default, built or not, is checked where it is declared.
     type_check_ctx.check_declared_record_defaults(module, &mut errors);
+    // D520: the declarations of attributes and every application of them.
+    type_check_ctx.check_declared_attributes(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {

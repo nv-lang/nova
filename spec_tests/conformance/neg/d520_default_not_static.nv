@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_NOT_STATIC
+// D520 section 3 item 5: the default an application really takes is judged
+// where it is applied.
+module neg.d520_default_not_static
+
+import spec_tests.conformance.d520_support.badge.{Badge}
+
+type Task {
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    #badge
+    title str
+}
+
+fn main() -> () {}

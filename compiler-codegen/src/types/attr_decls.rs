@@ -1,0 +1,483 @@
+//! D520: attributes a library declares. An attribute is an ordinary record
+//! marked with `#attr` and its targets; an application `#name(...)` is read by
+//! the parser as written and judged here, in one pass after the type check:
+//! the declaration, then every application by the order of the decision —
+//! name, target, repetition, arguments, required parameters. Reading (§4 of
+//! the decision) waits for the field descriptors of task NovaUI 004.
+use super::*;
+
+/// A declared attribute as a target of applications, reached under one name.
+#[derive(Clone)]
+struct DeclaredAttr<'a> {
+    type_name: String,
+    fields: &'a [RecordField],
+    repeatable: bool,
+    targets: Vec<&'static str>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Target {
+    Field,
+    Fn,
+    /// A type declaration: no target of this wave.
+    Type,
+}
+
+impl Target {
+    fn word(self) -> &'static str {
+        match self {
+            Target::Field => "field",
+            Target::Fn => "fn",
+            Target::Type => "type",
+        }
+    }
+}
+
+/// D520 §1 item 6: the name of an attribute is its type's name with a word
+/// boundary before every capital letter, in snake_case.
+pub(super) fn attr_name_of(type_name: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in type_name.char_indices() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// The declared attribute nearest to an unknown name, for the hint.
+fn nearest<'i>(name: &str, known: impl Iterator<Item = &'i String>) -> Option<String> {
+    fn distance(a: &str, b: &str) -> usize {
+        let a: Vec<char> = a.chars().collect();
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.iter().enumerate() {
+            let mut next = vec![i + 1];
+            for (j, cb) in b.iter().enumerate() {
+                next.push((row[j] + usize::from(ca != cb)).min(row[j + 1] + 1).min(next[j] + 1));
+            }
+            row = next;
+        }
+        row[b.len()]
+    }
+    let mut best: Option<(usize, &String)> = None;
+    for k in known {
+        let d = distance(name, k);
+        if d <= 3 && best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, k));
+        }
+    }
+    best.map(|(_, k)| k.clone())
+}
+
+impl<'a> TypeCheckCtx<'a> {
+    /// D520. Judge the declarations of this module and every application in it.
+    pub(super) fn check_declared_attributes(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
+        let own_files: std::collections::HashSet<crate::diag::FileId> = std::iter::once(module.span.file_id)
+            .chain(module.peer_files.iter().map(|p| p.file_id))
+            .collect();
+
+        // §1: the declarations. A type declared elsewhere is judged where it is
+        // declared; here it only has to be well-formed enough to apply.
+        let mut attrs: Vec<DeclaredAttr<'a>> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        for (visible_as, td) in self.types.iter() {
+            let Some(decl) = &td.attr_decl else { continue };
+            let own = own_files.contains(&td.span.file_id);
+            let Some((targets, repeatable)) = self.attr_declaration_words(decl, td, own, errors) else {
+                continue;
+            };
+            let TypeDeclKind::Record(fields) = &td.kind else {
+                if own {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of an ordinary record, and `{}` is not one (D520).",
+                        td.name
+                    ), decl.span));
+                }
+                continue;
+            };
+            if own && !td.generics.is_empty() {
+                errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of a record without type parameters, and `{}` has them (D520).",
+                    td.name
+                ), decl.span));
+                continue;
+            }
+            // The type is reached under the name it is imported by.
+            let attr_name = attr_name_of(visible_as);
+            if own && crate::ast::DIRECTIVE_NAMES.contains(&attr_name.as_str()) {
+                errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_NAME_RESERVED] `#{attr_name}`, the attribute name of `{}`, is a directive of the compiler. Rename the type (D520).",
+                    td.name
+                ), decl.span));
+                continue;
+            }
+            names.push(attr_name);
+            attrs.push(DeclaredAttr { type_name: visible_as.clone(), fields, repeatable, targets });
+        }
+        // §2 item 3: the name follows the import. `Ui as PanelUi` reaches the
+        // same attribute under `#panel_ui`.
+        let imports = module.imports.iter().chain(module.peer_files.iter().flat_map(|p| p.imports.iter()));
+        let mut aliased: Vec<(String, String)> = Vec::new();
+        for import in imports {
+            for item in import.items.iter().flatten() {
+                let Some(alias) = &item.alias else { continue };
+                let pair = (item.name.clone(), alias.clone());
+                // The entry file is listed once more as a peer of its own module.
+                if attrs.iter().any(|a| &a.type_name == &item.name) && !aliased.contains(&pair) {
+                    aliased.push(pair);
+                }
+            }
+        }
+        for (under, alias) in aliased {
+            if let Some(a) = attrs.iter().find(|a| a.type_name == under).cloned() {
+                names.push(attr_name_of(&alias));
+                attrs.push(DeclaredAttr { type_name: alias, ..a });
+            }
+        }
+        let attrs = std::rc::Rc::new(attrs);
+
+        // §2–§3: the applications.
+        let judge = |uses: &[&crate::ast::AttrUse], target: Target, on: &str, errors: &mut Vec<Diagnostic>| {
+            self.judge_attr_uses(&attrs, &names, module, uses, target, on, errors);
+        };
+        // The entry file is listed once more as a peer of its own module; its
+        // items are judged once.
+        let mut items = module.items.iter().chain(
+            module.peer_files.iter()
+                .filter(|p| p.file_id != module.span.file_id)
+                .flat_map(|p| p.items_here.iter()),
+        );
+        while let Some(item) = items.next() {
+            match item {
+                Item::Type(td) => {
+                    let on = format!("the type declaration `{}`", td.name);
+                    let uses: Vec<&crate::ast::AttrUse> = td.attr_uses.iter().collect();
+                    judge(&uses, Target::Type, &on, errors);
+                    if let TypeDeclKind::Record(fields) = &td.kind {
+                        for field in fields {
+                            let on = format!("field `{}`", field.name);
+                            let uses: Vec<&crate::ast::AttrUse> = field.attr_uses.iter().collect();
+                            judge(&uses, Target::Field, &on, errors);
+                        }
+                    }
+                }
+                Item::Fn(f) => {
+                    let on = match &f.receiver {
+                        Some(_) => format!("method `{}`", f.name),
+                        None => format!("function `{}`", f.name),
+                    };
+                    let uses: Vec<&crate::ast::AttrUse> = f.attr_uses.iter().collect();
+                    judge(&uses, Target::Fn, &on, errors);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// §1 items 2–3 and §6: the words of `#attr`. `None` when the declaration
+    /// is not well-formed.
+    fn attr_declaration_words(
+        &self,
+        decl: &crate::ast::AttrDecl,
+        td: &TypeDecl,
+        own: bool,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<(Vec<&'static str>, bool)> {
+        const RESERVED: [&str; 4] = ["type", "variant", "param", "module"];
+        let mut targets: Vec<&'static str> = Vec::new();
+        let mut repeatable = false;
+        let mut well = true;
+        if decl.words.is_empty() {
+            well = false;
+            if own {
+                errors.push(Diagnostic::new(
+                    "[E_ATTR_DECLARATION_SYNTAX] `#attr` names no target: `field` or `fn` is required (D520).",
+                    decl.span,
+                ));
+            }
+        }
+        for (word, span) in &decl.words {
+            match word.as_str() {
+                "field" | "fn" => {
+                    if targets.contains(&word.as_str()) {
+                        well = false;
+                        if own {
+                            errors.push(Diagnostic::new(format!(
+                                "[E_ATTR_DECLARATION_SYNTAX] target `{word}` is given twice in `#attr` (D520)."
+                            ), *span));
+                        }
+                    } else {
+                        targets.push(if word == "field" { "field" } else { "fn" });
+                    }
+                }
+                "repeatable" => {
+                    if repeatable {
+                        well = false;
+                        if own {
+                            errors.push(Diagnostic::new(
+                                "[E_ATTR_DECLARATION_SYNTAX] `repeatable` is given twice in `#attr` (D520).",
+                                *span,
+                            ));
+                        }
+                    }
+                    repeatable = true;
+                }
+                reserved if RESERVED.contains(&reserved) => {
+                    well = false;
+                    if own {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_ATTR_DECLARATION_SYNTAX] target `{reserved}` of `#attr` is not available yet (D520)."
+                        ), *span));
+                    }
+                }
+                other => {
+                    well = false;
+                    if own {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_ATTR_DECLARATION_SYNTAX] `{other}` is not a target of an attribute: `field`, `fn` or `repeatable` (D520)."
+                        ), *span));
+                    }
+                }
+            }
+        }
+        if targets.is_empty() {
+            if well && own {
+                errors.push(Diagnostic::new(
+                    "[E_ATTR_DECLARATION_SYNTAX] `#attr` names no target: `field` or `fn` is required (D520).",
+                    decl.span,
+                ));
+            }
+            well = false;
+        }
+        let _ = td;
+        (well && !targets.is_empty()).then_some((targets, repeatable))
+    }
+
+    /// §2–§3: the applications of one name on one target, in the order of §6.
+    fn judge_attr_uses(
+        &self,
+        attrs: &[DeclaredAttr<'a>],
+        names: &[String],
+        module: &Module,
+        uses: &[&crate::ast::AttrUse],
+        target: Target,
+        on: &str,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let mut by_name: Vec<(String, Vec<&crate::ast::AttrUse>)> = Vec::new();
+        for u in uses {
+            match by_name.iter_mut().find(|(n, _)| n == &u.name) {
+                Some((_, v)) => v.push(u),
+                None => by_name.push((u.name.clone(), vec![u])),
+            }
+        }
+        for (name, group) in by_name {
+            // Name.
+            if crate::ast::DIRECTIVE_NAMES.contains(&name.as_str()) {
+                errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_NAME_RESERVED] `#{name}` is a directive of the compiler, not an attribute (D520)."
+                ), group[0].span));
+                continue;
+            }
+            let found: Vec<&DeclaredAttr> = attrs.iter().filter(|a| attr_name_of(&a.type_name) == name).collect();
+            let [attr] = found.as_slice() else {
+                let hint = nearest(&name, names.iter());
+                let hint = hint.map(|h| format!(" The nearest declared attribute is `#{h}`.")).unwrap_or_default();
+                let why = if found.is_empty() {
+                    format!("`#{name}` is not an attribute visible in this module (D520).{hint}")
+                } else {
+                    format!("`#{name}` names {} declared attributes; import all but one under another name (D520).", found.len())
+                };
+                errors.push(Diagnostic::new(format!("[E_ATTR_UNKNOWN] {why}"), group[0].span));
+                continue;
+            };
+            // Target.
+            if !attr.targets.contains(&target.word()) {
+                let places: Vec<&str> = attr.targets.iter().map(|t| match *t {
+                    "field" => "fields",
+                    _ => "functions",
+                }).collect();
+                errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_TARGET_MISMATCH] `#{name}` is declared for {} and is applied to {on} (D520).",
+                    places.join(" and ")
+                ), group[0].span));
+                continue;
+            }
+            // Repetition, then arguments.
+            if attr.repeatable {
+                for u in &group {
+                    self.judge_one_application(attr, module, std::slice::from_ref(u), on, errors);
+                }
+            } else {
+                let bare: Vec<&&crate::ast::AttrUse> = group.iter().filter(|u| u.args.is_empty()).collect();
+                if let [first, second, ..] = bare.as_slice() {
+                    let text = format!(
+                        "[E_ATTR_REPEATED] `#{name}` is applied bare twice to {on}; one value is made of all its applications, and a bare one marks presence once (D520)."
+                    );
+                    errors.push(Diagnostic::new(text.clone(), first.span));
+                    errors.push(Diagnostic::new(text, second.span));
+                }
+                self.judge_one_application(attr, module, &group, on, errors);
+            }
+        }
+    }
+
+    /// §3: one value — a single application, or all applications of a single
+    /// attribute merged.
+    fn judge_one_application(
+        &self,
+        attr: &DeclaredAttr<'a>,
+        module: &Module,
+        uses: &[&crate::ast::AttrUse],
+        on: &str,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let name = attr_name_of(&attr.type_name);
+        let at = uses[0].span;
+        let mut given: Vec<(&String, Option<&Expr>, Span)> = Vec::new();
+        for u in uses {
+            for arg in &u.args {
+                if let Some((_, _, first)) = given.iter().find(|(n, _, _)| *n == &arg.name) {
+                    let text = format!(
+                        "[E_ATTR_DUPLICATE_ARGUMENT] `{}` is given twice to `#{name}` on {on} (D520).",
+                        arg.name
+                    );
+                    errors.push(Diagnostic::new(text.clone(), *first));
+                    errors.push(Diagnostic::new(text, arg.span));
+                    continue;
+                }
+                given.push((&arg.name, arg.value.as_ref(), arg.span));
+            }
+        }
+        for (arg_name, value, span) in &given {
+            let Some(field) = attr.fields.iter().find(|f| f.name == **arg_name) else {
+                errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_UNKNOWN_ARGUMENT] `{}` is not a parameter of `#{name}`; its parameters are: {} (D520).",
+                    arg_name,
+                    attr.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")
+                ), *span));
+                continue;
+            };
+            let scope = HashMap::new();
+            let gs = GenericScope::default();
+            let value = match value {
+                None => {
+                    if !matches!(&field.ty, TypeRef::Named { path, .. } if path.last().is_some_and(|p| p == "bool")) {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_ATTR_ARGUMENT_TYPE] the flag `{arg_name}` of `#{name}` needs the parameter to be `bool`, and it is `{}` (D520).",
+                            typeref_display(&field.ty)
+                        ), *span));
+                    }
+                    continue;
+                }
+                Some(v) => v,
+            };
+            if let Some(found) = self.infer_expr_type(value, &scope) {
+                match self.assignable(value, &field.ty, &gs, &gs, &scope) {
+                    Compat::Ok | Compat::Unknown => {}
+                    Compat::Bad { .. } | Compat::OutOfRange { .. } | Compat::Narrowing { .. } => {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_ATTR_ARGUMENT_TYPE] the parameter `{arg_name}` of `#{name}` is `{}`, and the value is `{}` (D520).",
+                            typeref_display(&field.ty), typeref_display(&found)
+                        ), value.span));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            if let Err(why) = self.static_value(value, 0, module) {
+                errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_ARGUMENT_NOT_STATIC] the value of `{arg_name}` in `#{name}` {why}: an argument of an attribute is a constant expression without effects (D520)."
+                ), value.span));
+            }
+        }
+        // §3 item 4: the defaults after the merge, and the required ones last.
+        for field in attr.fields {
+            if given.iter().any(|(n, _, _)| *n == &field.name) {
+                continue;
+            }
+            match &field.default {
+                None => errors.push(Diagnostic::new(format!(
+                    "[E_ATTR_REQUIRED_ARGUMENT] `#{name}` on {on} does not receive `{}`, which has no default (D520).",
+                    field.name
+                ), at)),
+                // §3 item 5: the default an application really takes is judged here.
+                Some(value) => {
+                    if let Err(why) = self.static_value(value, 0, module) {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_ATTR_ARGUMENT_NOT_STATIC] the default that `#{name}` on {on} takes for `{}` {why}: a default taken by an attribute is a constant expression without effects (D520).",
+                            field.name
+                        ), at));
+                    }
+                }
+            }
+        }
+    }
+
+    /// D520 §2 item 5 and §3 item 5: a value computable statically, without
+    /// effects: literals, a module-level constant, arithmetic and calls of
+    /// `const fn` over such values, a record whose explicit values and taken
+    /// defaults are such.
+    fn static_value(&self, e: &Expr, depth: u8, module: &Module) -> Result<(), String> {
+        use ExprKind::*;
+        if depth > 32 {
+            return Err("is nested too deeply to judge".to_string());
+        }
+        let rec = |x: &Expr| self.static_value(x, depth + 1, module);
+        match &e.kind {
+            IntLit(_) | FloatLit(_) | StrLit(_) | HexBlobLit(_) | BoolLit(_) | UnitLit | CharLit(_)
+            | NullPtrLit => Ok(()),
+            Unary { operand, .. } => rec(operand),
+            TupleLit(items) => items.iter().try_for_each(rec),
+            Binary { left, right, .. } => rec(left).and_then(|_| rec(right)),
+            RecordLit { type_name: Some(path), fields, .. } => {
+                fields.iter().filter_map(|f| f.value.as_ref()).try_for_each(rec)?;
+                let td = path.last().and_then(|last| self.types_get_here(last));
+                if let Some(TypeDeclKind::Record(decl_fields)) = td.map(|t| &t.kind) {
+                    for f in decl_fields {
+                        let explicit = fields.iter().any(|g| g.name == f.name);
+                        if !explicit {
+                            if let Some(d) = &f.default {
+                                rec(d)?;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Call { func, args, .. } if matches!(&func.kind, Ident(_)) => {
+                let ExprKind::Ident(callee) = &func.kind else { unreachable!() };
+                let mut statics = true;
+                for a in args {
+                    statics &= rec(a.expr()).is_ok();
+                }
+                let decls: Vec<&&FnDecl> = self.sig.fn_decls.get(callee).into_iter().flatten().collect();
+                let [f] = decls.as_slice() else {
+                    return Err(format!("calls `{callee}`, which is not a `const fn`"));
+                };
+                if !f.return_is_const {
+                    let effect = f.effects.first().map(|e| format!(" and has effect `{}`", typeref_display(e))).unwrap_or_default();
+                    return Err(format!("calls `{callee}`, which is not a `const fn`{effect}"));
+                }
+                statics.then_some(()).ok_or_else(|| format!("passes a non-constant argument to `{callee}`"))
+            }
+            Ident(name) => {
+                let found = module.items.iter().find_map(|item| match item {
+                    Item::Const(c) if c.name == *name => Some(&c.value),
+                    _ => None,
+                });
+                match found {
+                    Some(v) => rec(v),
+                    None => Err(format!("reads `{name}`, which is not a module-level constant")),
+                }
+            }
+            _ => Err("is not a constant expression".to_string()),
+        }
+    }
+}

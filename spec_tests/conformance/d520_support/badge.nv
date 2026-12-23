@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520: an attribute whose default is not a constant expression.
+module d520_support.badge
+
+fn stamp() Io -> int {
+    7
+}
+
+#attr(field)
+export type Badge {
+    stamp int = stamp()
+}

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_UNKNOWN
+// D520 section 2 item 3: a name that no visible type declares.
+module neg.d520_unknown
+
+type Task {
+    // nova:expect E_ATTR_UNKNOWN
+    #uiu(hidden)
+    title str
+}
+
+fn main() -> () {}

@@ -544,6 +544,8 @@ pub struct ExclusiveContract {
 /// callers may opt to set only the fields they actually need.
 #[derive(Debug, Clone, Default)]
 pub struct FnDecl {
+    /// D520: attributes applied to this function.
+    pub attr_uses: Vec<AttrUse>,
     pub return_isolated: bool,
     /// Plan 45 / D104: doc-comment, прикреплённый парсером (один или
     /// несколько подряд идущих `///` непосредственно перед `fn`).
@@ -1517,9 +1519,56 @@ impl Default for FieldDefaultVisibility {
     }
 }
 
+/// D520. An application of a declared attribute: `#name`, `#name(a, b = v)`.
+/// The words as written; the checker resolves the name and judges the arguments.
+#[derive(Debug, Clone, Default)]
+pub struct AttrUse {
+    pub name: String,
+    pub args: Vec<AttrArg>,
+    pub span: Span,
+}
+
+/// D520. One argument of an application: a flag (`name`) or `name = value`.
+#[derive(Debug, Clone)]
+pub struct AttrArg {
+    pub name: String,
+    pub value: Option<Expr>,
+    pub span: Span,
+}
+
+/// D520. The declaration `#attr(…)`: the words as written, each with its span.
+/// The checker names the targets and judges them.
+#[derive(Debug, Clone, Default)]
+pub struct AttrDecl {
+    pub words: Vec<(String, Span)>,
+    pub span: Span,
+}
+
+/// D520. The names the compiler reads as its own directive, in any position
+/// where it reads directives. A name that is not here is an application of a
+/// declared attribute. The registry with positions and diagnostics is
+/// `docs/dev/compiler-directives.md`; a commit that adds, renames or removes
+/// a directive updates both.
+pub const DIRECTIVE_NAMES: &[&str] = &[
+    "blocking", "cancel_safe", "cfg", "coerce", "default_handler", "deprecated", "doc",
+    "doc_alias", "experimental", "exclusive_fresh", "exclusive_use", "fn_eval_max_depth",
+    "from_fields", "from_items", "from_pairs", "fuel", "hide_doc", "impl", "no_copy",
+    "nooverflow", "opaque", "os_thread", "owner_create", "owner_use", "parks", "pub_to",
+    "pure", "realtime", "serde", "share", "since", "stable", "test_access", "thread",
+    "trusted", "unstable", "unverified", "verify", "verify_timeout", "wakes", "zero_on_move",
+    // Removed directives keep their own diagnostics.
+    "forbid", "thread_affine", "unsafe",
+    "visible_to", "guarded_by",
+];
+
 /// Plan 123 baseline-fix (2026-06-02): `Default` derive — see FnDecl.
 #[derive(Debug, Clone, Default)]
 pub struct TypeDecl {
+    /// D520: `#attr(…)` that declares this record an attribute.
+    pub attr_decl: Option<AttrDecl>,
+    /// D520: applications before this declaration. A type is no target; the
+    /// checker reports them.
+    pub attr_uses: Vec<AttrUse>,
     /// Plan 45 / D104: doc-comment перед `type`.
     pub doc: Option<DocBlock>,
     /// Plan 45 Ф.3 / D105: doc-атрибуты.
@@ -1735,6 +1784,8 @@ pub struct NamedTupleField {
 /// Plan 123 baseline-fix (2026-06-02): `Default` derive — see FnDecl.
 #[derive(Debug, Clone, Default)]
 pub struct RecordField {
+    /// D520: attributes applied to this field.
+    pub attr_uses: Vec<AttrUse>,
     pub guarded_by: Option<String>,
     pub name: String,
     pub ty: TypeRef,

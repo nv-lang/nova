@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_REQUIRED_ARGUMENT
+// D520 section 3 item 4: after the merge, a parameter without a default is
+// still missing.
+module neg.d520_required_argument
+
+import spec_tests.conformance.d520_support.route.{Route}
+
+// nova:expect E_ATTR_REQUIRED_ARGUMENT
+#route(method = "GET")
+fn task() -> int {
+    1
+}
+
+fn main() -> () {}

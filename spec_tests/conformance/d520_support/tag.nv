@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520: an attribute with a required parameter next to optional ones.
+module d520_support.tag
+
+#attr(field)
+export type Tag {
+    name str
+    hidden bool = false
+    order int = 0
+}

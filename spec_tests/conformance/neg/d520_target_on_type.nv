@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_TARGET_MISMATCH
+// D520 section 2: a type declaration is no target of this wave.
+module neg.d520_target_on_type
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+// nova:expect E_ATTR_TARGET_MISMATCH
+#ui
+type Task {
+    title str
+}
+
+fn main() -> () {}

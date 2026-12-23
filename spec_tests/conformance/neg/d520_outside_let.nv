@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR unexpected `#` in expression
+// D520 section 2 item 1: on a `let` in a body the form is not recognised, as
+// before (D96).
+module neg.d520_outside_let
+
+fn main() Io -> () {
+    // nova:expect unexpected `#` in expression
+    #ui
+    ro x = 1
+    println("${x}")
+}
