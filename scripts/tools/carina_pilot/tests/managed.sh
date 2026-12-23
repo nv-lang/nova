@@ -45,6 +45,7 @@ tell)
     fi
     printf 'wave\t1\nnext\tReadyForIntegrator\n' > "$root/run/decision"
     case $scenario in
+        empty) printf "next\tNoDelta\n" > "$root/run/decision"; exit ;;
         failed) printf 'next\tBatchExhausted\n' > "$root/run/decision" ;;
         unrelated) sed -i 's|/fixture|/another|g' "$root/run/wave-1/candidate.patch" ;;
         missing) exit ;;
@@ -65,7 +66,7 @@ echo 'Test launcher receipt' > message
 echo seed > fixture
 git add -- fixture
 git -C "$PWD" commit -qs -F message --only -- fixture
-for scenario in continue moved lost missing stale failed unrelated once; do
+for scenario in continue moved lost missing stale failed empty unrelated once; do
     export scenario PILOT_MODE=continuous
     if [[ $scenario == once ]]; then PILOT_MODE=once; fi
     : > requests
@@ -82,6 +83,11 @@ for scenario in continue moved lost missing stale failed unrelated once; do
     esac
     echo "PASS $scenario"
 done
+
+grep -q "отчёт без изменений" empty.log
+grep -q "Итог партии — BatchExhausted" failed.log
+if grep -q "Жду подтверждения" empty.log failed.log; then exit 1; fi
+grep -q "Жду подтверждения" missing.log
 
 for scenario in busy transport; do
     export scenario PILOT_MODE=continuous

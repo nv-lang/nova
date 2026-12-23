@@ -69,7 +69,7 @@ spawn)
         if [[ $CASE == scope ]]; then path=unexpected; fi
         if [[ $tree == */try-2/* ]]; then grep -q 'review feedback' "$prompt"; fi
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
-        echo changed > "$tree/$path"
+        if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
         # silent*: the author finished with a report but never wrote the DONE line.
         if [[ $CASE == silent* ]]; then report='Change complete, residual risks: none'; fi
@@ -233,6 +233,9 @@ test "$(grep -c '^revise' ../revise/events)" = 1
 run_case early ReadyForIntegrator 0
 test "$(events early)" = "$(events revise)"
 # APPROVE that is not the final line is no verdict: no retire, no retry.
+run_case no-delta NoDelta 2
+test "$(events no-delta)" = assign,assign,collect
+test -s ../no-delta/wave-1/task-1/try-1/author.report
 run_case trailing TransportFailure 2
 test "$(events trailing)" = assign,assign,collect,review
 retired revise

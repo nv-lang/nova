@@ -131,7 +131,15 @@ while true; do
             initial=0 observed=0 reported=0 ;;
         Wait)
             if ((reported == 1)); then
-                if [[ -n $missing_path ]]; then
+                if [[ $ready == 0 ]]; then
+                    decision=$(awk -F "\t" '$1=="next" {print $2}' "$root/run/decision" 2>/dev/null || true)
+                    if [[ $decision == NoDelta ]]; then
+                        echo "Пауза. Исполнитель сдал отчёт без изменений. Отчёт сохранён в $root/run."
+                    else
+                        echo "Пауза. Итог партии — ${decision:-нет решения}. Подробности в $root/operator.log."
+                    fi
+                    echo "Партия не готова к приёмке. Новых заданий не выдаю."
+                elif [[ -n $missing_path ]]; then
                     echo "Переход приостановлен. В коммитах нет файла кандидата $missing_path. Проверьте перенос тестов."
                 else
                     echo "Жду подтверждения приёмки в $root/accepted и решения ReadyForIntegrator."

@@ -86,7 +86,6 @@ gather() {
     done < "$dir/changed"
     git -C "$work" diff --check HEAD
     git -C "$work" diff --binary HEAD > "$1"
-    [[ -s $1 ]]
 }
 
 # An explicit DONE must name this exact base, wave, slot and attempt. Succeeds when no
@@ -148,6 +147,8 @@ collect)
     receive author
     gather "$dir/change.patch"
     check_done
+    if [[ ! -s $dir/change.patch && -s $dir/author.report ]]; then exit 12; fi
+    [[ -s $dir/change.patch ]]
     # No DONE at all leaves the receipt to confirm.
     expected="DONE $base/$wave/$slot/$attempt"
     receipt "$dir/change.patch" > "$dir/author.receipt"
@@ -160,6 +161,7 @@ confirm)
     receive author
     check_done
     gather "$dir/confirm.patch"
+    [[ -s $dir/confirm.patch ]]
     cmp -- "$dir/change.patch" "$dir/confirm.patch"
     [[ $(receipt "$dir/confirm.patch") == "$(cat "$dir/author.receipt")" ]]
     cp "$dir/author.receipt" "$dir/confirmed"

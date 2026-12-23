@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 4
+- revision: 5
 - alula_version: 0.35
 - language: en
 
@@ -67,6 +67,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Condition | Actions | To |
 |---|---|---|
+| status == 12 | | NoDelta |
 | status == 11 | status = perform("confirm", slot, attempt, wave) | Confirmed |
 | status != 0 | | TransportFailure |
 | else | status = perform("review", slot, attempt, wave) | Reviewed |
@@ -130,6 +131,8 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 ### InvalidPlan — end
 
+### NoDelta — end
+
 ### TransportFailure — end
 
 ### ReviewExhausted — end
@@ -146,6 +149,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 |---|---|---|
 | RevisionMismatch | true | Response("RevisionMismatch") |
 | InvalidPlan | true | Response("InvalidPlan") |
+| NoDelta | true | Response("NoDelta") |
 | TransportFailure | true | Response("TransportFailure") |
 | ReviewExhausted | true | Response("ReviewExhausted") |
 | BatchExhausted | true | Response("BatchExhausted") |
