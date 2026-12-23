@@ -164,6 +164,18 @@ The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.
 Existing calls to `cmd.start()` remain valid.
 
+[D522](decisions/04-effects.md#current-d522) adds operations that work through
+open descriptors. `file.try_lock()` takes an exclusive non-blocking lock on an
+open file and returns `false` only when it is busy; `file.unlock()` releases it.
+`Metadata` gains `uid`, `gid`, `dev` and `ino` as optional values, and `dev`
+with `ino` identify the file behind the descriptor. `Fs.hard_link(existing, new)`
+never replaces `new`. `Fs.with_umask(mode, body)` restores the mask on every
+exit, including a panic and cancellation. `Dir.open(path)` holds a directory
+opened without following links in any component, and its operations take a
+name relative to that descriptor. Before changing the contents of a directory,
+compare its `dev` and `ino` with the name in the parent, and refuse when they
+differ. Functions that take a path keep their old guarantees.
+
 ## Effects in function types
 
 A slot for a function value lists the required minimum effects. A value
