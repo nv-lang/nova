@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT record: 1 7
+// EXPECT_STDOUT call: a
+// EXPECT_STDOUT typed: 1 7
+// EXPECT_STDOUT items: 6 6
+// D512 as amended by D521 (owner decision 2026-12-23): `Name {}` is a record
+// literal when a record type `Name` is in view, and every field takes its
+// default. Explicit parentheses always name the function, even when a record
+// of the same name exists.
+module standalone.d521_empty_braces
+
+type Text { label str }
+
+type Config {
+    v int = 1
+    n int = 7
+}
+
+fn Config(body fn() -> Text) -> Text { body() }
+
+#from_items
+type View { n int }
+fn View.new(cap int = 0) -> Self => { n: 0 }
+fn View mut @push(child View) -> () { @n += child.n }
+fn Text(n int) -> View => { n }
+fn Column(content fn() -> View) -> View => content()
+fn Row(content fn() -> View) -> View => content()
+fn bare() -> View => Column {
+    Row { Text(1) }
+    Text(2)
+    Row { Text(3) }
+}
+fn explicit() -> View => Column() {
+    Row() { Text(1) }
+    Text(2)
+    Row() { Text(3) }
+}
+
+fn main() Io -> () {
+    ro r = Config {}
+    println("record: ${r.v} ${r.n}")
+    ro t = Config() { Text { label: "a" } }
+    println("call: ${t.label}")
+    ro c Config = Config {}
+    println("typed: ${c.v} ${c.n}")
+    println("items: ${bare().n} ${explicit().n}")
+}

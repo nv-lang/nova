@@ -28,6 +28,7 @@ use std::collections::HashMap;
 pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::ResolvedType> {
     let mut n = Numberer {
         next: 1, lits: HashMap::new(), only_unset: false,
+        visit_only: false, record_defaults: None, empty_record_lits: None,
         aliases: collect_aliases(module),
         own_methods: collect_own_methods(module),
     };
@@ -53,6 +54,7 @@ pub fn number_unset_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::
     // коллизии исключены без скана.
     let mut n = Numberer {
         next: 1 << 30, lits: HashMap::new(), only_unset: true,
+        visit_only: false, record_defaults: None, empty_record_lits: None,
         aliases: Vec::new(), own_methods: Vec::new(),
     };
     for item in &mut module.items { n.item(item); }
@@ -110,7 +112,7 @@ fn collect_aliases(module: &Module) -> Vec<(String, Vec<String>, TypeRef)> {
     out
 }
 
-struct Numberer {
+struct Numberer<'d> {
     /// Next id to hand out. Starts at 1 — `ExprId::UNSET` (0) is reserved for
     /// post-numbering synthesis (desugar/codegen scaffolding).
     next: u32,
@@ -129,10 +131,55 @@ struct Numberer {
     /// static method under a call's name keeps that call: `JsonObject.new()`
     /// is its own constructor, not `IndexMap[str, JsonValue].new()`.
     own_methods: Vec<(String, String)>,
+    /// D521: traversal only. Assign no ids and seed no types.
+    visit_only: bool,
+    /// D521: the declared defaults a literal omitted, by the literal's id, in
+    /// declaration order. Appended after the literal's own fields.
+    record_defaults: Option<&'d HashMap<ExprId, Vec<RecordLitField>>>,
+    /// D512 as amended by D521: the empty-brace candidates the type check
+    /// resolved to a record, by expression id.
+    empty_record_lits: Option<&'d HashMap<ExprId, Vec<String>>>,
 }
 
-impl Numberer {
+/// D521. Append to each record literal the declared defaults it omitted.
+///
+/// The checker records them by the literal's id ([`number_exprs`] gave one to
+/// every node, the default expressions of a declaration included, so a cloned
+/// default carries the identity its names were resolved under). A default
+/// appended here is visited too: a literal inside it takes its own omitted
+/// defaults. A literal inside a declaration is left alone; its copies are
+/// expanded where they are constructed. No id is assigned: the numbering after
+/// normalization covers the new nodes.
+pub fn add_record_lit_defaults(
+    module: &mut Module,
+    defaults: &HashMap<ExprId, Vec<RecordLitField>>,
+    empty_records: &HashMap<ExprId, Vec<String>>,
+) {
+    if defaults.is_empty() && empty_records.is_empty() {
+        return;
+    }
+    let mut n = Numberer {
+        next: 0, lits: HashMap::new(), only_unset: true,
+        aliases: Vec::new(), own_methods: Vec::new(),
+        visit_only: true, record_defaults: Some(defaults),
+        empty_record_lits: Some(empty_records),
+    };
+    for item in &mut module.items {
+        n.item(item);
+    }
+    for pf in &mut module.peer_files {
+        for item in &mut pf.items_here {
+            n.item(item);
+        }
+    }
+}
+
+impl Numberer<'_> {
     fn expr(&mut self, e: &mut Expr) {
+        if self.visit_only {
+            self.children(e);
+            return;
+        }
         if !self.only_unset || !e.id.is_set() {
             e.id = ExprId(self.next);
             self.next += 1;
@@ -442,6 +489,18 @@ impl Numberer {
             }
             Item::Type(t) => {
                 for ac in &mut t.assoc_consts { self.expr(&mut ac.value) }
+                // D521: as with a parameter default above, a field default is
+                // evaluated at a construction and its names resolve at the
+                // declaration.
+                if !self.visit_only {
+                    if let TypeDeclKind::Record(fields) = &mut t.kind {
+                        for field in fields.iter_mut() {
+                            if let Some(value) = &mut field.default {
+                                self.expr(value);
+                            }
+                        }
+                    }
+                }
                 if let TypeDeclKind::Protocol { methods, .. } = &mut t.kind {
                     for m in methods.iter_mut().filter(|m| m.items_builder.is_some()) {
                         if let Some(body) = &mut m.default_body { self.block(body) }
@@ -534,8 +593,31 @@ impl Numberer {
                         self.expr(v);
                     }
                 }
+                if let Some(extra) = self.record_defaults.and_then(|d| d.get(&e.id)).cloned() {
+                    let written = fields.len();
+                    fields.extend(extra);
+                    for f in fields[written..].iter_mut() {
+                        if let Some(v) = &mut f.value {
+                            self.expr(v);
+                        }
+                    }
+                }
             }
             ExprKind::Call { func, args, trailing } => {
+                // D512 as amended by D521: an empty-brace candidate that the
+                // type check resolved to a record becomes the record literal.
+                if let Some(path) = self.empty_record_lits.and_then(|m| m.get(&e.id)).cloned() {
+                    let omitted = self.record_defaults
+                        .and_then(|d| d.get(&e.id)).cloned().unwrap_or_default();
+                    e.kind = ExprKind::RecordLit {
+                        type_name: Some(path),
+                        fields: omitted,
+                        inferred_map_v: None,
+                        inferred_target_type: None,
+                    };
+                    self.expr(e);
+                    return;
+                }
                 self.expr(func);
                 for a in args.iter_mut() {
                     match a {

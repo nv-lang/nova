@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT. Only with --strict-effects.
+module strict_effects.neg_d521_effect
+
+// D521 section 4 item 1: the default runs where the value is constructed,
+// so its effect is required there (D62).
+fn load() Io -> int {
+    1
+}
+
+export type Cfg {
+    v int
+    n int = load()
+}
+
+fn invalid() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    ro c = Cfg { v: 1 }
+    c.n
+}

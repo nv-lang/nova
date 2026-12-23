@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT independent: 1 0
+// EXPECT_STDOUT mutable: 2 1
+module standalone.d521_values
+
+// D521 section 4 item 2: each construction evaluates its defaults again, so
+// a default of a mutable field gives every instance its own object.
+export type Box {
+    v int
+    mut items []int = []int.new()
+}
+
+fn main() Io -> () {
+    mut a = Box { v: 1 }
+    mut b = Box { v: 2 }
+    a.items.push(7)
+    print("independent: ")
+    println("${a.items.len()} ${b.items.len()}")
+    b.items.push(1)
+    b.items.push(2)
+    print("mutable: ")
+    println("${b.items.len()} ${a.items.len()}")
+}

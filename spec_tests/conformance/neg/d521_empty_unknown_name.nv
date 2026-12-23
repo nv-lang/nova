@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+// D512 as amended by D521: an empty-brace candidate without a record type in
+// view is the call `Name() {}`. Nothing of that name is declared, so the
+// existing diagnostic for an unknown name names it.
+module neg.d521_empty_unknown_name
+
+fn main() -> () {
+    // nova:expect E_UNKNOWN_TYPE
+    Unknown {}
+}

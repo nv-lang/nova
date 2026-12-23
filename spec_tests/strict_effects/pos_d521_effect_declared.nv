@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D521 section 4 item 1 (--strict-effects fixture, POSITIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// The constructing function declares `Io`, the effect of the default: the
+// omitted default is allowed in every literal form.
+// Must compile CLEAN both with and without --strict-effects.
+
+module strict_effects.pos_d521_effect_declared
+
+fn load() Io -> int {
+    1
+}
+
+export type Cfg {
+    v int
+    n int = load()
+}
+
+export type Wrap {
+    inner Cfg
+}
+
+fn take(c Cfg) -> int {
+    c.n
+}
+
+fn typed_let() Io -> int {
+    ro a Cfg = { v: 1 }
+    a.n
+}
+
+fn argument() Io -> int {
+    take({ v: 1 })
+}
+
+fn result() Io -> Cfg {
+    { v: 1 }
+}
+
+fn array_element() Io -> int {
+    ro a []Cfg = [{ v: 1 }]
+    a[0].n
+}
+
+fn nested_field() Io -> int {
+    ro a Wrap = { inner: { v: 1 } }
+    a.inner.n
+}
+
+fn spread_donor() Io -> int {
+    ro a = Cfg { ...Cfg { v: 1 }, v: 2 }
+    a.n
+}
+
+fn main() Io -> () {
+    println("${typed_let()} ${argument()} ${result().n} ${array_element()} ${nested_field()} ${spread_donor()}")
+}

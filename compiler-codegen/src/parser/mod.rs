@@ -6155,6 +6155,23 @@ impl Parser {
                 (n, sp, false)
             };
             let ty = self.parse_type()?;
+            // D521: `name Type = expr`. At type level a `Name { … }` is a
+            // record literal, so the expression is parsed without the
+            // no-struct guard a parameter default needs.
+            let default = if matches!(self.peek().kind, TokenKind::Eq) {
+                if is_embed {
+                    return Err(Diagnostic::new(
+                        "[E_RECORD_FIELD_DEFAULT_UNSUPPORTED] an embedded field cannot declare a \
+                         default (D521): write the field explicitly or give the embed a value \
+                         at construction".to_string(),
+                        self.peek().span,
+                    ));
+                }
+                self.bump();
+                Some(Box::new(self.parse_expr()?))
+            } else {
+                None
+            };
             // D104 rev-2 trailing form: `name T /// short doc` on the same line.
             // Both forms on one field (a `///` line above AND a trailing one)
             // is E_DOC_BOTH_FORMS -- never a silent concatenation.
@@ -6198,6 +6215,7 @@ impl Parser {
                 visible_to,
                 serde_attrs: field_serde_attrs,
                 doc: field_doc,
+                default,
             });
             // Separator: comma (inline or multi-line) OR newline (multi-line
             // only). Per D49 + D215 spec: on a SINGLE LINE, a comma is
@@ -10927,11 +10945,17 @@ impl Parser {
                     // (условие 3). Приоритет записи решён выше (условие 1), начало
                     // блока — d512_block_opens_at (условие 4). Только голое имя:
                     // вызов через точку форма не покрывает.
+                    // D512 as amended by D521: empty braces are a candidate
+                    // the parser keeps without reading names. Resolution turns
+                    // it into a record literal when a record type is in view;
+                    // otherwise it is the call below.
+                    let empty_braces = self.tokens.get(self.pos + 1)
+                        .is_some_and(|t| matches!(t.kind, TokenKind::RBrace));
                     if path.len() == 1
                         && (!self.no_trailing_block
                             || (self.no_struct_lit
                                 && self.inside_open_bracket_from(self.no_struct_lit_since)))
-                        && self.d512_block_opens_at(self.pos)
+                        && (self.d512_block_opens_at(self.pos) || empty_braces)
                     {
                         let tb = self.parse_trailing_block()?;
                         return Ok(Expr::new(

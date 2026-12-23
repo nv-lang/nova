@@ -1796,6 +1796,10 @@ pub struct RecordField {
     /// D104 rev-2 (2026-08-15): outer `///` on the line ABOVE the field.
     /// Same type as a declaration's doc; `None` = undocumented.
     pub doc: Option<DocBlock>,
+    /// D521: `name Type = expr`. The literal omits the field, and the
+    /// default is evaluated at the place of construction (D102's rule for
+    /// a parameter default). `None` = the field is required.
+    pub default: Option<Box<Expr>>,
 }
 
 #[derive(Debug, Clone)]
