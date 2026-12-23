@@ -865,12 +865,12 @@ test "shape: a `for` binder can carry a type inside a tuple" {
     ro csk = branch_children_of(for_stmt_of(parse(lex(comp_src))))
     assert(csk.len() == 5, "slots ${csk.len()}")
     assert(leaf_kind_of(csk[2]) == TokenKind.KwIn, "the loop head still starts at slot 3")
-    ro tuple = branch_children_of(csk[1])
-    assert(tuple.len() == 5, "two subpatterns, two parentheses and a comma")
-    ro left = branch_children_of(tuple[1])
+    ro pattern_children = branch_children_of(csk[1])
+    assert(pattern_children.len() == 5, "two subpatterns, two parentheses and a comma")
+    ro left = branch_children_of(pattern_children[1])
     assert(left.len() == 2, "one name and its written type")
     assert(leaf_text_of(left[1]) == "str", "the type of k")
-    assert(branch_children_of(tuple[3]).len() == 1, "v has no annotation")
+    assert(branch_children_of(pattern_children[3]).len() == 1, "v has no annotation")
     // CONTROL: the composite header without a type.
     ro ok_src = "fn f() {\n    for (k, v) in pairs { }\n}\n"
     assert(roundtrip(ok_src), "the tree lost bytes")

@@ -408,3 +408,59 @@ test "map literal: several spreads in a row before and after a pair stay separat
         assert(seen == colons[i], "${src}: colon leaves, got ${seen}")
     }
 }
+
+/// Every node of `kind` in the tree, in document order.
+fn map_nodes_of(n Node, kind NodeKind) -> []Node {
+    mut acc = []Node.new()
+    if n.kind_of() == kind { acc.push(n) }
+    for c in branch_children_of(n) {
+        for inner in map_nodes_of(c, kind) { acc.push(inner) }
+    }
+    acc
+}
+
+test "paren call: a grouped callee followed by arguments on its own line is ONE Call; a newline or a tuple group is no call" {
+    // L103. The callee in brackets is ONE child of the Call -- the Paren node,
+    // written once -- then `(`, the arguments and `)`; the tree round-trips, so
+    // a callee read twice would redden the byte comparison. Removing the
+    // same-line gate glues the second case; removing the branch leaves no Call
+    // in any case.
+    //
+    // `(f)(1)`: Call [Paren, (, E, )].
+    ro one = parse(lex(map_around("(f)(1)")))
+    assert(tree_reserialize(one) == map_around("(f)(1)"), "the tree lost bytes")
+    assert(count_err(one) == 0, "a paren call reads clean")
+    assert(map_count(one, NodeKind.Call) == 1, "one call")
+    assert(map_count(one, NodeKind.Paren) == 1, "the callee is read once")
+    ro ck = branch_children_of(map_nodes_of(one, NodeKind.Call)[0])
+    assert(ck.len() == 4, "callee, `(`, one argument, `)`: got ${ck.len()}")
+    assert(ck[0].kind_of() == NodeKind.Paren, "the first child is the group, not a lifted name")
+    assert(tree_reserialize(ck[0]) == " (f)", "the callee keeps its brackets: ${tree_reserialize(ck[0])}")
+    assert(tree_reserialize(ck[2]) == "1", "the argument")
+    assert(tree_reserialize(ck[3]) == ")", "the closer")
+    assert(map_count(ck[0], NodeKind.Call) == 0, "the call is not nested inside its own callee")
+
+    // `(f)(1).len()`: the postfix loop still runs on the Call.
+    ro dot = parse(lex(map_around(" (f)(1).len()")))
+    assert(tree_reserialize(dot) == map_around(" (f)(1).len()"), "the tree lost bytes")
+    assert(map_count(dot, NodeKind.Call) == 1, "one call")
+    ro mc = map_nodes_of(dot, NodeKind.MethodCall)
+    assert(mc.len() == 1, "one method call")
+    assert(branch_children_of(mc[0])[0].kind_of() == NodeKind.Call, "the method's receiver is the paren call")
+
+    // `(f)` then `(1)` on the next line (D49): two groups, no call.
+    ro cut = parse(lex(map_around("(f)\n    (1)")))
+    assert(tree_reserialize(cut) == map_around("(f)\n    (1)"), "the tree lost bytes")
+    assert(map_count(cut, NodeKind.Call) == 0, "a newline is no call suffix")
+    ro groups = map_nodes_of(cut, NodeKind.Paren)
+    assert(groups.len() == 2, "two separate groups, got ${groups.len()}")
+    assert(tree_reserialize(groups[0]) == " (f)", "the first group: ${tree_reserialize(groups[0])}")
+    assert(tree_reserialize(groups[1]) == "\n    (1)", "the second group: ${tree_reserialize(groups[1])}")
+
+    // `(a, b)(x)`: a tuple group is no callee; what the parser makes of the
+    // `(x)` after it is the expression statement's own question.
+    ro tup = parse(lex(map_around("(a, b)(x)")))
+    assert(tree_reserialize(tup) == map_around("(a, b)(x)"), "the tree lost bytes")
+    assert(map_count(tup, NodeKind.TupleExpr) == 1, "the group is a tuple")
+    assert(map_count(tup, NodeKind.Call) == 0, "a tuple group is not called")
+}
