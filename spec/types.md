@@ -313,6 +313,59 @@ the field name, as in `p.x`. [D37](decisions/03-syntax.md#current-d37)
 > **Nova Oracle limitation.** Positional access can pass checking but fail during C
 > compilation.
 
+A record field may declare a default after its type, as in `w int = 100`.
+Fields with defaults come after fields without them
+([D521](decisions/02-types.md#current-d521),
+[D482](decisions/02-types.md#current-d482)). The literal may omit such a
+field. Construction evaluates the explicit fields once, from left to right
+in source order, and then the omitted defaults once each, in declaration
+order. An explicit value replaces the default, which then does not run.
+With a spread the source is evaluated once, then the overrides from left
+to right; no default runs. The effects of a default belong to the place of
+construction. `#serde(default)` is a separate rule: it restores a field
+that is missing in the data.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d521_construction_example.nv -->
+
+```nova
+module standalone.d521_construction_example
+
+fn mark(s str, v int) Io -> int {
+    print("${s} ")
+    v
+}
+
+fn base() Io -> Pt {
+    mark("src")
+    Pt { x: 1, y: 2, z: 3 }
+}
+
+export type Rect {
+    x int
+    y int
+    w int = mark("dw", 100)
+    h int = mark("dh", 50)
+}
+
+export type Pt { x int, y int, z int }
+
+fn main() Io -> () {
+    print("order: ")
+    ro r = Rect { x: mark("ex", 1), y: 2, h: mark("eh", 9) }
+    println("${r.w} ${r.h}")
+    print("spread: ")
+    ro q = Pt { ...base(), z: mark("Z", 30), x: mark("X", 10) }
+    println("= ${q.x} ${q.y} ${q.z}")
+}
+```
+
+The program prints these lines.
+
+```text
+order: ex eh dw 100 9
+spread: src Z X = 10 2 30
+```
+
 Write a fieldless variant without parentheses. If only one visible
 sum declares the name, the variant name alone suffices. If several
 sums declare it, resolution uses the declared type of the function

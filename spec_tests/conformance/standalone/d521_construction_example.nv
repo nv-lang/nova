@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT order: ex eh dw 100 9
+// EXPECT_STDOUT spread: src Z X = 10 2 30
+module standalone.d521_construction_example
+
+fn mark(s str, v int) Io -> int {
+    print("${s} ")
+    v
+}
+
+fn base() Io -> Pt {
+    mark("src")
+    Pt { x: 1, y: 2, z: 3 }
+}
+
+export type Rect {
+    x int
+    y int
+    w int = mark("dw", 100)
+    h int = mark("dh", 50)
+}
+
+export type Pt { x int, y int, z int }
+
+fn main() Io -> () {
+    print("order: ")
+    ro r = Rect { x: mark("ex", 1), y: 2, h: mark("eh", 9) }
+    println("${r.w} ${r.h}")
+    print("spread: ")
+    ro q = Pt { ...base(), z: mark("Z", 30), x: mark("X", 10) }
+    println("= ${q.x} ${q.y} ${q.z}")
+}

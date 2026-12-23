@@ -305,6 +305,9 @@ A default can call a compile-time function with constant arguments.
 > parameter and allow `type BadOrder(a int = 7, b int)`. A default referring to a
 > later parameter may fail only when used.
 
+The same tail rule holds for record fields with a default
+([D521](decisions/02-types.md#current-d521)).
+
 [D43](decisions/03-syntax.md#current-d43) · [D484](decisions/03-syntax.md#current-d484) ·
 [D102](decisions/03-syntax.md#current-d102) · [D482](decisions/02-types.md#current-d482)
 

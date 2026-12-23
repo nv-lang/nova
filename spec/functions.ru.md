@@ -309,6 +309,9 @@ fn main() Io -> () {
 > последующий параметр может обнаружиться только при использовании значения по
 > умолчанию.
 
+То же правило хвоста действует для полей записи с умолчанием
+([D521](decisions/02-types.md#current-d521)).
+
 [D43](decisions/03-syntax.md#current-d43) · [D484](decisions/03-syntax.md#current-d484) ·
 [D102](decisions/03-syntax.md#current-d102) · [D482](decisions/02-types.md#current-d482)
 
