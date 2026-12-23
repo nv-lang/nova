@@ -86,7 +86,29 @@ pointer and is closed).
 An integer-width proof is not needed for a pointer, and none is claimed:
 what the two sides agree on is that a handle crosses as ONE pointer.
 Closed for a descriptor as for a record: an ordered overload, `unsafe`,
-a `consume`/guard, a parameter by pointer, a compound return.
+a `consume`/guard, a parameter by pointer, a compound return of any other
+shape (a `*()`, `Option[T]`, a generic).
+
+The fifth class is a DESCRIPTOR METHOD WITH A NAMED TUPLE BACK (D425: the
+CAS witness `type CasRawInt(ok bool, witness int)`; D214 descriptor). The
+tuple crosses as the headers' own struct, so every field is proved too:
+
+  NOVA side  -- `type G(f1 <scalar>, f2 <scalar>, ...)` (private or
+                exported), declared once, at least two fields; and ONE
+                `[export] extern "nova" fn X [mut] @m(p <scalar>, ...) -> G`,
+                `X` a descriptor, `m` declared exactly once on it (no
+                overload, ordered or not);
+  C side     -- exactly ONE `typedef struct { ... } NovaTuple_G;` whose
+                fields are the declared ones, in order, same names, same
+                scalar and width; the prototype's return is that typedef;
+  row        `P Nova_X_method_<m>[_<t>]` and `T NovaTuple_G`.
+An exported tuple keeps its `T` on its own (the rule above); a PRIVATE one
+is opened by its `T` only through a method proved here, never alone.
+Closed: any of the above not met -- a tuple declared twice or not at all,
+a struct defined twice or differing in a field, a parameter or return that
+is not a plain scalar by value (`MemOrdering`, a pointer, an array, a
+`mut` parameter, anything after the return), a receiver or a return type
+the prototype spells otherwise.
 
 WIDTHS are a table for the two proven integer targets (linux-x86_64,
 windows-x86_64, MSVC ABI: integers in registers, a one-field integer struct
@@ -94,8 +116,9 @@ back in the register): every type the chain ends in must carry the table's
 width on BOTH. Whatever is not derived is CLOSED -- no verdict from a
 prototype's shape, from a name, or from a list: the ordered overloads
 (MemOrdering crosses by pointer; the template holds no such call to read),
-`cmpxchg` (a tuple), a method with a `mut` parameter, a differing integer
-type (`AtomicI64.new(v i64)` against `nova_int`).
+`cmpxchg` (ordered, a tuple through `MemOrdering` parameters), a method
+with a `mut` parameter, a differing integer type (`AtomicI64.new(v i64)`
+against `nova_int`).
 
 The compiler reads no host file: the result is written to a committed
 resource it embeds (novac/src/emit_c/shell_headers.txt).
@@ -201,6 +224,13 @@ C_GUARD_STRUCT = re.compile(
 C_TAGGED = re.compile(r"struct\s+(Nova_\w+_s)\s*\{[^{}]*\}\s*;")
 # A definition of a C name: an anonymous typedef's close, or a tagged one.
 C_DEFINED = re.compile(r"\}\s*(Nova_\w+)\s*;|struct\s+(\w+)\s*\{[^{}]*\}\s*;\s*typedef\s+struct\s+\w+\s+(Nova_\w+)\s*;")
+# A named tuple: its declaration (one line, no nesting), and the anonymous
+# header typedef that carries it.
+NOVA_TUPLE = re.compile(r"^(export )?type (\w+)\(([^()\n]+)\)[ \t]*$", re.M)
+C_TUPLE = re.compile(r"^typedef\s+struct\s*\{([^{}]*)\}\s*NovaTuple_(\w+)\s*;", re.M)
+# Any method of a type, read or not, a leading modifier included: how many
+# times a name is declared on its owner (an overload is declared twice).
+NOVA_METHOD_ANY = re.compile(r'extern "nova" fn (\w+) (?:mut )?@(\w+)\(')
 
 
 def blank_comments(text):
@@ -640,28 +670,149 @@ def free_functions(order, sync_text, c):
     return rows, closed
 
 
-def named_tuple_bodies(order, sync, c):
-    """Match complete exported scalar tuples against anonymous header typedefs."""
+def c_defined(order, name):
+    """How many times the headers DEFINE the C name: an anonymous typedef's
+    close (`} NAME;`) or a tagged one's typedef (`typedef struct T NAME;`)."""
+    n = 0
+    for _, text in order:
+        n += len(re.findall(r"(?:\}\s*|\bstruct\s+\w+\s+)" + re.escape(name) + r"\s*;", text))
+    return n
+
+
+def c_declared(order, name):
+    """How many lines of the headers open a prototype of the C name: the
+    name as a whole word, then `(`. A line with the name and no parenthesis
+    (a call, a variable) is not a declaration; a second spelling is counted."""
+    n = 0
+    for _, text in order:
+        n += len(re.findall(r"(?<!\w)" + re.escape(name) + r"\s*\(", text))
+    return n
+
+
+def plain_c_params(text, receiver=None):
+    """The C types of a prototype's parameters, or None unless EVERY one is
+    exactly `Type name`: two words, the name an identifier, the type one
+    too or exactly `word*` (a pointer is returned as written, so the caller
+    shuts it unless the slot is the receiver's); an array (`T a[2]`,
+    `T a[]`), a qualifier (`T* const x`), two stars or a default is not
+    plain. `(void)` is C's spelling of no parameter. The FIRST parameter is
+    the receiver's slot when `receiver` names its type (`Nova_X`): there,
+    and there only, a leading `const` is read (`const Nova_X* c`); the type
+    goes back normalised, `const Nova_X*` or `Nova_X*`."""
+    text = text.strip()
+    if text in ("", "void"):
+        return []
+    out = []
+    for p in text.split(","):
+        parts = p.split()
+        if receiver is not None and not out and len(parts) == 3 and parts[0] == "const":
+            parts = parts[1:]
+            const = True
+        else:
+            const = False
+        if len(parts) != 2 or not C_WORD.fullmatch(parts[1]):
+            return None
+        ty = parts[0][:-1] if parts[0].endswith("*") else parts[0]
+        if not C_WORD.fullmatch(ty):
+            return None
+        out.append(("const " if const else "") + parts[0])
+    return out
+
+
+def nova_tuples(order, sync, c):
+    """{name: (exported, [(field, Nova type), ...] or None)} of every named
+    tuple the source declares ONCE. The list is what ONE header typedef
+    `NovaTuple_<name>` carries -- the declared fields, in order, same names,
+    same scalar and width, two at least; None when the headers do not prove
+    that (no such typedef, one defined twice or in another spelling, a field
+    differing)."""
     bodies = {}
     for _, text in order:
-        for fields, name in re.findall(r"^typedef\s+struct\s*\{([^{}]*)\}\s*NovaTuple_(\w+)\s*;",
-                                       blank_comments(text), re.M):
+        for fields, name in C_TUPLE.findall(blank_comments(text)):
             bodies.setdefault(name, []).append(fields)
     source = blank_nova(sync)
     names = re.findall(r"^(?:export )?type (\w+)\b", source, re.M)
-    for name, params in re.findall(r"^export type (\w+)\(([^()\n]+)\)[ \t]*$", source, re.M):
-        if names.count(name) != 1 or len(bodies.get(name, [])) != 1:
+    out = {}
+    for exported, name, params in NOVA_TUPLE.findall(source):
+        if names.count(name) != 1:
             continue
-        fields = bodies[name][0].strip()
-        if not fields.endswith(";"):
-            continue
-        actual = [f.split() for f in fields[:-1].split(";")]
+        actual = bodies.get(name, [])
         expected = [p.split() for p in params.split(",")]
-        if len(actual) != len(expected) or len(actual) < 2:
+        fields = None
+        if len(actual) == 1 and actual[0].strip().endswith(";") and c_defined(order, "NovaTuple_" + name) == 1:
+            got = [f.split() for f in actual[0].strip()[:-1].split(";")]
+            if len(got) == len(expected) and len(got) >= 2 and all(
+                    len(a) == len(e) == 2 and a[1] == e[0] and e[1] in NOVA_SCALAR
+                    and all(C_WORD.fullmatch(w) for w in a) and same_scalar(a[0], e[1], c)
+                    for a, e in zip(got, expected)):
+                fields = True
+        out[name] = (bool(exported), fields)
+    return out
+
+
+def tuple_methods(order, sync, owners, c, taken, tuples):
+    """(rows, closed, taken) of the descriptor methods with a named tuple
+    back: a `P` row only where the declaration and its one prototype prove
+    the same interface, the tuple's own struct included. `taken` is the set
+    of (owner, method) judged HERE; `opened` the tuples a proved row hands
+    back (a private one gets its `T` only so)."""
+    text = blank_nova(sync)
+    declared = {}
+    for key in NOVA_METHOD_ANY.findall(text):
+        declared[key] = declared.get(key, 0) + 1
+    # How many times each type is declared: a descriptor written twice
+    # (`export type Cell(*())` repeated) is not ONE owner of its methods.
+    types = NOVA_TYPE_DECL.findall(text)
+    rows, closed, used, seen = [], [], set(), set()
+    for owner, mut, name, args, ret in NOVA_METHOD.findall(text):
+        ret = ret.strip()
+        key = (owner, name)
+        if owners.get(owner) != "handle" or key in taken or not ret or ret in NOVA_SCALAR:
             continue
-        if all(len(a) == len(e) == 2 and a[1] == e[0] and e[1] in NOVA_SCALAR
-               and same_scalar(a[0], e[1], c) for a, e in zip(actual, expected)):
-            yield "T NovaTuple_" + name
+        ps = params_of(args)
+        # The suffix of a one-parameter method, as for a scalar method.
+        suffix = "_" + ps[0][1] if ps and len(ps) == 1 else ""
+        sym = "Nova_%s_method_%s%s" % (owner, name, suffix)
+        if key in seen:
+            continue
+        seen.add(key)
+        # A reader's pointer may be const, a mut method's not.
+        receiver = ["const Nova_%s*" % owner, "Nova_%s*" % owner] if not mut else ["Nova_%s*" % owner]
+        why = None
+        if not C_WORD.fullmatch(ret):
+            why = "the return `%s` is neither a scalar nor a named tuple" % ret
+        elif ps is None or any(t not in NOVA_SCALAR for _, t in ps):
+            why = "a parameter is not a scalar by value"
+        elif types.count(owner) != 1:
+            why = "`%s` is declared %d times, not once" % (owner, types.count(owner))
+        elif declared.get(key) != 1:
+            why = "`@%s` is declared %d times on `%s`, not once" % (name, declared.get(key, 0), owner)
+        elif ret not in tuples:
+            why = "`%s` is not a named tuple declared once" % ret
+        elif tuples[ret][1] is None:
+            why = "NovaTuple_%s is not one typedef of the declared fields, in order" % ret
+        elif sym not in c[2]:
+            why = "%s: no such prototype in the headers" % sym
+        elif c_declared(order, sym) != 1:
+            why = "%s is declared %d times in the headers, not once" % (sym, c_declared(order, sym))
+        else:
+            cret, cparams = c[2][sym]
+            got = plain_c_params(cparams, owner)
+            want = [t for _, t in ps]
+            if got is None:
+                why = "%s: the prototype's parameters are not plain ones" % sym
+            elif len(got) != len(want) + 1 or got[0] not in receiver or not all(
+                    same_scalar(g, w, c) for g, w in zip(got[1:], want)):
+                why = "%s: prototype `(%s)` differs from the declaration `(%s)`" % (
+                    sym, ", ".join(got), ", ".join(receiver + want))
+            elif " ".join(cret.split()) != "NovaTuple_" + ret:
+                why = "%s: return `%s` is not `NovaTuple_%s`" % (sym, " ".join(cret.split()), ret)
+        if why:
+            closed.append("%s @%s(%s) -> %s: %s" % (owner, name, args.strip(), ret, why))
+        else:
+            rows.append("P %s" % sym)
+            used.add(ret)
+    return rows, closed, seen, used
 
 
 def resource(order, sync_text):
@@ -670,13 +821,20 @@ def resource(order, sync_text):
     # The handles are read off the comment-free text: a `type X(*())` that
     # stands in a comment declares nothing.
     handles = NOVA_HANDLE.findall(blank_nova(sync_text))
-    locked, lock_shut, taken = lock_groups(order, sync_text, dict((t, "handle") for t in handles), c)
-    owners, fields, derived, closed = nova_side(sync_text, taken)
+    handle_owners = dict((t, "handle") for t in handles)
+    locked, lock_shut, taken = lock_groups(order, sync_text, handle_owners, c)
+    tuples = nova_tuples(order, sync_text, c)
+    tupled, tuple_shut, tuple_taken, opened = tuple_methods(order, sync_text, handle_owners, c, taken, tuples)
+    owners, fields, derived, closed = nova_side(sync_text, taken | tuple_taken)
     admitted, shut = judge(owners, fields, derived, c)
     rows = ["S %s" % s for s in admitted if "_static_" in s] + ["P %s" % s for s in admitted if "_static_" not in s]
     free, free_shut = free_functions(order, sync_text, c)
-    return sorted(rows + locked + free + list(named_tuple_bodies(order, sync_text, c))), \
-        ["CLOSED %s" % l for l in closed + shut + lock_shut + free_shut]
+    # An exported tuple stands on its own; a private one only behind a
+    # method proved to hand it back.
+    layouts = ["T NovaTuple_%s" % n for n, (exported, proved) in tuples.items() if exported and proved is not None]
+    layouts += ["T NovaTuple_%s" % n for n in opened if not tuples[n][0]]
+    return sorted(rows + locked + tupled + free + layouts), \
+        ["CLOSED %s" % l for l in closed + shut + lock_shut + tuple_shut + free_shut]
 
 
 def render(rows):
@@ -687,7 +845,8 @@ def render(rows):
         "// declaration and the C prototype prove the same interface on linux-x86_64 and",
         "// windows-x86_64 (integers, a receiver by pointer, a scalar back).",
         "// S <symbol>: a static, no receiver. P <symbol>: pointer receiver.",
-        "// T <type>: a complete named tuple layout supplied by the headers.",
+        "// T <type>: a complete named tuple layout supplied by the headers. A private",
+        "// tuple stands here only behind a P method proved to hand it back.",
         "// F <module> <name> <ret> [<param> ...]: a free runtime function, Nova type names, its",
         "// one static inline nova_fn_<name> twin in the headers (private or exported alike).",
         "// A lock's take, its guard's drops and cleanup stand together or not at all.",

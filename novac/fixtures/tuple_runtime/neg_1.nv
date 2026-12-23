@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module tuple_runtime.neg_1
+
+// ONE seeded cause: `AtomicIntCell @exchange_if` is handed a `bool` where it
+// declares an `int`. The name is exported and imported, the arity is right
+// (`expected int, desired int`), so the only cause is the TYPE of the first
+// argument. The body behind it never runs.
+
+// NOVAC_EXPECT this argument's type is not the one this function declares here
+
+import std.runtime.sync.{AtomicIntCell}
+
+fn main() Io {
+    ro cell = AtomicIntCell.new(3)
+    println(cell.exchange_if(true, 12))
+    println(cell.load())
+}

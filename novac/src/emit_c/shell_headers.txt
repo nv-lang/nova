@@ -4,7 +4,8 @@
 // declaration and the C prototype prove the same interface on linux-x86_64 and
 // windows-x86_64 (integers, a receiver by pointer, a scalar back).
 // S <symbol>: a static, no receiver. P <symbol>: pointer receiver.
-// T <type>: a complete named tuple layout supplied by the headers.
+// T <type>: a complete named tuple layout supplied by the headers. A private
+// tuple stands here only behind a P method proved to hand it back.
 // F <module> <name> <ret> [<param> ...]: a free runtime function, Nova type names, its
 // one static inline nova_fn_<name> twin in the headers (private or exported alike).
 // A lock's take, its guard's drops and cleanup stand together or not at all.
@@ -60,6 +61,7 @@ P Nova_AtomicI8_method_fetch_xor_i8
 P Nova_AtomicI8_method_load
 P Nova_AtomicI8_method_store_i8
 P Nova_AtomicI8_method_swap_i8
+P Nova_AtomicIntCell_method_cmpxchg_sc
 P Nova_AtomicIntCell_method_fetch_add_int
 P Nova_AtomicIntCell_method_fetch_sub_int
 P Nova_AtomicIntCell_method_load
@@ -182,4 +184,5 @@ S Nova_RwLock_static_new
 S Nova_RwLock_static_new_reader_priority
 S Nova_Semaphore_static_new
 S Nova_WaitGroup_static_new
+T NovaTuple_CasRawInt
 T NovaTuple_WakeToken

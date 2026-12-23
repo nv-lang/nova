@@ -26,6 +26,11 @@ D29 module), checked on its own pairs -- a PRIVATE declaration is the control:
 every other class of the pair (`S`, `P`) must stand unchanged while an F
 mutation shuts only its row.
 
+The fifth class is a DESCRIPTOR METHOD handing back a PRIVATE named tuple
+(L104, D425): the tuple's layout and the method's interface are proved
+together on both sides, or neither row is written. Built from two
+vocabularies, the second sharing no name with the first.
+
 Usage (from the repository root): python3 -IB scripts/tools/novac-shell-headers-test.py
 Exit: 0 every pair judged as declared; 1 at least one is not.
 Nothing is written.
@@ -467,6 +472,224 @@ CASES += [
     one("F60 the C name is mentioned in a // comment", MODULE + FREE_WAKE,
         head(WAKE_PROTO, "// nova_unit nova_fn_wake(nova_int a, nova_int b);\n"), [], FREE_SHUT, control=FREE),
 ]
+
+
+# -- a descriptor method that hands back a PRIVATE named tuple (L104) ---------
+# D425: a CAS returns the witness of a lost election as a named tuple
+# `CasRawInt(ok bool, witness int)`; the descriptor `AtomicIntCell(*())` (D214)
+# carries it through `@cmpxchg_sc(expected int, desired int, weak bool)`, the
+# SeqCst door without enum arguments (sync_primitives.h). Both sides are
+# proved or nothing is:
+#   tuple   `type Deal(ok bool, witness int)`
+#        <->  `typedef struct { nova_bool ok; nova_int witness; } NovaTuple_Deal;`
+#   method  `extern "nova" fn Cell @trade_in(expected int, desired int, weak bool) -> Deal`
+#        <->  `NovaTuple_Deal Nova_Cell_method_trade_in(Nova_Cell* c, nova_int expected, nova_int desired, nova_bool weak)`
+#   rows    `P Nova_Cell_method_trade_in`, `T NovaTuple_Deal`
+# The tuple is PRIVATE (no `export`) and read only whole: the same fields, the
+# same types, the same order, once on each side. The method is a descriptor's:
+# scalar parameters by value in the declared order, the tuple back by value.
+# The pair is ONE proof: a mutation of EITHER side takes BOTH rows (a tuple
+# nobody hands back proves no layout, a method with no proved tuple hands
+# back nothing). Every case is the control `K0` with ONE mutation (`once`
+# refuses a fragment seen twice), and counts only while `K0` is admitted.
+# The whole class is built twice, from two vocabularies that share no name,
+# no arity and no field types (`cas_vocab`): a rule keyed on `AtomicIntCell`,
+# `cmpxchg` or `CasRawInt` closes the second set.
+
+BOOL_TYPEDEF = "typedef bool     nova_bool;\n"
+ORDER_TYPEDEF = "typedef struct { void* v; } Nova_MemOrdering;\n"
+
+
+def other_width(c_ty):
+    """A C scalar of the same kind but another width, through the headers' typedefs."""
+    return {"nova_int": "nova_i32", "nova_i32": "nova_int", "nova_bool": "nova_int"}[c_ty]
+
+
+def cas_vocab(control, tag, cell, method, tuple_, fields, params):
+    """The L104 cases in one vocabulary. `fields` and `params` are
+    [(name, Nova type, C type)]; the control's texts are built here and every
+    mutation is a rewrite of them."""
+    tdecl = "type %s(%s)\n" % (tuple_, ", ".join("%s %s" % (n, t) for n, t, _ in fields))
+    cbody = "typedef struct { %s } NovaTuple_%s;\n" % (
+        " ".join("%s %s;" % (c, n) for n, _, c in fields), tuple_)
+    tstruct = "NovaTuple_" + tuple_
+    symbol = "Nova_%s_method_%s" % (cell, method)
+    crow, trow = "P " + symbol, "T " + tstruct
+    cargs = ["%s %s" % (c, n) for n, _, c in params]
+    twin = tuple_ + "Twin"
+    twin_decl = "type %s(%s)\n" % (twin, ", ".join("%s %s" % (n, t) for n, t, _ in fields))
+
+    def nova(owner=None, exported=False, mut=""):
+        owner = owner or cell
+        return '%sextern "nova" fn %s %s@%s(%s) -> %s\n' % (
+            "export " if exported else "", owner, mut + " " if mut else "", method,
+            ", ".join("%s %s" % (n, t) for n, t, _ in params), tuple_)
+
+    def cproto(ps=None, ret=None, owner=None, name=None):
+        return proto(ret or tstruct, "Nova_%s_method_%s" % (owner or cell, name or method),
+                     ", ".join(ps if ps is not None else ["Nova_%s* c" % cell] + cargs))
+
+    receiver = "Nova_%s* c" % cell
+    SYNC = "export type %s(*())\n" % cell + tdecl + nova()
+    HEAD = head(BOOL_TYPEDEF, cbody, cproto())
+    PROTO = cproto()
+    BOTH = [crow, trow]
+    first, last = params[0][0], params[-1][0]
+    tail = ", %s %s)" % (params[-1][0], params[-1][1])
+    field = " %s %s;" % (fields[-1][2], fields[-1][0])
+    extern = "extern %s %s(%s);\n" % (tstruct, symbol, ", ".join("nova_int a%d" % i for i in range(len(cargs) + 1)))
+
+    def k(no, text, sync=SYNC, header=HEAD, rows=(), closed=SHUT, own=False):
+        """A K case: `rows` exactly; a negative (no rows) must also say CLOSED on
+        a report line. The control K0 names no control (it IS one)."""
+        return one("%sK%d %s" % (tag, no, text), sync, header, list(rows),
+                   closed if not rows else (), None if own else control)
+
+    # Two descriptors handing back one tuple; the second's prototype stands in `HEAD2`.
+    other = cell + "Twin"
+    SYNC2 = SYNC + "export type %s(*())\n" % other + nova(other)
+    HEAD2 = head(BOOL_TYPEDEF, cbody, PROTO, cproto(["Nova_%s* c" % other] + cargs, owner=other))
+    crow2 = "P Nova_%s_method_%s" % (other, method)
+
+    return [
+        k(0, "%s @%s() -> %s: a private tuple whole on both sides, both rows" % (cell, method, tuple_), rows=BOTH, own=True),
+        k(1, "the method is exported, the tuple stays private",
+          once(SYNC, nova(), nova(exported=True)), rows=BOTH),
+        k(2, "a ro method takes a const receiver too", header=once(HEAD, receiver, "const " + receiver), rows=BOTH),
+        k(3, "a mut method takes a plain receiver", once(SYNC, nova(), nova(mut="mut")), rows=BOTH),
+        k(4, "a mut method does not take a const receiver", once(SYNC, nova(), nova(mut="mut")),
+          once(HEAD, receiver, "const " + receiver)),
+        k(5, "the receiver is another owner's handle", header=once(HEAD, receiver, "Nova_Widget* c")),
+        k(6, "the method has no receiver", header=once(HEAD, PROTO, cproto(cargs))),
+        k(7, "the receiver goes by value", header=once(HEAD, receiver, "Nova_%s c" % cell)),
+        k(8, "the receiver is a double pointer", header=once(HEAD, receiver, "Nova_%s** c" % cell)),
+        # -- the C side: the return -------------------------------------------------------
+        k(9, "the C side returns a struct of another name", header=once(HEAD, PROTO, cproto(ret="Nova_Pair"))),
+        k(10, "the C side returns the tuple by pointer", header=once(HEAD, PROTO, cproto(ret=tstruct + "*"))),
+        k(11, "the C side returns a double pointer", header=once(HEAD, PROTO, cproto(ret=tstruct + "**"))),
+        k(12, "the C side returns a scalar", header=once(HEAD, PROTO, cproto(ret="nova_int"))),
+        k(13, "the C side returns nova_unit", header=once(HEAD, PROTO, cproto(ret="nova_unit"))),
+        # -- the C side: the parameters ----------------------------------------------------
+        k(14, "the C side's first parameter is of another width",
+          header=once(HEAD, cargs[0], cargs[0].replace(params[0][2], other_width(params[0][2]), 1))),
+        k(15, "the C side swaps two parameters of different types",
+          header=once(HEAD, "%s, %s" % tuple(cargs[-2:]), "%s, %s" % tuple(reversed(cargs[-2:])))),
+        k(16, "the C side takes an extra parameter", header=once(HEAD, PROTO, cproto([receiver] + cargs + ["nova_int extra"]))),
+        k(17, "the C side lacks a parameter", header=once(HEAD, PROTO, cproto([receiver] + cargs[:-1]))),
+        k(18, "the C side takes a parameter by pointer",
+          header=once(HEAD, cargs[0], cargs[0].replace(" " + first, "* " + first))),
+        k(19, "the C parameter is an unsized array", header=once(HEAD, cargs[0], cargs[0] + "[]")),
+        k(20, "the C parameter is a sized array", header=once(HEAD, cargs[0], cargs[0] + "[2]")),
+        k(21, "the C parameter is a static array, spaced off from the name",
+          header=once(HEAD, cargs[0], cargs[0] + " [static 2]")),
+        k(22, "the C parameter is qualified", header=once(HEAD, cargs[0], "const " + cargs[0])),
+        k(23, "the C parameter has no name", header=once(HEAD, ", " + cargs[0], ", " + params[0][2])),
+        k(24, "the C prototype is missing", header=once(HEAD, PROTO, "")),
+        # Blanked before `resource` sees it, as `walk` does (F17).
+        k(25, "the C prototype is commented out", header=head(BOOL_TYPEDEF, cbody, blank("/*\n" + PROTO + "*/\n"))),
+        k(26, "the C prototype is duplicated", header=once(HEAD, PROTO, PROTO * 2)),
+        k(27, "the C name is declared twice: the prototype and an extern", header=once(HEAD, PROTO, PROTO + extern)),
+        k(28, "the C prototype is not static inline",
+          header=once(HEAD, "static inline " + tstruct + " " + symbol, tstruct + " " + symbol)),
+        # The twin under another form, its type on the line before (F59).
+        k(29, "the C name is declared twice, the second time on two lines",
+          header=once(HEAD, PROTO, PROTO + "extern %s\n    %s(%s);\n" % (
+              tstruct, symbol, ", ".join("nova_int a%d" % i for i in range(len(cargs) + 1))))),
+        # -- the C side: the tuple ---------------------------------------------------------
+        k(30, "the tuple's typedef is not in the header at all", header=once(HEAD, cbody, "")),
+        k(31, "the tuple's fields stand in another order",
+          header=once(HEAD, cbody, "typedef struct { %s } %s;\n" % (
+              " ".join("%s %s;" % (c, n) for n, _, c in reversed(fields)), tstruct))),
+        k(32, "the tuple carries an extra field",
+          header=once(HEAD, cbody, cbody.replace(" } " + tstruct, "; nova_int extra; } " + tstruct))),
+        k(33, "the tuple lacks a field", header=once(HEAD, cbody, cbody.replace(field, "", 1))),
+        k(34, "the tuple's field is of another width",
+          header=once(HEAD, cbody, cbody.replace(field, " %s %s;" % (other_width(fields[-1][2]), fields[-1][0]), 1))),
+        k(35, "the tuple's field is of another type",
+          header=once(HEAD, cbody, cbody.replace(" %s %s;" % (fields[0][2], fields[0][0]), " nova_int %s;" % fields[0][0], 1))),
+        k(36, "the tuple's field is renamed",
+          header=once(HEAD, cbody, cbody.replace(field, " %s renamed;" % fields[-1][2], 1))),
+        k(37, "the tuple's typedef is written twice, the same", header=once(HEAD, cbody, cbody * 2)),
+        k(38, "the tuple's typedef is written twice, the second with another body",
+          header=once(HEAD, cbody, cbody + cbody.replace(" } " + tstruct, "; nova_int extra; } " + tstruct))),
+        k(39, "the tuple's typedef is commented out",
+          header=head(BOOL_TYPEDEF, blank("/*\n" + cbody + "*/\n"), PROTO)),
+        k(40, "the tuple is spelled as a tagged struct, not an anonymous typedef",
+          header=once(HEAD, cbody, "struct %s_s { %s};\ntypedef struct %s_s %s;\n" % (
+              tstruct, " ".join("%s %s; " % (c, n) for n, _, c in fields), tstruct, tstruct))),
+        k(41, "the tuple's typedef is under another name", header=once(HEAD, cbody, cbody.replace(tstruct, "NovaTuple_Other"))),
+        # -- the Nova side: the tuple ------------------------------------------------------
+        k(42, "the tuple is not declared", once(SYNC, tdecl, "")),
+        k(43, "the tuple is declared twice", once(SYNC, tdecl, tdecl * 2)),
+        k(44, "the tuple's fields stand in another order on the Nova side",
+          once(SYNC, tdecl, "type %s(%s)\n" % (tuple_, ", ".join("%s %s" % (n, t) for n, t, _ in reversed(fields))))),
+        k(45, "the tuple's field is of another type on the Nova side",
+          once(SYNC, " %s %s" % (fields[-1][0], fields[-1][1]), " %s i32" % fields[-1][0]) if fields[-1][1] != "i32"
+          else once(SYNC, " %s %s" % (fields[-1][0], fields[-1][1]), " %s int" % fields[-1][0])),
+        k(46, "the tuple carries an extra field on the Nova side", once(SYNC, tdecl, tdecl.rstrip()[:-1] + ", extra int)\n")),
+        k(47, "the tuple is generic", once(SYNC, "type %s(" % tuple_, "type %s[T](" % tuple_)),
+        k(48, "the tuple's field is a composite",
+          once(SYNC, " %s %s" % (fields[-1][0], fields[-1][1]), " %s Pair" % fields[-1][0])),
+        k(49, "the tuple's field is a pointer",
+          once(SYNC, " %s %s" % (fields[-1][0], fields[-1][1]), " %s *()" % fields[-1][0])),
+        k(50, "the tuple is commented out", once(SYNC, tdecl, "/* " + tdecl.strip() + " */\n")),
+        k(51, "the tuple is declared a value record",
+          once(SYNC, tdecl, "type %s value priv { %s %s }\n" % (tuple_, fields[0][0], fields[0][1]))),
+        k(52, "the method returns another declared tuple of the same fields, both in the headers",
+          once(SYNC, tdecl, tdecl + twin_decl).replace("-> %s\n" % tuple_, "-> %s\n" % twin, 1),
+          once(HEAD, cbody, cbody + cbody.replace(tstruct, "NovaTuple_" + twin))),
+        # -- the Nova side: the method -----------------------------------------------------
+        # Said by nobody: nothing declared is nothing to report (only the rows are asked).
+        k(53, "the method is not declared", once(SYNC, nova(), ""), closed=()),
+        k(54, "the method is declared twice", once(SYNC, nova(), nova() * 2)),
+        k(55, "the method returns a scalar", once(SYNC, "-> %s\n" % tuple_, "-> int\n")),
+        k(56, "the method returns nothing", once(SYNC, "-> %s\n" % tuple_, "-> ()\n")),
+        k(57, "the method returns a pointer", once(SYNC, "-> %s\n" % tuple_, "-> *()\n")),
+        k(58, "the method returns a tuple the C side does not hand back",
+          once(SYNC, tdecl, tdecl + twin_decl).replace("-> %s\n" % tuple_, "-> %s\n" % twin, 1)),
+        k(59, "the method's parameter is of another type",
+          once(SYNC, "(%s %s" % (first, params[0][1]), "(%s %s" % (first, "int" if params[0][1] != "int" else "i32"))),
+        k(60, "the method takes an extra parameter", once(SYNC, tail, tail[:-1] + ", extra int)")),
+        k(61, "the method lacks a parameter", once(SYNC, tail, ")")),
+        k(62, "the method takes a parameter by pointer", once(SYNC, "(%s %s" % (first, params[0][1]), "(%s *()" % first)),
+        k(63, "the method's parameter has a default", once(SYNC, tail, tail[:-1] + " = 0)")),
+        k(64, "the method's parameter carries an attribute", once(SYNC, "(%s %s" % (first, params[0][1]), "(#realtime %s %s" % (first, params[0][1]))),
+        k(65, "the method is commented out", once(SYNC, nova(), "/* " + nova().strip() + " */\n"), closed=()),
+        # An enum crosses by pointer: the ordered overload stays shut.
+        k(66, "the method has an ordered parameter", once(SYNC, tail, tail[:-1] + ", ord MemOrdering)"),
+          once(HEAD, PROTO, ORDER_TYPEDEF + cproto([receiver] + cargs + ["const Nova_MemOrdering* ord"]))),
+        # -- the Nova side: the owner ------------------------------------------------------
+        k(67, "the owner is a value record, not a descriptor",
+          once(SYNC, "export type %s(*())\n" % cell, "export type %s value priv { v int }\n" % cell)),
+        k(68, "the owner is not declared", once(SYNC, "export type %s(*())\n" % cell, ""), closed=()),
+        k(69, "the owner is declared twice", once(SYNC, "export type %s(*())\n" % cell, "export type %s(*())\n" % cell * 2)),
+        k(75, "missing final field terminator", header=once(HEAD, field, field[:-1])),
+        k(70, "the owner is not exported", once(SYNC, "export type %s(*())" % cell, "type %s(*())" % cell), closed=()),
+        # -- two on one tuple: each by its own proof -----------------------------------------
+        k(71, "two descriptors hand back one tuple: both methods, the tuple once", SYNC2, HEAD2, BOTH + [crow2]),
+        k(72, "a shut method beside an admitted one: only its own row goes", SYNC2,
+          head(BOOL_TYPEDEF, cbody, PROTO, cproto(["Nova_%s* c" % other] + cargs, ret=tstruct + "*", owner=other)),
+          BOTH),
+        # -- the shape of the parameter list --------------------------------------------------
+        k(73, "one scalar parameter: the symbol carries the suffix",
+          SYNC + 'extern "nova" fn %s @peek(%s %s) -> %s\n' % (cell, first, params[0][1], tuple_),
+          HEAD + proto(tstruct, "Nova_%s_method_peek_%s" % (cell, params[0][1]), "%s, %s" % (receiver, cargs[0])),
+          BOTH + ["P Nova_%s_method_peek_%s" % (cell, params[0][1])]),
+        k(74, "no parameter at all: the receiver alone",
+          SYNC + 'extern "nova" fn %s @glance() -> %s\n' % (cell, tuple_),
+          HEAD + proto(tstruct, "Nova_%s_method_glance" % cell, receiver),
+          BOTH + ["P Nova_%s_method_glance" % cell]),
+    ]
+
+
+CASES += cas_vocab(len(CASES), "", "Cell", "trade_in", "Deal",
+                   [("ok", "bool", "nova_bool"), ("witness", "int", "nova_int")],
+                   [("expected", "int", "nova_int"), ("desired", "int", "nova_int"), ("weak", "bool", "nova_bool")])
+# The same class under other names, another arity, another field count: the
+# rule reads the proof, not a name.
+CASES += cas_vocab(len(CASES), "renamed: ", "Tally9", "trade", "Ballot",
+                   [("hit", "bool", "nova_bool"), ("seen", "i32", "nova_i32"), ("tag", "int", "nova_int")],
+                   [("asked", "i32", "nova_i32"), ("mark", "bool", "nova_bool")])
 
 
 def main():

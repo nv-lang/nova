@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module tuple_runtime.neg_2
+
+// A matching ABI does not make the implementation method public (D47).
+// Do not inspect the private result. The call itself must be rejected.
+// NOVAC_EXPECT `cmpxchg_sc` is private to module `runtime.sync` (D47)
+
+import std.runtime.sync.{AtomicIntCell}
+
+fn main() Io {
+    ro cell = AtomicIntCell.new(3)
+    ro raw = cell.cmpxchg_sc(3, 12, false)
+    println(cell.load())
+}

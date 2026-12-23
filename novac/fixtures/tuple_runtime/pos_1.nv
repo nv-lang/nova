@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module tuple_runtime.pos_1
+
+// L104. The atomic exchange elects ONE winner and refuses the second
+// candidate. `AtomicIntCell` is exported by std.runtime.sync; its body is
+// `exchange_if(expected, desired) -> bool`, a plain `bool` over the private
+// `cmpxchg_sc` door (D425 gives `compare_exchange` a `Result[(), int]`; this
+// hot-path door keeps the `bool` and leaves the witness one `load` away).
+// The cell starts at 3, so the first exchange (3 -> 12) wins and prints
+// `true`; the second (3 -> 99) meets 12 and prints `false`; `load` then
+// reads the winner's value, 12.
+//
+// The program prints `true`, `false` and `12`, each on its own line.
+
+import std.runtime.sync.{AtomicIntCell}
+
+fn main() Io {
+    ro cell = AtomicIntCell.new(3)
+    println(cell.exchange_if(3, 12))
+    println(cell.exchange_if(3, 99))
+    println(cell.load())
+}
