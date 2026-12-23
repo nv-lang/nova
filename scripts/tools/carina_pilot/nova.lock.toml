@@ -8,9 +8,9 @@ version = 1
 name = "alula"
 source = "git"
 git = "https://github.com/nv-lang/nova-alula"
-pin = "version:=0.34.2"
-version = "0.34.2"
-commit = "0cf18c219d1d61897b535abdef9a15c3a4280563"
+pin = "version:=0.35.0"
+version = "0.35.0"
+commit = "674e907c3923e6b4d1fd387d31b3cd33d48ca5dc"
 
 [[package]]
 name = "compress"

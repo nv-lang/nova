@@ -1,13 +1,13 @@
 # Host registry
 
 registry_version: 2
-alula_version: 0.34
+alula_version: 0.35
 language: en
 
 ## Types
 
 ```alula
-type Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, ice int }
+Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, ice int }
 ```
 
 ## Tools

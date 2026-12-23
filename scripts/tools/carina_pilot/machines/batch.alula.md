@@ -2,13 +2,13 @@
 
 - machine: CarinaBatch
 - revision: 1
-- alula_version: 0.34
+- alula_version: 0.35
 - language: en
 
 ## Types
 
 ```alula
-type Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, ice int }
+Observation { baseline str, modern str, prior str, previous str, original str, current str, flag str, ice int }
 ```
 
 ## Tools
@@ -22,7 +22,7 @@ dispatch(job str) acting
 ## Functions
 
 ```
-fn regressed(r Observation) -> bool =>
+regressed(r Observation) -> bool =>
     r.flag == "1" ||
     ((r.prior == "C" || r.baseline == "C") && r.original != "C") ||
     ((r.previous == "C" || r.modern == "C" || r.original == "C") && r.current != "C") ||
@@ -59,7 +59,7 @@ fn regressed(r Observation) -> bool =>
 
 | Actions | To |
 |---|---|
-| rows = observations()<br>size = length(rows)<br>original = length(rows.filter(\|r\| r.original == "C"))<br>d78 = length(rows.filter(\|r\| r.original == "D78"))<br>current = length(rows.filter(\|r\| r.current == "C"))<br>losses = length(rows.filter(\|r\| regressed(r)))<br>ice = length(rows.filter(\|r\| r.ice > 0)) | Integrity |
+| rows = observations()<br>size = length(rows)<br>original = length(rows.filter{\|r\| r.original == "C"})<br>d78 = length(rows.filter{\|r\| r.original == "D78"})<br>current = length(rows.filter{\|r\| r.current == "C"})<br>losses = length(rows.filter{\|r\| regressed(r)})<br>ice = length(rows.filter{\|r\| r.ice > 0}) | Integrity |
 
 ### Integrity — fork
 

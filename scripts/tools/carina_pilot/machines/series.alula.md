@@ -2,7 +2,7 @@
 
 - machine: CarinaSeries
 - revision: 1
-- alula_version: 0.34
+- alula_version: 0.35
 - language: en
 
 ## Tools
@@ -15,7 +15,7 @@ dispatch(job str) acting
 ## Functions
 
 ```
-fn bit(n int) -> bool => n == 0 || n == 1
+bit(n int) -> bool => n == 0 || n == 1
 ```
 
 ## Data

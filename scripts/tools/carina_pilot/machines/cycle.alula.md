@@ -2,7 +2,7 @@
 
 - machine: CarinaCycle
 - revision: 3
-- alula_version: 0.34
+- alula_version: 0.35
 - language: en
 
 ## Tools
