@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 4
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 TBD-1 (nova-alula survey item 128 `fixarr_to_vec_arg`):
+// a fixed array and a slice are different C representations (a by-value
+// `_NovaFixArr_N_T` struct vs a `Nova_Vec__T*` pointer). D500 made the
+// implicit [N]T -> []T conversion legal for a verified reader; since the
+// owner decision of 2026-12-23 it holds for a NAMED array too. The direct
+// call is the zero-allocation view and the element copy stays legal.
+module standalone.tbd1_fixarr_slice_boundary_pos
+
+fn show(t []u8) -> int => t.len() as int
+
+fn main() {
+    ro h [4]u8 = [1, 2, 3, 4]
+    println("${show(h)}")
+    // the element copy still compiles when an owned slice is needed
+    ro boxed []u8 = [h[0], h[1], h[2], h[3]]
+    println("${show(boxed)}")
+}
