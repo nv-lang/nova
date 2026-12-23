@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d483_atomic.neg_2
+
+import std.runtime.sync.{AtomicInt}
+
+// NOVAC_EXPECT a mut method needs a writable pointer (D483, E_POINTER_RO_MUT_METHOD)
+fn main() Io {
+    ro counter = AtomicInt.new(3)
+    ro p = &counter
+    ro before = p*.fetch_sub(1)
+    println(before)
+    println(counter.load())
+}

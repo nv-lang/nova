@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d483_atomic.pos_1
+
+import std.runtime.sync.{AtomicInt}
+
+// D483. Print 3 then 2 to prove the method updated the original cell.
+fn main() Io {
+    mut counter = AtomicInt.new(3)
+    ro p = &counter
+    ro before = p*.fetch_sub(1)
+    println(before)
+    println(counter.load())
+}

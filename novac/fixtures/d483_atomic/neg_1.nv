@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d483_atomic.neg_1
+
+import std.runtime.sync.{AtomicInt}
+
+// NOVAC_EXPECT of the raw-pointer methods only
+fn main() Io {
+    mut counter = AtomicInt.new(3)
+    ro p = &counter
+    ro before = p.fetch_sub(1)
+    println(before)
+    println(counter.load())
+}
