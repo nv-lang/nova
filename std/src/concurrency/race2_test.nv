@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module concurrency.race2_test
+
+import std.concurrency.cancellation.{race2}
+
+fn left_result() -> int => 11
+fn right_result() -> int => 22
+
+test "race2 delivers a competitor's value even when both can complete immediately" {
+    ro winner = race2[int](left_result, right_result)
+    assert(winner == 11 || winner == 22)
+}

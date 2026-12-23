@@ -14,11 +14,12 @@
 // №457 registry's own required matrix ("операция × размещение", positive
 // AND negative on each cell).
 //
-// Uses `Channel.recv()` (never sent to) as the blocking operation instead
+// Uses `ChanRx.recv()` (never sent to) as the blocking operation instead
 // of a network read — same structural shape (a park-until-woken op inside
 // a child fiber), no `std/src/net/**` dependency.
 
 module concurrency.supervised_timeout_nested_spawn_test
+import std.concurrency.nvchan.{Chan}
 import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
@@ -27,7 +28,9 @@ import std.time.duration
 //    finishes well within the budget — `timeout:` must NOT fire.
 
 test "no false positive: fast op nested in child spawn body completes within budget" {
-    ro (tx, rx) = Channel[bool].new(1)
+    ro pair = Chan[bool].new(1)
+    ro tx = pair.tx
+    ro rx = pair.rx
     mut caught = AtomicBool.new(false)
     ro r = with Fail[TimeoutError] = |_e| {
         caught.store(true)
@@ -50,7 +53,8 @@ test "no false positive: fast op nested in child spawn body completes within bud
 //    `timeout:` — this is the literal shape №457 describes.
 
 test "timeout fires through a blocking recv nested in ONE child spawn" {
-    ro (_tx, rx) = Channel[bool].new(1) // never sent to — rx.recv() blocks forever
+    ro pair = Chan[bool].new(1) // never sent to — rx.recv() blocks forever
+    ro rx = pair.rx
     mut caught = AtomicBool.new(false)
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
@@ -80,8 +84,10 @@ test "timeout fires through a blocking recv nested in ONE child spawn" {
 //    kept here as a permanent, cheap (no network) regression probe for it.
 
 test "timeout fires through two sibling spawns, each blocked on its own recv" {
-    ro (_txA, rxA) = Channel[bool].new(1)
-    ro (_txB, rxB) = Channel[bool].new(1)
+    ro pair_a = Chan[bool].new(1)
+    ro rxA = pair_a.rx
+    ro pair_b = Chan[bool].new(1)
+    ro rxB = pair_b.rx
     mut caught = AtomicBool.new(false)
     ro t0 = Timestamp.now().unix_millis()
     ro r = with Fail[TimeoutError] = |_e| {
