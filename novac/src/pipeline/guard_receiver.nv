@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D446 receiver identity and the checker's projection rows.
+// Role: verify the origin of guarded accesses independently of their use.
+// Used by: guard_proof.nv when closing a private instance's requirements.
+// Guarded by: check-novac-file-size.py and guard_proof_test.nv.
+module novac.pipeline
+
+import ../tree.{Node, NodeKind, is_node}
+import ../sem.{Ctx, CheckOut, FieldRow, is_frow, raw_frow, branch_children}
+
+/// A guarded projection must originate at this receiver. The payload walk
+/// checks the use (a length call or an index) and rejects captured views.
+fn receiver_walk(ctx Ctx, chan CheckOut, lock FieldRow, n Node) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return true }
+    if n.kind_of() == NodeKind.Err { return false }
+    ro row = projection_row(chan, n)
+    if is_frow(row) {
+        ro f = ctx.fields.rows[raw_frow(row)]
+        if f.guard {
+            return n.kind_of() == NodeKind.SelfField &&
+                f.owner_id == ctx.fields.rows[raw_frow(lock)].owner_id
+        }
+    }
+    ro kids = branch_children(n)
+    for i in 0..kids.len() {
+        ro child = kids[i]
+        if child.kind_of() == NodeKind.SelfExpr {
+            if n.kind_of() != NodeKind.MethodCall || i != 0 { return false }
+            if !is_node(n.id_of()) || !chan.has_callee(n.id_of()) { return false }
+        } else if !receiver_walk(ctx, chan, lock, child) {
+            return false
+        } else {
+            // All nested projections on this edge agree.
+        }
+    }
+    true
+}
+
+/// The checker resolved the immutable field for each direct use. Reuse its
+/// exact row identities rather than rebuilding the field index per projection.
+fn guard_receiver(ctx Ctx, chan CheckOut, decl Node, lock FieldRow) -> bool {
+    if decl.kind_of() != NodeKind.FnDecl || !is_frow(lock) { return false }
+    if chan.guard_receiver_locks.len() == 0 { return false }
+    for row in chan.guard_receiver_locks {
+        if row != lock { return false }
+    }
+    receiver_walk(ctx, chan, lock, decl)
+}

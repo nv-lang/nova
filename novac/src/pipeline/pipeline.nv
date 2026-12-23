@@ -817,9 +817,9 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
         done = upto
     }
     // D446: the requirements against the calls of the specializations that raised
-    // them. Nothing is allowed by this; the refusals keep their verdicts.
-    bind_guard_calls(tree, ctx, file_out, insts, needs, diags)
-    (diags, insts)
+    // them. Retain every diagnostic except the exact obligations proved here.
+    ro remaining = bind_guard_calls(tree, ctx, file_out, insts, needs, decls, diags)
+    (remaining, insts)
 }
 
 /// Emit C for a CLEAN e1 file. Contract: call only when compile() returned

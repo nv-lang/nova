@@ -3,10 +3,8 @@
 // substitution, compared term by term and never by a spelling); NOT taken: rustc's call graph
 // and query caches -- this is one walk per requirement group, on demand.
 // Role: pipeline glue AFTER the instance walk (D446) -- bind each lock-field requirement to the
-// direct calls of the specialization that raised it. Nothing is proved and nothing is allowed
-// here: a matching call is a location, not evidence of a held guard. The second suffix
-// (guard_extent.nv) counts the points with a consume-owned CANDIDATE of the same object's
-// lock -- a candidate either: nothing is discharged.
+// direct calls of the specialization that raised it. Discharge only when every
+// caller proves an exclusive guard and the private body keeps payloads isolated.
 // Used by: pipeline.instances_of -- both branches note the requirements, the end binds them.
 // Guarded by: check-novac-no-alloc-in-lookup.py (the match is a door), check-novac-match-exhaustive.py
 // (the callee sum is matched arm by arm), the pipeline module tests for D446.
@@ -111,10 +109,15 @@ fn collect_guard_calls(n Node, chan CheckOut, skip []NodeId, want Instantiation,
     if n.kind_of() == NodeKind.LeafNode { return }
     if n.kind_of() == NodeKind.FnDecl && skipped_decl(skip, n.id_of()) { return }
     ro id = n.id_of()
-    if n.kind_of() == NodeKind.MethodCall && is_node(id) && chan.has_callee(id) &&
+    if is_node(id) && chan.has_callee(id) &&
             calls_instance(chan, id, want) {
         ro kids = branch_children(n)
-        ro binding = if kids.len() > 0 { receiver_binding(chan, kids[0]) } else { 0 - 1 }
+        ro binding = if n.kind_of() == NodeKind.MethodCall && kids.len() > 0 {
+            receiver_binding(chan, kids[0])
+        } else {
+            // An implicit or indirect use cannot supply a proven receiver.
+            0 - 1
+        }
         out.push(GuardCall { caller, call: id, binding, lock })
     }
     // The receiver and the arguments are walked too: `a.f().g()` holds two calls.
@@ -136,12 +139,14 @@ fn group_seen(groups []GuardNeed, need GuardNeed) -> bool {
 /// the points: how many direct calls, how many of them on a bound receiver. The span,
 /// the file, the severity and the code are carried over untouched.
 ///
-/// NOTHING IS DISCHARGED. The suffix says where the specialization is called; a call on a
+/// Only a closed set of proven calls discharges an obligation. A call on a
 /// bound receiver is not proof that the receiver's lock is held (D446 part 1: choosing a
 /// lock by name, type or another live guard gives no right of access).
 fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation, needs []GuardNeed,
-                    mut diags []Diagnostic) -> () {
-    if needs.len() == 0 { return }
+                    decls []Node, mut diags []Diagnostic) -> []Diagnostic {
+    if needs.len() == 0 { return diags }
+    mut proved = []bool.new()
+    for i in 0..diags.len() { proved.push(false) }
     ro skip = instantiated_decls(tree, ctx, insts)
     ro none = []NodeId.new()
     // One walk per (instantiation, lock): several projections of one lock inside one body
@@ -180,16 +185,28 @@ fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation
         ro tail = " [D446 unused guard candidates: ${unused}]"
         ro independent = guard_payload(ctx, want.chan, want.decl, need.lock)
         ro proof = " [D446 acquisitions: ${tally.acquired}, independent payload: ${independent}]"
+        ro proven = independent && tally.acquired == calls.len() && unused == calls.len() &&
+            closed_guard_calls(ctx, decls, insts, want, calls, need.lock)
         for same in needs {
             if same.inst != need.inst || same.lock != need.lock { continue }
             if same.diag < 0 || same.diag >= diags.len() {
                 ice("pipeline: a lock-field requirement names a diagnostic outside the instance diagnostics")
+            }
+            if proven {
+                proved[same.diag] = true
+                continue
             }
             mut d = diags[same.diag]
             diags[same.diag] = Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi,
                                             file: d.file, message: "${d.message}${suffix}${tail}${proof}" }
         }
     }
+    mut remaining = []Diagnostic.new()
+    for i in 0..diags.len() {
+        if proved[i] { continue }
+        remaining.push(diags[i])
+    }
+    remaining
 }
 
 /// A method name alone cannot show whether a protected vector escapes.

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: guard_extent_test.nv (the handed mutex module and the compile_with
+//   form) and guard_calls_test.nv (a guarded read behind a direct `@field`).
+// Role: the negative proof side of D446 -- a call of a PRIVATE generic `mut`
+//   method reading `.len()` of a guarded `[]int` is refused with
+//   E_PRIV_FIELD_READ unless the receiver's own lock is live at the call:
+//   without a capture, after the unlock, under the lock of ANOTHER object,
+//   and on the one unprotected path of two. Every capture, unlock and call
+//   sits inside the exported method `audit`, in its own local receiver.
+// Used by: the pipeline module tests.
+// Guarded by: check-novac-module-tests, check-novac-file-size.py.
+module novac.pipeline
+
+/// Minimal handed vector and runtime guard declarations.
+fn proof_decls(body str) -> []str {
+    mut decls = std_decls()
+    decls.push("module std.v\n\
+export type Vec[T] { n int }\n\
+export fn Vec[T] @len() -> int => @n\n\
+export fn Vec[T].new(cap int = 0) -> Self => { n: 0 }\n")
+    decls.push("module runtime.sync\n\
+export type Mutex(*())\n\
+export type MutexGuard consume { ptr int }\n\
+export extern \"nova\" fn Mutex.new() -> Self\n\
+export extern \"nova\" fn Mutex @lock() -> MutexGuard\n\
+export extern \"nova\" fn MutexGuard consume @unlock()\n")
+    decls.push("module std.guardproof\n\
+import std.runtime.sync.{Mutex}\n\
+export type Shelf[T] {\n\
+    ro mu Mutex\n\
+    ro spare Mutex\n\
+    #guarded_by(mu) mut items []int\n\
+    ro tag T\n\
+}\n\
+fn Shelf[T] mut @tally() -> () { ro count = @items.len() }\n\
+export fn Shelf[T] @audit(flag bool) -> () {\n\
+    mut left = Shelf[T].make(@tag)\n\
+    mut right = Shelf[T].make(@tag)\n\
+    ${body}\n\
+}\n\
+export fn Shelf[T].make(tag T) -> Shelf[T] => { mu: Mutex.new(), spare: Mutex.new(), items: []int.new(), tag: tag }\n")
+    decls
+}
+
+/// Every refusal of `body` is the D446 one: no count and no exact number of
+/// rows is required, only that a refusal is present and none is foreign.
+fn proof_case(body str, allowed bool = false) {
+    ro decls = proof_decls(body)
+    ro src = "module client\nimport std.guardproof.{Shelf}\n\
+fn main() {\n\
+    ro own = Shelf[int].make(7)\n\
+    own.audit(true)\n\
+    println(1)\n}"
+    ro d = compile_with(src, parse_decls(decls), described_surface(decls))
+    if allowed {
+        assert(d.len() == 0, messages(d))
+        return
+    }
+    assert(d.len() > 0, messages(d))
+    for g in d {
+        assert(g.message.contains("E_PRIV_FIELD_READ"), messages(d))
+    }
+}
+
+test "D446: a guarded length read behind a private mut method is refused without a capture" {
+    proof_case("left.tally()")
+}
+
+test "D446: a guarded length read behind a private mut method is refused after the unlock" {
+    proof_case("consume g = left.mu.lock()\ng.unlock()\nleft.tally()")
+}
+
+test "D446: a guarded length read behind a private mut method is refused under another object's lock" {
+    proof_case("consume g = right.mu.lock()\nleft.tally()\ng.unlock()")
+    proof_case("consume g = left.spare.lock()\nleft.tally()\ng.unlock()")
+}
+
+test "D446: two paths with one unprotected call are refused" {
+    proof_case("if flag {\nconsume g = left.mu.lock()\nleft.tally()\ng.unlock()\n} else { left.tally() }")
+}
+
+test "D446: a private read is covered by the same live exclusive acquisition" {
+    proof_case("consume g = left.mu.lock()\nleft.tally()\ng.unlock()", allowed: true)
+}
+
+test "D446: replacing the receiver loses proof even with the same binding" {
+    proof_case("consume g = left.mu.lock()\nleft = right\nleft.tally()\ng.unlock()")
+}

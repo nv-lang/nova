@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D446 sections 1-4 and the binding identities of guard_extent.nv.
+// Role: close a private specialization's obligation over its entire direct call set.
+// Used by: guard_calls.nv after the reachability fixpoint.
+// Guarded by: check-novac-file-size.py and guard_proof_test.nv.
+module novac.pipeline
+
+import ../sem.{Ctx, CheckOut, FieldRow, raw_row, branch_children, exported_member, ParamMode}
+import ../tree.{Node, NodeKind}
+import ../emit_c.{Instantiation}
+
+/// A local receiver may be projected or used as a method receiver. Passing the
+/// variable as an argument, taking its address, replacing it, or capturing it
+/// requires alias analysis beyond this proof. Inspect even the prefix before
+/// the lock was taken, where an alias might have been formed.
+fn stable_receiver(n Node, chan CheckOut, obj int) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return true }
+    if n.kind_of() != NodeKind.FnDecl && payload_boundary(n.kind_of()) {
+        return !reads_binding(chan, n, obj)
+    }
+    ro kids = branch_children(n)
+    for i in 0..kids.len() {
+        ro child = kids[i]
+        if child.kind_of() == NodeKind.Name && chan.binding_read(child.id_of()) == obj {
+            if i != 0 { return false }
+            if n.kind_of() != NodeKind.MethodCall && n.kind_of() != NodeKind.FieldAccess { return false }
+        } else if !stable_receiver(child, chan, obj) {
+            return false
+        } else {
+            // Another binding, or no read at this child.
+        }
+    }
+    true
+}
+
+/// The module boundary must be closed. An exported method or an entry from
+/// another module may have callers whose obligations are unknown here.
+fn closed_guard_calls(ctx Ctx, decls []Node, insts []Instantiation, want Instantiation,
+                      calls []GuardCall, lock FieldRow) -> bool {
+    ro fd = ctx.fns.rows[raw_row(want.row)]
+    if !fd.has_recv || fd.param_cnt != 1 || fd.handed_from == "" { return false }
+    if ctx.fns.params[fd.param_off].mode != ParamMode.ModeMut || fd.ret_id != ctx.prims.unit_id {
+        return false
+    }
+    if ctx.handed.decl_of(want.row).is_none() { return false }
+    ro at = ctx.handed.tree_of(want.row)
+    if at < 0 || at >= decls.len() || exported_member(decls[at], want.decl) { return false }
+    if !guard_receiver(ctx, want.chan, want.decl, lock) { return false }
+    for c in calls {
+        if c.caller < 0 || c.binding < 0 { return false }
+        ro caller = insts[c.caller]
+        if ctx.fns.rows[raw_row(caller.row)].handed_from != fd.handed_from { return false }
+        ro bd = caller.chan.binding_def(c.binding)
+        if bd.addressed || bd.indirect || bd.owner != caller.decl.id_of() { return false }
+        if !stable_receiver(caller.decl, caller.chan, c.binding) { return false }
+    }
+    calls.len() > 0
+}
