@@ -55,12 +55,11 @@ fn Checker mut @report_addr_storage(children []Node) -> () {
 /// name `x`; anything else names nothing. The parser keeps the leaves, so a
 /// parenthesised expression is `(`, the expression, `)`.
 fn addr_operand_name(op Node) -> Option[Node] {
-    mut e = op
-    while e.kind_of() == NodeKind.Paren && branch_children(e).len() >= 2 {
-        e = branch_children(e)[1]
-    }
-    ro is_name = e.kind_of() == NodeKind.Name
-    if is_name { Some(e) } else { None }
+    if op.kind_of() == NodeKind.Name { return Some(op) }
+    if op.kind_of() != NodeKind.Paren { return None }
+    ro kids = branch_children(op)
+    if kids.len() < 2 { return None }
+    addr_operand_name(kids[1])
 }
 
 /// An operand that is no name: the language's own refusals by their codes, the
