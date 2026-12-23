@@ -233,9 +233,12 @@ parameter is `fn() -> T` can drop the call parentheses: `Column { Text("Hello") 
 is the call `Column() { Text("Hello") }`. Keep the opening brace on the line of
 the name. The block must start with a child call `Name(`, a nested call `Name {`,
 `for`, `if`, `match` or a `ro`, `mut`, `consume` binding. A block that starts
-otherwise, including an empty block, is not a call; write `Column() { child }`
-or `Column() {}`. A record reading always wins: `Column { x: 1 }`, `Column { x }`,
-`Column { x, y }` and `Column { ...c }` stay record literals. In the head of
+otherwise is not a call; write `Column() { child }`. Empty braces are decided
+when names are resolved ([D521](decisions/02-types.md#current-d521)): with a
+record type `Column` in view `Column {}` is a record literal, otherwise it is
+the call `Column() {}`. Explicit parentheses always name the function. A record
+reading always wins: `Column { x: 1 }`, `Column { x }`, `Column { x, y }` and
+`Column { ...c }` stay record literals. In the head of
 `if` and `match`, keep the parentheses or enclose the call in its own, as in
 `if (Column { Text("a") }).ok { … }`. After the closing brace a method chain
 continues as after `Name() { … }`, on the same line or with the dot starting

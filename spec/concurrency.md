@@ -17,7 +17,8 @@ Use `detach` for a fiber that the enclosing scope does not join. [D50](decisions
 calling fiber.
 Suspension itself is ambient. See [effects](effects.md) for call restrictions.
 [D50](decisions/06-concurrency.md#current-d50) · [D62](decisions/04-effects.md#current-d62).
-The default of a record field takes its effects at the place of construction
+The default of a record field takes its effects at the place of construction,
+with or without explicit fields: `Cfg {}` builds the record too
 ([D521](decisions/02-types.md#current-d521)).
 
 > **Nova Oracle limitation.** Assigning the result of `spawn` can pass checking but

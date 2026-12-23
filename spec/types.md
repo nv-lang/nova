@@ -321,7 +321,8 @@ field. Construction evaluates the explicit fields once, from left to right
 in source order, and then the omitted defaults once each, in declaration
 order. An explicit value replaces the default, which then does not run.
 With a spread the source is evaluated once, then the overrides from left
-to right; no default runs. The effects of a default belong to the place of
+to right; no default runs. A record whose every field has a default is also
+built by `Rect {}`, with empty braces. The effects of a default belong to the place of
 construction. `#serde(default)` is a separate rule: it restores a field
 that is missing in the data.
 
