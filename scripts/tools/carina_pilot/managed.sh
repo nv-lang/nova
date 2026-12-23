@@ -91,7 +91,7 @@ while true; do
     read_operator
     project=$(jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))' <<<"$operator")
     missing_path=
-    idle=0 failed=0 stop=0 ready=0 accepted=0
+    idle=0 failed=0 stop=0 ready=0 receipt=0 advanced=0 ancestor=0 covered=0
     case $state in
         idle) idle=1 ;;
         error|interrupted|blocked) failed=1 ;;
@@ -109,11 +109,13 @@ while true; do
         if [[ -s $root/accepted ]]; then
             head=$(git rev-parse HEAD)
             base=$(<"$root/base")
-            if [[ $head != "$base" && $(<"$root/accepted") == "$head" ]] &&
-                git merge-base --is-ancestor "$base" "$head" && covers_candidate; then accepted=1; fi
+            [[ $(<"$root/accepted") != "$head" ]] || receipt=1
+            [[ $head == "$base" ]] || advanced=1
+            if git merge-base --is-ancestor "$base" "$head"; then ancestor=1; fi
+            if covers_candidate; then covered=1; fi
         fi
     fi
-    for key in initial idle failed stop once observed ready accepted; do
+    for key in initial idle failed stop once observed ready receipt advanced ancestor covered; do
         printf '%s\t%s\n' "$key" "${!key}"
     done > "$session/facts"
     "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/series.md" \

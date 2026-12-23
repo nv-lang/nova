@@ -14,14 +14,16 @@ cp "$here/machines/series.alula.md" machine
 cp "$here/registry/series.md" registry
 
 # Bit i of a snapshot is the value of keys[i].
-keys=(initial idle failed stop once observed ready accepted)
+keys=(initial idle failed stop once observed ready receipt advanced ancestor covered)
 
 # write_facts SNAPSHOT OMITTED_KEY: the facts of a snapshot, one key left out.
 write_facts() {
     local i
     for i in "${!keys[@]}"; do
         if [[ ${keys[i]} == "$2" ]]; then continue; fi
-        printf '%s\t%d\n' "${keys[i]}" "$(( $1 >> i & 1 ))"
+        local value=1
+        if ((i < 8)); then value=$(( $1 >> i & 1 )); fi
+        printf '%s\t%d\n' "${keys[i]}" "$value"
     done
 }
 
@@ -91,6 +93,10 @@ done
 check "$(write_facts 3 '' | sed 's/1$/2/')" "$out/runner" Fault 0
 echo "PASS incomplete snapshots and invalid bit"
 
+for proof in receipt advanced ancestor covered ready; do
+    check "$(write_facts 226 '' | sed "/^$proof[[:space:]]/s/1$/0/")" "$out/runner" Wait 0
+done
+echo 'PASS each independent acceptance fact is required'
 touch fail
 for bits in 3 226; do
     write_facts "$bits" '' > facts
