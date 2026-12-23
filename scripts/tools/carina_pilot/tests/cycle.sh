@@ -212,7 +212,7 @@ iconv -f UTF-8 -t UTF-8 ../bare/progress > /dev/null
 test "$(events bare)" = "$(events happy)"
 events() { cut -f1 "../$1/events" | paste -sd,; }
 # retire follows every review with a valid verdict and keeps its code; events stay strict.
-cycle1=assign,assign,collect,review,retire,collect,review,retire,merge,accept
+cycle1=assign,assign,collect,review,retire,collect,review,retire,prepare,apply,apply,seal,accept
 test "$(events happy)" = "$cycle1"
 test "$(events bare)" = "$cycle1"
 # Every work and review clone is gone, the candidate, patches and reports stay.
@@ -233,7 +233,7 @@ test "$(wc -l < ../happy/archives)" = 4
 test "$(sort ../happy/archives | uniq | wc -l)" = 4
 test "$(wc -l < ../happy/listed)" = 4
 run_case revise ReadyForIntegrator 0
-test "$(events revise)" = assign,assign,collect,review,retire,revise,collect,review,retire,collect,review,retire,merge,accept
+test "$(events revise)" = assign,assign,collect,review,retire,revise,collect,review,retire,collect,review,retire,prepare,apply,apply,seal,accept
 test "$(grep -c '^revise' ../revise/events)" = 1
 # REVISE with the exact digest anywhere beats APPROVE at the end.
 run_case early ReadyForIntegrator 0
@@ -292,7 +292,7 @@ done
 
 # Without a DONE line the author is confirmed once, no thread is spawned for it, and the
 # same patch goes to the mandatory review: two tasks, so two confirms and four spawns.
-silent=assign,assign,collect,confirm,review,retire,collect,confirm,review,retire,merge,accept
+silent=assign,assign,collect,confirm,review,retire,collect,confirm,review,retire,prepare,apply,apply,seal,accept
 run_case silent ReadyForIntegrator 0
 test "$(events silent)" = "$silent"
 test "$(ls ../silent/*.path | wc -l)" = 4
@@ -334,7 +334,10 @@ for count in 0 26; do
 done
 cycle 25 > result
 grep -Fxq $'next\tReadyForIntegrator' result
-test "$(wc -l < trace)" = 604
+test "$(wc -l < trace)" = 656
+for wave in 1 2; do
+    awk -v wave="$wave" '$1=="apply" && $4==wave {print $2}' trace | diff - <(seq 1 25)
+done
 echo 'PASS capacity and invalid counts'
 
 # A managed cycle must verify its frozen revision before changing the ledger
@@ -374,3 +377,29 @@ sed 's/^| expected != actual |/| expected == actual |/' "$here/machines/cycle.al
 "$pilot" --cycle inverted "$here/registry/cycle.md" 1 before after "$sandbox/load" > result
 grep -Fxq 'assign 1 1 1' trace
 echo 'PASS one pin across waves and revision comparison mutation'
+
+# A conflict stops the current wave before sealing. Only the next wave
+# may seal a complete candidate. A lost host response must not retry.
+cat > ../conflict <<'LOAD'
+#!/bin/sh
+echo "$@" >> trace
+if [ "$1:$2:$4" = apply:2:1 ]; then exit "$APPLY_RC"; fi
+exit 0
+LOAD
+chmod +x ../conflict
+for code in 10 2; do
+    : > trace
+    rc=0
+    APPLY_RC=$code "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" 3 "$sandbox/conflict" > result || rc=$?
+    if grep -Eq '^(apply 3|seal|accept) .* 1$' trace; then exit 1; fi
+    if [[ $code == 10 ]]; then
+        test "$rc" = 0
+        grep -Fxq 'seal 0 0 2' trace
+        grep -Fxq 'accept 0 0 2' trace
+    else
+        test "$rc" = 2
+        grep -Fxq $'next\tTransportFailure' result
+        test "$(tail -1 trace)" = 'apply 2 0 1'
+    fi
+done
+echo 'PASS conflict recovery and interrupted application'

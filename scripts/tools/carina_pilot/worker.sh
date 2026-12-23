@@ -34,7 +34,7 @@ collect) progress "Жду результат автора: $(title)" ;;
 confirm) progress "Подтверждаю квитанцию автора: $(title)" ;;
 review) progress "Начинаю независимое ревью: $(title)" ;;
 revise) progress "Возвращаю правку с замечаниями: $(title)" ;;
-merge) progress "Объединяю одобренные изменения" ;;
+prepare) progress "Объединяю одобренные изменения" ;;
 accept) progress "Запускаю общую проверку" ;;
 esac
 
@@ -184,8 +184,7 @@ review)
     [[ $(cat "$dir/author.id") != "$(cat "$dir/reviewer.id")" ]]
     receive reviewer
     [[ $(sha256sum < "$dir/change.patch" | cut -d' ' -f1) == "$digest" ]]
-    here=$(cd "$(dirname "$0")" && pwd)
-    verdict=$("$PILOT_BIN" --review "$here/machines/verdict.alula.md" "$here/registry/verdict.md" \
+    verdict=$("$PILOT_BIN" --review "$api/machines/verdict.alula.md" "$api/registry/verdict.md" \
         "$dir/reviewer.report" "$digest")
     if grep -Fxq $'next\tRevise' <<<"$verdict"; then progress "Рецензент запросил доработку"; exit 10; fi
     grep -Fxq $'next\tApprove' <<<"$verdict"
@@ -195,23 +194,25 @@ review)
     ;;
 retire)
     # Keep the verdict intact if bb or local storage is unavailable.
-    if ! bash "$(dirname "$0")/retire.sh" "$dir" 2>> "$dir/retire.log" |
+    if ! bash "$api/retire.sh" "$dir" 2>> "$dir/retire.log" |
         tee -a "$root/progress" >&2; then
         progress "Не удалось завершить уборку, проверьте $dir/retire.log"
     fi
     ;;
-merge)
+prepare)
     cd "$batch"
     sha256sum --check approved
     checkout "$batch/candidate"
-    for ((i=1; i<=PILOT_COUNT; i++)); do
-        file=$batch/task-$i/approved.patch
-        [[ -s $file ]]
-        if ! git -C candidate apply --index --whitespace=error-all -- "$file" >> feedback 2>&1; then
-            echo "Conflict applying task $i" >> feedback
-            exit 10
-        fi
-    done
+    ;;
+apply)
+    file=$task/approved.patch
+    [[ -s $file ]]
+    git -C "$batch/candidate" apply --index --whitespace=error-all -- "$file" >> "$batch/feedback" 2>&1 || {
+        echo "Conflict applying task $slot" >> "$batch/feedback"; exit 10
+    }
+    ;;
+seal)
+    cd "$batch"
     git -C candidate diff --cached --check
     git -C candidate diff --cached --binary > candidate.patch
     git -C candidate write-tree > tree
@@ -225,8 +226,7 @@ accept)
     [[ $(git write-tree) == "$(cat ../tree)" && $(git rev-parse HEAD) == "$base" ]]
     git diff --quiet
     progress "Общая проверка завершилась с кодом $rc"
-    if ((rc == 10)); then exit 10; fi
-    [[ $rc == 0 ]]
+    exit "$rc"
     ;;
 *) exit 2 ;;
 esac

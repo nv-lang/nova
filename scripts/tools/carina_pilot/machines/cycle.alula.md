@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 5
+- revision: 6
 - alula_version: 0.35
 - language: en
 
@@ -95,7 +95,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | status == 10 | attempt = attempt + 1<br>status = perform("revise", slot, attempt, wave) | Returned |
 | status != 0 | | TransportFailure |
 | slot < total | slot = slot + 1<br>attempt = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
-| else | status = perform("merge", 0, 0, wave) | Merged |
+| else | status = perform("prepare", 0, 0, wave) | Prepared |
 
 ### Returned — fork
 
@@ -104,11 +104,26 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | status != 0 | | TransportFailure |
 | else | status = perform("collect", slot, attempt, wave) | Collected |
 
-### Merged — fork
+### Prepared — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 | | TransportFailure |
+| else | slot = 1<br>status = perform("apply", slot, 0, wave) | Applied |
+
+### Applied — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status == 10 | | ReturnBatch |
+| status != 0 | | TransportFailure |
+| slot < total | slot = slot + 1<br>status = perform("apply", slot, 0, wave) | Applied |
+| else | status = perform("seal", 0, 0, wave) | Merged |
+
+### Merged — fork
+
+| Condition | Actions | To |
+|---|---|---|
 | status != 0 | | TransportFailure |
 | else | status = perform("accept", 0, 0, wave) | Verified |
 
