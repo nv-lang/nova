@@ -1,0 +1,47 @@
+// Registry 221.1 (the class behind №2622, second member): a Fail install must not write its
+// link fields into the handler VALUE. One `Effect[Fail]` value installed by two fibers: the
+// second install used to rewire the first -- `owner_fframe` pointed into the other fiber,
+// `nova_fail_lookup` took the handler for a foreign one, and the first fiber's throw lost its
+// handler (its `with` yielded 0 instead of the interrupt value). Fiber A installs, waits until
+// B has installed and left its `with`, then throws.
+// EXPECT_STDOUT shared handler value ok 1400 1400
+module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
+
+test "one Effect value installed by two fibers keeps both installs intact" {
+    ro h = effect Fail { fail(msg) -> never { interrupt (7) } }
+    mut a_installed = AtomicInt.new(0)
+    mut b_done = AtomicInt.new(0)
+    mut got_a = AtomicInt.new(0)
+    mut got_b = AtomicInt.new(0)
+    mut sum_a = AtomicInt.new(0)
+    mut sum_b = AtomicInt.new(0)
+    for run in 0..200 {
+        a_installed.store(0)
+        b_done.store(0)
+        got_a.store(0)
+        got_b.store(0)
+        supervised {
+            spawn {
+                ro v = with Fail = h {
+                    a_installed.store(1)
+                    while b_done.load() == 0 { got_a.store(0) }
+                    throw "a"
+                    0
+                }
+                got_a.store(v)
+            }
+            spawn {
+                while a_installed.load() == 0 { got_b.store(0) }
+                ro v = with Fail = h { throw "b"; 0 }
+                got_b.store(v)
+                b_done.store(1)
+            }
+        }
+        sum_a.fetch_add(got_a.load())
+        sum_b.fetch_add(got_b.load())
+    }
+    assert(sum_a.load() == 1400)
+    assert(sum_b.load() == 1400)
+    println("shared handler value ok ${sum_a.load()} ${sum_b.load()}")
+}

@@ -14530,17 +14530,34 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// (the rare SIGSEGV of the carrier) -- and a throw called the `env` word
     /// as code. Such a value gets a real vtable whose single operation forwards
     /// to the closure -- the value form of the lambda sugar. `Ok(None)` when
-    /// the value already is a vtable, or when the checker recorded no function
-    /// type for it: emitted unchanged, as before.
+    /// the checker recorded no function type for the value: emitted unchanged,
+    /// as before.
+    ///
+    /// An `Effect[X]` VALUE installed for Fail gets a private copy of its
+    /// vtable instead. The link fields a Fail install writes (`prev`,
+    /// `owner_iframe`, `owner_fframe`, `handled_tid`) are state of THAT
+    /// install, and a value can be installed by two fibers at once (`ro h =
+    /// effect Fail { … }` shared by two spawns): written into the value, the
+    /// second install rewired the first -- its `owner_fframe` pointed into the
+    /// other fiber, `nova_fail_lookup` took the handler for a foreign one, and
+    /// the first fiber's throw lost its handler (its `with` yielded 0).
+    /// `Ok(None)` for a literal (a fresh object per evaluation), for a value of
+    /// an effect whose install writes nothing, and again when no function type
+    /// is known.
     fn emit_handler_value(
         &mut self,
         handler: &Expr,
         eff: &str,
     ) -> Result<Option<String>, String> {
-        if matches!(&handler.kind, ExprKind::HandlerLit { .. })
-            || self.infer_expr_c_type(handler).starts_with("NovaVtable_")
-        {
+        if matches!(&handler.kind, ExprKind::HandlerLit { .. }) {
             return Ok(None);
+        }
+        if self.infer_expr_c_type(handler).starts_with("NovaVtable_") {
+            return Ok(if eff == "Fail" {
+                Some(self.emit_handler_value_copy(handler, eff)?)
+            } else {
+                None
+            });
         }
         let Some((clos_params, clos_ret)) = self.handler_value_fn_sig(handler) else {
             return Ok(None);
@@ -14665,6 +14682,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             f = Self::mangle_field_name(&op)
         ));
         Ok(Some(vt))
+    }
+
+    /// A private vtable for one install of an `Effect[Fail]` VALUE: the
+    /// operation slot and `ctx` are the handler's own, the link fields belong
+    /// to this `with` (see `emit_handler_value`).
+    fn emit_handler_value_copy(&mut self, handler: &Expr, eff: &str) -> Result<String, String> {
+        let value = self.emit_expr(handler)?;
+        let val = self.fresh_tmp();
+        self.line(&format!("NovaVtable_{eff}* {val} = {value};", eff = eff, val = val, value = value));
+        let vt = self.fresh_tmp();
+        self.line(&format!(
+            "NovaVtable_{eff}* {vt} = (NovaVtable_{eff}*)nova_alloc(sizeof(NovaVtable_{eff})); \
+             /* a handler value: a private copy, the link fields belong to this install */",
+            eff = eff,
+            vt = vt
+        ));
+        self.line(&format!("{vt}->ctx = {val}->ctx;", vt = vt, val = val));
+        self.line(&format!("{vt}->fail = {val}->fail;", vt = vt, val = val));
+        Ok(vt)
     }
 
     fn emit_handler_lit(
