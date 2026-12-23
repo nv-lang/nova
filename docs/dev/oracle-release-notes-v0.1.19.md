@@ -502,6 +502,20 @@ handler of a `with` block closes these three in this release. The specification 
 fixture accept the function value; which of the two is the norm is an
 open decision. The defect no longer blocks the tag.
 
+### The handler of a `with` block is checked (D523)
+
+A handler can be a function bound before the block, as in
+`ro h = fn(e int) -> never { … }` followed by `with Fail[int] = h { … }`.
+The specification now says so, and the checker verifies any handler
+value before code generation. It is refused with `E_HANDLER_VALUE_TYPE`
+when it is neither a lambda, a handler literal, an `Effect[E]` value nor
+a function, with `E_HANDLER_VALUE_OP` when the effect does not have
+exactly one operation, and with `E_HANDLER_VALUE_SIG` when the function
+does not fit that operation. `interrupt` inside such a precomputed
+function is refused with `E_INTERRUPT_IN_HANDLER_VALUE` (registry 2648):
+before, it passed the checker and failed in C. Programs that used such a
+value now stop with a diagnostic instead of reaching the code generator.
+
 ### Reported and not reproduced (2635)
 
 [2635](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3089)
