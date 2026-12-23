@@ -202,7 +202,7 @@ A negative integer cannot be decoded as unsigned (`OutOfRange`).
 
 Import `Serialize` and `Deserialize` from `std.encoding.serde`.
 Use `#impl(Serialize + Deserialize)` to request both generated methods.
-Place `#serde(...)` before a type, variant or field (D382). Separate keys
+Place `#serde(...)` before a type, variant or field ([D382](decisions/02-types.md#current-d382)). A library may also declare an attribute of its own ([D520](decisions/03-syntax.md#current-d520)): an ordinary record marked `#attr`. Separate keys
 with commas. Repeated annotations accumulate. Unknown keys are errors
 (`E_SERDE_BAD_ATTRIBUTE`). On a sum, `#serde(tag = "kind")` puts the tag
 inside the object and excludes tuple variants. Add `content = "data"` to

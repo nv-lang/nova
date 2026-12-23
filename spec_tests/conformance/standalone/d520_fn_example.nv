@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT built
+// D520 sections 2 and 3: a repeatable attribute takes two records on one
+// function, and they keep their source order.
+module standalone.d520_fn_example
+
+import spec_tests.conformance.d520_support.route.{Route}
+
+#route(method = "GET", path = "/tasks")
+#route(method = "GET", path = "/items")
+fn tasks() -> int {
+    1
+}
+
+fn main() Io -> () {
+    println("built")
+}

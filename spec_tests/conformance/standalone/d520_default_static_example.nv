@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520 section 3 item 5: a default that an application really takes is judged
+// there: computable statically, without effects, the defaults it builds
+// included. An explicit value suppresses its default.
+module standalone.d520_default_static_example
+
+#attr(field)
+export type Style {
+    tone str = "red"
+}
+
+#attr(field)
+export type Card {
+    style Style = Style {}
+}
+
+fn main() Io -> () {
+    // Both take the default `Style {}`, and its default `"red"`.
+    ro a = Card { }
+    ro b = Card { style: Style { tone: "blue" } }
+    println("built")
+}
