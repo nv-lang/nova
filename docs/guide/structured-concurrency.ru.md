@@ -25,10 +25,16 @@ source_date: 2026-08-06
 По [D80](../../spec/decisions/06-concurrency.md#d80-handler-scoping-per-fiber) привязки активных обработчиков принадлежат файберу. При `spawn` ребёнок наследует снимок указателей на обработчики; последующие `with` меняют привязки только своего файбера. Планировщик сохраняет и восстанавливает этот контекст при переключении. Снимок указателей не означает глубокого копирования состояния обработчиков.
 
 ```nova
+import std.concurrency.nvchan.{Chan}
+
 test "two fibers communicate on a single worker without await" {
     runtime.init(1)
-    ro { tx: ready_tx, rx: ready_rx } = Channel[int].new(1)
-    ro { tx: data_tx, rx: data_rx } = Channel[int].new(1)
+    ro ready = Chan[int].new(1)
+    ro ready_tx = ready.tx
+    ro ready_rx = ready.rx
+    ro data = Chan[int].new(1)
+    ro data_tx = data.tx
+    ro data_rx = data.rx
     supervised {
         spawn {
             ready_tx.send(1)

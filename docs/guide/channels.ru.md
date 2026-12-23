@@ -2,10 +2,11 @@
 
 [English](channels.md) | **Русский**
 
-`Channel[T]` — основной примитив межфибровой коммуникации. Модель —
-**capability-split** (Rust mpsc-style): `Channel[T].new(cap)` возвращает
-**пару** объектов с разделёнными правами — `ChanWriter[T]` («только
-слать») и `ChanReader[T]` («только получать»).
+Для нового кода используйте `Chan[T]` из `std.concurrency.nvchan`. Функция
+`Chan[T].new(cap)` возвращает `ChanPair[T]` с отправителем `.tx` и получателем `.rx`.
+Ёмкость должна быть положительной.
+
+[D510](../../spec/decisions/06-concurrency.md#current-d510) описывает переход со встроенного `Channel[T]`.
 
 `select { ... }` — multiplexed channel operations: ожидает несколько
 recv/send одновременно, просыпается по первому готовому arm'у.
@@ -48,8 +49,12 @@ Spec: [D91](../../spec/decisions/06-concurrency.md#d91) (channel revision)
 ## Quickstart
 
 ```nova
+import std.concurrency.nvchan.{Chan}
+
 test "channel: send + recv FIFO" {
-    ro { tx, rx } = Channel[int].new(4)
+    ro pair = Chan[int].new(4)
+    ro tx = pair.tx
+    ro rx = pair.rx
     tx.send(10)
     tx.send(20)
     tx.send(30)
@@ -62,6 +67,10 @@ test "channel: send + recv FIFO" {
     tx.close()
 }
 ```
+
+## Совместимость со встроенным каналом
+
+Далее описан прежний API для сопровождения существующего кода.
 
 ```nova
 test "select: data wins over timeout" {

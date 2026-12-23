@@ -2,10 +2,11 @@
 
 **English** | [Русский](channels.ru.md)
 
-`Channel[T]` is the primary inter-fiber communication primitive. The
-model is **capability-split** (Rust mpsc-style): `Channel[T].new(cap)`
-returns a **pair** of objects with split capabilities —
-`ChanWriter[T]` ("send only") and `ChanReader[T]` ("receive only").
+Use `Chan[T]` from `std.concurrency.nvchan` in new code.
+`Chan[T].new(cap)` returns a `ChanPair[T]` with a sender `.tx` and a receiver `.rx`.
+The capacity must be positive.
+
+[D510](../../spec/decisions/06-concurrency.md#current-d510) describes migration from the built-in `Channel[T]`.
 
 `select { ... }` is multiplexed channel operations: it waits on
 several recv/send operations at once and wakes on the first ready arm.
@@ -48,8 +49,12 @@ revision) + [D94](../../spec/decisions/06-concurrency.md#d94) (select).
 ## Quickstart
 
 ```nova
+import std.concurrency.nvchan.{Chan}
+
 test "channel: send + recv FIFO" {
-    ro { tx, rx } = Channel[int].new(4)
+    ro pair = Chan[int].new(4)
+    ro tx = pair.tx
+    ro rx = pair.rx
     tx.send(10)
     tx.send(20)
     tx.send(30)
@@ -62,6 +67,10 @@ test "channel: send + recv FIFO" {
     tx.close()
 }
 ```
+
+## Built-in channel compatibility
+
+The remaining sections describe the legacy API for maintaining existing code.
 
 ```nova
 test "select: data wins over timeout" {

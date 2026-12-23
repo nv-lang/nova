@@ -19,10 +19,16 @@ Nova has no `await` keyword: the model is not async/await but M:N — many stack
 Under [D80](../../spec/decisions/06-concurrency.md#d80-handler-scoping-per-fiber), active handler bindings belong to a fiber. `spawn` inherits a snapshot of the current handler pointers; later `with` bindings are local to the child. The scheduler saves and restores this context when switching fibers. A pointer snapshot does not imply a deep copy of handler state.
 
 ```nova
+import std.concurrency.nvchan.{Chan}
+
 test "two fibers communicate on a single worker without await" {
     runtime.init(1)
-    ro { tx: ready_tx, rx: ready_rx } = Channel[int].new(1)
-    ro { tx: data_tx, rx: data_rx } = Channel[int].new(1)
+    ro ready = Chan[int].new(1)
+    ro ready_tx = ready.tx
+    ro ready_rx = ready.rx
+    ro data = Chan[int].new(1)
+    ro data_tx = data.tx
+    ro data_rx = data.rx
     supervised {
         spawn {
             ready_tx.send(1)

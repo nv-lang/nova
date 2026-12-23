@@ -114,6 +114,8 @@ repository, ~30 lines, no networking, no UI:
 
 ```nova
 module nova_examples.mini_aggregator
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 
@@ -124,16 +126,18 @@ const BUDGET_MS int = 120   // total budget for the whole run, ms
 // genuinely cancelled — not left running in the background with its
 // result thrown away.
 fn probe(latency_ms int, deadline Monotonic) Time -> str {
-    ro { tx, rx } = Channel[bool].new(1)
+    ro pair = Chan[bool].new(1)
+    ro tx = pair.tx
+    ro rx = pair.rx
     // A `with Fail[T]` handler runs IN THE FIBER of the failing operation,
     // not the installing scope's fiber (see spec/decisions/06-concurrency.md
     // D441) — a bare `mut` flag captured there is a data race under M:N.
     // `AtomicBool` is the synchronized alternative.
     mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
+    with Fail[TimeoutError] = |_e| { timed_out.store(true); interrupt () } {
         supervised(deadline: deadline) {
             spawn {
-                Time.sleep(latency_ms)
+                latency_ms.to_millis().sleep()
                 ro _ = tx.try_send(true)
             }
         }
@@ -156,7 +160,7 @@ fn fan_out(latencies []int, deadline Monotonic) Time -> []str {
     outcomes
 }
 
-fn main() Time {
+fn main() Time Io {
     ro latencies []int = [20, 40, 60, 80, 300, 800]   // ms; last two miss the budget
     ro t0 Monotonic = Monotonic.now()
     ro deadline Monotonic = t0 + BUDGET_MS.to_millis()

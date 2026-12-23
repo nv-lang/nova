@@ -385,8 +385,8 @@ concurrency is structured, not a separate async dialect. `spawn` inside a
 gives that block a shared deadline, and a spawn that misses it is
 genuinely cancelled, not left running with its result discarded.
 `parallel for` fans out homogeneous work and collects results into a
-`[]T` in order. `Channel[T].new(cap)` returns a capability-split
-`{ tx, rx }` pair. This is the same shape as
+`[]T` in order. `Chan[T].new(cap)` returns a pair with a sender
+`.tx` and a receiver `.rx`. This is the same shape as
 [`examples/mini_aggregator.nv`](../../examples/mini_aggregator.nv) (see
 [quickstart.md](quickstart.md)) and the flagship
 [`examples/flagship/aggregator`](../../examples/flagship/aggregator) demo.
@@ -394,20 +394,24 @@ genuinely cancelled, not left running with its result discarded.
 ```nova
 // concurrency.nv — spawn, parallel for, supervised(deadline:), channels.
 module tour.concurrency
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 
 fn probe(latency_ms int, deadline Monotonic) Time -> str {
-    ro { tx, rx } = Channel[bool].new(1)
+    ro pair = Chan[bool].new(1)
+    ro tx = pair.tx
+    ro rx = pair.rx
     // A `with Fail[T]` handler runs IN THE FIBER of the failing operation,
     // not the installing scope's fiber (D441, spec/decisions/06-concurrency.md)
     // — a bare `mut` flag captured there is a data race under M:N.
     // `AtomicBool` is the synchronized alternative (D415 whitelist).
     mut timed_out = AtomicBool.new(false)
-    with Fail[TimeoutError] = |_e| { timed_out.store(true) } {
+    with Fail[TimeoutError] = |_e| { timed_out.store(true); interrupt () } {
         supervised(deadline: deadline) {
             spawn {
-                Time.sleep(latency_ms)
+                latency_ms.to_millis().sleep()
                 ro _ = tx.try_send(true)
             }
         }
@@ -431,7 +435,7 @@ fn fan_out(latencies []int, deadline Monotonic) Time -> []str {
     outcomes
 }
 
-fn main() Time {
+fn main() Time Io {
     ro latencies []int = [10, 20, 300]   // ms; last one misses the budget
     ro t0 = Monotonic.now()
     ro deadline = t0 + 60.to_millis()
