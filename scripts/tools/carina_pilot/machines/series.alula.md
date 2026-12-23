@@ -1,13 +1,14 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 4
+- revision: 5
 - alula_version: 0.35
 - language: en
 
 ## Tools
 
 ```
+queue_keys(key str) volatile -> []str
 input_text(key str) volatile -> str
 probe_status(id str, base str, head str) acting -> int
 measure(key str) volatile -> int
@@ -17,6 +18,7 @@ dispatch(job str) acting
 ## Functions
 
 ```
+listed(keys []str, k str) -> bool => length(keys.filter{|item| item == k}) > 0
 bit(n int) -> bool => n == 0 || n == 1
 ```
 
@@ -24,6 +26,13 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| held | []str | [] | — |
+| rejected | []str | [] | — |
+| released | []str | [] | — |
+| alternate | str | "" | — |
+| blocked | str | "" | — |
+| conflict | str | "" | — |
+| review | str | "" | — |
 | source_kind | str | "" | — |
 | base | str | "" | — |
 | head | str | "" | — |
@@ -52,7 +61,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt")<br>source_kind = input_text("source") | Inputs |
+| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt")<br>source_kind = input_text("source")<br>review = input_text("review")<br>conflict = input_text("conflict")<br>blocked = input_text("blocked")<br>alternate = input_text("alternate")<br>accepted = input_text("accepted")<br>held = queue_keys("held")<br>rejected = queue_keys("rejected")<br>released = queue_keys("released") | Inputs |
 
 ### Inputs — fork
 
@@ -80,12 +89,25 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Condition | Actions | To |
 |---|---|---|
+| review == "external" | | Review |
 | decision == "NoDelta" | notice = "Пауза. Исполнитель сдал отчёт без изменений. Новых заданий не выдаю." | Wait |
 | decision != "" && decision != "ReadyForIntegrator" | notice = concat("Пауза. Итог партии — ", decision) | Wait |
 | ready == 0 \|\| decision == "" | notice = "Пауза. Пока нет решения о готовности партии." | Wait |
 | missing != "" | notice = concat("Переход приостановлен. В коммитах нет файла кандидата ", missing) | Wait |
 | source_kind == "git" | base = input_text("base")<br>head = input_text("head")<br>accepted = input_text("accepted") | Revision |
 | else | | Proof |
+
+### Review — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| source_kind != "git" \|\| ready != 1 \|\| covered != 0 \|\| missing != "" | | Wait |
+| decision != "TransportFailure" && decision != "NoDelta" | | Wait |
+| accepted != "" \|\| conflict != "" | | Wait |
+| blocked == "" \|\| alternate == "" | | Wait |
+| !listed(held, blocked) \|\| listed(held, alternate) \|\| !listed(rejected, alternate) \|\| !listed(rejected, blocked) | | Wait |
+| blocked == alternate | | Wait |
+| else | notice = "Внешнее препятствие проверено. Продолжаю независимую работу без приёмки отложенной партии." | Park |
 
 ### Revision — fork
 
@@ -132,6 +154,9 @@ bit(n int) -> bool => n == 0 || n == 1
 ### Finish — end
 - On entry: dispatch("Finish")
 
+### Park — end
+- On entry: dispatch("Park")
+
 ### Next — end
 - On entry: dispatch("Next")
 
@@ -147,4 +172,5 @@ bit(n int) -> bool => n == 0 || n == 1
 | Start | true | Response("Start") |
 | Wait | true | Response("Wait") |
 | Finish | true | Response("Finish") |
+| Park | true | Response("Park") |
 | Next | true | Response("Next") |

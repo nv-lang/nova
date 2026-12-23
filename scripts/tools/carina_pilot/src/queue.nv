@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.os.{env}
+import std.fs.{read_dir, Path}
+import std.crypto.sha256.{Sha256}
+import alula.machine.{Value, List}
+import alula.host.{Host, ReadEnv}
+
+fn queue_keys(view ReadEnv, argv []Value) -> Value {
+    if Text(key) = argv[0] {
+        if view.has("queue/${key}") { return view.read("queue/${key}") }
+    }
+    List([]Value.new())
+}
+
+fn example_key(key str) -> bool {
+    if key.byte_len() != 4 || !key.starts_with("L") { return false }
+    for ch in key[1..4] { if !"0123456789".contains(ch) { return false } }
+    true
+}
+
+/// Read operator-owned records in order. Never use a ticket field as a file path.
+fn queue_input(mut host Host) Fs Os Io -> () {
+    if Int(idle) = host.world_get("fact/idle") { if idle != 1 { return } }
+    if Int(stop) = host.world_get("fact/stop") { if stop == 1 { return } }
+    ro dir = env("PILOT_QUEUE") ?? ""
+    if dir == "" || !present("${dir}/queue.tsv") || !present("${dir}/current") { return }
+    ro batch = one_line("${dir}/current")
+    ro home = dir.strip_suffix(dir.split("/").collect().last() ?? "") ?? ""
+    ro name = checked_child(batch, "${home}managed.")
+    ro data = "${batch}/verified/results.tsv"
+    if !present(data) { return }
+    mut rejected = []Value.new()
+    mut keys = []str.new()
+    for line in table(data) {
+        ro row = line.split("\t").collect()
+        validate(row.len() == 7 && !keys.contains(row[0]), "measurement")
+        keys.push(row[0])
+        if row[5] == "reject" && row[6] == "0" && example_key(row[0]) { rejected.push(Text(row[0])) }
+    }
+    mut held = []Value.new()
+    mut released = []Value.new()
+    mut seen = []str.new()
+    for line in table("${dir}/queue.tsv") {
+        ro t = line.split("\t").collect()
+        validate(t.len() == 6 && example_key(t[1]) && example_key(t[2]) && t[4].trim() != "", "ticket")
+        validate(!seen.contains(t[0]), "duplicate predecessor")
+        seen.push(t[0])
+        if t[5] == "-" { held.push(Text(t[1])) } else {
+            validate(full_oid(t[5]), "resolution revision")
+            released.push(Text(t[1]))
+        }
+        if t[0] != "managed.${name}" { continue }
+        host.world_put("input/review", Text("external"))
+        if present("${batch}/accepted") || present("${batch}/external.json") ||
+            has_candidate(batch) {
+            host.world_put("input/conflict", Text("present"))
+        }
+        ro key = one_line("${batch}/focus.key")
+        validate(example_key(key), "focus")
+        mut proof = ""
+        for part in ["base", "focus.key", "run/decision", "blocker.log", "verified/results.tsv", "verified/${key}-current.log"] {
+            ro body = source("${batch}/${part}")
+            validate(body.trim() != "", part)
+            proof += Sha256.hash_str(body.bytes())
+        }
+        if key == t[1] && t[3] == Sha256.hash_str(proof.bytes()) {
+            host.world_put("input/blocked", Text(key))
+            host.world_put("input/alternate", Text(t[2]))
+        }
+    }
+    host.world_put("queue/rejected", List(rejected))
+    host.world_put("queue/held", List(held))
+    host.world_put("queue/released", List(released))
+}
+
+fn has_candidate(batch str) Fs Os Io -> bool {
+    match read_dir(Path.from_bytes("${batch}/run".bytes())) {
+        Err(_) => true
+        Ok(entries) => {
+            for entry in entries {
+                ro name = entry.name_str() ?? ""
+                if name.starts_with("wave-") && present("${batch}/run/${name}/candidate.patch") { return true }
+            }
+            false
+        }
+    }
+}

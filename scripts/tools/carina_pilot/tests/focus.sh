@@ -11,7 +11,7 @@ mkdir "$out"
 cd "$out"
 out=$PWD
 cp "$here/machines/focus.alula.md" machine
-cp "$here/registry/series.md" registry
+cp "$here/registry/focus.md" registry
 
 # Bit i of a snapshot is the value of keys[i].
 keys=(pinned emitted external valid)

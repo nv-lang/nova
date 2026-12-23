@@ -129,10 +129,10 @@ while true; do
     done >> "$session/facts"
     [[ -z $decision ]] || printf "input/decision\t%s\n" "$decision" >> "$session/facts"
     [[ -z $missing_path ]] || printf "input/missing\t%s\n" "$missing_path" >> "$session/facts"
-    "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/observer.md" \
+    PILOT_QUEUE="$session" "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/observer.md" \
         "$session/facts" "$here/series-action.sh" >"$session/result" || { if [[ -s $session/delivery.err ]]; then cat "$session/delivery.err" >&2; fi; cat "$session/result" >&2; echo "Pilot: см. $session" >&2; exit 1; }
     case $(awk -F '\t' '$1=="next" {print $2}' "$session/result") in
-        Start|Next)
+        Start|Next|Park)
             previous=$(<"$session/current")
             echo "Carina Pilot · $previous"
             echo "Запрос передан. Ctrl+C остановит выдачу следующих партий."

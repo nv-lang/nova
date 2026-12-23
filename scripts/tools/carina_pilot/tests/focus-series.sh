@@ -81,7 +81,7 @@ echo 'PASS duplicate with regression remains blocked'
 
 # No runner is used for publication. The last target is the completion marker.
 publish() {
-    "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/series.md" "$1" \
+    "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/focus.md" "$1" \
         required "$home/required" message "$2" owner "$home/marker" > decision
 }
 refuse() {
@@ -114,7 +114,7 @@ grep -Fxq L001 required
 echo 'PASS publication, destination isolation and interrupted output before marker'
 # A broken Keep transition must be observable in the published files.
 sed 's/required = key/required = ""/' "$here/machines/focus.alula.md" > mutant
-"$pilot" --publish mutant "$here/registry/series.md" waiting/focus.facts \
+"$pilot" --publish mutant "$here/registry/focus.md" waiting/focus.facts \
     required "$home/lost" message "$home/text" owner "$home/written" > mutated
 grep -Fxq $'next\tKeep' mutated
 test ! -e lost

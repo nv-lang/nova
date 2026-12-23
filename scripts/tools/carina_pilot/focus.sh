@@ -68,6 +68,6 @@ for name in key file cause; do
     [[ -z ${!name} ]] || printf 'input/%s\t%s\n' "$name" "${!name}"
 done >> "$root/focus.facts"
 printf 'input/owner\t%s\n' "$thread" >> "$root/focus.facts"
-"$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/series.md" "$root/focus.facts" \
+PILOT_QUEUE="${session:-}" "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/focus.md" "$root/focus.facts" \
     required "$root/focus.required" message "$root/focus.message" owner "$root/focus.owner" > "$root/focus.decision"
 cat "$root/focus.message" >> "$root/operator.log"

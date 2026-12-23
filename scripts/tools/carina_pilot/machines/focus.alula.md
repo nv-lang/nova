@@ -1,13 +1,14 @@
 # Machine: CarinaFocus
 
 - machine: CarinaFocus
-- revision: 2
+- revision: 3
 - alula_version: 0.35
 - language: en
 
 ## Tools
 
 ```
+queue_keys(key str) volatile -> []str
 input_text(key str) volatile -> str
 measure(key str) volatile -> int
 dispatch(job str) acting
@@ -16,6 +17,7 @@ dispatch(job str) acting
 ## Functions
 
 ```
+listed(keys []str, k str) -> bool => length(keys.filter{|item| item == k}) > 0
 bit(n int) -> bool => n == 0 || n == 1
 choose(reason str) -> str => concat(reason, "Выбери один ближайший к выдаче C актуализированный пример и закрепи его.")
 ```
@@ -24,6 +26,12 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| held | []str | [] | — |
+| rejected | []str | [] | — |
+| released | []str | [] | — |
+| alternate | str | "" | — |
+| resume | str | "" | — |
+| park | str | "" | — |
 | key | str | "" | — |
 | file | str | "" | — |
 | cause | str | "" | — |
@@ -44,7 +52,7 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 
 | Actions | To |
 |---|---|
-| operator_id = input_text("owner")<br>key = input_text("key")<br>file = input_text("file")<br>cause = input_text("cause")<br>pinned = measure("pinned")<br>emitted = measure("emitted")<br>external = measure("external")<br>valid = measure("valid") | Decide |
+| operator_id = input_text("owner")<br>key = input_text("key")<br>file = input_text("file")<br>cause = input_text("cause")<br>pinned = measure("pinned")<br>emitted = measure("emitted")<br>external = measure("external")<br>valid = measure("valid")<br>park = input_text("blocked")<br>held = queue_keys("held")<br>rejected = queue_keys("rejected")<br>released = queue_keys("released")<br>resume = released.filter{\|k\| listed(rejected, k) && !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>alternate = input_text("alternate") | Decide |
 
 ### Decide — fork
 
@@ -58,10 +66,22 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 | pinned == 0 && emitted == 1 | | Fault |
 | pinned == 0 && external == 1 | | Fault |
 | operator_id != "" && pinned == 1 && (key == "" \|\| file == "") | | Fault |
+| park != "" | | Queue |
+| emitted == 1 && resume != "" | required = resume<br>message = concat("Блокер снят. Вернись к примеру ", required)<br>owner = operator_id | Keep |
+| emitted == 1 && length(held) > 0 && length(rejected.filter{\|k\| !listed(held, k)}) > 0 | required = rejected.filter{\|k\| !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>message = concat("Независимый пример вне очереди блокировок ", required)<br>owner = operator_id | Keep |
 | pinned == 0 | message = choose("")<br>owner = operator_id | Choose |
 | emitted == 1 | message = choose("Выдача C подтверждена для ${key} (${file}). ")<br>owner = operator_id | Completed |
 | external == 1 | message = choose("Для ${key} подтверждена внешняя зависимость. ${cause} ")<br>owner = operator_id | Deferred |
 | else | required = key<br>message = "Продолжай ${key} (${file}) до выдачи C. ${cause}"<br>owner = operator_id | Keep |
+
+### Queue — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| pinned != 1 \|\| emitted != 0 \|\| external != 0 | | Fault |
+| !listed(held, park) \|\| listed(held, alternate) \|\| !listed(rejected, alternate) | | Fault |
+| park != key \|\| alternate == "" \|\| alternate == key | | Fault |
+| else | required = alternate<br>message = concat("Отложена без приёмки задача ", key, ". Продолжай независимый пример ", required)<br>owner = operator_id | Deferred |
 
 ### Choose — end
 - On entry: dispatch("Choose")

@@ -6,13 +6,13 @@ case "${1:?action}" in
     Wait) sleep 4; exit 0 ;;
     Busy|Fault) echo "Pilot: $1 ($thread, $state)" >&2; exit 1 ;;
     Stop|Finish) echo "Pilot: $1" >&2; exit 0 ;;
-    Start|Next) ;;
+    Start|Next|Park) ;;
     *) exit 2 ;;
 esac
 if [[ -n ${thread:-} ]]; then exec 2>"$session/delivery.err"; fi
 # Reserve one submission per predecessor before any irreversible I/O.
 key=first
-if [[ $1 == Next ]]; then key=$(basename "$previous"); fi
+if [[ $1 != Start ]]; then key=$(basename "$previous"); fi
 [[ ! -e $session/send-$key ]] || { echo "Pilot: send-$key already reserved" >&2; exit 1; }
 base=$(git rev-parse HEAD)
 root=$(mktemp -d "$home/managed.XXXXXXXX")
@@ -22,6 +22,7 @@ if ! "$here/focus.sh" snapshot; then
     echo "Pilot: проверка цели не прошла. Запрос не отправлен. См. $root" >&2
     exit 2
 fi
+if [[ $1 == Park ]]; then grep -Fxq $'next\tDeferred' "$root/focus.decision" && test -s "$root/focus.required" || exit 2; fi
 # Persist intent before contacting bb. A failed or interrupted delivery is ambiguous.
 mkdir "$session/send-$key"
 printf '%s\n' "$root" > "$session/send-$key/target"

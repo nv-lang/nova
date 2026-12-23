@@ -206,6 +206,7 @@ fn main() Os Fs Io -> () {
             host.bind_volatile("new_id", new_id)
             for tool in registry.tools {
                 if tool.name == "input_text" { host.bind_volatile(tool.name, input_text) }
+                if tool.name == "queue_keys" && series { host.bind_volatile(tool.name, queue_keys) }
                 if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
@@ -230,6 +231,7 @@ fn main() Os Fs Io -> () {
                     host.bind_volatile("observations", read_rows)
                 }
                 collect_samples(host, table(a[width - 1]))
+                if series { queue_input(host) }
                 host.bind_volatile("measure", measure)
                 host.bind_acting("dispatch", dispatch)
             }
