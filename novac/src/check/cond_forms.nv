@@ -97,6 +97,7 @@ fn Checker mut @type_if_let_in_scope(st Node, as_value bool) -> () {
         return
     }
     @record(init, ot)
+    @hand_applied_sum_layout(ot)
     ro body_at = iflet_body_at(kids)
     ro else_at = iflet_else_at(kids)
     if as_value {
@@ -262,6 +263,7 @@ fn Checker mut @type_while_let(st Node) -> () {
         return
     }
     @record(init, ot)
+    @hand_applied_sum_layout(ot)
     ro mark = @scope.mark()
     if !@bind_pattern(pat, ot, kids, ParamMode.ModeRo, PatPos.PosCond) {
         @scope.release(mark)

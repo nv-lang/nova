@@ -1,0 +1,16 @@
+module match_applied_sum.pos_2
+
+// The Some arm must compile and link the map lookup, including its private
+// applied sum and vector. None exercises the fallback without allocating a map.
+import std.collections.hash_map.{HashMap}
+
+fn lookup(t Option[HashMap[u32, str]]) -> str {
+    match t {
+        Some(m) => m.get(65) ?? "missing"
+        None => "empty"
+    }
+}
+
+fn main() Io {
+    println(lookup(None))
+}

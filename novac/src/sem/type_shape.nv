@@ -161,8 +161,10 @@ export fn is_shell_outcome(ctx Ctx, t TyId) -> bool {
         program_type_module(ctx, ctx.tys.decl_head_of(t)).is_none()
 }
 
-/// A handed heap sum must have both its concrete body and all tag
-/// constants. A forward typedef or another instantiation is insufficient.
+/// A handed heap sum must have all tag constants and either its concrete
+/// body in the shell or a body this unit can write from the declaration
+/// (`writable_generic_sum`). A forward typedef or another instantiation is
+/// insufficient.
 fn sum_instance_has_body(ctx Ctx, t TyId) -> bool {
     if !ctx.tys.is_concrete(t) || c_name_of_program_type(ctx, t) { return false }
     for i in 0..ctx.tys.arg_count(t) {
@@ -170,13 +172,74 @@ fn sum_instance_has_body(ctx Ctx, t TyId) -> bool {
         if ctx.tys.kind_of(arg) != TypeKind.TkPrim { return false }
         if is_any_ty(ctx.tys, arg) || is_never_ty(ctx.tys, arg) { return false }
     }
-    if !ctx.c_name_body_defined(c_struct(ctx, t)) { return false }
+    if !shell_tags_carried(ctx, t) { return false }
+    if ctx.c_name_body_defined(c_struct(ctx, t)) { return true }
+    // No body in the shell: only a handed GENERIC sum over unit-free primitive
+    // arguments, whose every variant is a unit or names fields of a plain
+    // parameter or a scalar primitive. Nothing else has a layout to write.
+    writable_generic_sum(ctx, t)
+}
+
+/// Every variant's tag constant of `t`'s declaration is in the fixed interop.
+fn shell_tags_carried(ctx Ctx, t TyId) -> bool {
     ro span = variant_range_of(decl_of_ty(ctx, t)) ?? (no_vrow(), 0)
     if span.1 == 0 { return false }
     for i in raw_vrow(span.0)..raw_vrow(span.0) + span.1 {
         if !ctx.interop.carries(c_shell_tag(ctx, VariantRow(i))) { return false } else { continue }
     }
     true
+}
+
+/// May THIS unit write the instance struct of a body-less sum? The sum must
+/// be handed by the shell and generic (a user's own sum is the program's and
+/// is printed by its declaration), and the declaration must fix the layout of
+/// every variant without a nested owner: a unit variant, or a record-form one
+/// whose every field is a type parameter of this declaration or a scalar
+/// primitive. A recursive field (`Cons(T, LinkedList[T])`), a positional
+/// payload or a nested instance needs a layout decision that is not ours.
+/// A sum whose every variant is empty is refused: its instance has no
+/// payload to read. The value must travel behind a pointer (`c_layout`).
+fn writable_generic_sum(ctx Ctx, t TyId) -> bool {
+    if ctx.tys.arg_count(t) == 0 { return false }
+    ro decl = ctx.tys.decl_head_of(t)
+    if raw_decl(decl) >= ctx.foreign_types_cnt { return false }
+    if program_type_module(ctx, decl).is_some() { return false }
+    ro td = decl_of_ty(ctx, t)
+    if td.tparam_cnt == 0 || td.tparam_cnt != ctx.tys.arg_count(t) { return false }
+    // The arguments of a body-less instance are scalar primitives ONLY: not
+    // `()`, `any` or `never` (no value, a boxed value, no value at all). A
+    // body the shell defines keeps the rule it had.
+    for i in 0..ctx.tys.arg_count(t) {
+        if !is_scalar_prim(ctx.tys, ctx.tys.arg(t, i)) { return false } else { continue }
+    }
+    // HEAP, by the mangler's own answer for THIS instance, not by the
+    // declaration's name: the struct is written for a value reached through a
+    // pointer, as the shell's generic sums are.
+    if !c_layout(ctx, t).by_ptr { return false }
+    ro span = variant_range_of(td) ?? (no_vrow(), 0)
+    if span.1 == 0 { return false }
+    mut with_payload = false
+    for i in raw_vrow(span.0)..raw_vrow(span.0) + span.1 {
+        ro vd = ctx.variant_rows[i]
+        if vd.payload_cnt == 0 { continue }
+        with_payload = true
+        if ctx.payload_names[vd.payload_off] == "" { return false }
+        for k in 0..vd.payload_cnt {
+            ro ft = ctx.payload_types[vd.payload_off + k]
+            if !is_ty(ft) { return false }
+            ro kd = ctx.tys.kind_of(ft)
+            if kd == TypeKind.TkPrim {
+                if !is_scalar_prim(ctx.tys, ft) { return false }
+                continue
+            }
+            if kd != TypeKind.TkParam { return false }
+            // The parameter's slot must address THIS application's arguments:
+            // the same index `subst_type` reads.
+            ro slot = ctx.tys.param_slot_of(ft)
+            if slot < 0 || slot >= ctx.tys.arg_count(t) { return false }
+        }
+    }
+    with_payload
 }
 
 /// Check and emit share one decision on the tag and payload representation.

@@ -8,13 +8,20 @@
 // Role: backend A (layer 11) -- the tag test of a `match` arm whose scrutinee
 //       is an APPLIED sum: renders the checker's decision (the recorded
 //       instance type and the variant row the lowering chose); decides nothing.
-// Used by: emit_match.nv (`@emit_tag_test`, the head of every variant arm) and
-//   emit_is.nv (`x is Some` on an applied sum, registry 1544).
+//       The same file lays out a handed sum instance the shell only names
+//       (`@emit_applied_sum_struct_of`: the struct and a maker per variant).
+// Used by: emit_match.nv (`@emit_tag_test`, the head of every variant arm),
+//   emit_is.nv (`x is Some` on an applied sum, registry 1544) and
+//   emit_instance_structs.nv (`@emit_instance_struct_of`, `@instance_forward_of`).
 // Guarded by: check-novac-differential.sh (fixtures match_applied_sum/,
 //             byte-for-byte against the oracle), novac/src/pipeline/
 //             match_applied_sum_test.nv (both spellings pinned in the C, with a
 //             control), check-novac-shell-freshness.sh (the tag names are the
-//             shell's).
+//             shell's); for the struct and makers: the L113 chain
+//             (examples/tour/modules_tour.nv -> HashMap.get, match on
+//             Slot[u32, str]) at clang -- the tags are the shell's insofar as
+//             `is_shell_applied_sum` requires every one of them carried by
+//             the interop; this file checks no tag itself.
 //
 // INTEROP, NAMED AS SUCH (goes the day novac emits the whole prelude): the
 // PAYLOAD read needs no door here -- the lowering already reads an Option's
@@ -31,6 +38,9 @@ import ../builtins.{option_variant}
 import ../sem.{VariantRow, raw_vrow, c_shell_tag, c_maker, c_struct, is_shell_applied_sum}
 import ../sem.{c_type, call_arg_at, is_shell_outcome}
 import ../sem.{c_instance_maker}
+import ../sem.{c_ident, decl_of_ty, variant_range_of, no_vrow, variant_is_record}
+import ../sem.{subst_type}
+import ../builtins.{RESULT_SUM}
 
 /// The C condition "the scrutinee `scr` (a local of the applied sum `scr_ty`)
 /// holds the variant `vrow`" -- for a sum `is_shell_applied_sum` admitted.
@@ -86,4 +96,101 @@ fn Emitter mut @emit_outcome_variant(ty TyId, v VariantRow, kids []Node, arg_at 
         // Aborted has no payload to box.
     }
     @body.append(")")
+}
+
+/// Is `t` an instance of a generic sum this unit must lay out itself? The
+/// admission is ONE door (`is_shell_applied_sum`: a handed sum, concrete over
+/// primitives, every tag the shell's); what this adds is only "and nobody has
+/// written its body yet". Option, Result and Outcome are refused by their own
+/// signs -- each has a family layout the shell already spells.
+fn Emitter @unbuilt_sum_instance(t TyId) -> bool {
+    if !is_shell_applied_sum(@ctx, t) { return false }
+    if @is_option_inst(t) { return false }
+    if is_shell_outcome(@ctx, t) { return false }
+    ro head = decl_of_ty(@ctx, t)
+    if head.name == RESULT_SUM && @ctx.tys.arg_count(t) == 2 { return false }
+    // A body the shell (or an earlier unit) already wrote is the layout.
+    !@ctx.c_name_body_defined(c_struct(@ctx, t))
+}
+
+/// The C struct of a handed generic sum instance and a maker per variant --
+/// the oracle's sum ABI under the instance's name (read off its own emission
+/// and `emit_decls.nv` `@emit_sum_decl`): a heap struct `{ int tag; union {
+/// struct { T _0; } V; ... } payload; }`, the tag read `->tag`, a payload
+/// read `->payload.<Variant>._<i>` or, for a record-form variant,
+/// `->payload.<Variant>.<field>` (`emit_place.nv` `VariantField`). The names
+/// are all the mangling door's: the struct and the makers are `c_struct` and
+/// `c_instance_maker` of the instance, the tags `c_shell_tag`, the payload
+/// types `c_type` under the instance's substitution.
+///
+/// One per PROGRAM (`@open_once`), the makers `static`: nothing new is
+/// exported, so two units that both need the sum agree on the one body.
+fn Emitter mut @emit_applied_sum_struct_of(t TyId, mut done []TyId) -> () {
+    if !@unbuilt_sum_instance(t) { return }
+    for d in done {
+        if d == t { return }
+    }
+    done.push(t)
+    ro sn = c_struct(@ctx, t)
+    ro td = decl_of_ty(@ctx, t)
+    mut args = []TyId.new()
+    for i in 0..@ctx.tys.arg_count(t) {
+        args.push(@ctx.tys.arg(t, i))
+    }
+    ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
+    ro vstart = raw_vrow(vrange.0)
+    ro vend = vstart + vrange.1
+    @open_once(sn)
+    // The typedef repeats legally (C11) with the forward pass's: the struct
+    // is a heap one, so a pointer to it may have been named above.
+    @body.append("typedef struct ${sn} ${sn};\n")
+    // A payload can name a different instance (a record or a sum behind a
+    // pointer): its name is needed before the union that holds it.
+    mut forwards = []str.new()
+    for v in vstart..vend {
+        ro vd = @ctx.variant_rows[v]
+        for p in 0..vd.payload_cnt {
+            @instance_forward_of(subst_type(@ctx, @ctx.payload_types[vd.payload_off + p], args), forwards)
+        }
+    }
+    @body.append("struct ${sn} {\n    int tag;\n    union {\n")
+    for v in vstart..vend {
+        ro vd = @ctx.variant_rows[v]
+        // A payload-less variant is its tag alone: no union member, as in the
+        // oracle's generic instance.
+        if vd.payload_cnt == 0 {
+            continue
+        }
+        ro named = variant_is_record(@ctx, VariantRow(v))
+        @body.append("        struct {\n")
+        for p in 0..vd.payload_cnt {
+            ro pt = c_type(@ctx, subst_type(@ctx, @ctx.payload_types[vd.payload_off + p], args))
+            ro field = if named { c_ident(@ctx.payload_names[vd.payload_off + p]) } else { "_${p}" }
+            @body.append("            ${pt} ${field};\n")
+        }
+        @body.append("        } ${vd.name};\n")
+    }
+    @body.append("    } payload;\n};\n\n")
+    for v in vstart..vend {
+        ro vd = @ctx.variant_rows[v]
+        @body.append("static ${sn}* ${c_instance_maker(@ctx, t, VariantRow(v))}(")
+        if vd.payload_cnt == 0 {
+            @body.append("void")
+        } else {
+            for p in 0..vd.payload_cnt {
+                @body.append(if p > 0 { ", " } else { "" })
+                @body.append(c_type(@ctx, subst_type(@ctx, @ctx.payload_types[vd.payload_off + p], args)))
+                @body.append(" _${p}")
+            }
+        }
+        @body.append(") {\n    ${sn}* _r = (${sn}*)nova_alloc(sizeof(${sn}));\n")
+        @body.append("    _r->tag = ${c_shell_tag(@ctx, VariantRow(v))};\n")
+        ro named = variant_is_record(@ctx, VariantRow(v))
+        for q in 0..vd.payload_cnt {
+            ro field = if named { c_ident(@ctx.payload_names[vd.payload_off + q]) } else { "_${q}" }
+            @body.append("    _r->payload.${vd.name}.${field} = _${q};\n")
+        }
+        @body.append("    return _r;\n}\n\n")
+    }
+    @close_once()
 }

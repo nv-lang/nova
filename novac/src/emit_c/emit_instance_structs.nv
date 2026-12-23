@@ -8,7 +8,9 @@
 //   the shell defines only the instances its probe used, so a `Vec[Pt]` this
 //   unit makes has no struct until this door writes one: a typedef and a body
 //   with the declaration's fields under the instance's substitution, in the
-//   shell's spelling (`instance_struct_c`).
+//   shell's spelling (`instance_struct_c`). The same door writes the struct of
+//   a generic SUM instance the shell only names (`Slot[u32, str]` in
+//   `HashMap.get`'s match) -- `emit_applied_sum.nv`, which owns the sum ABI.
 // Used by: emit_c.nv `emit`, after the type declarations and before the
 //   instance prototypes (a prototype names the struct).
 // Guarded by: the vec_own fixture (check-novac-differential.sh) and
@@ -18,7 +20,7 @@ module novac.emit_c
 
 import ../sem.{decl_of_ty, field_range_of, no_frow, raw_frow, c_type, subst_type, instance_struct_c}
 import ../sem.{variant_range_of, raw_vrow, no_vrow}
-import ../sem.{c_ident}
+import ../sem.{c_ident, c_struct}
 import ../types.{TyId, is_ty}
 import ../builtins.{TypeKind}
 
@@ -38,11 +40,16 @@ fn Emitter mut @emit_instance_structs(insts []Instantiation) -> () {
     }
 }
 
-/// The struct of `t` when `t` is an instance of a generic record the shell does
-/// not define and this unit has not written yet.
+/// The struct of `t` when `t` is an instance of a generic record or sum the
+/// shell does not define and this unit has not written yet (a sum's body and
+/// makers are `emit_applied_sum.nv`'s).
 fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
     if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkApp { return }
     ro td = decl_of_ty(@ctx, t)
+    if td.kind == TypeKind.TkSum {
+        @emit_applied_sum_struct_of(t, done)
+        return
+    }
     if td.kind != TypeKind.TkRecord { return }
     ro sn = instance_struct_c(@ctx, t)
     if @ctx.c_name_body_defined(sn) { return }
@@ -58,8 +65,14 @@ fn Emitter mut @emit_instance_struct_of(t TyId, mut done []TyId) -> () {
         args.push(@ctx.tys.arg(t, i))
     }
     @body.append("typedef struct ${sn} ${sn};\n")
-    @body.append("struct ${sn} {\n")
     ro frange = field_range_of(td) ?? (no_frow(), 0)
+    // A concrete field can name a different instance first encountered in a
+    // later method signature. Its pointer needs a name before this definition.
+    mut forwards = []str.new()
+    for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
+        @instance_forward_of(subst_type(@ctx, @ctx.fields.rows[j].type_id, args), forwards)
+    }
+    @body.append("struct ${sn} {\n")
     for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
         ro fd = @ctx.fields.rows[j]
         @body.append("    ${c_type(@ctx, subst_type(@ctx, fd.type_id, args))} ${c_ident(fd.name)};\n")
@@ -99,13 +112,24 @@ fn Emitter mut @emit_instance_forwards() -> () {
 }
 
 /// The forward name of `t`'s struct, when `t` is a concrete instance of a
-/// generic record the shell does not define -- once each.
+/// generic record or sum the shell does not define -- once each.
 fn Emitter mut @instance_forward_of(t TyId, mut done []str) -> () {
     if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkApp { return }
     // An instance over a parameter of the declaration has no struct of its own:
     // only a substitution makes one.
     if !@ctx.tys.is_concrete(t) { return }
     ro td = decl_of_ty(@ctx, t)
+    if td.kind == TypeKind.TkSum {
+        // The name only: the body and its makers come from the instance door.
+        if !@unbuilt_sum_instance(t) { return }
+        ro sname = c_struct(@ctx, t)
+        for d in done {
+            if d == sname { return }
+        }
+        done.push(sname)
+        @body.append("typedef struct ${sname} ${sname};\n")
+        return
+    }
     if td.kind != TypeKind.TkRecord { return }
     ro sn = instance_struct_c(@ctx, t)
     if @ctx.c_name_body_defined(sn) { return }

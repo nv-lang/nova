@@ -54,8 +54,10 @@ fn Checker mut @type_is_test(e Node) -> () {
         @record(e, @ctx.prims.bool_id)
         return
     }
-    // AN APPLIED SUM the emitter cannot spell (`Outcome[int]`): a sum, so not
-    // E_IS_NON_ANY -- refused by name and stage, as a `match` on it is.
+    // An APPLIED SUM the emitter cannot spell: a sum, so not E_IS_NON_ANY --
+    // refused by name and stage, as a `match` on it is. What is spellable is
+    // `is_shell_applied_sum`'s answer: a sum the shell defines a body for, or
+    // a body-less handed generic one (`Slot[u32, str]`) this unit can write.
     if is_ty(lt) && @ctx.tys.kind_of(lt) == TypeKind.TkApp && decl_of_ty(@ctx, lt).kind == TypeKind.TkSum &&
        !is_shell_applied_sum(@ctx, lt) {
         @report_applied_sum(kids, "`is`", lt)
@@ -76,6 +78,7 @@ fn Checker mut @type_is_test(e Node) -> () {
         } else {
             // Bare, or qualified by the tested sum: the variant decides below.
         }
+        @hand_applied_sum_layout(lt)
         // The sum half: the right side names one of THIS sum's variants, by
         // its last identifier (`Shape.Circle` or `Circle`).
         match variant_in_sum(@ctx, lt, type_ref_last_ident(rhs)) {
