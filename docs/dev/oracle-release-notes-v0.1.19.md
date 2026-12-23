@@ -484,11 +484,20 @@ verified with a page watchpoint on a forensic build (3 hits in 12 000
 runs before, 0 in 18 000 after) and with 3 000 clean runs of the
 carrying test under the two-process recipe.
 
+A second defect of the same class is fixed as well: a `with` block
+for `Fail` writes its own link fields through the handler object, so
+one `Effect[Fail]` value installed in two fibers lost the handler of
+the first fiber when the second installed it. Each install now gets a
+private copy of the handler table. The corpus did not carry this form;
+a new conformance test fails with the first part of the fix and passes
+with the second.
+
 What the fix does not cover: a handler value whose function type was
 erased to `void*` is neither adapted nor rejected, `interrupt` inside a
-precomputed closure passes the checker and fails in C, and a function
-value for an effect with several operations stops with a code generator
-message instead of a diagnostic. The specification says that only an
+precomputed closure passes the checker and fails in C (registry 2648),
+and a function value for an effect with several operations stops with a
+code generator message instead of a diagnostic. A checker rule for the
+handler of a `with` block closes these three in this release. The specification says that only an
 `Effect[E]` value is used as is, while the compiler and a positive
 fixture accept the function value; which of the two is the norm is an
 open decision. The defect no longer blocks the tag.
