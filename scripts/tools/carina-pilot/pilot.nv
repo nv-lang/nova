@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module alula.pilot
+
+import std.text
+import std.encoding.json.{Json, JsonValue}
+import std.fs.{Fs, Path, read}
+import std.os.{args, exit_process, Command, real_os}
+import alula.machine.{Value, Int, Null, List, RecordField, make_record, EvalError, ToolFailed, load_host}
+import alula.machine_text.{translate_report}
+import alula.machine_run.{alula_step, load_alula_machine}
+import alula.engine.{Incoming, EventKind, StepEnvironment}
+
+type Sample { key str, n int }
+type PilotHost { rows []Value, samples []Sample, runner str, mut delivered bool, mut failed bool }
+
+fn PilotHost mut @call_tool(name str, argv []Value) -> Result[Value, EvalError] {
+    if name == "observations" { return Ok(List(@rows)) }
+    if name == "measure" && argv.len() == 1 {
+        match argv[0] {
+            Text(key) => {
+                for s in @samples {
+                    if s.key == key { return Ok(Int(s.n)) }
+                }
+                return Ok(Int(-1))
+            }
+            _ => ()
+        }
+    }
+    if name == "dispatch" && argv.len() == 1 && !@delivered {
+        match argv[0] {
+            Text(job) => {
+                @delivered = true
+                if @runner != "" {
+                    with Os = real_os() {
+                        match Command.new(@runner).arg(job).run() {
+                            Ok(status) => { @failed = !status.success() }
+                            Err(_) => { @failed = true }
+                        }
+                    }
+                }
+                return Ok(Null)
+            }
+            _ => ()
+        }
+    }
+    Err(EvalError { kind: ToolFailed, message: "Invalid tool request", path: name })
+}
+
+fn validate(ok bool, why str) Os Io -> () {
+    if !ok {
+        println("Invalid evidence: ${why}")
+        exit_process(2)
+    }
+}
+
+fn source(path str) Fs Os Io -> str {
+    match read(Path.from_bytes(path.bytes())) {
+        Ok(bytes) => bytes.to_str_lossy()
+        Err(_) => {
+            validate(false, "cannot read ${path}")
+            ""
+        }
+    }
+}
+
+fn table(path str) Fs Os Io -> []str => source(path).trim().split("\n").collect()
+
+fn inspect(dir str, key str, side str, status str) Fs Os Io -> int {
+    ro base = "${dir}/${key}-${side}"
+    if status == "C" {
+        validate(source("${base}.c").starts_with("/* nova-effect-count:"), "${base}.c header")
+        return 0
+    }
+    ro log = source("${base}.log")
+    mut ice = 0
+    mut mismatch = false
+    for line in log.trim().split("\n") {
+        match Json.parse(line) {
+            Err(_) => validate(false, "${base}.log malformed JSON")
+            Ok(v) => match v.object() {
+                None => validate(false, "${base}.log expected an object")
+                Some(obj) => {
+                    ro code = (obj.get("code") ?? JsonValue.null()).str() ?? ""
+                    ro severity = (obj.get("severity") ?? JsonValue.null()).str() ?? ""
+                    validate(code != "" && severity == "error", "${base}.log diagnostic")
+                    if code == "E_NOVAC_ICE" { ice = 1 }
+                    if code == "E_D78_MODULE_PATH_MISMATCH" { mismatch = true }
+                }
+            }
+        }
+    }
+    validate(ice == 1 || (status == "D78") == mismatch, "${base}.log D78")
+    ice
+}
+
+fn observations(manifest []str, prior []str, dir str) Fs Os Io -> []Value {
+    ro now = table("${dir}/results.tsv")
+    mut rows = []Value.new()
+    validate(manifest.len() == prior.len() && now.len() == prior.len(), "row count")
+    validate(now[0] == "key\tpath\toriginal_sha\tcurrent_sha\toriginal\tcurrent\tregression", "results header")
+    validate(prior[0] == now[0], "previous header")
+    mut ids = []str.new()
+    mut paths = []str.new()
+    for i in 1..now.len() {
+        ro m = (manifest[i]).split("\t").collect()
+        ro a = (prior[i]).split("\t").collect()
+        ro b = (now[i]).split("\t").collect()
+        validate(m.len() == 7 && a.len() == 7 && b.len() == 7, "row ${i} width")
+        for j in 0..3 { validate(a[j] == m[j] && b[j] == m[j], "row ${i} identity") }
+        validate(!ids.contains(b[0]) && !paths.contains(b[1]), "row ${i} repeated")
+        ids.push(b[0])
+        paths.push(b[1])
+        for r in [a, b] {
+            validate(r[3].byte_len() == 64, "row ${i} hash")
+            validate(r[4] == "C" || r[4] == "D78" || r[4] == "reject", "row ${i} original")
+            validate(r[5] == "C" || r[5] == "reject", "row ${i} current")
+            validate(r[6] == "0" || r[6] == "1", "row ${i} regression")
+        }
+        ro ice = inspect(dir, b[0], "original", b[4]) + inspect(dir, b[0], "current", b[5])
+        mut fields = [RecordField { name: "ice", value: Int(ice) }]
+        ro keys = ["baseline", "modern", "prior", "previous", "original", "current", "flag"]
+        ro values = [m[3], m[6], a[4], a[5], b[4], b[5], b[6]]
+        for j in 0..keys.len() { fields.push(RecordField { name: keys[j], value: Text(values[j]) }) }
+        rows.push(make_record("Observation", fields))
+    }
+    rows
+}
+
+fn collect_samples(facts []str) Os Io -> []Sample {
+    mut data = []Sample.new()
+    for row in facts {
+        if row == "" { continue }
+        ro pair = row.split("\t").collect()
+        validate(pair.len() == 2, "fact width")
+        validate(!["size", "ice", "current", "original", "d78", "losses"].contains(pair[0]), "reserved ${pair[0]}")
+        for s in data { validate(s.key != pair[0], "duplicate ${pair[0]}") }
+        ro n = pair[1].to_int() ?? -1
+        validate(n >= 0, "value for ${pair[0]}")
+        data.push(Sample { key: pair[0], n })
+    }
+    data
+}
+
+fn main() Os Fs Io -> () {
+    ro a = args()
+    if a.len() != 7 && a.len() != 8 {
+        println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
+        exit_process(2)
+    }
+    ro runner = if a.len() == 8 { a[7] } else { "" }
+    ro report = translate_report(source(a[1]))
+    for e in report.errors { println("${e.line} ${e.message}") }
+    if report.errors.len() > 0 { exit_process(2) }
+    ro registry = match load_host(source(a[2]), "") {
+        Ok(r) => r
+        Err(lines) => {
+            for line in lines { println(line) }
+            exit_process(2)
+            return
+        }
+    }
+    match load_alula_machine(report.json, registry) {
+        Err(err) => { println(err)
+            exit_process(2) }
+        Ok(machine) => {
+            ro rows = observations(table(a[3]), table(a[4]), a[5])
+            ro samples = collect_samples(table(a[6]))
+            mut host = PilotHost { rows, samples, runner, delivered: false, failed: false }
+            mut env = StepEnvironment.new()
+            ro start = Incoming.incoming(EventKind.Input, "start", None, "")
+            ro step = alula_step(machine, machine.initial(), start, env, host)
+            if host.failed {
+                println("Runner failed")
+                exit_process(1)
+            }
+            ro state = match step.state_value() {
+                Some(st) => st
+                None => {
+                    println("Machine did not produce a decision")
+                    exit_process(2)
+                    return
+                }
+            }
+            match state.data {
+                Record { fields } => {
+                    for field in fields {
+                        match field.value {
+                            Int(n) => { if n >= 0 { println("${field.name}\t${n}") } }
+                            _ => ()
+                        }
+                    }
+                }
+                _ => exit_process(2)
+            }
+            println("next\t${state.name}")
+        }
+    }
+}
