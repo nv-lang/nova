@@ -52,6 +52,7 @@
 
 module novac.sem
 
+import ../builtins.{PAREN_RECORD_C_PREFIX}
 import ../diag.{ice}
 import ../names.{raw_decl, DeclId, is_decl}
 import ../types.{TyId, is_ty, no_ty}
@@ -271,10 +272,11 @@ fn c_name_type_base(ctx Ctx, d DeclId) -> str
 /// simple name `base`? THE occupancy question of D381, asked through the door:
 /// the shell spells std's types bare and is glued into every unit, so a
 /// program type of that name is the second declaration of one simple name in
-/// the unit. Both spellings, because a value record or a payload-free sum
-/// comes out as `NovaValue_`.
+/// the unit. Check ordinary records, value records and parenthesised
+/// records, including complete layouts supplied by runtime headers.
 fn Ctx @c_name_struct_taken(base str) -> bool =>
-    @interop.has_body("Nova_${base}") || @interop.has_body("NovaValue_${base}")
+    @interop.has_body("Nova_${base}") || @interop.has_body("NovaValue_${base}") ||
+        @interop.has_body("${PAREN_RECORD_C_PREFIX}${base}")
 
 /// Under WHICH of the two spellings does the shell lay out the payload-free
 /// sum `base`, read as the A4 answer: `Some(false)` by value (`struct

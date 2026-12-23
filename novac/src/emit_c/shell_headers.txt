@@ -4,6 +4,7 @@
 // declaration and the C prototype prove the same interface on linux-x86_64 and
 // windows-x86_64 (integers, a receiver by pointer, a scalar back).
 // S <symbol>: a static, no receiver. P <symbol>: pointer receiver.
+// T <type>: a complete named tuple layout supplied by the headers.
 // A lock's take, its guard's drops and cleanup stand together or not at all.
 P Nova_AtomicBoolCell_method_load
 P Nova_AtomicBoolCell_method_store_bool
@@ -169,3 +170,4 @@ S Nova_RwLock_static_new
 S Nova_RwLock_static_new_reader_priority
 S Nova_Semaphore_static_new
 S Nova_WaitGroup_static_new
+T NovaTuple_WakeToken

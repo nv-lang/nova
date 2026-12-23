@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module handed_tuple.pos_2
+
+// The runtime owns the bare tuple name. D381 keeps a different local
+// layout distinct even when both definitions occur in one C unit.
+import std.runtime.sync.{AtomicInt}
+
+type WakeToken(left int, right int)
+
+fn main() {
+    ro t = WakeToken(3, 5)
+    println(t.left)
+    println(t.right)
+}

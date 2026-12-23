@@ -499,6 +499,30 @@ def lock_groups(order, sync, owners, c):
     return rows, closed, taken
 
 
+def named_tuple_bodies(order, sync, c):
+    """Match complete exported scalar tuples against anonymous header typedefs."""
+    bodies = {}
+    for _, text in order:
+        for fields, name in re.findall(r"^typedef\s+struct\s*\{([^{}]*)\}\s*NovaTuple_(\w+)\s*;",
+                                       blank_comments(text), re.M):
+            bodies.setdefault(name, []).append(fields)
+    source = blank_nova(sync)
+    names = re.findall(r"^(?:export )?type (\w+)\b", source, re.M)
+    for name, params in re.findall(r"^export type (\w+)\(([^()\n]+)\)[ \t]*$", source, re.M):
+        if names.count(name) != 1 or len(bodies.get(name, [])) != 1:
+            continue
+        fields = bodies[name][0].strip()
+        if not fields.endswith(";"):
+            continue
+        actual = [f.split() for f in fields[:-1].split(";")]
+        expected = [p.split() for p in params.split(",")]
+        if len(actual) != len(expected) or len(actual) < 2:
+            continue
+        if all(len(a) == len(e) == 2 and a[1] == e[0] and e[1] in NOVA_SCALAR
+               and same_scalar(a[0], e[1], c) for a, e in zip(actual, expected)):
+            yield "T NovaTuple_" + name
+
+
 def resource(order, sync_text):
     """(rows, report lines): the admitted symbols and every closed declaration."""
     c = c_side(order)
@@ -509,7 +533,7 @@ def resource(order, sync_text):
     owners, fields, derived, closed = nova_side(sync_text, taken)
     admitted, shut = judge(owners, fields, derived, c)
     rows = ["S %s" % s for s in admitted if "_static_" in s] + ["P %s" % s for s in admitted if "_static_" not in s]
-    return sorted(rows + locked), ["CLOSED %s" % l for l in closed + shut + lock_shut]
+    return sorted(rows + locked + list(named_tuple_bodies(order, sync_text, c))), ["CLOSED %s" % l for l in closed + shut + lock_shut]
 
 
 def render(rows):
@@ -520,6 +544,7 @@ def render(rows):
         "// declaration and the C prototype prove the same interface on linux-x86_64 and",
         "// windows-x86_64 (integers, a receiver by pointer, a scalar back).",
         "// S <symbol>: a static, no receiver. P <symbol>: pointer receiver.",
+        "// T <type>: a complete named tuple layout supplied by the headers.",
         "// A lock's take, its guard's drops and cleanup stand together or not at all.",
     ]
     return "\n".join(head + rows) + "\n"
@@ -527,7 +552,7 @@ def render(rows):
 
 def n_rows(text):
     """The symbol rows of a rendered file (its comment lines left out)."""
-    return [l for l in text.split("\n") if l[:2] in ("S ", "P ")]
+    return [l for l in text.split("\n") if l[:2] in ("S ", "P ", "T ")]
 
 
 def main(argv):

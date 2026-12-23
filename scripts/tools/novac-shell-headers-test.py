@@ -271,6 +271,21 @@ CASES += [
 ]
 
 
+TOKEN = "export type Handle(region int, offset i32)\n"
+BODY = "typedef struct { nova_int region; nova_i32 offset; } NovaTuple_Handle;\n"
+CASES += [
+    one("tuple layout", TOKEN, head(BODY), ["T NovaTuple_Handle"]),
+    one("tuple width", TOKEN, head(BODY.replace("nova_i32", "nova_int")), []),
+    one("tuple order", TOKEN, head(BODY.replace("nova_int region; nova_i32 offset;",
+                                               "nova_i32 offset; nova_int region;")), []),
+    one("tuple private", TOKEN.replace("export ", ""), head(BODY), []),
+    one("tuple extra", TOKEN, head(BODY.replace("}", "nova_int extra; }")), []),
+    one("tuple duplicate", TOKEN, head(BODY, BODY), []),
+    one("tuple duplicate declaration", TOKEN * 2, head(BODY), []),
+    one("tuple comment", TOKEN, head("/* " + BODY + " */"), []),
+]
+
+
 def main():
     passed, failed = {}, []
     for name, sync, header, want, closed, control in CASES:
