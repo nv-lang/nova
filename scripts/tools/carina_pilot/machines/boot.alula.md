@@ -1,7 +1,7 @@
 # Machine: CarinaBoot
 
 - machine: CarinaBoot
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -22,6 +22,8 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| result_code | int | 0 | — |
+| notice | str | "" | — |
 | known | int | -1 | — |
 | attached | int | -1 | — |
 | reserved | int | -1 | — |
@@ -40,12 +42,12 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Condition | Actions | To |
 |---|---|---|
-| !bit(known) | | Fault |
-| !bit(attached) | | Fault |
-| !bit(reserved) | | Fault |
-| known == 0 && attached == 1 | | Fault |
-| known == 0 && reserved == 1 | | Fault |
-| reserved == 1 | | Blocked |
+| !bit(known) | result_code = 2<br>notice = "Pilot: повреждена запись серии" | Fault |
+| !bit(attached) | result_code = 2<br>notice = "Pilot: повреждена запись серии" | Fault |
+| !bit(reserved) | result_code = 2<br>notice = "Pilot: повреждена запись серии" | Fault |
+| known == 0 && attached == 1 | result_code = 2<br>notice = "Pilot: повреждена запись серии" | Fault |
+| known == 0 && reserved == 1 | result_code = 2<br>notice = "Pilot: повреждена запись серии" | Fault |
+| reserved == 1 | result_code = 1<br>notice = "Pilot: результат отправки неизвестен. Повтора не будет." | Blocked |
 | attached == 1 | | Attach |
 | else | | Fresh |
 

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.io.{ErrorKind}
+import std.fs.{Fs, Path, symlink_metadata, write_atomic}
+import alula.machine.{Int}
+import alula.host.{Host}
+
+/// Missing is distinct from an inaccessible entry or a dangling link.
+fn present(name str, directory bool = false) Fs Os Io -> bool {
+    match symlink_metadata(Path.from_bytes(name.bytes())) {
+        Ok(meta) => {
+            validate(if directory { meta.is_dir() } else { meta.is_file() }, "wrong entry kind: ${name}")
+            true
+        }
+        Err(e) => {
+            validate(e.kind == ErrorKind.NotFound, "cannot inspect ${name}")
+            false
+        }
+    }
+}
+
+fn one_line(name str) Fs Os Io -> str {
+    validate(present(name), name)
+    ro raw = source(name)
+    ro line = raw.strip_suffix("\n") ?? raw
+    validate(line != "" && !line.contains("\n"), name)
+    line
+}
+
+/// Only a direct child with a generated suffix can supply another path.
+fn checked_child(name str, prefix str) Fs Os Io -> str {
+    ro suffix = name.strip_prefix(prefix) ?? ""
+    validate(suffix != "", name)
+    for c in suffix { validate(c.is_ascii_alphanumeric(), name) }
+    validate(present(name, directory: true), name)
+    suffix
+}
+
+fn storage_input(mut host Host, a []str) Fs Os Io -> () {
+    ro home = a[4]
+    ro owner = a[5]
+    ro fresh = a[6]
+    ro repo = a[7]
+    ro pointer = "${home}/${owner}.series"
+    validate(home.starts_with("/") && owner.starts_with("thr_") && !owner.contains("/"), "storage root")
+    checked_child(fresh, "${home}/series.")
+    ro known = present(pointer)
+    mut attached = false
+    mut reserved = false
+    if known {
+        ro saved = one_line(pointer)
+        checked_child(saved, "${home}/series.")
+        validate(one_line("${saved}/repository") == repo && one_line("${saved}/owner") == owner,
+            "Pilot: сохранённая серия из другого дерева или потока")
+        attached = present("${saved}/current")
+        mut key = "first"
+        if attached {
+            ro path = one_line("${saved}/current")
+            ro suffix = checked_child(path, "${home}/managed.")
+            key = "managed.${suffix}"
+            one_line("${path}/base")
+            validate(one_line("${path}/sent") == saved, "unconfirmed delivery")
+        }
+        reserved = present("${saved}/send-${key}", directory: true)
+    }
+    host.world_put("fact/known", Int(if known { 1 } else { 0 }))
+    host.world_put("fact/attached", Int(if attached { 1 } else { 0 }))
+    host.world_put("fact/reserved", Int(if reserved { 1 } else { 0 }))
+}
+
+fn put_line(name str, line str) Fs Os Io -> () {
+    validate(write_atomic(Path.from_bytes(name.bytes()), "${line}\n".bytes()).is_ok(), name)
+}
+
+/// Publish the pointer last, only after the machine has completed successfully.
+fn publish_snapshot(a []str) Fs Os Io -> () {
+    put_line("${a[6]}/repository", a[7])
+    put_line("${a[6]}/owner", a[5])
+    put_line("${a[4]}/${a[5]}.series", a[6])
+}

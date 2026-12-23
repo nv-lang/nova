@@ -75,7 +75,9 @@ export session thread here home pilot mode state project previous
 previous="начальная партия"
 pointer=$home/$thread.series
 export pointer
-"$here/boot.sh" snapshot
+repo=$(git rev-parse --show-toplevel)
+"$pilot" --storage "$here/machines/boot.alula.md" "$here/registry/series.md" \
+    "$home" "$thread" "$session" "$repo" > "$session/start.result" || { cat "$session/start.result" >&2; exit 1; }
 session=$(<"$pointer")
 initial=1
 if [[ -s $session/current ]]; then

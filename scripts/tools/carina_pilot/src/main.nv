@@ -44,6 +44,7 @@ fn invoke(mut env ActEnv, argv []Value) -> Value {
 fn dispatch(mut env ActEnv, argv []Value) -> Value {
     mut result Value = Int(0)
     if env.has("delivery") { result = Value.Int(1) } else if env.has("runner") { result = invoke(env, argv) }
+    env.write("command", argv[0])
     env.write("delivery", result)
     Null
 }
@@ -166,8 +167,10 @@ fn main() Os Fs Io -> () {
     ro cycle = a.len() > 1 && a[1] == "--cycle"
     ro series = a.len() > 1 && a[1] == "--supervise"
     ro review = a.len() > 1 && a[1] == "--review"
-    ro width = if cycle || review { 6 } else if series { 5 } else { 7 }
-    if a.len() != width && (cycle || review || a.len() != width + 1) {
+    ro storage = a.len() > 1 && a[1] == "--storage"
+    ro width = if storage { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
+    if a.len() != width && (storage || cycle || review || a.len() != width + 1) {
+        println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
         println("Usage: pilot --cycle MACHINE REGISTRY COUNT RUNNER")
         println("Usage: pilot --supervise MACHINE REGISTRY FACTS [RUNNER]")
@@ -176,7 +179,7 @@ fn main() Os Fs Io -> () {
     }
     ro runner = if cycle || a.len() > width { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if review || cycle || series { 1 } else { 0 }
+    ro offset = if storage || review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -195,7 +198,11 @@ fn main() Os Fs Io -> () {
             mut host = new_host()
             host.bind_volatile("new_id", new_id)
             if runner != "" { host.world_put("runner", Text(runner)) }
-            if review {
+            if storage {
+                storage_input(host, a)
+                host.bind_volatile("measure", measure)
+                host.bind_acting("dispatch", dispatch)
+            } else if review {
                 review_input(host, a[4], a[5])
             } else if cycle {
                 host.world_put("count", Int(count))
@@ -231,6 +238,7 @@ fn main() Os Fs Io -> () {
                 Record { fields } => {
                     for field in fields {
                         match field.value {
+                            Text(t) => { if field.name == "notice" && t != "" { println(t) } }
                             Int(n) => {
                                 if field.name == "result_code" { rc = n }
                                 if n >= 0 { println("${field.name}\t${n}") }
@@ -240,6 +248,15 @@ fn main() Os Fs Io -> () {
                     }
                 }
                 _ => exit_process(2)
+            }
+            if storage && rc == 0 {
+                match host.world_get("command") {
+                    Text(command) => {
+                        validate(command == state.name, "storage action")
+                        if command == "Fresh" { publish_snapshot(a) }
+                    }
+                    _ => validate(false, "missing storage action")
+                }
             }
             println("next\t${state.name}")
             if rc != 0 { exit_process(rc) }
