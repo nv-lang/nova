@@ -1497,8 +1497,18 @@
 #   the diff of this file between the two parents was not read line by line.
 #   The value is the fact of the merged file, set as measured; it is not a
 #   judgement that the unattributed 266 lines belong in the emitter.
-lines=71492
-lines=71492
+# 2026-12-23, integrator (thr_9aytk9manm): emit_c 71492 -> 71517 (+25). Registry 221.1 No.2622: a `with` handler
+#   that is a function VALUE was installed as if it were the NovaVtable (16-byte NovaClos in a 48-byte table):
+#   the link fields were written into the next heap object on every install, and a throw called the env word as
+#   code (the rare SIGSEGV of the shared test process). emit_with already emits this table for literals and lambdas,
+#   so emitting it for a value -- a forwarding slot to the closure, and a private copy of an Effect[Fail] value's
+#   table per install (1cd72cbb7, ee757a5fc) -- is emit-layer work, not a new per-syntax resolution: no infer call
+#   was added (infer stays at 234 against 247). Verified by the two new conformance tests (red before, green after),
+#   exclusive_carrier_handler_pos (red on the base, green with the fix), the whole conformance suite and std on
+#   Windows MSVC without regressions; on Linux by the author's page-watchpoint series (3/12000 before, 0/18000
+#   after). The checker rule that rejects bad handler values before codegen is D523 and lands as its own change.
+lines=71517
+lines=71517
 # 2026-12-11, СТРОКА `xfer=247` УДАЛЕНА: она не была метрикой. Родилась
 #   2026-09-26 как `fer=247` -- обломок соседней `infer=247` при слиянии, -- и
 #   2026-12-05 переименована в `xfer=247`, будто это отдельная метрика. Страж
