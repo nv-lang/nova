@@ -10,6 +10,7 @@ Exit: 0 all mutations seen; 1 a mutation changed nothing (the judge is blind to 
 """
 import importlib.util
 import os
+import re
 import sys
 
 
@@ -106,8 +107,86 @@ def main(root):
     results.append(("C9 the forms of interest are admitted",
                     {"S Nova_AtomicBool_static_new", "P Nova_AtomicBool_method_load", S,
                      "S Nova_AtomicInt_static_new", "P Nova_AtomicInt_method_load"} <= base))
-    results.append(("C10 a lock, a guard, a tuple: nothing admitted",
-                    not any(k in r for r in base for k in ("Mutex", "Guard", "cmpxchg"))))
+    # C10 -- the substance, not the word. A descriptor (D214, Plan 134:
+    # `type X(*())`) is ONE pointer across the boundary: its constructor and
+    # its scalar methods are proved like a record's; what stays shut is a
+    # descriptor that is not one pointer: a guard out of a lock, a CAS
+    # witness, a descriptor by value or back from a method.
+    H, HU = "S Nova_Mutex_static_new", "S Nova_Mutex_static_new_unfair"
+    LOCK, ISA, PAI, TLR = ("P Nova_Mutex_method_lock", "P Nova_Mutex_method_is_locked",
+                           "P Nova_Mutex_method_ptr_as_int", "P Nova_Mutex_method_try_lock_raw")
+    RLOCK = "P Nova_ReentrantMutex_method_lock"
+
+    results.append(("C10a a descriptor's constructor and scalar methods are admitted",
+                    {H, ISA, PAI, TLR, RLOCK} <= base))
+    locked = mod.resource(order, sync)
+    results.append(("C10b a lock that returns a guard is shut, a unit lock is not a guard",
+                    LOCK not in locked[0] and any("Mutex @lock" in l for l in locked[1])
+                    and RLOCK in base and not any("Guard" in r for r in base)))
+    results.append(("C10c no CAS witness admitted", not any("cmpxchg" in r for r in base)))
+    guard = sync.replace("export type Mutex(*())",
+                         "export type MutexGuard(*())\nexport type DoorGuard(*())\n"
+                         'export extern "nova" fn DoorGuard.new() -> Self\n'
+                         "export type Mutex(*())", 1)
+    results.append(("C10d a Guard declared a descriptor is not admitted on the Nova side alone",
+                    not any("Guard" in r or "Nova_DoorGuard" in r for r in mod.resource(order, guard)[0])))
+    declared = sync.replace('export extern "nova" fn Mutex @lock() -> MutexGuard',
+                            'export extern "nova" fn Mutex @lock() -> int', 1)
+    results.append(("C10e lock declared -> int, C still returns the guard: stays shut and is seen",
+                    LOCK not in mod.resource(order, declared)[0]
+                    and mod.resource(order, declared)[1] != locked[1]))
+    nova("C10g a method does not hand a descriptor back: -> Mutex",
+         'export extern "nova" fn Mutex @is_locked() -> bool',
+         'export extern "nova" fn Mutex @is_locked() -> Mutex', ISA)
+    nova("C10h a descriptor does not cross by value: Mutex.new(m Mutex)",
+         'export extern "nova" fn Mutex.new() -> Self',
+         'export extern "nova" fn Mutex.new(m Mutex) -> Self', H)
+    nova("C10i a constructor of a descriptor takes ONE scalar",
+         'export extern "nova" fn Mutex.new_unfair() -> Self',
+         'export extern "nova" fn Mutex.new_unfair(a int, b bool) -> Self', HU)
+
+    c("C11 a constructor returns a foreign descriptor's pointer", P,
+      "static inline Nova_Mutex* Nova_Mutex_static_new(void)",
+      "static inline Nova_ReentrantMutex* Nova_Mutex_static_new(void)", H)
+    c("C12 a constructor returns a number, not the descriptor", P,
+      "static inline Nova_Mutex* Nova_Mutex_static_new(void)",
+      "static inline nova_int Nova_Mutex_static_new(void)", H)
+    c("C13 a method returns the wrong scalar", P,
+      "static inline nova_int Nova_Mutex_method_ptr_as_int(Nova_Mutex* obj)",
+      "static inline nova_bool Nova_Mutex_method_ptr_as_int(Nova_Mutex* obj)", PAI)
+    c("C14 the receiver is a foreign descriptor's pointer", P,
+      "static inline nova_bool Nova_Mutex_method_is_locked(const Nova_Mutex* m)",
+      "static inline nova_bool Nova_Mutex_method_is_locked(const Nova_ReentrantMutex* m)", ISA)
+    c("C15 a reader's pointer is taken away", P,
+      "static inline nova_bool Nova_Mutex_method_is_locked(const Nova_Mutex* m)",
+      "static inline nova_bool Nova_Mutex_method_is_locked(void)", ISA)
+    c("C16 a mut method takes a const pointer", P,
+      "static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)",
+      "static inline nova_unit Nova_ReentrantMutex_method_lock(const Nova_ReentrantMutex* rm)", RLOCK)
+    c("C17 a mut method's pointer is foreign", P,
+      "static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_ReentrantMutex* rm)",
+      "static inline nova_unit Nova_ReentrantMutex_method_lock(Nova_Mutex* rm)", RLOCK)
+    plain = list(order)
+    hit = [i for i, (r, _) in enumerate(order) if r == P
+           and "static inline nova_bool Nova_Mutex_method_is_locked(const Nova_Mutex* m)" in order[i][1]]
+    plain[hit[0]] = (P, order[hit[0]][1].replace(
+        "static inline nova_bool Nova_Mutex_method_is_locked(const Nova_Mutex* m)",
+        "static inline nova_bool Nova_Mutex_method_is_locked(Nova_Mutex* m)", 1))
+    results.append(("C18 a reader takes a plain pointer too: the resource is the same",
+                    mod.resource(plain, sync)[0] == sorted(base)))
+
+    # The old prohibition, kept on its own ground: a tree that declares NO
+    # descriptor (`export type X(*())` commented out) admits no Mutex at all.
+    bare = re.sub(r"^export type (\w+)\(\*\(\)\)", r"// export type \1(*())", sync, flags=re.M)
+    assert bare != sync
+    flat = mod.resource(order, bare)[0]
+    results.append(("C19 with no declared X(*()) nothing of a descriptor is admitted",
+                    flat != sorted(base) and not any(
+                        k in r for r in flat for k in ("Mutex", "Guard", "cmpxchg", "Condvar", "Semaphore"))))
+
+    fresh = set(l for l in open(os.path.join(root, "novac/src/emit_c/shell_headers.txt"),
+                                encoding="utf-8").read().splitlines() if l[:2] in ("S ", "P "))
+    results.append(("C20 the resource carries exactly what the judge admits", fresh == set(base)))
 
     bad = [n for n, ok in results if not ok]
     for n, ok in results:

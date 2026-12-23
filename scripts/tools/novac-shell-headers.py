@@ -29,6 +29,27 @@ verbatim in the headers:
   return    the declared scalar, or `nova_unit` for none;
   record    `typedef struct { <C of v> v; } NovaValue_<T>;`, one field.
 
+The second class is the opaque descriptor (D214, Plan 134 amend:
+  `type X(*())` in spec/decisions/02-types.md; rejected.md has nothing
+  against it), a type whose C-side layout Nova never names:
+
+  NOVA side  -- `export type X(*())` and its `extern "nova" fn`
+                declarations of the same three shapes;
+  C side     -- the prototype ONLY: no struct is read (the outer shell is
+                ro, the interior of the handle may change -- D214);
+  symbol     the same names and suffixes as for a record;
+  receiver   a method's is `Nova_X*`, `const` admitted for a method
+                declared without `mut`, never for one declared `mut`
+                (a mut method does not take a const pointer);
+  return     `new(v scalar) -> Self` gives `Nova_X*`; a method gives the
+                declared scalar or `nova_unit`;
+  params     none or one scalar by value, `(void)` for none.
+
+An integer-width proof is not needed for a pointer, and none is claimed:
+what the two sides agree on is that a handle crosses as ONE pointer.
+Closed for a descriptor as for a record: an ordered overload, `unsafe`,
+a `consume`/guard, a parameter by pointer, a compound return.
+
 WIDTHS are a table for the two proven integer targets (linux-x86_64,
 windows-x86_64, MSVC ABI: integers in registers, a one-field integer struct
 back in the register): every type the chain ends in must carry the table's
@@ -45,6 +66,9 @@ Usage: novac-shell-headers.py --template TPL --include-root DIR --sync SYNC.nv -
        novac-shell-headers.py --template TPL --include-root DIR --sync SYNC.nv --check FILE
        novac-shell-headers.py --report     (prints every closed declaration and why)
 Exit: 0 written / fresh; 1 stale (check); 2 bad call; 3 a header is missing.
+Every declaration pattern is anchored to the END of its return type: a
+compound one (`-> *()`, `-> Option[T]`, a tuple) is read WHOLE and then
+closed, never matched by the prefix of a longer type.
 Selftest: scripts/tools/selftest/test_novac_shell_headers.py
 """
 import os
@@ -82,8 +106,16 @@ PROTOTYPE = re.compile(r"^static inline\s+([^;{}\n]+?)(?:\s+|(?<=\*))([A-Za-z_][
 TYPEDEF = re.compile(r"^typedef\s+([A-Za-z_][A-Za-z0-9_ ]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", re.M)
 ONE_FIELD = re.compile(r"typedef struct\s*\{\s*([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;", re.S)
 NOVA_RECORD = re.compile(r'^export type (\w+) value priv \{ v (\w+) \}', re.M)
-NOVA_STATIC = re.compile(r'extern "nova" fn (\w+)\.(new\w*)\(([^)]*)\)\s*->\s*Self', re.M)
-NOVA_METHOD = re.compile(r'extern "nova" fn (\w+) (mut )?@(\w+)\(([^)]*)\)(?:\s*->\s*(\w+))?', re.M)
+# An opaque descriptor: a newtype over `*()`, not generic (a `X[T](*())` is left unread).
+NOVA_HANDLE = re.compile(r'^export type (\w+)\(\*\(\)\)', re.M)
+# The return type runs to the end of the line (or the body's `{`): whatever
+# stands there is taken whole, so a compound type is never read by its prefix.
+# Both start a line: a commented-out copy, a line with one more modifier
+# (`unsafe`, an attribute) is not a declaration this tool reads.
+NOVA_STATIC = re.compile(r'^(?:export )?extern "nova" fn (\w+)\.(new\w*)\(([^)]*)\)[ \t]*->[ \t]*Self[ \t]*$', re.M)
+NOVA_METHOD = re.compile(r'^(?:export )?extern "nova" fn (\w+) (mut )?@(\w+)\(([^)]*)\)(?:[ \t]*->([^\n{]*?))?[ \t]*(?=\n|\{|$)', re.M)
+# Any `extern "nova" fn` line at all, read or not: what the two above leave is reported.
+NOVA_EXTERN = re.compile(r'^(?:export )?extern "nova" (?:fn (\w+)|(\w+))', re.M)
 
 
 def blank_comments(text):
@@ -184,9 +216,10 @@ def params_of(text):
 
 
 def c_params(text):
-    """The C types of a prototype's parameters (`Type name` each), or None when not plain."""
+    """The C types of a prototype's parameters (`Type name` each), or None when not plain.
+    `(void)` is C's spelling of no parameter."""
     text = text.strip()
-    if text == "":
+    if text in ("", "void"):
         return []
     out = []
     for p in text.split(","):
@@ -198,57 +231,87 @@ def c_params(text):
 
 
 def nova_side(sync):
-    """[(kind, symbol, receiver const, [param types], return, record)] DERIVED from the
-    declarations that have a scalar record, plus the declarations left closed."""
+    """(owners, fields, derived, closed): `owners` names each type of the two
+    classes (`value priv` record, opaque descriptor), `fields` a record's
+    scalar; `derived` is
+    [(kind, symbol, receiver const, [param types], return, owner)] of the declarations
+    that may be proved; `closed` the ones the shape rules shut."""
     fields = dict(NOVA_RECORD.findall(sync))
+    handles = NOVA_HANDLE.findall(sync)
+    owners = dict((t, "record") for t in fields)
+    owners.update((t, "handle") for t in handles)
     derived, closed = [], []
     for owner, name, args in NOVA_STATIC.findall(sync):
-        ps = params_of(args)
-        if owner not in fields:
+        kind = owners.get(owner)
+        if kind is None:
             continue
+        ps = params_of(args)
         if ps is None or any(t not in NOVA_SCALAR for _, t in ps):
             closed.append("%s.%s(%s): a parameter is not a scalar by value" % (owner, name, args.strip()))
             continue
-        derived.append(("Nova_%s_static_%s" % (owner, name), None, [t for _, t in ps], "Self", owner))
-    for owner, mut, name, args, ret in NOVA_METHOD.findall(sync):
-        ps = params_of(args)
-        if owner not in fields:
+        if kind == "handle" and len(ps) > 1:
+            closed.append("%s.%s: more than one parameter" % (owner, name))
             continue
-        if ps is None or any(t not in NOVA_SCALAR for _, t in ps) or (ret and ret not in NOVA_SCALAR):
+        derived.append(("Nova_%s_static_%s" % (owner, name), None, [t for _, t in ps], "Self", owner, kind))
+    for owner, mut, name, args, ret in NOVA_METHOD.findall(sync):
+        kind = owners.get(owner)
+        if kind is None:
+            continue
+        ps = params_of(args)
+        if ps is None or any(t not in NOVA_SCALAR for _, t in ps) or (ret and ret.strip() not in NOVA_SCALAR):
             closed.append("%s @%s(%s): a parameter or the return is not a scalar by value" % (owner, name, args.strip()))
             continue
         if len(ps) > 1:
             closed.append("%s @%s: more than one parameter" % (owner, name))
             continue
         suffix = "" if not ps else "_" + ps[0][1]
-        derived.append(("Nova_%s_method_%s%s" % (owner, name, suffix), not mut, [t for _, t in ps], ret or UNIT, owner))
-    return fields, derived, closed
+        derived.append(("Nova_%s_method_%s%s" % (owner, name, suffix), not mut, [t for _, t in ps], ret.strip() or UNIT, owner, kind))
+    # An `extern "nova" fn` of a known type that neither shape read whole: a
+    # modifier this tool does not open (`unsafe`, ...). Said, not skipped.
+    read = set(sync.count("\n", 0, m.start()) + 1 for r in (NOVA_STATIC, NOVA_METHOD) for m in r.finditer(sync))
+    for m in NOVA_EXTERN.finditer(sync):
+        owner, modifier = m.group(1), m.group(2)
+        line = sync.count("\n", 0, m.start()) + 1
+        if (modifier or owner in owners) and line not in read:
+            closed.append("line %d (%s): a form this tool does not read" % (line, owner or "modifier `%s`" % modifier))
+    return owners, fields, derived, closed
 
 
-def judge(fields, derived, c):
+def judge(owners, fields, derived, c):
     """The admitted symbols, and the declarations the runtime does not prove."""
     typedefs, structs, protos = c
     admitted, closed = [], []
-    for sym, ro, params, ret, owner in derived:
-        struct = "NovaValue_%s" % owner
+    for sym, ro, params, ret, owner, kind in derived:
         if sym not in protos:
             closed.append("%s: no such prototype in the headers" % sym)
             continue
-        body = structs.get(struct)
-        if body is None or body[1] != "v" or not same_scalar(body[0], fields[owner], c):
-            closed.append("%s: %s is not a one-field struct `v` of the declared type" % (sym, struct))
-            continue
+        if kind == "record":
+            struct = "NovaValue_%s" % owner
+            body = structs.get(struct)
+            if body is None or body[1] != "v" or not same_scalar(body[0], fields[owner], c):
+                closed.append("%s: %s is not a one-field struct `v` of the declared type" % (sym, struct))
+                continue
+            receiver = ["const NovaValue_%s*" % owner] if ro else ["NovaValue_%s*" % owner]
+            self_ty = "NovaValue_%s" % owner
+        else:
+            # An opaque descriptor: the pointer IS the value. No struct is
+            # read; a reader may be handed a const pointer, a mut method not.
+            # `receiver` lists every spelling of that ONE receiver slot.
+            receiver = ["const Nova_%s*" % owner, "Nova_%s*" % owner] if ro else ["Nova_%s*" % owner]
+            self_ty = "Nova_%s*" % owner
         cret, cparams = protos[sym]
         got_types = c_params(cparams)
         if got_types is None:
             closed.append("%s: the prototype's parameters are not plain ones" % sym)
             continue
-        want = (["const NovaValue_%s*" % owner] if ro else ["NovaValue_%s*" % owner]) + list(params) if ro is not None else list(params)
+        # A method's receiver slot (`receiver[0]` written in the report, every
+        # spelling admitted by membership), none for a static, + the parameters.
+        want = (receiver[:1] if ro is not None else []) + list(params)
         same = len(got_types) == len(want)
         if same:
             for g, w in zip(got_types, want):
                 if "*" in w:
-                    same = same and g == w
+                    same = same and g in receiver
                 else:
                     same = same and same_scalar(g, w, c)
         if not same:
@@ -258,7 +321,7 @@ def judge(fields, derived, c):
         if ret == UNIT:
             ok = cret == UNIT
         elif ret == "Self":
-            ok = cret == "NovaValue_%s" % owner
+            ok = cret == self_ty
         else:
             ok = "*" not in cret and same_scalar(cret, ret, c)
         if not ok:
@@ -270,9 +333,9 @@ def judge(fields, derived, c):
 
 def resource(order, sync_text):
     """(rows, report lines): the admitted symbols and every closed declaration."""
-    fields, derived, closed = nova_side(sync_text)
+    owners, fields, derived, closed = nova_side(sync_text)
     c = c_side(order)
-    admitted, shut = judge(fields, derived, c)
+    admitted, shut = judge(owners, fields, derived, c)
     rows = ["S %s" % s for s in admitted if "_static_" in s] + ["P %s" % s for s in admitted if "_static_" not in s]
     return sorted(rows), ["CLOSED %s" % l for l in closed + shut]
 
