@@ -31,6 +31,8 @@
 
 module novac.sem
 
+import ../names.{raw_decl}
+
 import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../builtins.{TypeKind, OPTION_SUM, option_variant, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
