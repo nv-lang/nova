@@ -9,12 +9,19 @@ here=$(cd "$(dirname "$0")" && pwd)
 pilot=${3:-$here/target/pilot}
 [[ $pilot == /* && -x $pilot ]] || { echo "Missing pilot binary: $pilot" >&2; exit 2; }
 [[ $home == /* && -d $home && $thread =~ ^thr_[a-z0-9]+$ ]]
-status() { bb thread show "$thread" --json | jq -er '.thread.status'; }
-if [[ $(status) != idle ]]; then
-    echo "Поток $thread занят или недоступен. Вторую партию не запускаю."
+read_operator() {
+    if ! operator=$(bb thread show "$thread" --json); then
+        echo "Не удалось получить состояние $thread. Проверьте подключение к bb и BB_SERVER_URL." >&2
+        return 2
+    fi
+    state=$(jq -er '.thread.status | strings | select(length > 0)' <<<"$operator") || return 2
+}
+read_operator
+if [[ $state != idle ]]; then
+    echo "Поток $thread в состоянии $state. Вторую партию не запускаю."
     exit 1
 fi
-project=$(bb thread show "$thread" --json | jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))')
+project=$(jq -er '.thread.projectId | select(test("^proj_[a-zA-Z0-9_-]+$"))' <<<"$operator")
 root=$(mktemp -d "$home/managed.XXXXXXXX")
 echo "Carina Pilot · $root"
 bb thread tell "$thread" --mode auto --message-file - <<MSG
@@ -38,7 +45,7 @@ flush() {
 started=0
 for ((poll=0; ;poll++)); do
     flush
-    state=$(status)
+    read_operator
     case $state in
         idle)
             if ((started)) || [[ -s $root/operator.log || -s $root/run/decision ]]; then break; fi
