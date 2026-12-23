@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT record: 1
 // EXPECT_STDOUT call: 42
-// EXPECT_STDOUT effect: once 42
+// EXPECT_STDOUT effect: hit done 42
 // D512 as amended by D521: explicit parentheses always name the function, even
 // when a record of the same name is in view. Only `Name {}` without
 // parentheses is the record literal.
@@ -17,7 +17,7 @@ fn Config(body fn() -> ()) -> int {
 }
 
 fn hits() Io -> int {
-    print("effect: ")
+    print("hit ")
     7
 }
 
@@ -26,7 +26,10 @@ fn main() Io -> () {
     println("record: ${a.v}")
     ro b = Config() {}
     println("call: ${b}")
+    // One marker per line: `EXPECT_STDOUT` matches substrings, so a line that
+    // is split in several markers cannot tell one call from none or two.
     print("effect: ")
     ro c = Config() { hits() }
-    println("once ${c}")
+    print("done ")
+    println(c)
 }
