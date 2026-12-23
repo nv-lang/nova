@@ -17,9 +17,10 @@ module novac.check
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice}
+import ../builtins.{MAP_HEAD}
 import ../builtins.{TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, EMPTY_CTOR, vec_op_method, vec_op_is_overload}
-import ../names.{NameTable, NamespaceId}
+import ../names.{NameTable, NamespaceId, raw_decl}
 import ../sem.{CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
 import ../sem.{shape_of, ctor_field_name, ty_of_type_ref, raw_row, contains_call}
 import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text}
@@ -68,6 +69,24 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
     // its type is recorded by the call site's parameter expectation, never here.
     if kids.len() == 0 { return @chan.type_if_known(init.id_of()) }
     ro elems = literal_elems(kids)
+    // D108: only a direct separator selects the dictionary form. The empty
+    // literal takes its shape from the expected type, never from a child.
+    ro want = @value_expect
+    ro map_expected = is_ty(want) && @ctx.tys.kind_of(want) == TypeKind.TkApp &&
+        decl_of_ty(@ctx, want).name == MAP_HEAD && @ctx.tys.arg_count(want) == 2
+    mut pairs = false
+    for child in kids {
+        if child.kind_of() == NodeKind.LeafNode && leaf_kind(child) == TokenKind.Colon {
+            pairs = true
+            break
+        } else {
+            // Other separators do not determine the collection kind.
+        }
+    }
+    if pairs || (map_expected && kids.len() <= 2) {
+        // SILENT-OK: type_pairs returns the map type or reports the first refusal.
+        return @type_pairs(kids, elems, if map_expected { want } else { no_ty() })
+    }
     if Some(ctor) = literal_ctor_name(kids) {
         if ctor == EMPTY_CTOR {
             // `[]T.new()`: the EMPTY vector (registry 221.1 #1457). Not a
@@ -406,4 +425,68 @@ fn Checker mut @literal_elem_written(kids []Node) -> TyId {
         // No type arguments written: the bare name is the head.
     }
     ty_of_type_ref(head, 0, @self_ty, tps, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+}
+
+/// D108 and D489: infer each column independently, then require both
+/// concrete operations in the linked runtime before handing off to C.
+fn Checker mut @type_pairs(kids []Node, elems []Node, expected TyId) -> TyId {
+    mut cols = []TyId.of(no_ty(), no_ty())
+    if is_ty(expected) {
+        cols[0] = @ctx.tys.arg(expected, 0)
+        cols[1] = @ctx.tys.arg(expected, 1)
+    } else {
+        // The first complete pair supplies both types.
+    }
+    for i in 0..elems.len() {
+        ro e = elems[i]
+        if e.kind_of() == NodeKind.ArraySpread {
+            @report_first_leaf_of(kids, TYPE_FORM_MSG)
+            return no_ty()
+        }
+        ro slot = i % 2
+        ro want = cols[slot]
+        ro before = @out.len()
+        @type_arg_expecting(e, want)
+        // SILENT-OK: the argument already reported its own failure.
+        if @out.len() != before { return no_ty() }
+        ro actual = @tail_type_of(e, TypeRead.Expression)
+        if !is_ty(actual) || @ctx.tys.kind_of(actual) == TypeKind.TkParam {
+            @report_first_leaf_of(kids, TYPE_FORM_MSG)
+            return no_ty()
+        }
+        if !is_ty(want) {
+            cols[slot] = actual
+        } else if want != actual {
+            ro column = if slot == 0 { "map key" } else { "map value" }
+            @static_arg_mismatch(branch_children(e), column, actual, want)
+            // SILENT-OK: static_arg_mismatch has rejected this element.
+            return no_ty()
+        } else {
+            // Same column type.
+        }
+        if contains_call(e) {
+            @record(e, actual)
+        } else {
+            // No call temporary.
+        }
+    }
+    if Some(d) = @ctx.defs.type_decl(MAP_HEAD) {
+        // A file-local namesake does not own the linked standard library ABI.
+        if raw_decl(d) >= @ctx.foreign_types_cnt || @ctx.types[raw_decl(d)].tparam_cnt != 2 ||
+           !@ctx.tys.is_concrete(cols[0]) || !@ctx.tys.is_concrete(cols[1]) {
+            @report_first_leaf_of(kids, TYPE_FORM_MSG)
+            return no_ty()
+        }
+        ro t = @ctx.tys.app(d, cols)
+        if @ctx.interop.has(c_instance_ctor(@ctx, t)) && @ctx.interop.has(c_method_symbol(@ctx, t, "insert")) {
+            // SILENT-OK: the caller records the verified dictionary type.
+            return t
+        } else {
+            // The runtime has no such concrete dictionary.
+        }
+    } else {
+        // The dictionary declaration is absent.
+    }
+    @report_first_leaf_of(kids, TYPE_FORM_MSG)
+    no_ty()
 }

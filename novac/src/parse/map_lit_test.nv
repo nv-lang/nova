@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: array_lit_line_test.nv / typed_array_test.nv -- the tree-level
+//   witness (the shape is read, not reserialized); NOT taken: golden files.
+// Role: acceptance test of the map literal `[k: v, k: v]` (D108,
+//   `03-syntax.md`, its rule "syntax and parsing"). The contract is a PARSER
+//   one: a map literal is ONE ArrayLit whose DIRECT children are
+//   `[`, key, `:`, value, `,`, key, `:`, value, `]` -- no wrapper node around
+//   a pair, every bracket, colon and comma a leaf. Key and value are
+//   expression nodes in the written order. Nothing else is claimed here (the
+//   HashMap type, the desugaring and the evaluation order are the checker's
+//   and the emitter's questions).
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file.
+// novac/src/parse/map_lit_test.nv -- `[k: v]` is an ArrayLit of pairs.
+
+module novac.parse
+
+import ../lex.{lex, TokenKind}
+import ../tree.{Node, NodeKind, tree_reserialize}
+
+/// One function body around `src`; the questions are asked of its tree.
+/// `-> int` and the last `v` keep the body a function; the parser types
+/// nothing, so the binding's real type is no concern here.
+fn map_around(src str) -> str => "fn f(a int, xs []int) -> int {\n    ro v = ${src}\n    v\n}\n"
+
+/// One short tag per node: a bracket, a colon or a comma by its own name, an
+/// Err by `ERR`, a spread by `SPREAD`, any other branch by `E`. A child list
+/// reads as one line this way.
+fn map_tag(n Node) -> str {
+    match n {
+        Leaf(t) => match t.kind {
+            TokenKind.LBracket => "["
+            TokenKind.RBracket => "]"
+            TokenKind.Colon => ":"
+            TokenKind.Comma => ","
+            TokenKind.EmptyBrackets => "[]"
+            _ => "leaf"
+        }
+        Branch { kind, .. } =>
+            if kind == NodeKind.Err { "ERR" } else if kind == NodeKind.ArraySpread { "SPREAD" } else { "E" }
+    }
+}
+
+/// The child list of `n` as one line of tags: `"[ [ E : E ] ]"`.
+fn map_tags(n Node) -> str {
+    mut out = "["
+    for c in branch_children_of(n) {
+        out += " "
+        out += map_tag(c)
+    }
+    out += " ]"
+    out
+}
+
+/// Every ArrayLit of the tree, in document order.
+fn map_lits(n Node) -> []Node {
+    mut acc = []Node.new()
+    if n.kind_of() == NodeKind.ArrayLit { acc.push(n) }
+    for c in branch_children_of(n) {
+        for inner in map_lits(c) { acc.push(inner) }
+    }
+    acc
+}
+
+/// How many nodes of `kind` the tree holds.
+fn map_count(n Node, kind NodeKind) -> int {
+    mut c = if n.kind_of() == kind { 1 } else { 0 }
+    for k in branch_children_of(n) {
+        c += map_count(k, kind)
+    }
+    c
+}
+
+/// How many pairs a well-formed map literal holds; -1 when the child list is
+/// anything else. Well-formed: `[`, then (`expr : expr` separated by `,`),
+/// an optional trailing `,`, then `]`. No Err, no spread, no leaf in an
+/// expression slot.
+fn map_pairs(n Node) -> int {
+    ro ck = branch_children_of(n)
+    if ck.len() < 5 { return 0 - 1 }
+    if map_tag(ck[0]) != "[" { return 0 - 1 }
+    ro last = ck.len() - 1
+    if map_tag(ck[last]) != "]" { return 0 - 1 }
+    mut pairs = 0
+    mut i = 1
+    while i < last {
+        if map_tag(ck[i]) != "E" { return 0 - 1 }
+        if map_tag(ck[i + 1]) != ":" { return 0 - 1 }
+        if map_tag(ck[i + 2]) != "E" { return 0 - 1 }
+        pairs += 1
+        i += 3
+        if i < last {
+            if map_tag(ck[i]) != "," { return 0 - 1 }
+            i += 1
+        }
+    }
+    if i != last { return 0 - 1 }
+    pairs
+}
+
+/// The tree of `src` in `map_around`, required to round-trip, to hold no
+/// recovery node and to hold exactly ONE array literal. That literal.
+fn map_lit_of(src str) -> Node {
+    ro text = map_around(src)
+    ro f = parse(lex(text))
+    assert(tree_reserialize(f) == text, "the tree lost bytes: ${src}")
+    assert(count_err(f) == 0, "a clean literal plants no NodeKind.Err: ${src}")
+    ro lits = map_lits(f)
+    assert(lits.len() == 1, "one array literal, got ${lits.len()}: ${src}")
+    lits[0]
+}
+
+/// The tree of a REFUSED `src` in `map_around`: it round-trips, it holds
+/// exactly one array literal, and that literal carries a recovery node.
+fn map_refused(src str) -> Node {
+    ro text = map_around(src)
+    ro f = parse(lex(text))
+    assert(tree_reserialize(f) == text, "the tree lost bytes: ${src}")
+    ro lits = map_lits(f)
+    assert(lits.len() == 1, "one array literal, got ${lits.len()}: ${src}")
+    assert(count_err(lits[0]) > 0, "the refusal stands INSIDE the literal: ${src}")
+    assert(map_pairs(lits[0]) < 1, "a refused literal reads as no map: ${src}")
+    f
+}
+
+test "map literal: the pairs are direct children -- [ key : value , key : value ] -- and nothing wraps a pair" {
+    // The contract itself, on one, two and three pairs. The tag line is
+    // compared whole: a wrapper around a pair, a dropped leaf or an extra
+    // node all redden it. Three children per pair, one comma per gap.
+    for pairs in []int.of(1, 2, 3) {
+        // `[0: 10, 1: 11, ...]`, `pairs` pairs wide.
+        mut src = "["
+        mut line = "[ ["
+        for p in []int.of(0, 1, 2) {
+            if p >= pairs { continue }
+            if p > 0 {
+                src += ", "
+                line += " ,"
+            }
+            src += "${p}: ${p + 10}"
+            line += " E : E"
+        }
+        src += "]"
+        line += " ] ]"
+        ro lit = map_lit_of(src)
+        assert(map_tags(lit) == line, "${src}: ${map_tags(lit)}")
+        assert(branch_children_of(lit).len() == 2 + 3 * pairs + (pairs - 1), "${src}: child count")
+        assert(map_pairs(lit) == pairs, "${src}: the pair count")
+        assert(map_count(lit, NodeKind.ArrayLit) == 1, "${src}: no nested literal, no wrapper of the same kind")
+    }
+    // With the written type, as D108 spells the literal: still one node.
+    ro src = "fn f() -> int {\n    ro m HashMap[int, str] = [1: \"a\", 2: \"b\"]\n    m\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src, "the tree lost bytes")
+    assert(count_err(f) == 0, "a typed map literal reads clean")
+    assert(map_lits(f).len() == 1, "one literal")
+    assert(map_pairs(map_lits(f)[0]) == 2, "two pairs")
+}
+
+test "map literal: the trailing comma is a leaf before the closer and adds no pair" {
+    // D108's grammar: `{ ',' expr ':' expr } [ ',' ]`. The optional comma is
+    // written as any other comma -- a direct leaf child -- and is NOT read
+    // as the start of a fifth pair.
+    for pairs in []int.of(1, 2) {
+        // `[0: 10,]` and `[0: 10, 1: 11,]`.
+        mut src = "["
+        for p in []int.of(0, 1) {
+            if p >= pairs { continue }
+            if p > 0 { src += ", " }
+            src += "${p}: ${p + 10}"
+        }
+        src += ",]"
+        ro lit = map_lit_of(src)
+        ro ck = branch_children_of(lit)
+        assert(map_tag(ck[ck.len() - 2]) == ",", "${src}: the comma before `]`")
+        assert(map_tag(ck[ck.len() - 3]) == "E", "${src}: the comma follows a value")
+        assert(map_pairs(lit) == pairs, "${src}: the pair count")
+        assert(ck.len() == 3 + 3 * pairs + (pairs - 1), "${src}: child count with the trailing comma")
+    }
+}
+
+test "map literal: the key is an expression -- a name, a binary expression, a call, a string that is no identifier" {
+    // D108: to the left of the colon stands an EXPRESSION, not a field name.
+    // The assertions compare each slot with its node kind, and the order is read off the
+    // reserialized subtrees: key, then its value, then the next key.
+    ro lit = map_lit_of("[a: 1, a + 1: 2, f(a): 3, \"has space\": 4]")
+    ro ck = branch_children_of(lit)
+    assert(map_pairs(lit) == 4, "four pairs")
+    assert(ck[1].kind_of() == NodeKind.Name, "a name key")
+    assert(ck[5].kind_of() == NodeKind.Bin, "a computed key")
+    assert(ck[9].kind_of() == NodeKind.Call, "a call key")
+    assert(ck[13].kind_of() == NodeKind.Lit, "a string key")
+    assert(tree_reserialize(ck[1]) == "a", "the first key")
+    assert(tree_reserialize(ck[2]) == ":", "the first colon")
+    assert(tree_reserialize(ck[3]) == " 1", "the first value")
+    assert(tree_reserialize(ck[5]) == " a + 1", "the second key")
+    assert(tree_reserialize(ck[7]) == " 2", "the second value")
+    assert(tree_reserialize(ck[9]) == " f(a)", "the third key")
+    assert(tree_reserialize(ck[13]) == " \"has space\"", "the fourth key")
+    // No Name node of a KEY is lifted out of the literal as a field label:
+    // the whole subtree is inside the literal's own children.
+    assert(map_count(lit, NodeKind.RecordCtor) == 0, "a map literal is no record constructor")
+}
+
+test "map literal: the value is an expression too -- a call, a computation, a nested array" {
+    ro f = parse(lex(map_around("[1: f(2), 3: 1 + 1, 5: [6]]")))
+    ro lits = map_lits(f)
+    assert(lits.len() == 2, "the literal and the array inside its value")
+    ro ck = branch_children_of(lits[0])
+    assert(ck[3].kind_of() == NodeKind.Call, "a call value")
+    assert(ck[7].kind_of() == NodeKind.Bin, "a computed value")
+    assert(ck[11].kind_of() == NodeKind.ArrayLit, "an array value")
+    assert(tree_reserialize(ck[11]) == " [6]", "the nested array keeps its brackets")
+    assert(map_pairs(ck[11]) == 0 - 1, "the inner array is no map")
+}
+
+test "map literal: nesting -- a map in a key's place and in a value's place keeps both shapes" {
+    // D108: the first colon OUTSIDE the nested `()`/`[]`/`{}` separates the
+    // pair. The inner literal is its own ArrayLit with its own pairs, in
+    // document order; the outer one counts it as one expression.
+    ro key_side = map_lit_of_n("[[1: 2]: 3]", 2)
+    assert(map_pairs(map_lits(key_side)[0]) == 1, "the outer literal")
+    assert(map_pairs(map_lits(key_side)[1]) == 1, "the map that is the key")
+    assert(tree_reserialize(branch_children_of(map_lits(key_side)[0])[1]) == "[1: 2]", "the key is the inner map")
+
+    ro val_side = map_lit_of_n("[1: [2: 3]]", 2)
+    assert(map_pairs(map_lits(val_side)[0]) == 1, "the outer literal")
+    assert(map_pairs(map_lits(val_side)[1]) == 1, "the map that is the value")
+    assert(tree_reserialize(branch_children_of(map_lits(val_side)[0])[3]) == " [2: 3]", "the value is the inner map")
+
+    ro deep = map_lit_of_n("[1: [2: [3: 4]]]", 3)
+    for lit in map_lits(deep) {
+        assert(map_pairs(lit) == 1, "each of the three literals holds one pair")
+    }
+
+    // A colon INSIDE a nested form is not the pair separator: `f(x: 2)` is
+    // a named argument of a call that is an ARRAY element.
+    ro named = map_lit_of_n("[f(x: 2), 3]", 1)
+    ro nl = map_lits(named)[0]
+    assert(map_pairs(nl) == 0 - 1, "the literal stays an array")
+    assert(map_tags(nl) == "[ [ E , E ] ]", "two elements, no colon at the top: ${map_tags(nl)}")
+    assert(map_count(nl, NodeKind.NamedArg) == 1, "the colon belongs to the named argument")
+
+    // An array inside a map is a value; a map inside an array is an element.
+    ro arr_in = map_lit_of_n("[1: [2, 3]]", 2)
+    assert(map_pairs(map_lits(arr_in)[1]) == 0 - 1, "the inner array is no map")
+    ro map_in = map_lit_of_n("[[1: 2], 3]", 2)
+    assert(map_pairs(map_lits(map_in)[0]) == 0 - 1, "the outer array is no map")
+    assert(map_pairs(map_lits(map_in)[1]) == 1, "the inner map keeps its pairs")
+}
+
+/// The tree of `src` in `map_around`, required to round-trip, to hold no
+/// recovery node and to hold exactly `lits` array literals.
+fn map_lit_of_n(src str, lits int) -> Node {
+    ro text = map_around(src)
+    ro f = parse(lex(text))
+    assert(tree_reserialize(f) == text, "the tree lost bytes: ${src}")
+    assert(count_err(f) == 0, "a clean literal plants no NodeKind.Err: ${src}")
+    assert(map_lits(f).len() == lits, "array literal count, got ${map_lits(f).len()}: ${src}")
+    f
+}
+
+test "map literal: a pair may stand on its own line, and newlines do not end the literal" {
+    // D49 makes a newline the statement separator; a `[` that is still open
+    // is not a statement end. The colons and commas stand where written.
+    ro src = "fn f() -> int {\n    ro m = [\n        1: \"a\",\n        2: \"b\",\n    ]\n    m\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src, "the tree lost bytes")
+    assert(count_err(f) == 0, "a multi-line map literal reads clean")
+    assert(map_lits(f).len() == 1, "one literal")
+    ro ck = branch_children_of(map_lits(f)[0])
+    assert(map_pairs(map_lits(f)[0]) == 2, "two pairs across lines")
+    // The line after the closer is the body's own expression: the literal
+    // ends at `]` and the binding `m` after it is a name, not a receiver.
+    assert(tree_reserialize(map_lits(f)[0]) == " [\n        1: \"a\",\n        2: \"b\",\n    ]",
+           "the literal is exactly the bracketed run")
+}
+
+test "map literal: the controls stay arrays -- a plain array, a spread, an empty literal" {
+    // A comma or `]` after the first expression says ARRAY (D27/D38), and the
+    // empty `[]` stays what it was: brackets only, one leaf, its type read
+    // from the context at check time.
+    // The plain arrays, one, two and three elements wide: `[0, 1, ...]`.
+    for n in []int.of(1, 2, 3) {
+        mut src = "["
+        mut line = "[ ["
+        for p in []int.of(0, 1, 2) {
+            if p >= n { continue }
+            if p > 0 {
+                src += ", "
+                line += " ,"
+            }
+            src += "${p}"
+            line += " E"
+        }
+        src += "]"
+        line += " ] ]"
+        ro lit = map_lit_of(src)
+        assert(map_tags(lit) == line, "${src}: ${map_tags(lit)}")
+        assert(map_pairs(lit) == 0 - 1, "${src} is no map")
+        assert(map_count(lit, NodeKind.ArraySpread) == 0, "${src}: no spread")
+    }
+    // The spread forms: first and last.
+    for src in []str.of("[...xs, 3]", "[3, ...xs]", "[...xs]") {
+        ro lit = map_lit_of(src)
+        assert(map_pairs(lit) == 0 - 1, "${src} is no map")
+        assert(map_count(lit, NodeKind.ArraySpread) == 1, "${src}: one spread")
+        assert(map_count(lit, NodeKind.Name) == 1, "${src}: the spread's own expression")
+    }
+    ro e = map_lit_of("[]")
+    ro ek = branch_children_of(e)
+    assert(ek.len() == 1, "the empty literal is brackets only")
+    assert(map_tag(ek[0]) == "[]", "the one-token `[]`")
+    assert(map_pairs(e) == 0 - 1, "the empty literal is decided by check, not by the parser")
+}
+
+test "map literal: spreads may precede or follow a pair" {
+    for src in []str.of("[...xs, 1: 2]", "[1: 2, ...xs]", "[1: 2, ...xs, 3: 4]") {
+        ro lit = map_lit_of(src)
+        assert(map_count(lit, NodeKind.ArraySpread) == 1, src)
+        assert(map_count(lit, NodeKind.Err) == 0, src)
+    }
+}
+
+test "map literal: mixing pairs and bare elements is refused in BOTH orders" {
+    // `[k: v, e]` -- a bare element after a pair -- and `[e, k: v]` -- a pair
+    // after a bare element. The grammar has a map-body and an array-body; a
+    // literal is one of them. Both orders plant an Err INSIDE the literal
+    // and keep every byte; neither reads as a map.
+    for src in []str.of(
+        "[1: 2, 3]",
+        "[1: 2, 3, 4]",
+        "[3, 1: 2]",
+        "[3, 4, 1: 2]",
+        "[...xs: 1]",
+    ) {
+        map_refused(src)
+    }
+}
+
+test "map literal: a missing value, a missing key and a missing comma are refused" {
+    // `[1: ]` has a colon with nothing after it; `[: 2]` has nothing before
+    // it; `[1: 2 3: 4]` and `[1: 2 3]` run two expressions into each other
+    // with no comma between. Each plants an Err inside the literal, keeps
+    // every byte and ends -- no hang on the zero-width recovery.
+    for src in []str.of("[1: ]", "[: 2]", "[1: 2 3: 4]", "[1: 2 3]", "[1: 2, 3: ]") {
+        map_refused(src)
+    }
+}
+
+test "map literal: input ending inside the literal is refused, not accepted in silence" {
+    // The registry #809 class: a required token that is not there. The file
+    // ends after `[`, after the key, after the colon, after the value and
+    // after a comma; the closer is required, so each tree holds an Err
+    // inside the literal, and each keeps the bytes it was given. The
+    // function's own closer is missing too -- the same door, its own Err.
+    for tail in []str.of("[", "[1", "[1:", "[1: 2", "[1: 2,") {
+        ro src = "fn f() -> int {\n    ro v = ${tail}"
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src, "the tree lost bytes: ${tail}")
+        ro lits = map_lits(f)
+        assert(lits.len() == 1, "one literal, cut short: ${tail}")
+        assert(count_err(lits[0]) > 0, "the missing closer is an Err INSIDE the literal: ${tail}")
+        assert(map_pairs(lits[0]) < 1, "${tail} reads as no map")
+    }
+}

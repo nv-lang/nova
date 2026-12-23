@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module map_lit.pos_1
+
+import std.collections.hash_map.{HashMap}
+
+// D108. The effect trace is key, value, key, value. The later value wins.
+fn key(n int) Io -> str {
+    println(n)
+    "x"
+}
+
+fn item(n int) Io -> int {
+    println(n)
+    n
+}
+
+fn main() Io {
+    ro m = [key(1): item(2), key(3): item(4)]
+    println(m.len())
+    println(m.get("x") ?? 0)
+    ro empty HashMap[str, int] = []
+    println(empty.len())
+    ro other HashMap[str, int] = ["x": 17, "y": 29,]
+    println(other.get("y") ?? 0)
+}

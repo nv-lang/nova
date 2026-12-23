@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/parse/map_lit.nv -- the MAP-LITERAL BODY reader, D108 `[k: v, ...]`.
+//
+// Donor: none -- the form is the language's own (D108), not taken from
+//        another compiler or specification.
+// Role: layer 2, read array and map elements without dropping separators.
+// Used by: parse/expr.nv (@atom).
+// Guarded by: acceptance via map_lit_test.nv and nova test novac/src/parse.
+
+module novac.parse
+
+import ../lex.{TokenKind}
+import ../tree.{Node, NodeKind}
+
+/// D108. Spreads alone do not decide whether the body contains pairs.
+fn Cursor mut @bracket_literal() -> Node {
+    mut kids = []Node.of(@take())
+    mut pairs = false
+    mut plain = false
+    while !@at_eof() && @peek() != TokenKind.RBracket {
+        ro before = @i
+        if @peek() == TokenKind.Ellipsis {
+            mut sk = []Node.of(@take())
+            sk.push(@expr())
+            kids.push(@node(NodeKind.ArraySpread, sk))
+        } else {
+            kids.push(@expr())
+            if !plain && @peek() == TokenKind.Colon {
+                pairs = true
+            } else {
+                // A plain element excludes later pairs.
+            }
+            if pairs {
+                @push_expected(kids, TokenKind.Colon)
+                kids.push(@expr())
+            } else {
+                plain = true
+            }
+        }
+        if @i == before || @peek() != TokenKind.Comma { break }
+        kids.push(@take())
+    }
+    @push_expected(kids, TokenKind.RBracket)
+    return @node(NodeKind.ArrayLit, kids)
+}

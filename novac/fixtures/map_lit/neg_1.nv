@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module map_lit.neg_1
+
+// NOVAC_EXPECT cannot pass `str` as argument `map value` of type `int`
+import std.collections.hash_map.{HashMap}
+
+fn main() Io {
+    ro m HashMap[str, int] = ["first": 1, "second": "wrong"]
+    println(m.len())
+}

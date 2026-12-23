@@ -22,7 +22,8 @@ import ../sem.{ParamDef, FnRow, raw_row, decl_fn_row, decl_name_at, param_name_a
 import ../sem.{carrier_of, CNames}
 import ../sem.{CheckOut, branch_children, leaf_text, leaf_kind, is_expr_kind, expr_leaf_name, call_callee_text, c_type}
 import ../sem.{interp_slices, ctor_field_name}
-import ../sem.{arg_expr_of}
+import ../sem.{arg_expr_of, decl_of_ty, c_instance_ctor, c_method_symbol}
+import ../builtins.{MAP_HEAD}
 import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
@@ -64,6 +65,7 @@ fn array_literal_items(e Node) -> Option[[]Node] {
 /// did, from the tree otherwise -- and ONLY inside the constructor's argument
 /// list, so it runs exactly once.
 fn Emitter mut @emit_array_lit(elems []Node, vtype TyId) -> str {
+    if decl_of_ty(@ctx, vtype).name == MAP_HEAD { return @emit_pairs(elems, vtype) }
     ro tmp = "_novac_tmp_t${@fresh_uniq()}"
     // CAPACITY IS EXACT (owner, 2026-08-27): the literal knows its element
     // count, so the constructor gets it and no push reallocates. The oracle
@@ -338,3 +340,23 @@ fn Emitter mut @emit_record_ctor(init Node, vtype TyId, positional bool) -> str 
 }
 
 
+
+/// D108: materialize each key before its value. C argument evaluation
+/// order is unspecified, so only pass temporaries to the insertion call.
+fn Emitter mut @emit_pairs(elems []Node, t TyId) -> str {
+    ro tmp = "_novac_tmp_t${@fresh_uniq()}"
+    ro ctor = c_instance_ctor(@ctx, t)
+    ro put = c_method_symbol(@ctx, t, "insert")
+    @body.append("    ${c_type(@ctx, t)} ${tmp} = ${ctor}(${elems.len() / 2});\n")
+    for i in 0..elems.len() {
+        ro e = elems[i]
+        @hoist_array_lits(e)
+        ro col = @ctx.tys.arg(t, i % 2)
+        @body.append("    ${c_type(@ctx, col)} ${tmp}_${i} = ")
+        @emit_expr(e)
+        @body.append(";\n")
+        if i % 2 == 0 { continue }
+        @body.append("    (void)${put}(${tmp}, ${tmp}_${i - 1}, ${tmp}_${i});\n")
+    }
+    tmp
+}

@@ -407,6 +407,8 @@ InterpStr =
 ArrayLit =
   ( '[]' ('ident' '.' 'ident' ('(' Arg* ')')?)?
   | '[' (Expr | ArraySpread)* ']'
+  // The first non-spread element determines the literal kind (D108).
+  | '[' (ArraySpread ',')* Expr ':' Expr (',' (Expr ':' Expr | ArraySpread))* ','? ']'
   )
 
 ArraySpread =

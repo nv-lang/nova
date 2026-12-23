@@ -842,23 +842,7 @@ fn Cursor mut @atom() -> Node {
         return @node(NodeKind.ArrayLit, kids)
     }
     if @peek() == TokenKind.LBracket {
-        // Array literal `[e, ...spread, e]` — comma-separated; a spread
-        // element is ArraySpread [Ellipsis, expr].
-        mut kids = []Node.of(@take())
-        while !@at_eof() && @peek() != TokenKind.RBracket {
-            ro before = @i
-            if @peek() == TokenKind.Ellipsis {
-                mut sk = []Node.of(@take())
-                sk.push(@expr())
-                kids.push(@node(NodeKind.ArraySpread, sk))
-            } else {
-                kids.push(@expr())
-            }
-            @push_if(kids, TokenKind.Comma)
-            if @i == before { break }
-        }
-        @push_expected(kids, TokenKind.RBracket)
-        return @node(NodeKind.ArrayLit, kids)
+        return @bracket_literal()
     }
     if @peek() == TokenKind.LBrace && !@no_ctor {
         // D55: a field label, spread or punned name introduces a constructor.

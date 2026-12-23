@@ -19,7 +19,7 @@
 module novac.check
 
 import ../builtins.{TypeKind, SERIALIZE_PROTO, SERIALIZE_METHOD, SLICE_HEAD, BYTE_TYPE}
-import ../builtins.{is_serde_seq_head, is_serde_map_head, serde_scalar_wire, serde_scalar_widen, is_serde_nested_scalar}
+import ../builtins.{is_serde_seq_head, MAP_HEAD, serde_scalar_wire, serde_scalar_widen, is_serde_nested_scalar}
 import ../types.{TyId, is_ty, no_ty}
 import ../diag.{ice}
 import ../sem.{Ctx, TypeDef, VariantDef, decl_of_ty, field_range_of, variant_range_of, gate_names}
@@ -257,7 +257,7 @@ fn serde_app_ok(ctx Ctx, index FnIndex, t TyId, top bool) -> bool {
     if top && is_byte_seq(ctx, t) { return true }
     ro head = decl_of_ty(ctx, t).name
     if is_serde_seq_head(head) { return all_args_ok(ctx, index, t) }
-    if is_serde_map_head(head) {
+    if head == MAP_HEAD || head == "Map" {
         return ctx.tys.arg_count(t) == 2 && ctx.tys.arg(t, 0) == ctx.prims.str_id &&
             serde_field_ok(ctx, index, ctx.tys.arg(t, 1), false)
     }

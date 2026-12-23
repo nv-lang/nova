@@ -546,9 +546,8 @@ export const SERIALIZE_METHOD = "serialize"
 export fn is_serde_seq_head(name str) -> bool =>
     name == OPTION_SUM || name == SLICE_HEAD || name == "Set" || name == "HashSet"
 
-/// A map std's serde writes as an object (D342; its key must be `str`, Q16).
-#realtime nogc
-export fn is_serde_map_head(name str) -> bool => name == "HashMap" || name == "Map"
+/// Default dictionary head for pair literals (D108) and serialization (D342).
+export const MAP_HEAD = "HashMap"
 
 /// The `Serializer` call a scalar FIELD is written by (D341/D342: a primitive
 /// receiver dispatches no `@serialize`, so the synthesis writes the wire call
