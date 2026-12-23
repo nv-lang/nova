@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// D523 §2: the function's parameters must be compatible with the single
+// operation. `Fail.fail(e E)` passes one value; the handler function takes
+// none.
+//
+// EXPECT_COMPILE_ERROR E_HANDLER_VALUE_SIG
+
+module neg.d523_handler_value_sig_arity_neg
+
+fn main() Io -> () {
+    ro h = fn() -> never { panic("no payload to take") }
+    // nova:expect E_HANDLER_VALUE_SIG -- the handler function takes 0 parameter(s); the operation Fail.fail passes 1 (D523 §2)
+    with Fail[int] = h {
+        throw 3
+    }
+}
