@@ -177,3 +177,23 @@ test "D446: a #guarded_by field of a handed record is refused, its plain neighbo
         assert(d[0].message.contains(codes[i]), "${heads[i]}${messages(d)}")
     }
 }
+
+test "D446: a lock field resolves only on the owner of the guarded field" {
+    mut decls = guard_decls()
+    decls.push("module std.locks\nimport std.runtime.sync.{Mutex}\n\
+export type Foreign { ro other Mutex }\n\
+export type Boxed {\n\
+    ro first Mutex\n\
+    #guarded_by(first) mut value_a int\n\
+    #guarded_by(other) mut value_b int\n\
+}\n")
+    ro pre = "module client\nimport std.locks.{Boxed, Foreign}\nfn get(b Boxed, f Foreign) -> int => b."
+    ro end = "\nfn main() {\n println(1)\n}"
+    ro names = []str.of("value_a", "value_b")
+    ro why = []str.of("lock field `first` on this receiver", "no field `other` on this receiver")
+    for i in 0..names.len() {
+        ro d = compile_with("${pre}${names[i]}${end}", parse_decls(decls), interop_surface())
+        assert(d.len() == 1, messages(d))
+        assert(d[0].message.contains(why[i]), messages(d))
+    }
+}

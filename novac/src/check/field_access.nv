@@ -10,7 +10,7 @@ import ../builtins.{TypeKind, RECV_BINDING, PRIV_MARKER}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, is_ty}
-import ../sem.{raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of, raw_frow, no_frow, is_frow}
+import ../sem.{FieldDef, raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of, raw_frow, no_frow, is_frow}
 
 /// A malformed qualifier can contain a recovery node.
 fn priv_token(c Node, k TokenKind) -> bool =>
@@ -48,7 +48,7 @@ fn Checker @field_denial(owner TyId, name str, action str) -> str {
     ro row = @fres.field_row_of(@ctx.fields, @field_owner(owner), name)
     if !is_frow(row) { return "" }
     ro f = @ctx.fields.rows[raw_frow(row)]
-    if f.guard && action != "E_PRIV_FIELD_INIT" { return guard_denial(name, action) }
+    if f.guard && action != "E_PRIV_FIELD_INIT" { return @guard_denial(f, action) }
     if !f.private { return "" }
     ro home = f.private_to
     if home == RECV_BINDING {
@@ -74,8 +74,15 @@ fn Checker @field_denial(owner TyId, name str, action str) -> str {
 /// answer does not depend on the module, the receiver or `handed`: a body of
 /// the handed std is refused the same way as this file's own. The boundary
 /// stops at construction from fresh values (`E_PRIV_FIELD_INIT`).
-fn guard_denial(name str, action str) -> str =>
-    "field `${name}` needs a proven guard (#guarded_by, D446), not checked here yet (${action})"
+fn Checker @guard_denial(f FieldDef, action str) -> str {
+    ro why = "field `${f.name}` needs a proven guard (#guarded_by, D446), not checked here yet (${action})"
+    if f.guard_name == "" { return why }
+    // Resolve against the declaration, including when access is through a
+    // generic instance. Finding a field is not evidence that a lock is held.
+    ro lock = @fres.field_row_of(@ctx.fields, f.owner_id, f.guard_name)
+    if !is_frow(lock) { return "${why}: no field `${f.guard_name}` on this receiver" }
+    "${why}: lock field `${f.guard_name}` on this receiver"
+}
 
 /// Copying unnamed fields through a spread still requires access (D221).
 fn Checker @spread_denial(owner TyId) -> Option[str] {
@@ -85,7 +92,7 @@ fn Checker @spread_denial(owner TyId) -> Option[str] {
     for i in 0..span.1 {
         ro f = @ctx.fields.rows[raw_frow(span.0) + i]
         // A guarded field is copied by the spread like any other (D446, M39).
-        if f.guard { return Some(guard_denial(f.name, "E_PRIV_FIELD_INIT_SPREAD")) }
+        if f.guard { return Some(@guard_denial(f, "E_PRIV_FIELD_INIT_SPREAD")) }
         if !f.private { continue }
         ro denial = @field_denial(owner, f.name, "E_PRIV_FIELD_INIT_SPREAD")
         if denial != "" { return Some(denial) }
