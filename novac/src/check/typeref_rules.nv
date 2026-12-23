@@ -423,6 +423,9 @@ const COMPOSITE_REPR_MSG = "outside the subset: a newtype or an alias over a com
 /// protocol answer "not one name" for their bodies and are not asked.
 fn Checker mut @report_if_composite_repr(kids []Node) -> () {
     if has_err_child(kids) || kids.len() < 2 || repr_is_one_name(kids) { return }
+    // A unit declaration ends after its name and optional type parameters (D76).
+    // Only a written representation can be composite.
+    if kids.len() == 2 || (kids.len() == 3 && kids[2].kind_of() == NodeKind.Generics) { return }
     // `type CDbHandle *()` and `type Hnd(*())` are newtypes novac reads (D214).
     if is_ptr_repr_tail(kids) { return }
     for c in kids {

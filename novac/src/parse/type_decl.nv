@@ -316,7 +316,9 @@ fn Cursor mut @type_decl() -> Node {
             @push_if(kids, TokenKind.Comma)
         }
         @push_expected(kids, TokenKind.RParen)
-    } else if @peek() != TokenKind.Eof && !DECL_STARTS.contains(@peek()) {
+    } else if (@peek() == TokenKind.KwFn && @peek(skip: 1) == TokenKind.LParen) ||
+            (@peek() != TokenKind.Eof && !DECL_STARTS.contains(@peek())) {
+        // D52: fn(...) is a representation. A named fn starts the next declaration.
         // A NEWTYPE or an ALIAS: `type Row int`, `type Row alias int`. The tail
         // is a TYPE REFERENCE, and one branch reads both -- the `alias` word is
         // kept as a leaf and `sem` tells the two apart (a newtype is a distinct

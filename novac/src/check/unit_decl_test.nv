@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D52 and D76, declaration boundaries.
+// Role: check (layer 7), distinguish a unit namespace from a written representation.
+// Used by: scripts/guards/check-novac-module-tests.sh.
+// Guarded by: check-novac-module-tests.sh.
+
+module novac.check
+
+test "a unit declaration leaves a named function intact" {
+    ro src = "module m\ntype Empty\nfn next(i int) -> int => i\n"
+    assert(diagnose(src) == 0, diagnose_first_msg(src))
+}
+
+test "a function representation belongs to its newtype" {
+    ro src = "module m\ntype Callback fn(int) -> int\nfn next(i int) -> int => i\n"
+    assert(diagnose(src) == 1, diagnose_first_msg(src))
+    assert(diagnose_first_msg(src) == COMPOSITE_REPR_MSG, diagnose_first_msg(src))
+}
