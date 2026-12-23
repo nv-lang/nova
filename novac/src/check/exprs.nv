@@ -985,7 +985,7 @@ fn Checker mut @judge_projection(e Node, owner TyId, t Token, writing bool) -> (
         return
     }
     if @ctx.fields.rows[raw_frow(row)].guard {
-        @note_guard_use(e.id_of(), row, t, writing)
+        @note_guard_use(e, row, t, writing)
     } else {
         ro action = if writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
         ro denial = @field_denial(owner, t.text, action)

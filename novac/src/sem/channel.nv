@@ -295,6 +295,8 @@ export type CheckOut {
     cleanup_at []int /// NodeId of an exit site -- a `return`, `break` or `continue`, or the block whose end it is -> its first row of `cleanups`, -1 = none. One writer: check.
     embed_at []int /// NodeId of an `embed("path")` call (D412) -> its row in `Ctx.embeds` times two, plus one when a `mut`/`consume` binding takes it (a COPY into the heap, D412 "materialisation"); -1 = none. One writer: check (check/embed_call.nv).
     gone_at []int /// NodeId of a MOVE of an affine binding -- the use that consumes it -> the raw NodeId of that binding, whose drop flag the move sets (D432 s5), -1 = none. One writer: check (`@flow_take`).
+    guard_receiver_locks []FieldRow /// D446: the immutable lock field of a refused direct receiver `@field` use, parallel to `guard_receiver_diags`. Found rows only, no sentinel. One writer: check.
+    guard_receiver_diags []int /// D446: index from zero into the diagnostic of its parallel lock row's use. A record, not a proof: neither of a type nor of a live guard.
     wanted []CalleeRef /// instances the LANGUAGE calls with no call written -- a vector literal's `new` and `push`, `xs[i]`'s `index`, a `for`'s `len` and `index` over a vector whose instance novac makes itself (274.11 E.10 step 4c-2). A flat list, not by node: no node holds a call for them, and mono reads them all. One writer: check.
 }
 
@@ -361,6 +363,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                binding_site_index, binding_sites: []BindingSite.new(),
                binding_next: []int.new(),
                embed_at,
+               guard_receiver_locks: []FieldRow.new(), guard_receiver_diags: []int.new(),
                wanted: []CalleeRef.new(),
                vec_ops: NameTable.new(NamespaceId.NsCallables) }
 }

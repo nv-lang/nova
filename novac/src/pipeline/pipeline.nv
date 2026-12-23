@@ -720,6 +720,9 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
     decls []Node, file_out CheckOut) -> ([]Diagnostic, []Instantiation) {
     mut diags = []Diagnostic.new()
     mut insts = []Instantiation.new()
+    // D446: each instance's lock-field requirements, noted where its diagnostics
+    // are appended and bound to concrete calls once the walk is over (guard_calls.nv).
+    mut needs = []GuardNeed.new()
     // Node ids are handed out per FILE and the root takes the last one, so the
     // root's id plus one IS the file's node capacity -- what an instance
     // channel must be sized to, because a declaration's nodes sit anywhere in
@@ -739,6 +742,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                 Some(decl) => {
                     ro (idiags, ichan, ityped) = check_instance(decl, src, ctx, it.row, reach.subst_of(it), cap,
                                                         tree, module_dotted(tree))
+                    note_guard_needs(ichan, needs, diags.len(), insts.len())
                     diags.append(idiags)
                     // What THIS instance calls is known under ITS substitution
                     // only (registry 1522): `xs.is_empty()` in `empty[T]` is
@@ -787,6 +791,7 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     // oracle does (`geo.nv:5:9`). Until #1521 it was printed
                     // against the compiled file at 0..0, the body's file only in
                     // the message.
+                    note_guard_needs(ichan, needs, diags.len(), insts.len())
                     for d in idiags {
                         diags.push(Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi, file: hname,
                                                 message: "in the instance of `${ctx.fns.rows[raw_row(it.row)].name}`: ${d.message}" })
@@ -811,6 +816,9 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
         }
         done = upto
     }
+    // D446: the requirements against the calls of the specializations that raised
+    // them. Nothing is allowed by this; the refusals keep their verdicts.
+    bind_guard_calls(tree, ctx, file_out, insts, needs, diags)
     (diags, insts)
 }
 

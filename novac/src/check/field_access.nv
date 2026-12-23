@@ -10,7 +10,8 @@ import ../builtins.{TypeKind, RECV_BINDING, PRIV_MARKER}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, is_ty}
-import ../sem.{FieldDef, raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of, raw_frow, no_frow, is_frow}
+import ../sem.{FieldDef, FieldRow, raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of}
+import ../sem.{raw_frow, no_frow, is_frow}
 
 /// A malformed qualifier can contain a recovery node.
 fn priv_token(c Node, k TokenKind) -> bool =>
@@ -69,6 +70,15 @@ fn Checker @field_denial(owner TyId, name str, action str) -> str {
     "unknown field in this module: `${name}` is module-private (D281, E_FIELD_MODULE_PRIVATE)"
 }
 
+/// The ONE resolution of a guarded field's lock name: the `#guarded_by` name
+/// resolved against the DECLARING owner, including when the access goes through
+/// a generic instance; `no_frow()` when the name is empty or names no field.
+/// The ONE lookup every reader shares. A found row proves no live guard.
+fn Checker @guard_lock_row(f FieldDef) -> FieldRow {
+    if f.guard_name == "" { return no_frow() }
+    @fres.field_row_of(@ctx.fields, f.owner_id, f.guard_name)
+}
+
 /// D446 (M39): a field declared under `#guarded_by` is reachable only with a
 /// proof that its lock is held, and this compiler proves none yet. So the
 /// answer does not depend on the module, the receiver or `handed`: a body of
@@ -79,7 +89,7 @@ fn Checker @guard_denial(f FieldDef, action str) -> str {
     if f.guard_name == "" { return why }
     // Resolve against the declaration, including when access is through a
     // generic instance. Finding a field is not evidence that a lock is held.
-    ro lock = @fres.field_row_of(@ctx.fields, f.owner_id, f.guard_name)
+    ro lock = @guard_lock_row(f)
     if !is_frow(lock) { return "${why}: no field `${f.guard_name}` on this receiver" }
     // D446 part 1: the lock must be an immutable field of the same receiver. An
     // ordinary (`mut`) field can be replaced, so its identity is not stable and

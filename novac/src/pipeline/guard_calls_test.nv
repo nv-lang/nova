@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: D446 part 1 at the CALL (L104) -- a guarded read that sits behind a
+//   direct `@field` of a concrete handed method is reported once per
+//   SPECIALIZATION of that method, and its refusal carries the suffix
+//   ` [D446 direct calls: N, bound receivers: M]`: N direct calls of THIS
+//   specialization, M call points whose receiver is a name (a count of
+//   points, not of distinct names). The suffix belongs to the method's own
+//   receiver only: a guarded field read off ANOTHER object carries none.
+// Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+// Guarded by: check-novac-module-tests, check-novac-file-size.py.
+//
+// The integer `mu` is a placeholder for the lock's identity, never proof of a
+// lock -- the form of handed_fields_test.nv, the last D446 test there.
+
+module novac.pipeline
+
+/// A handed module: a generic record with one guarded field, its maker, a
+/// method reading that field off ITS OWN receiver, a method reading it off
+/// ANOTHER object, and a free generic function doing the same.
+fn calls_decls() -> []str {
+    mut decls = std_decls()
+    decls.push("module std.boxm\n\
+export type Held[T] {\n\
+ ro mu int\n\
+ #guarded_by(mu) mut amount T\n\
+}\n\
+export fn Held[T] @held_take() -> T => @amount\n\
+export fn Held[T] @held_of_other(other Held[T]) -> T => other.amount\n\
+export fn Held[T].held_new(item T) -> Held[T] => { mu: 1, amount: item }\n\
+export fn held_free[T](b Held[T]) -> T => b.amount\n")
+    decls
+}
+
+test "D446: a guarded read behind a direct @field is counted per specialization, at its own call points" {
+    // Three calls of ONE generic method, two SPECIALIZATIONS: `held_take` for
+    // `Held[int]` is called twice on a local name, for `Held[bool]` once. The
+    // two refusals are one per specialization, and each carries the counts of
+    // ITS OWN calls -- the integer's 2, 2 and the bool's 1, 1.
+    ro src = "module client\nimport std.boxm.{Held}\nfn main() {\n\
+    ro left = Held[int].held_new(7)\n\
+    ro right = Held[int].held_new(9)\n\
+    ro flag = Held[bool].held_new(true)\n\
+    left.held_take()\n\
+    left.held_take()\n\
+    flag.held_take()\n\
+    println(1)\n}"
+    ro d = compile_with(src, parse_decls(calls_decls()), described_surface(calls_decls()))
+    // Exactly two refusals -- one per specialization, not one per call.
+    assert(d.len() == 2, messages(d))
+    // Order-independent: each refusal is one of the two wanted rows, and both
+    // rows are present. A refusal is claimed by the first row that fits it.
+    mut two = false
+    mut one = false
+    for g in d {
+        assert(g.message.contains("in the instance of `held_take`"), messages(d))
+        assert(g.message.contains("E_PRIV_FIELD_READ"), messages(d))
+        assert(g.message.contains("needs a proven guard (#guarded_by, D446)"), messages(d))
+        if g.message.contains("[D446 direct calls: 2, bound receivers: 2]") {
+            assert(!two, "the 2, 2 row is reported twice: ${messages(d)}")
+            two = true
+        } else {
+            if g.message.contains("[D446 direct calls: 1, bound receivers: 1]") {
+                assert(!one, "the 1, 1 row is reported twice: ${messages(d)}")
+                one = true
+            } else {
+                assert(false, "a refusal of `held_take` without its call counts: ${messages(d)}")
+            }
+        }
+    }
+    assert(two && one, messages(d))
+    // One suffix per refusal: the counts of one specialization do not leak
+    // into the other's.
+    for g in d {
+        ro first = g.message.find("[D446 direct calls") ?? -1
+        ro last = g.message.rfind("[D446 direct calls") ?? -1
+        assert(first == last, messages(d))
+    }
+}
+
+test "D446: a guarded field read off ANOTHER object carries no call-count suffix" {
+    // `held_of_other` reads `other.amount` -- not the receiver's own field
+    // behind a direct `@field`. Its refusal stays the plain D446 one.
+    ro src = "module client\nimport std.boxm.{Held}\nfn main() {\n\
+    ro left = Held[int].held_new(7)\n\
+    ro right = Held[int].held_new(9)\n\
+    left.held_of_other(right)\n\
+    println(1)\n}"
+    ro d = compile_with(src, parse_decls(calls_decls()), described_surface(calls_decls()))
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("E_PRIV_FIELD_READ"), messages(d))
+    assert(d[0].message.contains("needs a proven guard (#guarded_by, D446)"), messages(d))
+    assert(!d[0].message.contains("D446 direct calls"), messages(d))
+}
+
+test "D446: a guarded field read in a free generic function carries no call-count suffix" {
+    // `held_free` is not a method: its `b` is a parameter, an object of the
+    // caller's, and the read of `b.amount` is nobody's direct `@field`.
+    ro src = "module client\nimport std.boxm.{Held, held_free}\nfn main() {\n\
+    ro left = Held[int].held_new(7)\n\
+    held_free(left)\n\
+    println(1)\n}"
+    ro d = compile_with(src, parse_decls(calls_decls()), described_surface(calls_decls()))
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("E_PRIV_FIELD_READ"), messages(d))
+    assert(d[0].message.contains("needs a proven guard (#guarded_by, D446)"), messages(d))
+    assert(!d[0].message.contains("D446 direct calls"), messages(d))
+}

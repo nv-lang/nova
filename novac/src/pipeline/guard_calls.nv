@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc `Instance` (`rustc_middle::ty::Instance`: a specialization is its def plus its
+// substitution, compared term by term and never by a spelling); NOT taken: rustc's call graph
+// and query caches -- this is one walk per requirement group, on demand.
+// Role: pipeline glue AFTER the instance walk (D446) -- bind each lock-field requirement to the
+// direct calls of the specialization that raised it. Nothing is proved and nothing is allowed
+// here: a matching call is a location, not evidence of a held guard.
+// Used by: pipeline.instances_of -- both branches note the requirements, the end binds them.
+// Guarded by: check-novac-no-alloc-in-lookup.py (the match is a door), check-novac-match-exhaustive.py
+// (the callee sum is matched arm by arm), the pipeline module tests for D446.
+module novac.pipeline
+
+import ../tree.{Node, NodeId, NodeKind, is_node}
+import ../sem.{Ctx, CheckOut, FieldRow, branch_children}
+import ../emit_c.{Instantiation}
+import ../diag.{Diagnostic, ice}
+
+/// One lock-field requirement (D446), raised while typing one instantiation: a direct
+/// projection of a guarded field whose lock has an immutable binding and no live guard.
+/// The requirement is the LOCK's row; the diagnostic is the projection's refusal.
+type GuardNeed value {
+    diag int /// ABSOLUTE index of the refusal among the instance diagnostics
+    inst int /// index in the instantiations of the body the projection stands in
+    lock FieldRow /// the lock field the refused projection requires
+}
+
+/// One concrete point where a specialization is called directly.
+type GuardCall value {
+    caller int /// the calling instantiation's index; -1 = the compiled file
+    call NodeId /// the MethodCall node, in the caller's tree
+    binding int /// the receiver's binding_read for a simple Name; -1 for any other receiver
+    lock FieldRow /// the lock field of the requirement this point is bound to
+}
+
+/// Note every lock-field requirement of a typed instance: the lock's row, the diagnostic
+/// it belongs to (its index in the instance's own diagnostics plus the offset those
+/// diagnostics are about to be appended at) and the index the instance is about to take.
+fn note_guard_needs(chan CheckOut, mut needs []GuardNeed, diag_base int, inst int) -> () {
+    for i in 0..chan.guard_receiver_locks.len() {
+        needs.push(GuardNeed { diag: diag_base + chan.guard_receiver_diags[i], inst,
+                               lock: chan.guard_receiver_locks[i] })
+    }
+}
+
+/// Does the call at `id` name EXACTLY the instantiation `want`: a callable row equal by
+/// identity, and every type argument equal by TyId? No spelling is compared and nothing
+/// is allocated -- `subst_of_ref` is a view into the channel's pool.
+#realtime nogc
+fn calls_instance(chan CheckOut, id NodeId, want Instantiation) -> bool {
+    ro cr = chan.callee_of(id)
+    match cr.target {
+        CalleeFn(r) => {
+            if r != want.row { return false }
+            ro args = chan.subst_of_ref(cr)
+            if args.len() != want.subst.len() { return false }
+            for i in 0..args.len() {
+                if args[i] != want.subst[i] { return false }
+            }
+            true
+        }
+        // A construction, a synthesized display, an effect operation or a local
+        // function value is not a call of a specialization, whatever it spells.
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => false
+    }
+}
+
+/// The receiver's binding_read when it is a simple Name, -1 for any other receiver.
+#realtime nogc
+fn receiver_binding(chan CheckOut, recv Node) -> int {
+    if recv.kind_of() != NodeKind.Name { return 0 - 1 }
+    chan.binding_read(recv.id_of())
+}
+
+/// Is `id` among the declarations the file walk leaves out?
+#realtime nogc
+fn skipped_decl(skip []NodeId, id NodeId) -> bool {
+    for d in skip {
+        if d == id { return true }
+    }
+    false
+}
+
+/// The file's own declarations that have instantiations. Their ABSTRACT bodies were typed
+/// once, into the file channel, under the declared type parameters; their concrete bodies
+/// are walked as instantiations. Walking an abstract body as well would report a call of
+/// the same specialization twice -- once from the file and once from the instance.
+fn instantiated_decls(tree Node, ctx Ctx, insts []Instantiation) -> []NodeId {
+    mut out = []NodeId.new()
+    for it in insts {
+        // A row this file does not declare (None) is a handed body: its tree is not the
+        // compiled file's, so there is nothing of it to leave out of the file walk.
+        match decl_of_row(tree, ctx, it.row) {
+            Some(d) => {
+                if skipped_decl(out, d.id_of()) { continue }
+                out.push(d.id_of())
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// Collect the direct calls of `want` under `n`: only real MethodCall nodes the channel
+/// resolved. Every call node is a point of its own -- two calls of one specialization
+/// are two points, and nothing here deduplicates them. A declaration listed in `skip`
+/// is not entered.
+fn collect_guard_calls(n Node, chan CheckOut, skip []NodeId, want Instantiation, caller int,
+                       lock FieldRow, mut out []GuardCall) -> () {
+    if n.kind_of() == NodeKind.LeafNode { return }
+    if n.kind_of() == NodeKind.FnDecl && skipped_decl(skip, n.id_of()) { return }
+    ro id = n.id_of()
+    if n.kind_of() == NodeKind.MethodCall && is_node(id) && chan.has_callee(id) &&
+            calls_instance(chan, id, want) {
+        ro kids = branch_children(n)
+        ro binding = if kids.len() > 0 { receiver_binding(chan, kids[0]) } else { 0 - 1 }
+        out.push(GuardCall { caller, call: id, binding, lock })
+    }
+    // The receiver and the arguments are walked too: `a.f().g()` holds two calls.
+    for c in branch_children(n) {
+        collect_guard_calls(c, chan, skip, want, caller, lock, out)
+    }
+}
+
+/// Is `need`'s requirement already bound: the same lock, raised in the same instantiation?
+fn group_seen(groups []GuardNeed, need GuardNeed) -> bool {
+    for g in groups {
+        if g.inst == need.inst && g.lock == need.lock { return true }
+    }
+    false
+}
+
+/// Bind every requirement to the direct calls of the specialization that raised it, and
+/// append to each requirement's own diagnostic -- and to no other -- the counts read off
+/// the points: how many direct calls, how many of them on a bound receiver. The span,
+/// the file, the severity and the code are carried over untouched.
+///
+/// NOTHING IS DISCHARGED. The suffix says where the specialization is called; a call on a
+/// bound receiver is not proof that the receiver's lock is held (D446 part 1: choosing a
+/// lock by name, type or another live guard gives no right of access).
+fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation, needs []GuardNeed,
+                    mut diags []Diagnostic) -> () {
+    if needs.len() == 0 { return }
+    ro skip = instantiated_decls(tree, ctx, insts)
+    ro none = []NodeId.new()
+    // One walk per (instantiation, lock): several projections of one lock inside one body
+    // are several refusals of ONE requirement, and share its points.
+    mut groups = []GuardNeed.new()
+    for need in needs {
+        if group_seen(groups, need) { continue }
+        groups.push(need)
+        if need.inst < 0 || need.inst >= insts.len() {
+            ice("pipeline: a lock-field requirement names an instantiation outside the set")
+        }
+        ro want = insts[need.inst]
+        mut calls = []GuardCall.new()
+        // The compiled file, under the file channel: caller -1.
+        collect_guard_calls(tree, file_out, skip, want, 0 - 1, need.lock, calls)
+        // Every instantiation's body, under ITS OWN channel.
+        for k in 0..insts.len() {
+            collect_guard_calls(insts[k].decl, insts[k].chan, none, want, k, need.lock, calls)
+        }
+        mut bound = 0
+        for c in calls {
+            if c.binding >= 0 {
+                bound += 1
+            } else {
+                // A receiver that is not a simple Name: a point, but not a bound one.
+            }
+        }
+        ro suffix = " [D446 direct calls: ${calls.len()}, bound receivers: ${bound}]"
+        for same in needs {
+            if same.inst != need.inst || same.lock != need.lock { continue }
+            if same.diag < 0 || same.diag >= diags.len() {
+                ice("pipeline: a lock-field requirement names a diagnostic outside the instance diagnostics")
+            }
+            mut d = diags[same.diag]
+            diags[same.diag] = Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi,
+                                            file: d.file, message: "${d.message}${suffix}" }
+        }
+    }
+}

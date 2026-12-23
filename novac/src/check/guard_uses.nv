@@ -6,9 +6,10 @@
 
 module novac.check
 
-import ../tree.{NodeId}
+import ../tree.{Node, NodeId, NodeKind}
 import ../lex.{Token}
-import ../sem.{FieldRow, raw_frow}
+import ../builtins.{RECV_BINDING}
+import ../sem.{FieldRow, raw_frow, raw_row, is_frow}
 
 /// A resolved field on its declaring owner, with the original use site.
 type GuardUse value {
@@ -16,22 +17,60 @@ type GuardUse value {
     row FieldRow /// Field resolved on the receiver type.
     t Token /// Name token for the source span.
     writing bool /// True for a write through the projection.
+    direct bool /// True when `node` is a direct `@field` of the CURRENT instance method's own receiver: not a parameter of another type, not a captured receiver.
+}
+
+/// True when `node` is a direct `@field` on the receiver of the instance
+/// method being typed (D446 part 1: a guard belongs to a receiver instance).
+/// A projection `x.f` reads another value; `@field` inside a closure or
+/// handler literal reads a captured receiver (the capture-mark stack is not
+/// empty); a free or static function has no receiver. A classification only:
+/// it grants no access.
+fn Checker @guard_use_is_direct(node Node) -> bool {
+    if node.kind_of() != NodeKind.SelfField { return false }
+    if raw_row(@inst_row) < 0 { return false }
+    if !@ctx.fns.rows[raw_row(@inst_row)].has_recv { return false }
+    if !@scope.is_bound(RECV_BINDING) { return false }
+    if @cap_marks.len() > 0 { return false }
+    true
 }
 
 /// Index inference may visit its base twice. There is only one obligation
 /// per projection, regardless of how often the typist asks for its type.
-fn Checker mut @note_guard_use(node NodeId, row FieldRow, t Token, writing bool) -> () {
+fn Checker mut @note_guard_use(node Node, row FieldRow, t Token, writing bool) -> () {
     for site in @guard_uses {
-        if site.node == node && site.writing == writing { return }
+        if site.node == node.id_of() && site.writing == writing { return }
     }
-    @guard_uses.push(GuardUse { node, row, t, writing })
+    @guard_uses.push(GuardUse { node: node.id_of(), row, t, writing, direct: @guard_use_is_direct(node) })
 }
 
 /// Even when another expression failed, report each unresolved obligation.
 /// No typed body may proceed to lowering without discharging every use.
+/// D446 part 1: a refusal of a direct receiver field whose `#guarded_by` name
+/// resolves to an immutable lock field is recorded in the channel for a later
+/// guard proof. The record proves no type and no live guard; the access stays
+/// refused and the denial text is unchanged.
 fn Checker mut @finish_guard_uses() -> () {
     for site in @guard_uses {
         ro action = if site.writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
-        @reject(site.t, @guard_denial(@ctx.fields.rows[raw_frow(site.row)], action))
+        ro f = @ctx.fields.rows[raw_frow(site.row)]
+        ro denial = @guard_denial(f, action)
+        // The index in `out`, counted from zero, of the diagnostic below.
+        ro before = @out.len()
+        @reject(site.t, denial)
+        if @out.len() - before != 1 {
+            // Not exactly one diagnostic: no row may point at it.
+        } else if !site.direct {
+            // Not the current method's own receiver.
+        } else {
+            // The same resolution `guard_denial` used.
+            ro lock = @guard_lock_row(f)
+            if !is_frow(lock) || !@ctx.fields.rows[raw_frow(lock)].fixed_binding {
+                // Missing or mutable lock: nothing to tie the use to.
+            } else {
+                @chan.guard_receiver_locks.push(lock)
+                @chan.guard_receiver_diags.push(before)
+            }
+        }
     }
 }
