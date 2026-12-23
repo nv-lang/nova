@@ -81,5 +81,10 @@ if [[ -f $batch/focus.owner ]]; then
     mv -T "$tmp" "$ledger"
     echo "Целевой пример $key — $focus_path" | tee -a "$root/progress" >&2
 fi
-"$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "$here/worker.sh" |
-    tee "$root/decision"
+# Parse the exit together with the long-running pipeline. The working tree
+# may change during review, so Bash must not read the file again afterwards.
+{
+    "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "$here/worker.sh" |
+        tee "$root/decision"
+    exit 0
+}
