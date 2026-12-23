@@ -18,6 +18,14 @@ control is admitted: a mutation seen because nothing is admitted proves
 nothing. The value-record class (`value priv { v <scalar> }`) is checked in
 the same pairs: its rules do not move.
 
+The fourth class is the free runtime function (D282 `extern "nova" fn` in a
+D29 module), checked on its own pairs -- a PRIVATE declaration is the control:
+  free   `extern "nova" fn wake(scope int, slot int) -> ()`
+                              <->  `nova_unit nova_fn_wake(nova_int scope_p, nova_int slot)`
+  row    `F runtime.sync wake () int int`
+every other class of the pair (`S`, `P`) must stand unchanged while an F
+mutation shuts only its row.
+
 Usage (from the repository root): python3 -IB scripts/tools/novac-shell-headers-test.py
 Exit: 0 every pair judged as declared; 1 at least one is not.
 Nothing is written.
@@ -29,6 +37,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 tool = runpy.run_path(os.path.join(ROOT, "scripts", "tools", "novac-shell-headers.py"))
 resource = tool["resource"]
+blank = tool["blank_comments"]
 
 HEADER = "rt/synthetic.h"
 # The scalars through the headers' own typedefs; `nova_i32` is the narrow twin of `nova_int`.
@@ -283,6 +292,180 @@ CASES += [
     one("tuple duplicate", TOKEN, head(BODY, BODY), []),
     one("tuple duplicate declaration", TOKEN * 2, head(BODY), []),
     one("tuple comment", TOKEN, head("/* " + BODY + " */"), []),
+]
+
+
+# -- the free runtime function (L104): a private declaration is the control --------
+# `wake` crosses by two ints (a permutation of them is invisible on the C side
+# alone, so `mark` -- i32 then int -- carries the order), `peek` returns a
+# scalar, `release` writes no return at all.
+MODULE = "module runtime.sync\n"
+FREE_WAKE = 'extern "nova" fn wake(scope int, slot int) -> ()\n'
+FREE_PEEK = 'export extern "nova" fn peek() -> int\n'
+FREE_RELEASE = 'export extern "nova" fn release()\n'
+FREE_MARK = 'export extern "nova" fn mark(kind i32, point int) -> ()\n'
+FREE_ROW = "F runtime.sync wake () int int"
+FREE_SHUT = ["free function"]
+FREE_UNREAD = ["line ", "a free function this tool does not read"]
+WAKE_PROTO = proto("nova_unit", "nova_fn_wake", "nova_int scope_p, nova_int slot")
+MARK_PROTO = proto("nova_unit", "nova_fn_mark", "nova_i32 kind, nova_int point")
+
+FREE_ALL = MODULE + FREE_WAKE + FREE_PEEK + FREE_RELEASE + FREE_MARK
+FREE_HEAD = head(WAKE_PROTO, proto("nova_int", "nova_fn_peek", "void"),
+                 proto("nova_unit", "nova_fn_release", "void"), MARK_PROTO)
+FREE_ROWS = [FREE_ROW, "F runtime.sync peek int", "F runtime.sync release ()",
+             "F runtime.sync mark () i32 int"]
+
+FREE = len(CASES)
+CASES += [
+    one("F0 free private: two ints by value, nothing back", MODULE + FREE_WAKE, head(WAKE_PROTO), [FREE_ROW]),
+    one("F1 free all four, private and exported, `()` written or not", FREE_ALL, FREE_HEAD, FREE_ROWS),
+    one("F2 free beside the opened classes: every row by its own rule",
+        OPAQUE + FACTORY + VALUE_RECORD + 'export extern "nova" fn Gizmo.new(v int) -> Self\n' + FREE_ALL,
+        head(VALUE, proto("Nova_Gadget*", NEW, "nova_int v"),
+             proto("NovaValue_Gizmo", "Nova_Gizmo_static_new", "nova_int v")) + FREE_HEAD[len(head()):],
+        ["S " + NEW, "S Nova_Gizmo_static_new"] + FREE_ROWS),
+    one("F3 an empty list: a module with no free function, no row and nothing closed",
+        MODULE + OPAQUE.replace("\n", ""), head(), []),
+    # -- the C side: types, order, arity, return ------------------------------------
+    one("F4 the C side's first parameter is 32-bit", MODULE + FREE_WAKE,
+        once(head(WAKE_PROTO), "nova_int scope_p", "nova_i32 scope_p"), [], FREE_SHUT, control=FREE),
+    one("F5 the C side's second parameter is 32-bit", MODULE + FREE_WAKE,
+        once(head(WAKE_PROTO), "nova_int slot", "uint64_t slot"), [], FREE_SHUT, control=FREE),
+    one("F6 the C side returns a scalar for `()`", MODULE + FREE_WAKE,
+        head(proto("nova_int", "nova_fn_wake", "nova_int scope_p, nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F7 the C side returns plain void, not nova_unit", MODULE + FREE_PEEK,
+        head(proto("void", "nova_fn_peek", "void")), [], FREE_SHUT, control=FREE),
+    one("F8 the C side returns nova_unit for a scalar", MODULE + FREE_PEEK,
+        head(proto("nova_unit", "nova_fn_peek", "void")), [], FREE_SHUT, control=FREE),
+    one("F9 the C side returns 32-bit for int", MODULE + FREE_PEEK,
+        head(proto("nova_i32", "nova_fn_peek", "void")), [], FREE_SHUT, control=FREE),
+    one("F10 the C side returns a pointer", MODULE + FREE_PEEK,
+        head(proto("nova_int*", "nova_fn_peek", "void")), [], FREE_SHUT, control=FREE),
+    one("F11 the C side takes a parameter by pointer", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int* scope_p, nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F12 the C side takes an extra parameter", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int scope_p, nova_int slot, nova_int extra")), [], FREE_SHUT, control=FREE),
+    one("F13 the C side lacks a parameter", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int scope_p")), [], FREE_SHUT, control=FREE),
+    one("F14 the C side takes nothing for a parameter", MODULE + FREE_PEEK,
+        head(proto("nova_int", "nova_fn_peek", "nova_int v")), [], FREE_SHUT, control=FREE),
+    one("F15 the C side swaps two parameters of different widths", MODULE + FREE_MARK,
+        head(proto("nova_unit", "nova_fn_mark", "nova_int point, nova_i32 kind")), [], FREE_SHUT, control=FREE),
+    one("F16 the C side has no prototype of the name", MODULE + FREE_WAKE, head(), [], FREE_SHUT, control=FREE),
+    # The commented-out texts stand at column 0 INSIDE a block comment: what
+    # shuts them is the blanking, not a `//` or `/*` before the text. `walk`
+    # blanks a header BEFORE `resource` sees it; `run` hands a raw text, so
+    # the pair does by hand what the walk does.
+    one("F17 the C prototype is commented out", MODULE + FREE_WAKE,
+        head(blank("/*\n" + WAKE_PROTO + "*/\n")), [], FREE_SHUT, control=FREE),
+    one("F18 the C prototype is duplicated", MODULE + FREE_WAKE, head(WAKE_PROTO, WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F19 the C prototype is not static inline", MODULE + FREE_WAKE,
+        head(once(WAKE_PROTO, "static inline ", "")), [], FREE_SHUT, control=FREE),
+    one("F20 the C name is declared twice: the prototype and an extern", MODULE + FREE_WAKE,
+        head(WAKE_PROTO, "extern nova_unit nova_fn_wake(nova_int a, nova_int b);\n"), [], FREE_SHUT, control=FREE),
+    one("F21 the C name has a second definition", MODULE + FREE_WAKE,
+        head(WAKE_PROTO, "static nova_unit nova_fn_wake(nova_int a) { return (nova_unit){0}; }\n"), [], FREE_SHUT, control=FREE),
+    one("F22 the C name is the prototype's, the declaration's another", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake_other", "nova_int scope_p, nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F23 a CALL of the C name is not a second declaration", MODULE + FREE_WAKE,
+        head(WAKE_PROTO, "static inline nova_int nova_fn_caller(void) { return nova_fn_wake(0, 0), 0; }\n"),
+        [FREE_ROW]),
+    # -- the Nova side: types, order, arity, return ---------------------------------
+    one("F24 the declaration's parameter is i32, the C side int-width", once(FREE_WAKE, "scope int", "scope i32"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F25 the declaration returns int, the C side nova_unit", once(FREE_WAKE, "-> ()", "-> int"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F26 the declaration takes an extra parameter", once(FREE_WAKE, "slot int", "slot int, more int"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F27 the declaration lacks a parameter", once(FREE_WAKE, "scope int, slot int", "scope int"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F28 the declaration swaps two parameters of different widths", once(FREE_MARK, "kind i32, point int", "point int, kind i32"),
+        head(MARK_PROTO), [], FREE_SHUT, control=FREE),
+    one("F29 the declaration takes a pointer", once(FREE_WAKE, "scope int", "scope *()"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F30 the declaration takes a callback", once(FREE_WAKE, "slot int", "slot fn() -> bool"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F31 the declaration has a default", once(FREE_WAKE, "slot int", "slot int = 0"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F32 the declaration has a parameter attribute", once(FREE_WAKE, "slot int", "#realtime slot int"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    # Said, not skipped: a modifier before `extern` keeps the line from being read,
+    # and the report names that line -- a row alone missing would be silence.
+    one("F33 `unsafe` stands after the linkage", once(FREE_WAKE, "fn wake", "unsafe fn wake"),
+        head(WAKE_PROTO), [], ["modifier `unsafe`"], control=FREE),
+    one("F33a `unsafe` stands before `extern`", "unsafe " + FREE_WAKE,
+        head(WAKE_PROTO), [], FREE_UNREAD, control=FREE),
+    one("F33b an attribute stands before the declaration", "#realtime " + FREE_WAKE,
+        head(WAKE_PROTO), [], FREE_UNREAD, control=FREE),
+    one("F34 the declaration is generic", once(FREE_WAKE, "fn wake(", "fn wake[T]("),
+        head(WAKE_PROTO), [], control=FREE),
+    one("F35 the declaration returns a composite", once(FREE_WAKE, "-> ()", "-> Option[int]"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F36 the declaration has a body", once(FREE_WAKE, "-> ()\n", "-> () { }\n"),
+        head(WAKE_PROTO), [], control=FREE),
+    one("F37 the declaration carries a trailing comment", once(FREE_WAKE, "-> ()\n", "-> () // two ints\n"),
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    # (`//`: a line that BEGINS with it is blanked; the anchor alone would not shut it
+    # were the text at column 0 after a line break -- F39 is that control.)
+    one("F38 the declaration is commented out with //", MODULE + "// " + FREE_WAKE,
+        head(WAKE_PROTO), [], control=FREE),
+    one("F39 the declaration is commented out in a block", MODULE + "/*\n" + FREE_WAKE + "*/\n",
+        head(WAKE_PROTO), [], control=FREE),
+    one("F40 the declaration is written twice", MODULE + FREE_WAKE * 2, head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F41 the name is declared twice with different types",
+        MODULE + FREE_WAKE + 'extern "nova" fn wake(scope i32, slot int) -> ()\n',
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F42 the source declares no module", FREE_WAKE, head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F43 the source declares two modules", MODULE + "module runtime.other\n" + FREE_WAKE,
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    one("F44 the row carries the source's module", "module my.doors\n" + FREE_WAKE, head(WAKE_PROTO),
+        ["F my.doors wake () int int"]),
+    one("F45 a method is not a free function", once(FREE_WAKE, "fn wake(", "fn Door @wake("),
+        head(WAKE_PROTO), [], control=FREE),
+    one("F46 a static is not a free function", once(FREE_WAKE, "fn wake(", "fn Door.wake("),
+        head(WAKE_PROTO), [], control=FREE),
+    one("F47 an extern C function is not a free runtime function", once(FREE_WAKE, '"nova"', '"C"'),
+        head(WAKE_PROTO), [], control=FREE),
+    one("F48 a plain fn is not a free runtime function", once(FREE_WAKE, 'extern "nova" ', ""),
+        head(WAKE_PROTO), [], control=FREE),
+    one("F49 the module line is commented out", "/* module runtime.sync */\n" + FREE_WAKE,
+        head(WAKE_PROTO), [], FREE_SHUT, control=FREE),
+    # An F mutation beside the opened classes: their rows stand, only F goes.
+    one("F50 a wrong C width beside the opened classes shuts only the F row",
+        OPAQUE + FACTORY + FREE_ALL, FACTORY_HEAD + FREE_HEAD[len(head()):].replace("nova_i32 kind", "nova_int kind"),
+        ["S " + NEW] + [r for r in FREE_ROWS if " mark " not in r], FREE_SHUT, control=FREE + 2),
+    # A long name and a long line are read in linear time (no nested quantifier).
+    one("F51 a long name and a long prototype line",
+        MODULE + 'extern "nova" fn %s() -> int\n' % ("w" * 5000),
+        head(proto("nova_int", "nova_fn_" + "w" * 5000, "void")), ["F runtime.sync %s int" % ("w" * 5000)]),
+    one("F52 a call broken over lines, the name at column 0, is not a declaration",
+        MODULE + FREE_WAKE, head(WAKE_PROTO, "    return nova_int_lt(0,\n                     nova_fn_wake(0, 0)), 0; }\n"), [FREE_ROW]),
+    one("F53 the C parameter has no name", MODULE + FREE_PEEK,
+        head(proto("nova_int", "nova_fn_peek", "nova_int")), [], FREE_SHUT, control=FREE + 2),
+    # -- the C side: a parameter or a return that only LOOKS scalar ------------------
+    # An array parameter crosses as a pointer (C decays it): its last token reads
+    # as the name and the rest as `nova_int` unless the tokens are judged whole.
+    one("F54 the C parameter is an unsized array", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int scope_p[], nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F55 the C parameter is a sized array", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int scope_p[2], nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F56 the C parameter is a static array, spaced off from the name", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int scope_p [static 2], nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F57 the C parameter is qualified", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "const nova_int scope_p, nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F57b the qualifier stands after the type", MODULE + FREE_WAKE,
+        head(proto("nova_unit", "nova_fn_wake", "nova_int const scope_p, nova_int slot")), [], FREE_SHUT, control=FREE),
+    one("F58 the C return is an array", MODULE + FREE_PEEK,
+        head(proto("nova_int[2]", "nova_fn_peek", "void")), [], FREE_SHUT, control=FREE + 2),
+    # A twin declared under another form, its type on the line before: the name
+    # stands at column 0, which is no proof that it is not a declaration.
+    one("F59 the C name is declared twice, the second time on two lines", MODULE + FREE_WAKE,
+        head(WAKE_PROTO, "extern nova_unit\n    nova_fn_wake(nova_int a, nova_int b);\n"), [], FREE_SHUT, control=FREE),
+    # A mention of the name in a `//` comment shuts as well (conservative: too
+    # closed, never too open).
+    one("F60 the C name is mentioned in a // comment", MODULE + FREE_WAKE,
+        head(WAKE_PROTO, "// nova_unit nova_fn_wake(nova_int a, nova_int b);\n"), [], FREE_SHUT, control=FREE),
 ]
 
 

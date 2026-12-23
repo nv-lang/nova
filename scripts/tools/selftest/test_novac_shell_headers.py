@@ -203,9 +203,16 @@ def main(root):
                     flat != sorted(base) and not any(
                         k in r for r in flat for k in ("Mutex", "Guard", "cmpxchg", "Condvar", "Semaphore"))))
 
-    fresh = set(l for l in open(os.path.join(root, "novac/src/emit_c/shell_headers.txt"),
-                                encoding="utf-8").read().splitlines() if l[:2] in ("S ", "P "))
-    results.append(("C20 the resource carries exactly what the judge admits", fresh == set(base)))
+    with open(os.path.join(root, "novac/src/emit_c/shell_headers.txt"), encoding="utf-8") as resource:
+        fresh = [line.rstrip("\n") for line in resource if line.strip() and not line.startswith("//")]
+    results.append(("C20 the resource carries exactly what the judge admits", fresh == sorted(base)))
+
+    wake = "F runtime.sync fiber_wake_raw () int int"
+    results.append(("F1 the declared private wake has one matching prototype", wake in base))
+    nova("F2 different slot width", "fiber_wake_raw(scope int, slot int)",
+         "fiber_wake_raw(scope int, slot i32)", wake)
+    c("F3 different result", P, "static inline nova_unit nova_fn_fiber_wake_raw(",
+      "static inline nova_int nova_fn_fiber_wake_raw(", wake)
 
     bad = [n for n, ok in results if not ok]
     for n, ok in results:

@@ -5,7 +5,19 @@
 // windows-x86_64 (integers, a receiver by pointer, a scalar back).
 // S <symbol>: a static, no receiver. P <symbol>: pointer receiver.
 // T <type>: a complete named tuple layout supplied by the headers.
+// F <module> <name> <ret> [<param> ...]: a free runtime function, Nova type names, its
+// one static inline nova_fn_<name> twin in the headers (private or exported alike).
 // A lock's take, its guard's drops and cleanup stand together or not at all.
+F runtime.sync fiber_wake_raw () int int
+F runtime.sync mutex_wait_door_peek int
+F runtime.sync mutex_wait_door_release ()
+F runtime.sync park_door_arm () int
+F runtime.sync park_door_peek int
+F runtime.sync park_door_release ()
+F runtime.sync park_door_take int
+F runtime.sync wake_hold_door_arrived int
+F runtime.sync wake_hold_door_peek int
+F runtime.sync wake_hold_door_release ()
 P Nova_AtomicBoolCell_method_load
 P Nova_AtomicBoolCell_method_store_bool
 P Nova_AtomicBoolCell_method_swap_bool

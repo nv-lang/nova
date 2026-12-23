@@ -66,6 +66,23 @@ Any mismatch on either side shuts the WHOLE group: a foreign receiver, a
 wrong type, a missing `consume`, an extra parameter or field, a consume
 method of G this tool does not read, a commented-out declaration.
 
+The fourth class is a FREE RUNTIME FUNCTION (D282 `extern "nova" fn`, D29
+module): no owner, its C twin by name --
+
+  NOVA side  -- `module <m>` declared once in the source, and a free
+                `[export] extern "nova" fn <name>([p <scalar>[, ...]])`
+                `[-> <scalar> | ()]` on one line: private or exported alike;
+  C side     -- exactly ONE declaration of `nova_fn_<name>` in the headers,
+                the `static inline` prototype: `nova_unit` or the declared
+                scalar back, the parameters by value in the declared order;
+  row        `F <module> <name> <ret> [<param> ...]`, Nova type names, the
+                return `()` when none or `-> ()` is written.
+Closed: a method, a generic, `unsafe`, an attribute on a parameter, a
+callback, a pointer, a default, a body, a trailing comment, a name declared
+twice, a twin declared twice or under another form. A C parameter is read as
+a scalar only when it is exactly `Type name` (an array parameter decays to a
+pointer and is closed).
+
 An integer-width proof is not needed for a pointer, and none is claimed:
 what the two sides agree on is that a handle crosses as ONE pointer.
 Closed for a descriptor as for a record: an ordered overload, `unsafe`,
@@ -137,6 +154,35 @@ NOVA_STATIC = re.compile(r'^(?:export )?extern "nova" fn (\w+)\.(new\w*)\(([^)]*
 NOVA_METHOD = re.compile(r'^(?:export )?extern "nova" fn (\w+) (mut )?@(\w+)\(([^)]*)\)(?:[ \t]*->([^\n{]*?))?[ \t]*(?=\n|\{|$)', re.M)
 # Any `extern "nova" fn` line at all, read or not: what the two above leave is reported.
 NOVA_EXTERN = re.compile(r'^(?:export )?extern "nova" (?:fn (\w+)|(\w+))', re.M)
+# A free runtime function (the fourth class): the whole line is the
+# declaration -- the name runs straight into `(` (a `Owner @m(`, `Owner.m(`
+# is a method), the parameters hold no parenthesis of their own (a callback
+# does), the return is read whole to the end of the line.
+NOVA_FREE = re.compile(r'^(?:export )?extern "nova" fn (\w+)\(([^()]*)\)(?:[ \t]*->[ \t]*([^\n]*?))?[ \t]*$', re.M)
+# Any free `extern "nova" fn` line at all, read or not.
+NOVA_FREE_ANY = re.compile(r'^(?:export )?extern "nova" fn (\w+)\(', re.M)
+# The same text anywhere on a line: what stands before `extern` (`unsafe`,
+# an attribute) keeps the line from being read, and is said.
+NOVA_FREE_OFF = re.compile(r'extern "nova" fn (\w+)\(')
+# A free function's C parameter is exactly `Type name`: two plain words. An
+# array (`nova_int p[]`, `p[2]`, `p [static 2]`) crosses as a POINTER, not by
+# value; a qualifier or a second type word is not the declared scalar.
+C_WORD = re.compile(r"[A-Za-z_]\w*")
+# What the line BEFORE a name at column 0 may end in when that name is an
+# argument of a call broken over lines; anything else there -- a type, `;`,
+# `{`, `}`, nothing -- leaves a declaration `extern nova_unit\n nova_fn_x(..)`
+# counted.
+C_OPEN_LINE = re.compile(r"[(,+/ %<>=&|^?:!.]$")
+# The module the source declares (D29).
+NOVA_MODULE = re.compile(r"^module (\S+)[ \t]*$", re.M)
+# A C token: a word, a `*`, or any one other character. A declaration of
+# `nova_fn_<name>` is read token by token (linear in the line, never a
+# nested quantifier): the name followed by `(`, and before it, on the same
+# line, storage classes, qualifiers, a type or `*` only -- one token at least,
+# and none of the words a CALL is introduced by (`return nova_fn_x();`).
+C_TOKEN = re.compile(r"[A-Za-z_]\w*|\*|\S")
+CALL_WORDS = frozenset(("return", "else", "case", "goto", "do", "sizeof"))
+
 # A lock and its guard (the third class). The guard: an exported consume
 # record of exactly one field `ptr int` (anything else does not match, and is
 # then reported as such). The outcome type of a cleanup, by protocol.
@@ -266,6 +312,22 @@ def c_params(text):
         if len(parts) < 2:
             return None
         out.append(" ".join(parts[:-1]))
+    return out
+
+
+def free_c_params(text):
+    """The C types of a free function's prototype, or None unless EVERY
+    parameter is exactly `Type name` -- two plain words, the name a word.
+    `(void)` is C's spelling of no parameter."""
+    text = text.strip()
+    if text in ("", "void"):
+        return []
+    out = []
+    for p in text.split(","):
+        parts = p.split()
+        if len(parts) != 2 or not all(C_WORD.fullmatch(t) for t in parts):
+            return None
+        out.append(parts[0])
     return out
 
 
@@ -499,6 +561,85 @@ def lock_groups(order, sync, owners, c):
     return rows, closed, taken
 
 
+def free_functions(order, sync_text, c):
+    """(rows, closed) of the free runtime functions: an `F` row only where the
+    declaration and its one `nova_fn_<name>` twin prove the same interface."""
+    text = blank_nova(sync_text)
+    modules = NOVA_MODULE.findall(blank_comments(sync_text))
+    # How many times each `nova_fn_*` is DECLARED in the headers, wherever. A
+    # name at column 0 is one too unless the line before it leaves a call
+    # open (an argument of a call broken over lines): a twin declared under
+    # another form, its type on the line before, is counted, not excused.
+    declared = {}
+    for _, ctext in order:
+        before = ""
+        for line in ctext.split("\n"):
+            tokens = list(C_TOKEN.finditer(line))
+            for i, m in enumerate(tokens):
+                if not m.group(0).startswith("nova_fn_") or not line[m.end():].lstrip(" \t").startswith("("):
+                    continue
+                if i > 0:
+                    if CALL_WORDS.intersection(t.group(0) for t in tokens[:i]):
+                        continue
+                elif C_OPEN_LINE.search(before):
+                    continue
+                declared[m.group(0)] = declared.get(m.group(0), 0) + 1
+            before = line.rstrip()
+    names = NOVA_FREE_ANY.findall(text)
+    rows, closed, read = [], [], set()
+    for m in NOVA_FREE.finditer(text):
+        name, args, ret = m.group(1), m.group(2), (m.group(3) or "").strip()
+        read.add(text.count("\n", 0, m.start()) + 1)
+        ps = params_of(args)
+        if ps is None or any(t not in NOVA_SCALAR for _, t in ps) or (ret and ret not in NOVA_SCALAR and ret != "()"):
+            closed.append("free function %s(%s)%s: a parameter or the return is not a scalar by value" % (
+                name, args.strip(), " -> " + ret if ret else ""))
+            continue
+        why = None
+        if len(modules) != 1:
+            why = "the source declares `module` %s, not once" % ("more than once" if modules else "not")
+        elif names.count(name) != 1:
+            why = "`%s` is declared more than once" % name
+        else:
+            sym = "nova_fn_" + name
+            unit = ret in ("", "()")
+            want = [t for _, t in ps]
+            if sym not in c[2]:
+                why = "%s: no such prototype in the headers" % sym
+            elif declared.get(sym) != 1:
+                why = "%s is declared %s, not once" % (sym, "not at the start of a line" if sym not in declared else "more than once")
+            else:
+                cret, cparams = c[2][sym]
+                got = free_c_params(cparams)
+                if got is None:
+                    why = "%s: the prototype's parameters are not plain `Type name` by value" % sym
+                elif len(got) != len(want) or not all(same_scalar(g, w, c) for g, w in zip(got, want)):
+                    why = "%s: prototype `(%s)` differs from the declaration `(%s)`" % (
+                        sym, ", ".join(got), ", ".join(want))
+                else:
+                    cret = " ".join(cret.split())
+                    if unit:
+                        if cret != UNIT:
+                            why = "%s: return `%s` differs from the declaration `()`" % (sym, cret)
+                    elif "*" in cret or not same_scalar(cret, ret, c):
+                        why = "%s: return `%s` differs from the declaration `%s`" % (sym, cret, ret)
+            if why is None:
+                rows.append("F %s %s %s" % (modules[0], name, " ".join(["()" if unit else ret] + want)))
+        if why:
+            closed.append("free function %s(%s)%s: %s" % (
+                name, args.strip(), " -> " + ret if ret else "", why))
+    # Said, not skipped: a free declaration this tool did not read, at column 0
+    # or behind a modifier (`unsafe`, an attribute), once per line.
+    said = set()
+    for r in (NOVA_FREE_ANY, NOVA_FREE_OFF):
+        for m in r.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            if line not in read and line not in said:
+                said.add(line)
+                closed.append("line %d (%s): a free function this tool does not read" % (line, m.group(1)))
+    return rows, closed
+
+
 def named_tuple_bodies(order, sync, c):
     """Match complete exported scalar tuples against anonymous header typedefs."""
     bodies = {}
@@ -533,7 +674,9 @@ def resource(order, sync_text):
     owners, fields, derived, closed = nova_side(sync_text, taken)
     admitted, shut = judge(owners, fields, derived, c)
     rows = ["S %s" % s for s in admitted if "_static_" in s] + ["P %s" % s for s in admitted if "_static_" not in s]
-    return sorted(rows + locked + list(named_tuple_bodies(order, sync_text, c))), ["CLOSED %s" % l for l in closed + shut + lock_shut]
+    free, free_shut = free_functions(order, sync_text, c)
+    return sorted(rows + locked + free + list(named_tuple_bodies(order, sync_text, c))), \
+        ["CLOSED %s" % l for l in closed + shut + lock_shut + free_shut]
 
 
 def render(rows):
@@ -545,6 +688,8 @@ def render(rows):
         "// windows-x86_64 (integers, a receiver by pointer, a scalar back).",
         "// S <symbol>: a static, no receiver. P <symbol>: pointer receiver.",
         "// T <type>: a complete named tuple layout supplied by the headers.",
+        "// F <module> <name> <ret> [<param> ...]: a free runtime function, Nova type names, its",
+        "// one static inline nova_fn_<name> twin in the headers (private or exported alike).",
         "// A lock's take, its guard's drops and cleanup stand together or not at all.",
     ]
     return "\n".join(head + rows) + "\n"
@@ -552,7 +697,7 @@ def render(rows):
 
 def n_rows(text):
     """The symbol rows of a rendered file (its comment lines left out)."""
-    return [l for l in text.split("\n") if l[:2] in ("S ", "P ", "T ")]
+    return [l for l in text.split("\n") if l[:2] in ("S ", "P ", "T ", "F ")]
 
 
 def main(argv):
