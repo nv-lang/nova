@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D446 part 2 -- `consume g = mutex.lock()`: the term of a guard is the ownership of
+// `g` (D188, D131); NOT taken: a path-sensitive liveness analysis. This is a straight-line
+// candidate search on the AST, on doubt it counts nothing.
+// Role: pipeline glue AFTER the instance walk (D446) -- for one call point on a bound
+// receiver, is there a consume-owned guard of the SAME object's SAME lock field acquired
+// before the call in the same or an enclosing block, with nothing between them that reads
+// the guard or rebinds the object. Nothing is proved and nothing is allowed here: the
+// answer is a CANDIDATE count appended to the refusal, never a discharge.
+// Identity is the checker's binding (CheckOut.binding_read, never a spelling): a name
+// spelled alike in another scope is another binding and reads nothing of the guard.
+// Used by: pipeline.guard_calls (bind_guard_calls, the second suffix).
+// Guarded by: check-novac-file-size.py and pipeline/guard_extent_test.nv.
+module novac.pipeline
+
+import ../tree.{Node, NodeKind, is_node, raw_node}
+import ../sem.{CheckOut, FieldRow, is_frow, no_frow, branch_children, leaf_kind, leaf_text}
+import ../lex.{TokenKind}
+
+/// One step down the tree, from a node to the child the call point is under.
+type ExtentEdge value {
+    holder Node /// the node stepped out of; a Block is a statement list
+    at int /// the index of the direct child among `holder`'s children
+}
+
+/// What one call point asks of a consume statement.
+type ExtentWant value {
+    lock FieldRow /// the lock field of the requirement: the consume's projected field, exactly
+    obj int /// binding_read of the call's receiver: the consume's object, the same binding
+}
+
+/// The field row the checker permitted for the projection `n`: `no_frow()` when `n` is no
+/// permitted projection or its id is outside the channel. The field is resolved by the
+/// checker once; nothing is resolved again here.
+fn projection_row(chan CheckOut, n Node) -> FieldRow {
+    if !is_node(n.id_of()) { return no_frow() }
+    ro at = raw_node(n.id_of())
+    if at >= chan.projection_rows.len() { return no_frow() }
+    chan.projection_rows[at]
+}
+
+/// Is `n` a MethodCall the channel resolved, written with no argument at all
+/// (`recv . name ( )` -- five children, the last two the leaves closing the empty list)?
+fn bare_call(chan CheckOut, n Node) -> bool {
+    if n.kind_of() != NodeKind.MethodCall { return false }
+    ro kids = branch_children(n)
+    if kids.len() != 5 { return false }
+    if kids[1].kind_of() != NodeKind.LeafNode ||
+            kids[2].kind_of() != NodeKind.LeafNode {
+        return false
+    }
+    if kids[3].kind_of() != NodeKind.LeafNode || kids[4].kind_of() != NodeKind.LeafNode {
+        return false
+    }
+    is_node(n.id_of()) && chan.has_callee(n.id_of())
+}
+
+/// Is `stmt` a single `consume g = obj.field.m()`: one consume binding, its initializer a
+/// resolved argument-less call on the projection of the SAME object and the SAME lock
+/// field? A declared type, a second bound name or any other shape is another form.
+fn lock_consume(chan CheckOut, stmt Node, want ExtentWant) -> bool {
+    if stmt.kind_of() != NodeKind.BindStmt { return false }
+    ro kids = branch_children(stmt)
+    if kids.len() != 4 { return false }
+    if kids[0].kind_of() != NodeKind.LeafNode || leaf_kind(kids[0]) != TokenKind.KwConsume {
+        return false
+    }
+    if kids[1].kind_of() != NodeKind.LeafNode || leaf_kind(kids[1]) != TokenKind.Ident ||
+            kids[2].kind_of() != NodeKind.LeafNode {
+        return false
+    }
+    if !bare_call(chan, kids[3]) { return false }
+    ro ckids = branch_children(kids[3])
+    ro recv = ckids[0]
+    if recv.kind_of() != NodeKind.FieldAccess { return false }
+    ro fkids = branch_children(recv)
+    if fkids.len() != 3 || fkids[0].kind_of() != NodeKind.Name { return false }
+    if fkids[1].kind_of() != NodeKind.LeafNode || fkids[2].kind_of() != NodeKind.LeafNode {
+        return false
+    }
+    if chan.binding_read(fkids[0].id_of()) != want.obj { return false }
+    ro row = projection_row(chan, recv)
+    is_frow(row) && row == want.lock
+}
+
+/// The guard's binding identity: the definition the checker recorded at the consume's
+/// own site under its bound name (the site of a binding IS its statement), -1 when the
+/// channel recorded none -- then no read can be told from a read of the guard.
+fn guard_binding(chan CheckOut, stmt Node) -> int {
+    ro kids = branch_children(stmt)
+    chan.binding_site_first(stmt.id_of(), chan.source_name_id(leaf_text(kids[1])))
+}
+
+/// Does a Name under `n` read the binding `which`? The guard's read, the object's read
+/// and the object's rebinding are all one question with another binding. A closure or a
+/// handler literal under `n` is walked too: a capture is a read.
+fn reads_binding(chan CheckOut, n Node, which int) -> bool {
+    if which < 0 { return false }
+    if n.kind_of() == NodeKind.Name { return chan.binding_read(n.id_of()) == which }
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    for c in branch_children(n) {
+        if reads_binding(chan, c, which) { return true }
+    }
+    false
+}
+
+/// Does `n` assign through the binding `which`: an `=` (a compound one too) whose left
+/// side stands on it, at any depth?
+fn assigns_binding(chan CheckOut, n Node, which int) -> bool {
+    if n.kind_of() == NodeKind.AssignStmt {
+        ro kids = branch_children(n)
+        if kids.len() >= 1 && reads_binding(chan, kids[0], which) { return true }
+        // A left side that stands on no binding assigns nothing through it.
+    } else {
+        // Not an assignment: only its children can hold one.
+    }
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    for c in branch_children(n) {
+        if assigns_binding(chan, c, which) { return true }
+    }
+    false
+}
+
+/// Is `k` a statement whose body runs again: the call inside it may come after a later
+/// turn of the body.
+fn repeats(k NodeKind) -> bool {
+    k == NodeKind.LoopStmt || k == NodeKind.WhileStmt || k == NodeKind.WhileLet ||
+        k == NodeKind.ForStmt
+}
+
+/// Does the WHOLE of `n` end the candidate: a read of the guard, or an assignment
+/// through the object? Asked of a statement standing whole between the two.
+fn breaks_whole(chan CheckOut, n Node, guard_id int, want ExtentWant) -> bool {
+    reads_binding(chan, n, guard_id) || assigns_binding(chan, n, want.obj)
+}
+
+/// A previous iteration may have run the entire loop. Otherwise check the prefix
+/// before the child containing the call, including earlier arguments. A read on
+/// a sibling path can conservatively rule out a candidate.
+fn edge_kept(chan CheckOut, e ExtentEdge, from int, guard_id int, want ExtentWant) -> bool {
+    if repeats(e.holder.kind_of()) { return !breaks_whole(chan, e.holder, guard_id, want) }
+    ro kids = branch_children(e.holder)
+    for i in from..e.at {
+        if breaks_whole(chan, kids[i], guard_id, want) { return false }
+    }
+    true
+}
+
+/// Is a consume-owned candidate of `want` alive at the call point `path` describes: the
+/// NEAREST consume of the same object and lock field in a block on the path, before the
+/// child the path goes through, with nothing on the way out that reads the guard or
+/// assigns through the object. The nearest candidate only: one broken, the guard of an
+/// outer one is no longer known either.
+fn has_guard_candidate(chan CheckOut, path []ExtentEdge, want ExtentWant) -> bool {
+    if path.len() == 0 { return false }
+    // The nearest candidate, innermost block first, nearest statement first.
+    mut found = 0 - 1
+    mut found_at = 0 - 1
+    mut found_stmt = path[0].holder // replaced below when a consume is found
+    mut v = path.len() - 1
+    while v >= 0 && found < 0 {
+        ro e = path[v]
+        if e.holder.kind_of() == NodeKind.Block {
+            ro kids = branch_children(e.holder)
+            mut j = e.at
+            while j > 0 && found < 0 {
+                j -= 1
+                if lock_consume(chan, kids[j], want) {
+                    found = v
+                    found_at = j
+                    found_stmt = kids[j]
+                } else {
+                    // Not the consume asked for: an ordinary statement of the block.
+                }
+            }
+        } else {
+            // A consume is a statement: only a Block holder can hold one.
+        }
+        v -= 1
+    }
+    if found < 0 { return false }
+    ro guard_id = guard_binding(chan, found_stmt)
+    if guard_id < 0 { return false }
+    // From the consume's block out to the call: the consume's own block from the
+    // statement after it, every edge further in from its first child.
+    for w in found..path.len() {
+        ro from = if w == found { found_at + 1 } else { 0 }
+        if !edge_kept(chan, path[w], from, guard_id, want) { return false }
+    }
+    true
+}
+
+/// Count, under `n`, the call points of `calls` with a consume-owned candidate. `path` is
+/// the steps from the call point out to the nearest function, closure, handler literal,
+/// test or spawn boundary -- the walk does not cross one: a guard owned outside is not
+/// read as alive inside.
+fn extent_walk(n Node, chan CheckOut, calls []GuardCall, mut path []ExtentEdge) -> int {
+    if n.kind_of() == NodeKind.LeafNode { return 0 }
+    ro k = n.kind_of()
+    if k == NodeKind.FnDecl || k == NodeKind.ClosureLit || k == NodeKind.HandlerLit ||
+            k == NodeKind.TestDecl || k == NodeKind.SpawnStmt {
+        // A boundary: the path starts empty on its side.
+        mut own = []ExtentEdge.new()
+        mut sum = 0
+        for c in branch_children(n) {
+            sum += extent_walk(c, chan, calls, own)
+        }
+        return sum
+    }
+    mut sum = 0
+    ro id = n.id_of()
+    if k == NodeKind.MethodCall && is_node(id) {
+        // A point is asked through its recorded receiver binding; the spelling is never
+        // compared. A receiver that is not a simple Name has none, and no candidate.
+        for c in calls {
+            if c.call != id || c.binding < 0 { continue }
+            ro want = ExtentWant { lock: c.lock, obj: c.binding }
+            if has_guard_candidate(chan, path, want) {
+                sum += 1
+            } else {
+                // A point with no candidate: counted by nobody here.
+            }
+        }
+    } else {
+        // Not a resolved call point: nothing to ask of it, its children are walked.
+    }
+    // Every child gets its own edge: the receiver and the arguments are walked too, a
+    // call inside an argument has its own point, behind the arguments before it.
+    ro kids = branch_children(n)
+    for i in 0..kids.len() {
+        path.push(ExtentEdge { holder: n, at: i })
+        sum += extent_walk(kids[i], chan, calls, path)
+        ro _ = path.pop()
+    }
+    sum
+}
+
+/// The call points of ONE tree -- the compiled file, or one instantiation's body -- with a
+/// consume-owned candidate: `calls` are the points bound to one requirement, `caller`
+/// picks the ones standing in THIS tree, typed into THIS channel. Every point of a bound
+/// receiver is asked once per requirement row it is bound to.
+fn count_guard_candidates(tree Node, chan CheckOut, caller int, calls []GuardCall) -> int {
+    mut own = []GuardCall.new()
+    for c in calls {
+        if c.caller == caller {
+            own.push(c)
+        } else {
+            // A point of another tree: asked under that tree's own channel.
+        }
+    }
+    if own.len() == 0 { return 0 }
+    mut path = []ExtentEdge.new()
+    extent_walk(tree, chan, own, path)
+}

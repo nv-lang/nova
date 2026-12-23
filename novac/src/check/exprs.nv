@@ -994,6 +994,7 @@ fn Checker mut @judge_projection(e Node, owner TyId, t Token, writing bool) -> (
             return
         }
     }
+    @chan.projection_rows[raw_node(e.id_of())] = row
     @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
     @record(e, @field_under(owner, @ctx.fields.rows[raw_frow(row)].type_id))
 }

@@ -281,6 +281,7 @@ export type CheckOut {
     inferred []SafetyContract /// checked summaries for callable exports
     field_calls []TyId /// field call signatures requiring a single-evaluation C helper
     field_bans []SafetyMarks /// resolved field access by NodeId
+    projection_rows []FieldRow /// by NodeId: the exact row of the ALLOWED projection (`@judge_projection`) written into `field_bans` at the same index; `no_frow()` = no allowed projection. The guard lifetime check reads the row by node, not by resolving the name again. One writer: check.
     binding_at []int /// read NodeId -> binding identity, -1 when no source binding is read
     capture_binding_ids []int /// capture row -> binding identity, parallel to captures
     binding_name_texts []str /// canonical spelling text indexed by source-name identity
@@ -331,6 +332,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
     mut implicit = []Resolution.new()
     mut cap_at = []int.new()
     mut field_bans = []SafetyMarks.new()
+    mut projection_rows = []FieldRow.new()
     mut binding_at = []int.new()
     mut binding_site_index = []int.new()
     mut coerce_at = []int.new()
@@ -343,6 +345,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
         implicit.push(Resolution.Unresolved)
         cap_at.push(0 - 1)
         field_bans.push(no_marks())
+        projection_rows.push(no_frow())
         binding_at.push(0 - 1)
         binding_site_index.push(0 - 1)
         coerce_at.push(0 - 1)
@@ -356,7 +359,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                arg_slots: []SlotBind.new(), contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
-               field_bans, field_calls: []TyId.new(), inferred: []SafetyContract.new(),
+               field_bans, projection_rows, field_calls: []TyId.new(), inferred: []SafetyContract.new(),
                capture_binding_ids: []int.new(),
                binding_names: NameTable.new(NamespaceId.NsLocals), binding_name_cnt: 0,
                binding_name_texts: []str.new(),

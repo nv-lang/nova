@@ -4,7 +4,9 @@
 // and query caches -- this is one walk per requirement group, on demand.
 // Role: pipeline glue AFTER the instance walk (D446) -- bind each lock-field requirement to the
 // direct calls of the specialization that raised it. Nothing is proved and nothing is allowed
-// here: a matching call is a location, not evidence of a held guard.
+// here: a matching call is a location, not evidence of a held guard. The second suffix
+// (guard_extent.nv) counts the points with a consume-owned CANDIDATE of the same object's
+// lock -- a candidate either: nothing is discharged.
 // Used by: pipeline.instances_of -- both branches note the requirements, the end binds them.
 // Guarded by: check-novac-no-alloc-in-lookup.py (the match is a door), check-novac-match-exhaustive.py
 // (the callee sum is matched arm by arm), the pipeline module tests for D446.
@@ -167,7 +169,14 @@ fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation
                 // A receiver that is not a simple Name: a point, but not a bound one.
             }
         }
+        // The consume-owned candidates: each tree under its OWN channel.
+        mut unused = count_guard_candidates(tree, file_out, 0 - 1, calls)
+        for k in 0..insts.len() {
+            unused += count_guard_candidates(insts[k].decl, insts[k].chan, k, calls)
+        }
+        // The first suffix stays as it was, letter for letter; the second is separate.
         ro suffix = " [D446 direct calls: ${calls.len()}, bound receivers: ${bound}]"
+        ro tail = " [D446 unused guard candidates: ${unused}]"
         for same in needs {
             if same.inst != need.inst || same.lock != need.lock { continue }
             if same.diag < 0 || same.diag >= diags.len() {
@@ -175,7 +184,7 @@ fn bind_guard_calls(tree Node, ctx Ctx, file_out CheckOut, insts []Instantiation
             }
             mut d = diags[same.diag]
             diags[same.diag] = Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi,
-                                            file: d.file, message: "${d.message}${suffix}" }
+                                            file: d.file, message: "${d.message}${suffix}${tail}" }
         }
     }
 }

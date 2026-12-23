@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: the D446 receiver tests in guard_calls_test.nv, with two distinct mutexes.
+// Role: distinguish a candidate in scope from authority to read a guarded field.
+// Used by: the pipeline module tests.
+// Guarded by: check-novac-module-tests.
+module novac.pipeline
+
+fn extent_case(body str, count int) -> () {
+    mut decls = std_decls()
+    decls.push("module std.runtime.sync\n\
+export type Mutex(*())\n\
+export type MutexGuard consume { ptr int }\n\
+export extern \"nova\" fn Mutex.new() -> Self\n\
+export extern \"nova\" fn Mutex @lock() -> MutexGuard\n\
+export extern \"nova\" fn MutexGuard consume @unlock()\n")
+    decls.push("module std.guarddemo\n\
+import std.runtime.sync.{Mutex}\n\
+export type Bin[T] {\n\
+    ro mu Mutex\n\
+    ro spare Mutex\n\
+    #guarded_by(mu) mut amount T\n\
+}\n\
+export fn Bin[T] @sample_guarded() -> T => @amount\n\
+export fn Bin[T].make(item T) -> Bin[T] => { mu: Mutex.new(), spare: Mutex.new(), amount: item }\n")
+    ro src = "module client\nimport std.guarddemo.{Bin}\nfn main() {\n\
+    ro left = Bin[int].make(7)\n\
+    ro right = Bin[int].make(9)\n\
+    ${body}\n}"
+    ro d = compile_with(src, parse_decls(decls), described_surface(decls))
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("E_PRIV_FIELD_READ"), messages(d))
+    assert(d[0].message.contains("[D446 unused guard candidates: ${count}]"), messages(d))
+}
+
+test "D446: an enclosing lock candidate only reaches calls before the guard is used" {
+    extent_case("consume g = left.mu.lock()\nif true { println(left.sample_guarded()) }\ng.unlock()", 1)
+    extent_case("consume g = left.mu.lock()\ng.unlock()\nprintln(left.sample_guarded())", 0)
+    extent_case("println(left.sample_guarded())\nconsume g = left.mu.lock()\ng.unlock()", 0)
+}
+
+test "D446: receiver identity, field identity and lexical scope are independent" {
+    extent_case("consume g = right.mu.lock()\nprintln(left.sample_guarded())\ng.unlock()", 0)
+    extent_case("consume g = left.spare.lock()\nprintln(left.sample_guarded())\ng.unlock()", 0)
+    extent_case("if true { consume g = left.mu.lock()\ng.unlock() }\nprintln(left.sample_guarded())", 0)
+    extent_case("consume g = left.mu.lock()\nif true {\nro left = right\nprintln(left.sample_guarded())\n}\n\
+        g.unlock()", 0)
+}
