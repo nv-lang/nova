@@ -3,13 +3,14 @@
 # Generate a disposable full corpus. No production evidence is edited.
 set -euo pipefail
 ulimit -c 0
-here=$(cd "$(dirname "$0")" && pwd)
-exe=${1:?pilot}
+here=$(cd "$(dirname "$0")/.." && pwd)
+exe=$(realpath "${1:?pilot}")
+manifest_path=$(realpath "${3:-$here/../carina-examples-118.tsv}")
 out=${2:?new directory under scratch}
 mkdir "$out"
 cd "$out"
 out=$PWD
-cp "$here/../carina-examples-118.tsv" manifest
+cp "$manifest_path" manifest
 printf 'key\tpath\toriginal_sha\tcurrent_sha\toriginal\tcurrent\tregression\n' > results.tsv
 while IFS=$'\t' read -r key path sha before _; do
     [[ $key != key ]] || continue
@@ -25,8 +26,8 @@ while IFS=$'\t' read -r key path sha before _; do
     fi
 done < manifest
 cp results.tsv prior
-cp "$here/batch.alula.md" machine
-cp "$here/registry.md" registry
+cp "$here/machines/batch.alula.md" machine
+cp "$here/registry/batch.md" registry
 : > facts
 run() { "$exe" machine registry manifest prior . facts; }
 expect() {
@@ -63,7 +64,7 @@ reject key
 cp prior results.tsv
 sed -i 's/measure/absent/g' registry
 reject registry
-cp "$here/registry.md" registry
+cp "$here/registry/batch.md" registry
 cat > runner <<'RUN'
 #!/bin/sh
 echo "$1" >> delivered
@@ -106,7 +107,7 @@ coverage 100
 expect RemainingExamples
 sed -i 's/current < 100/current < 101/' machine
 expect ExpandCoverage
-cp "$here/batch.alula.md" machine
+cp "$here/machines/batch.alula.md" machine
 expect RemainingExamples
 sed -i '2s/0$/1/' results.tsv
 expect BisectBatch

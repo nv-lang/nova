@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Integration test with a local bb double. No network or real thread allocation.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 pilot=$(realpath "${1:?pilot}")
 mkdir "${2:?new session scratch directory}"
 cd "$2"
@@ -121,7 +121,7 @@ if [ "$1:$4" = accept:1 ]; then exit 10; fi
 exit 0
 LOAD
 chmod +x ../load
-cycle() { "$pilot" --cycle "$here/cycle.alula.md" "$here/cycle-registry.md" "$1" "$sandbox/load"; }
+cycle() { "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$1" "$sandbox/load"; }
 for count in 0 26; do
     rc=0
     cycle "$count" > result || rc=$?

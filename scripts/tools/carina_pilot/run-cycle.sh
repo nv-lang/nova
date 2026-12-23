@@ -26,5 +26,5 @@ for ((i=1; i<=PILOT_COUNT; i++)); do
         [[ $path =~ ^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$ && $path != *..* && $path != */.git/* ]]
     done < "$plan/$i.paths"
 done
-"$pilot" --cycle "$here/cycle.alula.md" "$here/cycle-registry.md" "$PILOT_COUNT" "$here/worker.sh" |
+"$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "$here/worker.sh" |
     tee "$root/decision"

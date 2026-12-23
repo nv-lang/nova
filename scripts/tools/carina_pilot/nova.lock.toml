@@ -1,0 +1,37 @@
+# nova.lock.toml — generated automatically (Plan 03.1 / D78).
+# Pins exact dependency versions for reproducible builds.
+# Do not edit by hand; commit this file to the repository.
+
+version = 1
+
+[[package]]
+name = "alula"
+source = "git"
+git = "https://github.com/nv-lang/nova-alula"
+pin = "version:=0.34.2"
+version = "0.34.2"
+commit = "0cf18c219d1d61897b535abdef9a15c3a4280563"
+
+[[package]]
+name = "compress"
+source = "git"
+git = "https://github.com/nv-lang/nova-compress"
+pin = "version:>=0.2.0, <0.3.0"
+version = "0.2.4"
+commit = "0f13a6c274f264f8f64228a7bc98f975dd178c7c"
+
+[[package]]
+name = "http"
+source = "git"
+git = "https://github.com/nv-lang/nova-http"
+pin = "version:>=0.3.0, <0.4.0"
+version = "0.3.7"
+commit = "41df88681fecd01c1ad936751e318a6f93517662"
+
+[[package]]
+name = "tls"
+source = "git"
+git = "https://github.com/nv-lang/nova-tls"
+pin = "version:>=0.3.0, <0.4.0"
+version = "0.3.8"
+commit = "9566ec07bdeb78db740cf1e365fc090816c242e4"

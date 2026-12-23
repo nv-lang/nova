@@ -1,0 +1,15 @@
+[package]
+name = "carina_pilot"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Carina batch evidence and worker coordination with Alula"
+
+[lib]
+src = "src"
+
+[dependencies]
+alula = { git = "https://github.com/nv-lang/nova-alula", version = "=0.34.2" }
+
+[[bin]]
+name = "pilot"
+path = "src/main.nv"

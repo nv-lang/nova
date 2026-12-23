@@ -12,32 +12,38 @@
 | Общая сборка, ОС, корпус, пакеты, канон | Candidate и Acceptance | Выбор следующего рубежа по снимку |
 | Передача работы | Вход в конечное состояние | Вызов действующей функции dispatch один раз за решение |
 | Решение владельца | OwnerReview | Остановка без внешнего действия |
-| TSV, JSONL, чтение C, процесс ОС | pilot.nv | Адаптеры зарегистрированных функций observations, measure, dispatch |
+| TSV, JSONL, чтение C, процесс ОС | src/main.nv | Адаптеры зарегистрированных функций observations, measure, dispatch |
 
 ## Сборка и тест
 
-В рабочем дереве Nova из корня репозитория задайте абсолютные пути NOVA к CLI,
-ALULA к клону nova-alula с HEAD 95c67ca1801172f63e586dee3ad58e5f8179d65b
-и SCRATCH к каталогу текущей сессии. Нужны зависимости из nova.lock.toml.
-Сборка берёт исходники через git archive, исходный клон остаётся чистым.
-Проверено на Linux с Nova 0.1.19 и Алулой 0.35. Это отдельный инструмент разработки.
-В сборку Карины он не входит.
+Pilot — отдельный пакет Nova. Имя каталога carina_pilot совпадает с именем
+пакета по D78. Зависимость alula 0.34.2 установлена из Git, её ревизия
+и транзитивные пакеты закреплены в nova.lock.toml. Машины используют формат
+0.34. Изменять исходники Алулы или подготавливать её отдельный клон не нужно.
+
+Проверено на Linux с Nova Oracle 0.1.19. Самосборка Карины от Pilot не зависит.
+В каталоге пакета с настроенным SDK достаточно выполнить `bash build.sh`.
+Путь к CLI при необходимости задайте переменной NOVA. Для сборки в дереве
+Nova и проверок из корня репозитория используйте следующие команды.
+SCRATCH должен указывать на каталог текущей сессии.
 
 ```bash
-export NOVA NOVA_STD_PATH="$PWD/std" NOVA_CG_INCLUDE="$PWD/compiler-codegen"
+export NOVA_STD_PATH="$PWD/std" NOVA_CG_INCLUDE="$PWD/compiler-codegen"
 export NOVA_RT_DIR="$PWD/compiler-codegen/nova_rt"
-p=scripts/tools/carina-pilot
-nova-heavy-slot --targeted bash "$p/build.sh" "$ALULA" "$SCRATCH/build"
-bash "$p/test.sh" "$SCRATCH/build/pilot" "$SCRATCH/test"
+p=scripts/tools/carina_pilot
+nova-heavy-slot --targeted bash "$p/build.sh"
+bash "$p/tests/batch.sh" "$p/target/pilot" "$SCRATCH/test"
+bash "$p/tests/cycle.sh" "$p/target/pilot" "$SCRATCH/cycle-test"
 ```
 
-Оба выходных каталога должны быть новыми. Тест порождает синтетические данные.
+Тесты требуют новых выходных каталогов. В отдельной копии пакета передайте
+путь к carina-examples-118.tsv третьим аргументом tests/batch.sh.
 Для реальной партии PREVIOUS указывает на results.tsv предыдущего прогона,
 CURRENT на каталог нового прогона carina-examples.py с results.tsv и файлами .c и .log.
 
 ```bash
 touch "$SCRATCH/facts.tsv"
-"$SCRATCH/build/pilot" "$p/batch.alula.md" "$p/registry.md" \
+"$p/target/pilot" "$p/machines/batch.alula.md" "$p/registry/batch.md" \
   scripts/tools/carina-examples-118.tsv "$PREVIOUS" "$CURRENT" "$SCRATCH/facts.tsv"
 ```
 
@@ -72,7 +78,7 @@ ICE считается по числу затронутых пар. Потеря
 
 ## Размер хозяина
 
-Измерение через wc -l для pilot.nv. Первая версия с исполнителем занимала 162 строки.
+Измерение через wc -l для src/main.nv. Первая версия с исполнителем занимала 162 строки.
 После переноса всей агрегации и правил регрессии в Алулу осталось 160 строк
 (−2 с учётом адаптера списка записей и вывода результатов). Проверка JSONL,
 повторов и обработка ошибок ввода добавили ещё 38 строк. Итого 198.
@@ -82,7 +88,7 @@ ICE считается по числу затронутых пар. Потеря
 CarinaCycle работает отдельно от CarinaBatch. Интегратор определяет задания
 и общую проверку. В неё можно включить CarinaBatch и сверку ожидаемого next.
 Оба режима входят в один бинарник. Хозяин вырос с 198 до 227 строк (+29).
-Существующего цикла в Nova не было. Маршруты и лимиты заданы в cycle.alula.md.
+Существующего цикла в Nova не было. Маршруты и лимиты заданы в machines/cycle.alula.md.
 
 | Функциональность | Состояние CarinaCycle | Роль Алулы |
 |---|---|---|
@@ -107,8 +113,7 @@ PLAN — абсолютный путь к доверенному каталог�
 
 ```bash
 export PILOT_PROJECT="$BB_PROJECT_ID"
-bash "$p/test-cycle.sh" "$SCRATCH/build/pilot" "$SCRATCH/cycle-test"
-bash "$p/run-cycle.sh" "$SCRATCH/build/pilot" "$PLAN" "$SCRATCH/run-1"
+bash "$p/run-cycle.sh" "$p/target/pilot" "$PLAN" "$SCRATCH/run-1"
 ```
 
 PILOT_PROJECT можно задать явным идентификатором проекта bb.
@@ -123,24 +128,12 @@ PILOT_PROJECT можно задать явным идентификатором 
 
 ## Запуск под управлением интегратора
 
-Из терминала bb на Selectel вызовите `bash scripts/tools/carina-pilot/managed.sh THREAD HOME_DIR`.
-THREAD задаёт поток интегратора в проекте Carina, HOME_DIR — абсолютный путь
-к его каталогу с бинарником cycle/pilot. Команда передаёт свободному потоку
-один запрос на рабочую партию и показывает журнал оператора, события машины
-и итоговый ответ. Ctrl+C отключает просмотр. За ходом работы можно следить в чате.
+В терминале bb на Selectel из каталога пакета выполните `./go`.
+Переменная PILOT_THREAD указывает на поток интегратора, по умолчанию берётся
+BB_THREAD_ID. Команда передаёт свободному потоку один запрос на рабочую
+партию и показывает журнал оператора, события машины и итоговый ответ.
+Ctrl+C отключает просмотр. За ходом работы можно следить в чате.
 В строках progress указаны раунд, номер задачи (0 для общей проверки) и попытка.
 
-### Запуск из рабочей копии
-
-После сборки установите исполняемый файл из корня репозитория.
-
-```bash
-install -Dm755 "$SCRATCH/build/pilot" target/carina-pilot/pilot
-export PILOT_THREAD="$BB_THREAD_ID"
-./scripts/tools/carina-pilot/go
-```
-
-В терминале без BB_THREAD_ID задайте PILOT_THREAD равным идентификатору
-потока интегратора. В каталоге scripts/tools/carina-pilot достаточно выполнить
-`./go`. Бинарник находится в target/carina-pilot, а журналы и изолированные
+Бинарник находится в target/pilot внутри пакета. Журналы и изолированные
 копии партии остаются в рабочем каталоге сессии bb.
