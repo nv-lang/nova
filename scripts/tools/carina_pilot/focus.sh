@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# Acting side and evidence adapter for CarinaFocus. Never dispatch a bb request here.
+# Acting side and fact adapter for CarinaFocus and CarinaEvidence. Never dispatch a bb request here.
 set -euo pipefail
 case $1 in
     Keep)
@@ -18,9 +18,10 @@ case $1 in
     snapshot) ;;
     *) exit 2 ;;
 esac
+# The shell only observes: the classification of the evidence is CarinaEvidence's.
 export root key file cause
 key= file= cause='Результат ещё не измерен.'
-valid=1 pinned=0 emitted=0 external=0
+pinned=0
 ledger=$home/$thread.focus
 if [[ -f $ledger ]]; then
     key=$(<"$ledger")
@@ -29,37 +30,56 @@ if [[ -f $ledger ]]; then
     file=$(awk -F '\t' -v k="$key" '$1==k { print $2 }' "$here/../carina-examples-118.tsv")
     [[ $file =~ ^examples/[a-zA-Z0-9_./-]+\.nv$ ]] || exit 2
 fi
+log=
+measured=0 row=0 sha=0 current_c=0 current_reject=0 c_file=0 c_header=0
+claim=0 claim_key=0 claim_digest=0 claim_reason=0 log_present=0 log_import=0
 if [[ $previous == /* && -f $previous/focus.key ]]; then
     [[ $(<"$previous/focus.key") == "$key" ]] || exit 2
     out=$previous/verified
     log=$out/$key-current.log
+    c=$out/$key-current.c
     if [[ -s $out/results.tsv ]]; then
-        row=$(awk -F '\t' -v k="$key" -v p="$file" '$1==k && $2==p && $7=="0" {print $4, $6}' "$out/results.tsv")
+        measured=1
         repo=$(git rev-parse --show-toplevel)
-        sha=$(sha256sum "$repo/$file" | cut -d' ' -f1)
-        if [[ $row == "$sha C" && ! -e $previous/external.json && -s $out/$key-current.c ]] &&
-            grep -qE '^/\* nova-effect-count:' "$out/$key-current.c"; then
-            emitted=1
-        elif [[ $row == "$sha reject" && -s $log ]]; then
-            cause=$(jq -sr '.[0].message | strings' "$log" | tr -d '[:cntrl:]' | cut -c1-240)
-            if [[ -s $previous/external.json ]]; then
-                # Only a missing external import can be certified here. Subset debt stays pinned.
-                digest=$(sha256sum "$log" | cut -d' ' -f1)
-                if jq -e --arg key "$key" --arg digest "$digest" '
-                    .key==$key and .log_sha256==$digest and
-                    (.reason | type=="string" and test("\\S"))' "$previous/external.json" >/dev/null &&
-                    jq -se 'length>0 and all(.[]; .message|test("^unknown import path `[^\u0060]+` \\(D29\\)"))' "$log" >/dev/null; then
-                    external=1
-                else
-                    valid=0
-                fi
-            fi
-        else
-            valid=0
+        source_sha=$(sha256sum "$repo/$file" | cut -d' ' -f1)
+        # Every row of the key counts: a duplicate, regressed or not, is not one measurement.
+        read -r rows regressed sha_hits c_hits reject_hits < <(awk -F '\t' -v k="$key" -v p="$file" -v s="$source_sha" \
+            '$1==k { n++; if ($2!=p || $7!="0") g++; else {
+                if ($4==s) m++; if ($6=="C") c++; if ($6=="reject") r++ } }
+             END { print n+0, g+0, m+0, c+0, r+0 }' "$out/results.tsv")
+        row=$(( rows == 1 && regressed == 0 ))
+        sha=$(( rows == 1 && sha_hits == 1 ))
+        current_c=$(( rows == 1 && c_hits == 1 ))
+        current_reject=$(( rows == 1 && reject_hits == 1 ))
+        [[ -s $c ]] && c_file=1
+        [[ -s $c ]] && grep -qE '^/\* nova-effect-count:' "$c" && c_header=1
+        if [[ -e $previous/external.json ]]; then
+            claim=1
+            jq -e --arg key "$key" '.key==$key' "$previous/external.json" > /dev/null && claim_key=1
+            jq -e '.reason | type=="string" and test("\\S")' "$previous/external.json" > /dev/null && claim_reason=1
         fi
     fi
 fi
-printf 'pinned\t%s\nemitted\t%s\nexternal\t%s\nvalid\t%s\n' "$pinned" "$emitted" "$external" "$valid" > "$root/focus.facts"
+if [[ -s $log ]]; then
+    log_present=1
+    cause=$(jq -sr '.[0].message | strings' "$log" | tr -d '[:cntrl:]' | cut -c1-240) || exit 2
+    # Only a missing external import is an external dependency. Any other or mixed error is not.
+    jq -se 'length>0 and all(.[]; .message|test("^unknown import path `[^\u0060]+` \\(D29\\)"))' "$log" > /dev/null &&
+        log_import=1
+    if ((claim)); then
+        jq -e --arg digest "$(sha256sum "$log" | cut -d' ' -f1)" '.log_sha256==$digest' "$previous/external.json" > /dev/null &&
+            claim_digest=1
+    fi
+fi
+for name in measured row sha current_c current_reject c_file c_header claim claim_key claim_digest claim_reason \
+    log_present log_import; do
+    printf '%s\t%d\n' "$name" "${!name}"
+done > "$root/focus.evidence"
+"$pilot" --supervise "$here/machines/evidence.alula.md" "$here/registry/series.md" \
+    "$root/focus.evidence" > "$root/focus.verified"
+# The classification is copied from the decision, never made here. A partial one is refused.
+{ printf 'pinned\t%s\n' "$pinned"; grep -aE $'^(emitted|external|valid)\t[01]$' "$root/focus.verified"; } > "$root/focus.facts"
+[[ $(wc -l < "$root/focus.facts") == 4 ]] || exit 2
 "$pilot" --supervise "$here/machines/focus.alula.md" "$here/registry/series.md" \
     "$root/focus.facts" "$here/focus.sh" > "$root/focus.decision"
 test -s "$root/focus.message"

@@ -72,3 +72,9 @@ if "$here/focus.sh" snapshot; then exit 1; fi
 echo '/* nova-effect-count: 0 */' > "$out/L001-current.c"
 check success Completed
 echo 'PASS focus evidence, persistence and plan enforcement'
+awk -F '\t' -v OFS='\t' '$1=="L001" {$7=1;print}' "$tsv" > duplicate
+cat duplicate >> "$tsv"
+root=$home/duplicated
+mkdir "$root"
+if "$here/focus.sh" snapshot; then exit 1; fi
+echo 'PASS duplicate with regression remains blocked'
