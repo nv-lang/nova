@@ -1,0 +1,26 @@
+module applied_static.pos_2
+
+// A STATIC CALL ON A TYPE APPLIED TO AN APPLIED TYPE: `Vec[Vec[int]].new()`.
+// The head's argument is itself a type applied to arguments; the reader of the
+// index run used to stop at the first level and the call fell to the method
+// door, which has no such method. The axes: a static call on the nested head,
+// a push and a read through both levels, a third level, and the written
+// `cap`. Behaviour byte-for-byte with the oracle (novac-e1-smoke).
+
+fn main() {
+    mut vv = Vec[Vec[int]].new()
+    vv.push(Vec[int].new())
+    vv.push(Vec[int].new())
+    vv[0].push(1)
+    vv[0].push(2)
+    vv[1].push(3)
+    println(vv.len())
+    println(vv[0].len())
+    println(vv[1][0])
+    mut vvv = Vec[Vec[Vec[int]]].new()
+    vvv.push(vv)
+    println(vvv.len())
+    println(vvv[0][0][1])
+    mut sized = Vec[Vec[int]].new(cap: 4)
+    println(sized.len())
+}

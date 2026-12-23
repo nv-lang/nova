@@ -259,6 +259,19 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     }
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), ids, slots)
     @record(e, @ctx.tys.subst(@ctx.fns.rows[raw_row(row)].ret_id, ids))
+    // The head's own instance, when an argument of it is an instance itself
+    // (`Vec[Vec[int]]`): the emitter writes the body of an instance's struct
+    // one level deep, and asks `layout_types` for the levels below -- the door
+    // a brace constructor uses for the same shape (binds.nv).
+    if applied.len() > 0 && @ctx.tys.kind_of(head_t) == TypeKind.TkApp && @ctx.tys.is_concrete(head_t) {
+        for i in 0..@ctx.tys.arg_count(head_t) {
+            ro a = @ctx.tys.arg(head_t, i)
+            if @ctx.tys.kind_of(a) != TypeKind.TkApp || !@ctx.tys.is_concrete(a) { continue }
+            @chan.layout_types.push(head_t)
+        }
+    } else {
+        // A bare head, or one over plain arguments: one level is enough.
+    }
     // A named or overloaded argument may first acquire its type here.
     // The slot map starts at zero: the receiver is a type, not a value.
     @adapt_literal_args(e, kids, 3, 0)
@@ -309,24 +322,90 @@ fn Checker mut @narrow_static_call(kids []Node, mname str, key []ArgSpec, head_t
 /// method on one with type parameters of its own (`@type_static_call`).
 const APPLIED_TYPE_MSG = "outside the subset: a type applied to arguments is read but not compiled yet (274.5 P4)"
 
-/// The HEAD of a type applied to arguments, `HashMap[str, int]`, read from the
-/// parser's `Index` run: the head's name node and the written arguments, each
-/// a type's name -- or None when any argument is no type's name (an index, or a
-/// form this door does not read), and the method door judges the node.
-fn Checker @applied_head(ix Node) -> Option[(Node, []TyId)] {
+/// The HEAD of a type applied to arguments, `HashMap[str, int]` or
+/// `Vec[Vec[int]]`, read from the parser's `Index` run: the head's name node
+/// and the written arguments, each a type's name or, at any depth, another
+/// such run -- or None when any of them is no type (an index by a variable, an
+/// unknown name, a head applied to another arity than it declares), and the
+/// method door judges the node. Nothing is interned until the WHOLE shape is
+/// known: a half-read head leaves no term behind.
+fn Checker mut @applied_head(ix Node) -> Option[(Node, []TyId)] {
+    if !@applied_shape_ok(ix) { return None }
+    Some((branch_children(ix)[0], @applied_args_of(ix)))
+}
+
+/// Is `ix` a type applied to arguments at every level: a type's name, then
+/// exactly as many arguments as it declares type parameters, each a type's
+/// name or a run that passes the same question?
+fn Checker @applied_shape_ok(ix Node) -> bool {
     ro ik = branch_children(ix)
-    if ik.len() < 4 || ik[0].kind_of() != NodeKind.Name { return None }
-    mut args = []TyId.new()
+    if ik.len() < 4 || ik[0].kind_of() != NodeKind.Name { return false }
+    // SILENT-OK: a local bound under a type's name outranks the registry (the
+    // Name rule's order, exprs.nv) -- an index, which the method door types.
+    if @scope.is_bound(expr_leaf_name(ik[0])) { return false }
+    // The head's parameters: a run over another count is no application.
+    mut tparams = -1
+    match @ctx.defs.def_of(expr_leaf_name(ik[0])) {
+        // SILENT-OK: not a type's name -- an index, which the method door types.
+        None => { tparams = -1 }
+        Some(hd) => match hd.target {
+            DefType(decl) => { tparams = @ctx.types[raw_decl(decl)].tparam_cnt }
+            // SILENT-OK: a function or a constant head is no type.
+            DefFn(_) | DefConst(_) => { tparams = -1 }
+        }
+    }
+    if tparams < 1 { return false }
+    mut cnt = 0
     for i in 2..ik.len() {
         ro c = ik[i]
         if c.kind_of() == NodeKind.LeafNode { continue }
-        if c.kind_of() != NodeKind.Name { return None }
-        ro t = @applied_arg_type(expr_leaf_name(c))
-        if !is_ty(t) { return None }
-        args.push(t)
+        // An argument is a type's name or another such run: nothing else.
+        if c.kind_of() != NodeKind.Name && c.kind_of() != NodeKind.Index { return false }
+        if c.kind_of() == NodeKind.Name && !is_ty(@applied_arg_type(expr_leaf_name(c))) { return false }
+        if c.kind_of() == NodeKind.Index && !@applied_shape_ok(c) { return false }
+        cnt += 1
     }
-    if args.len() == 0 { return None }
-    Some((ik[0], args))
+    cnt == tparams
+}
+
+/// The arguments of a run `@applied_shape_ok` admitted, as types -- each
+/// named one as the instance's slot or the declaration names it, each nested
+/// run interned through the same door the outer head is (`Interner.app`).
+fn Checker mut @applied_args_of(ix Node) -> []TyId {
+    ro ik = branch_children(ix)
+    mut args = []TyId.new()
+    for i in 2..ik.len() {
+        ro c = ik[i]
+        if c.kind_of() == NodeKind.Name {
+            args.push(@applied_arg_type(expr_leaf_name(c)))
+            continue
+        }
+        if c.kind_of() == NodeKind.Index {
+            args.push(@applied_term(c))
+            continue
+        }
+    }
+    args
+}
+
+/// The type of a nested run, `Vec[int]` inside `Vec[Vec[int]]`: its head's
+/// declaration applied to the arguments read above. The shape is known, so
+/// the head is a type's declaration; no type is the answer only if the
+/// registry changed between the two reads, and the caller refuses the node.
+fn Checker mut @applied_term(ix Node) -> TyId {
+    ro ik = branch_children(ix)
+    mut t = no_ty()
+    match @ctx.defs.def_of(expr_leaf_name(ik[0])) {
+        None => { t = no_ty() }
+        Some(hd) => match hd.target {
+            DefType(decl) => {
+                ro args = @applied_args_of(ix)
+                t = @ctx.tys.app(decl, args)
+            }
+            DefFn(_) | DefConst(_) => { t = no_ty() }
+        }
+    }
+    t
 }
 
 /// Intern the CONCRETE signature of instance `(row, ids)`: every parameter
