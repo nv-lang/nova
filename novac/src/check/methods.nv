@@ -143,8 +143,8 @@ fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId) -> () {
         // The key is built ONCE and handed on: the verdict needs it to record
         // the binding, and its refusal needs it to name which rule failed.
         Leaf(t) => {
-            ro key = @method_call_key(kids, recv_t)
-            ro exact = @lookup_call(t.text, key, CallForm.MethodCall)
+            mut key = @method_call_key(kids, recv_t)
+            ro exact = @local_method_lookup(kids[0], t.text, key)
             match exact {
                 FnUnknown => @judge_method_lookup(e, t, key, @method_view_lookup(t.text, key), true)
                 FnFound(_) | FnOverloaded(_) => @judge_method_lookup(e, t, key, exact, false)

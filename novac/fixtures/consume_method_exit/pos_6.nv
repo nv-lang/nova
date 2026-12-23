@@ -1,0 +1,18 @@
+module consume_method_exit.pos_6
+
+// D131: two plain record owners may each transfer a local once.
+// A borrow is still allowed before that transfer.
+type Ticket { n int }
+type Receipt { n int }
+
+fn Ticket @read() -> int => @n
+fn Ticket consume @finish() -> int => @n
+fn Receipt consume @finish() -> int => @n
+
+fn main() Io {
+    ro ticket = Ticket { n: 17 }
+    mut receipt = Receipt { n: 29 }
+    println(ticket.read())
+    println(ticket.finish())
+    println(receipt.finish())
+}

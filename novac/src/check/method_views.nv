@@ -6,6 +6,9 @@
 
 module novac.check
 
+import ../tree.{Node, NodeKind}
+import ../builtins.{TypeKind}
+import ../sem.{expr_leaf_name, ArgClass, CallForm}
 import ../types.{is_ty, TyId}
 import ../resolve.{FnLookup}
 import ../sem.{FnRow, ArgSpec, ParamMode, no_row, raw_row}
@@ -115,4 +118,32 @@ fn Checker @coerced_slots(row FnRow, key []ArgSpec) -> []SlotBind {
                             arg_row: sb.arg_row, via_row: coerce_row(@ctx, got, want) ?? no_row() })
     }
     out
+}
+
+/// D131: a plain local can move without acquiring write access. Prefer an
+/// existing overload. Only a selected consuming receiver on the exact record
+/// may take the local. Never promote a parameter, capture or field.
+#realtime nogc
+fn Checker @local_method_lookup(e Node, name str, mut key []ArgSpec) -> FnLookup {
+    ro exact = @lookup_call(name, key, CallForm.MethodCall)
+    match exact {
+        FnFound(_) | FnOverloaded(_) => { return exact }
+        FnUnknown => {}
+    }
+    if e.kind_of() != NodeKind.Name || !@scope.is_plain_local(expr_leaf_name(e)) { return exact }
+    if @chan.capture_at(e.id_of()).is_some() { return exact }
+    ro a = key[0]
+    if !is_ty(a.type_id) || @ctx.tys.kind_of(a.type_id) != TypeKind.TkRecord { return exact }
+    key[0] = ArgSpec { type_id: a.type_id, cls: ArgClass.ArgOwnedTemp, name: a.name, lit: a.lit }
+    ro moved = @res.lookup(@ctx.fns, @ctx.tys, name, key, CallForm.MethodCall)
+    match moved {
+        FnFound(row) => {
+            ro fd = @ctx.fns.rows[raw_row(row)]
+            ro p = @ctx.fns.params[fd.param_off]
+            if p.mode == ParamMode.ModeConsume && p.type_id == a.type_id { return moved }
+        }
+        FnUnknown | FnOverloaded(_) => {}
+    }
+    key[0] = a
+    exact
 }

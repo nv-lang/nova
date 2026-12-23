@@ -6,6 +6,7 @@
 
 module novac.check
 
+import ../builtins.{TypeKind}
 import ../tree.{Node, NodeKind}
 import ../sem.{FnRow, raw_row, no_row, ParamMode, expr_leaf_name, branch_children, arg_expr_of}
 import ../types.{TyId, is_ty}
@@ -49,6 +50,8 @@ fn Checker @tracked_move(c Node, fl ConsumeFlow) -> TrackedUse {
 /// A finalizable binding may be left unused unless the type itself requires consumption.
 fn Checker @has_finalizer(t TyId) -> bool {
     if !is_ty(t) { return false }
+    // D131 also takes a plain record through an explicit consuming method.
+    if @ctx.tys.kind_of(t) == TypeKind.TkRecord && @consume_methods_of(t) != "" { return true }
     for p in @ctx.coerces {
         if p.from_id == t && @conversion_consumes(p.via_row) { return true }
     }
