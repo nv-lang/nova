@@ -24,11 +24,11 @@ module novac.check
 // only list that cannot be stale.
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind}
-import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, is_arg_value_kind}
+import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name}
 import ../sem.{VariantRow, variants_named, variant_named_in, variant_range_of}
 import ../sem.{raw_vrow, no_vrow, is_vrow, raw_row}
 import ../diag.{ice}
-import ../sem.{arg_expr_of, arg_count, CalleeTarget, CallForm}
+import ../sem.{CalleeTarget}
 import ../sem.{identity_slots}
 import ../sem.{ty_of_decl}
 import ../sem.{prim_row_of}
@@ -66,42 +66,14 @@ fn Checker mut @judge_qualified_payload(e Node, kids []Node, vt Token, vrow Vari
         @refuse(vt, VARIANT_VALUE_NEEDS_ARGS_MSG)
         return
     }
-    if @refused_lost_payload(kids, vrow) { return }
+    // Keep the variant name at index zero, as in an unqualified call. The
+    // shared walk supplies each payload slot with its own expectation.
     ro before = @out.len()
-    mut i = 0
-    for c in kids {
-        if i >= arg_from && is_arg_value_kind(c.kind_of()) {
-            @type_expr(c)
-        } else {
-            // The head, the dot, the variant's name and the punctuation: no
-            // expression stands there, and the cursor still has to advance.
-        }
-        i += 1
-    }
-    if @out.len() > before {
-        // An argument was refused: the construction's type would be built over
-        // a value nobody trusts, and the walk has already spoken.
-        return
-    }
-    ro vd = @ctx.variant_rows[raw_vrow(vrow)]
-    // THE PAYLOAD IS A POSITION WITH A WRITTEN TYPE (D55, D491), as at the bare
-    // variant's door (option_rules.nv): `Sv.Int(x)` with `x u8` and `Sv.Txt(5)`
-    // compiled without a comparison until 2026-10-02.
-    mut k = 0
-    mut j = 0
-    for c in kids {
-        if j >= arg_from && is_arg_value_kind(c.kind_of()) && k < vd.payload_cnt {
-            @judge_value_in(c, @ctx.payload_types[vd.payload_off + k], "as this variant's payload")
-            k += 1
-        } else {
-            // Not a payload argument: the head, the dot, the parentheses.
-        }
-        j += 1
-    }
-    if @out.len() > before { return }
-    @record(e, vd.sum_id)
-    @chan.record_callee(e.id_of(),
-        CalleeTarget.CalleeVariant(vrow), []TyId.new(), identity_slots(arg_count(kids, arg_from)))
+    @type_variant_call(e, kids[arg_from - 1..kids.len()], vrow)
+    // MethodCall needs its result in the channel before type_of asks for
+    // a method row. Generic constructors already record the applied type.
+    if @out.len() != before || @variant_sum_is_generic(vrow) { return }
+    @record(e, @ctx.variant_rows[raw_vrow(vrow)].sum_id)
 }
 
 /// THE KEY a slot's display is looked up with: `(t ro, Fmt mut)` -- the

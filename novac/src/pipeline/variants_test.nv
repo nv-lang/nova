@@ -48,3 +48,17 @@ test "`x is Sum.Variant`: a qualified variant after `is` parses and tests the va
     ro (b, _) = compile_to_c("type Shape enum Dot | Box(int)\nfn main() {\n ro a = Box(2) is Box\n println(a)\n}", std)
     assert(b.len() == 0, messages(b))
 }
+
+test "D55: a qualified constructor gives a nested record the second payload slot's type" {
+    ro defs = "type Parcel value { ro count int }\n\
+type Event enum\n    | Received(str, Parcel)\n    | Idle\n\
+type Envelope value { ro event Event }\n"
+    ro body = "fn wrap() -> Envelope => { event: Event.Received(\"ok\", { count: 7 }) }\n"
+    ro (d, c) = compile_to_c("${defs}${body}fn main() { ro item = wrap() }", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("count"))
+    ro bad = "fn wrap() -> Envelope => { event: Event.Received(\"ok\", { event: Event.Idle }) }\n"
+    ro errors = compile("${defs}${bad}", std_decls())
+    assert(errors.len() > 0, messages(errors))
+    assert(errors[0].message.contains("field the type does not declare"), messages(errors))
+}
