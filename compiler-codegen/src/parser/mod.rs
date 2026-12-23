@@ -10948,7 +10948,11 @@ impl Parser {
                     // D512 as amended by D521: empty braces are a candidate
                     // the parser keeps without reading names. Resolution turns
                     // it into a record literal when a record type is in view;
-                    // otherwise it is the call below.
+                    // otherwise it is the call below. The candidate is told
+                    // from `Name() {}` by the callee's span: here it is the
+                    // span of the whole call, braces included; after `)` the
+                    // callee is the name alone. Resolution relies on this
+                    // (`empty_brace_record_view`); keep it so.
                     let empty_braces = self.tokens.get(self.pos + 1)
                         .is_some_and(|t| matches!(t.kind, TokenKind::RBrace));
                     if path.len() == 1

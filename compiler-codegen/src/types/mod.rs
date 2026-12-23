@@ -40767,7 +40767,10 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             _ => false,
         };
         if empty_block && args.is_empty() {
-            if let ExprKind::Ident(name) = &func.kind {
+            // The spelling without parentheses only (see
+            // `empty_brace_record_view`).
+            let bare = func.span == e.span;
+            if let (true, ExprKind::Ident(name)) = (bare, &func.kind) {
                 if matches!(self.type_decls.get(name.as_str()).map(|d| &d.kind),
                     Some(TypeDeclKind::Record(_)))
                 {

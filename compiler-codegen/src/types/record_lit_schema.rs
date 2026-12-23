@@ -508,6 +508,13 @@ impl<'a> TypeCheckCtx<'a> {
             return None;
         }
         let ExprKind::Ident(name) = &func.kind else { return None };
+        // Only the spelling without parentheses is a candidate. The parser
+        // gives that callee the span of the whole call, braces included; the
+        // callee of `Name() {}` is the name alone, and explicit parentheses
+        // always name the function (D512 as amended by D521).
+        if func.span != e.span {
+            return None;
+        }
         let td = self.type_decl_at_ref(name, e.span)?;
         let TypeDeclKind::Record(_) = &td.kind else { return None };
         if td.attrs.iter().any(|a| matches!(a, TypeAttr::FromFields)) {

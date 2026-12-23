@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT record: 1
+// EXPECT_STDOUT call: 42
+// EXPECT_STDOUT effect: once 42
+// D512 as amended by D521: explicit parentheses always name the function, even
+// when a record of the same name is in view. Only `Name {}` without
+// parentheses is the record literal.
+module standalone.d521_explicit_parens
+
+type Config {
+    v int = 1
+}
+
+fn Config(body fn() -> ()) -> int {
+    body()
+    42
+}
+
+fn hits() Io -> int {
+    print("effect: ")
+    7
+}
+
+fn main() Io -> () {
+    ro a = Config {}
+    println("record: ${a.v}")
+    ro b = Config() {}
+    println("call: ${b}")
+    print("effect: ")
+    ro c = Config() { hits() }
+    println("once ${c}")
+}
