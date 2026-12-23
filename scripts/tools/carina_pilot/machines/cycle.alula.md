@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 1
+- revision: 2
 - alula_version: 0.34
 - language: en
 
@@ -50,6 +50,14 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | else | slot = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
 
 ### Collected — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 11 | status = perform("confirm", slot, attempt, wave) | Confirmed |
+| status != 0 | | TransportFailure |
+| else | status = perform("review", slot, attempt, wave) | Reviewed |
+
+### Confirmed — fork
 
 | Condition | Actions | To |
 |---|---|---|

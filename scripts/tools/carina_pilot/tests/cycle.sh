@@ -55,8 +55,13 @@ spawn)
         if [[ $tree == */try-2/* ]]; then grep -q 'review feedback' "$prompt"; fi
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         echo changed > "$tree/$path"
-        grep -o 'DONE [a-f0-9/]\+' "$prompt" > "$PILOT_ROOT/$id"
-        if [[ $CASE == stale ]]; then echo 'DONE stale' > "$PILOT_ROOT/$id"; fi
+        report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
+        # silent*: the author finished with a report but never wrote the DONE line.
+        if [[ $CASE == silent* ]]; then report='Change complete, residual risks: none'; fi
+        if [[ $CASE == stale ]]; then report='DONE stale'; fi
+        # forged: an explicit DONE that names another attempt must stop the batch.
+        if [[ $CASE == forged ]]; then report='DONE 1/1/1/2'; fi
+        echo "$report" > "$PILOT_ROOT/$id"
     else
         patch=${tree%/*}/change.patch
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
@@ -78,13 +83,34 @@ wait)
     ;;
 show)
     path=$(cat "$PILOT_ROOT/$1.path")
-    failure=null
+    # The second show of an author is the confirm call; the double breaks one receipt field there.
+    shows=$PILOT_ROOT/$1.shows
+    echo x >> "$shows"
+    if [[ $CASE == silent-* && $path == */work && $(wc -l < "$shows") == 2 ]]; then
+        dir=${path%/*}
+        case $CASE in
+            # A different non-empty delta stands in for the collected one between collect and confirm.
+            silent-swap) printf 'tampered\n' > "$dir/change.patch" ;;
+            silent-id) echo thr_other > "$dir/author.id" ;;
+            silent-show) exit 2 ;;
+            silent-busy) state=running ;;
+            silent-queued) queue=1 ;;
+            silent-crashed) failure='{"code":1}' ;;
+            silent-dir) path=/elsewhere ;;
+            silent-model) model=other ;;
+            silent-provider) provider=other ;;
+        esac
+    fi
+    state=${state:-idle} queue=${queue:-0}
+    provider=${provider:-acp-zcode-mikkovirtanen} model=${model:-'account:zai-individual-coding-plan\GLM-5.4'}
+    failure=${failure:-null}
     if [[ $CASE == wrongdir ]]; then path=/wrong; fi
     if [[ $CASE == quota ]]; then failure='{"code":1308}'; fi
-    jq -nc --arg id "$1" --arg path "$path" --argjson failure "$failure" '
-        {thread:{id:$id,status:"idle",runtime:{failure:$failure},queuedMessageCount:0,
-          providerId:"acp-zcode-mikkovirtanen"},environment:{path:$path},
-          executionOptions:{model:"account:zai-individual-coding-plan\\GLM-5.4",reasoningLevel:"low"}}'
+    jq -nc --arg id "$1" --arg path "$path" --arg state "$state" --arg provider "$provider" \
+        --arg model "$model" --argjson failure "$failure" --argjson queue "$queue" '
+        {thread:{id:$id,status:$state,runtime:{failure:$failure},queuedMessageCount:$queue,
+          providerId:$provider},environment:{path:$path},
+          executionOptions:{model:$model,reasoningLevel:"low"}}'
     ;;
 output) jq -n --rawfile output "$PILOT_ROOT/$1" '{output:$output}' ;;
 *) exit 2 ;;
@@ -101,7 +127,8 @@ run_case() {
     echo "PASS $CASE"
 }
 run_case happy ReadyForIntegrator 0
-test "$(cut -f1 ../happy/events | paste -sd,)" = assign,assign,collect,review,collect,review,merge,accept
+events() { cut -f1 "../$1/events" | paste -sd,; }
+test "$(events happy)" = assign,assign,collect,review,collect,review,merge,accept
 run_case revise ReadyForIntegrator 0
 test "$(grep -c '^revise' ../revise/events)" = 1
 run_case retry ReadyForIntegrator 0
@@ -109,8 +136,39 @@ test "$(grep -c '^accept' ../retry/events)" = 2
 run_case limit ReviewExhausted 1
 test "$(grep -c '^review' ../limit/events)" = 3
 run_case exhaust BatchExhausted 1
-for fault in quota wrongdir timeout stale scope same swap mismatch dirty; do
+for fault in quota wrongdir timeout stale forged scope same swap mismatch dirty; do
     run_case "$fault" TransportFailure 2
+done
+# An explicit but wrong DONE and the transport faults never reach the confirm fork.
+for fault in stale forged quota wrongdir; do
+    test "$(events "$fault")" = assign,assign,collect
+done
+
+# Without a DONE line the author is confirmed once, no thread is spawned for it, and the
+# same patch goes to the mandatory review: two tasks, so two confirms and four spawns.
+silent=assign,assign,collect,confirm,review,collect,confirm,review,merge,accept
+run_case silent ReadyForIntegrator 0
+test "$(events silent)" = "$silent"
+test "$(ls ../silent/*.path | wc -l)" = 4
+test "$(ls -d ../silent/wave-1/confirm-*.lock | wc -l)" = 2
+# The confirmation keeps the first receipt, and the reviewed delta is byte-identical to it.
+for slot in 1 2; do
+    cd ../silent/wave-1/task-$slot
+    test -s try-1/change.patch
+    test -s try-1/author.receipt
+    test "$(sha256sum < try-1/change.patch)" = "$(sha256sum < approved.patch)"
+    cmp try-1/confirm.patch try-1/change.patch
+    cd - >/dev/null
+done
+
+# The receipt is re-checked at confirm: a mutated delta, another author, a broken bb call
+# or a not-idle author stop the batch after that single confirm, with no review and no retry.
+for fault in swap id show busy queued crashed dir model provider; do
+    run_case "silent-$fault" TransportFailure 2
+    test "$(events "silent-$fault")" = assign,assign,collect,confirm
+    test "$(ls "../silent-$fault"/*.path | wc -l)" = 2
+    test "$(ls -d "../silent-$fault"/wave-1/confirm-*.lock | wc -l)" = 1
+    test ! -e "../silent-$fault/wave-1/task-1/approved.patch"
 done
 # Exercise the chain budget at the maximum load, independent of git and bb.
 cat > ../load <<'LOAD'

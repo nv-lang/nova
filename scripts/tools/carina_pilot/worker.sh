@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# One Alula acting call. Only explicit revision requests return 10.
+# One Alula acting call. Only explicit revision requests return 10; collect returns 11
+# when the verified author's report carries no explicit DONE and asks for confirm.
 set -euo pipefail
 trap 'exit 2' ERR
 stage=$1 slot=$2 attempt=$3 wave=$4
@@ -21,6 +22,7 @@ progress() {
 case "$stage" in
 assign) progress "Выдаю задание $slot из $PILOT_COUNT" ;;
 collect) progress "Жду результат автора" ;;
+confirm) progress "Подтверждаю квитанцию автора" ;;
 review) progress "Начинаю независимое ревью" ;;
 revise) progress "Возвращаю правку с замечаниями" ;;
 merge) progress "Объединяю одобренные изменения" ;;
@@ -61,6 +63,37 @@ receive() {
     bb thread output "$id" --json | jq -er '.output | select(type=="string") | sub("[[:space:]]+$";"") | select(length>0)' > "$dir/$role.report"
 }
 
+# Verify the author's clone and write its exact delta to $1. One implementation for
+# collect and confirm: same base, only permitted paths, no whitespace damage, not empty.
+gather() {
+    local work=$dir/work path
+    [[ $(git -C "$work" rev-parse HEAD) == "$base" ]]
+    git -C "$work" ls-files --others --exclude-standard -z > "$dir/new"
+    while IFS= read -r -d '' path; do
+        grep -Fxq -- "$path" "$plan/$slot.paths"
+        git -C "$work" add -N -- "$path"
+    done < "$dir/new"
+    git -C "$work" diff --no-renames --name-only -z HEAD > "$dir/changed"
+    while IFS= read -r -d '' path; do
+        grep -Fxq -- "$path" "$plan/$slot.paths"
+    done < "$dir/changed"
+    git -C "$work" diff --check HEAD
+    git -C "$work" diff --binary HEAD > "$1"
+    [[ -s $1 ]]
+}
+
+# An explicit DONE must name this exact base, wave, slot and attempt. Succeeds when no
+# line of the report is a wrong DONE, so a wrong one never reaches review or confirm.
+check_done() {
+    # No -q: with pipefail an early-exiting reader can SIGPIPE the first grep on a long report.
+    ! grep -Ex 'DONE([[:space:]].*)?' "$dir/author.report" | grep -Fxv -- "DONE $base/$wave/$slot/$attempt" > /dev/null
+}
+
+# The author's first receipt: thread id and delta digest, taken by collect.
+receipt() {
+    printf '%s\t%s\n' "$(cat "$dir/author.id")" "$(sha256sum < "$1" | cut -d' ' -f1)"
+}
+
 brief() {
     cat <<TEXT
 Работай только в выделенной копии на $base. Партия $wave, задание $slot, попытка $attempt.
@@ -92,29 +125,34 @@ assign|revise)
             echo 'Общая приёмка потребовала доработки. Прежняя правка применена. Устрани причину в своей области.'
             cat "$last/feedback"
         fi
-        printf '\nПри успехе заверши отдельной строкой DONE %s/%s/%s/%s\n' "$base" "$wave" "$slot" "$attempt"
+        printf '\nОтчёт с результатом обязателен. Необязательный legacy-маркер: отдельной строкой DONE %s/%s/%s/%s.\n' \
+            "$base" "$wave" "$slot" "$attempt"
     } > "$dir/author.prompt"
     submit author "$dir/work"
     ;;
 collect)
     receive author
-    [[ $(tail -1 "$dir/author.report") == "DONE $base/$wave/$slot/$attempt" ]]
-    [[ $(git -C "$dir/work" rev-parse HEAD) == "$base" ]]
-    cd "$dir/work"
-    git ls-files --others --exclude-standard -z > "$dir/new"
-    while IFS= read -r -d '' path; do
-        grep -Fxq -- "$path" "$plan/$slot.paths"
-        git add -N -- "$path"
-    done < "$dir/new"
-    git diff --no-renames --name-only -z HEAD > "$dir/changed"
-    while IFS= read -r -d '' path; do
-        grep -Fxq -- "$path" "$plan/$slot.paths"
-    done < "$dir/changed"
-    git diff --check HEAD
-    git diff --binary HEAD > "$dir/change.patch"
-    [[ -s $dir/change.patch ]]
+    gather "$dir/change.patch"
+    check_done
+    # No DONE at all leaves the receipt to confirm.
+    expected="DONE $base/$wave/$slot/$attempt"
+    receipt "$dir/change.patch" > "$dir/author.receipt"
+    [[ $(tail -1 "$dir/author.report") == "$expected" ]] || exit 11
+    ;;
+confirm)
+    # No new thread and no message to the author: the same author is verified again
+    # and its delta must equal the first receipt byte for byte.
+    [[ -s $dir/author.receipt && -s $dir/change.patch ]]
+    receive author
+    check_done
+    gather "$dir/confirm.patch"
+    cmp -- "$dir/change.patch" "$dir/confirm.patch"
+    [[ $(receipt "$dir/confirm.patch") == "$(cat "$dir/author.receipt")" ]]
+    cp "$dir/author.receipt" "$dir/confirmed"
     ;;
 review)
+    # The delta goes to an independent reviewer only as first received.
+    [[ $(receipt "$dir/change.patch") == "$(cat "$dir/author.receipt")" ]]
     checkout "$dir/review"
     git -C "$dir/review" apply -- "$dir/change.patch"
     digest=$(sha256sum < "$dir/change.patch" | cut -d' ' -f1)
