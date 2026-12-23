@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 41 7
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2547_scalar_result
+
+fn choose(ok bool) -> Result[i32, i32] {
+    if ok { Ok(41 as i32) } else { Err(7 as i32) }
+}
+fn read(ok bool) -> int {
+    match choose(ok) {
+        Ok(v) => v as int
+        Err(e) => e as int
+    }
+}
+fn main() Io {
+    println("${read(true)} ${read(false)}")
+}

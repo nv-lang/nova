@@ -46,13 +46,13 @@ test "a method visited on a proven receiver must also check a factory result" {
     assert(receiver_verdict(methods, mixed) == "E_OWNER_PROOF")
 }
 
-/// Supply the prelude sum and no C shell. Only a static proof may use this instance.
-fn result_verdict(expr str, body str, static_only bool) -> str {
-    ro prelude = parse(lex("module prelude\nexport type Result[T consume, E consume] enum Ok(T) | Err(E)\n"))
+/// Supply the prelude sum and no C shell. Scalar payloads have a program layout.
+fn result_verdict(expr str, body str, static_only bool, err str = "i32") -> str {
+    ro prelude = parse(lex("module prelude\nexport type Result[T consume, E consume] enum Ok(T) | Err(E)\nexport type Option[T consume] enum Some(T) | None\n"))
     ro header = "module m\n#owner_create(current)\nextern \"C\" fn make() SameThread -> i32\n"
     ro contract = "#owner_use(h)\nextern \"C\" fn touch(h i32) SameThread -> ()\nextern \"C\" fn raw() -> i32\n"
     ro entry = "#os_thread\nfn work(x i32) -> () => ()\n"
-    ro open = "fn open(x bool) SameThread -> Result[i32, i32] {\n    ${expr}\n}\n"
+    ro open = "fn open(x bool) SameThread -> Result[i32, ${err}] {\n    ${expr}\n}\n"
     ro text = "${header}${contract}${entry}${open}fn main() -> () {\n    ro h = raw()\n    ${body}\n}\n"
     ro tree = parse(lex(text))
     ro ctx = collect(tree, []Node.of(prelude), InteropTable.new())
@@ -66,7 +66,11 @@ test "Result payloads stay local to the selected variant and its arm" {
     ro visit = "match open(true) {\n        Ok(h) => { touch(h) }\n        Err(_) => {}\n    }"
     ro send = "match open(true) {\n        Ok(h) => { work(h) }\n        Err(_) => {}\n    }"
     assert(result_verdict(good, visit, true) == "")
-    assert(result_verdict(good, visit, false) == "E_NOVAC_SUBSET")
+    assert(result_verdict(good, visit, false) == "")
+    // The empty shell has no Option[i32] layout for the nested error payload.
+    ro nested = "Ok(make())"
+    assert(result_verdict(nested, visit, true, err: "Option[i32]") == "")
+    assert(result_verdict(nested, visit, false, err: "Option[i32]") == "E_NOVAC_SUBSET")
     assert(result_verdict(good, send, true) == "E_OWNER_PROOF")
     assert(result_verdict(good, "${visit}\n    touch(h)", true) == "E_OWNER_PROOF")
     assert(result_verdict("if x { Ok(raw()) } else { Err(make()) }", visit, true) == "E_OWNER_PROOF")
