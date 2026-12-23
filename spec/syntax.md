@@ -1576,6 +1576,15 @@ the path from the root. For example, in the `http` package,
 The `!` operator cannot be overloaded.
 Do not use them for other purposes.
 
+[D519](decisions/03-syntax.md#current-d519) defines membership.
+In `key in collection`, evaluate the key first, then the collection,
+each once. Call the collection's ordinary `@contains` method with that key.
+The method must return `bool`. The single spelling `!in` negates that
+result. Both operators have the precedence of `<`. Use parentheses
+when combining membership with another comparison. Short-circuiting
+skips both operands and the call. For example, `"tit" in "title"`
+and `"x" !in "title"` both yield true.
+
 **Method names**
 
 - `T.new(...)` constructs a value. Use `T.of(a, b, c)` for a nonempty

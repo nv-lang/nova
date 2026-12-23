@@ -460,6 +460,7 @@ observable when expressions produce effects. [D484](decisions/03-syntax.md#curre
 clarifies the rule in D188.
 
 Operator operands follow the same left-to-right order (D46, D484 §6).
+For `key in collection` and `key !in collection`, evaluate the key first, then the collection, each once. Call `@contains` on the collection with that key (D519).
 For `&&`, `||` and `??`, the right operand is evaluated only when
 needed. Compound assignment evaluates the left side first.
 
