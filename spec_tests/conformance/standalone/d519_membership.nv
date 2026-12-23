@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left
+// EXPECT_STDOUT right
+// EXPECT_STDOUT contains
+// EXPECT_STDOUT left
+// EXPECT_STDOUT right
+// EXPECT_STDOUT contains
+// EXPECT_STDOUT ok
+module standalone.d519_membership
+
+#cfg(os.windows)
+fn enabled() -> bool => true
+#cfg(!os.windows)
+fn enabled() -> bool => true
+
+type Names { title str }
+
+fn key(s str) Io -> str {
+    println("left")
+    s
+}
+
+fn names() Io -> Names {
+    println("right")
+    Names { title: "title" }
+}
+
+fn Names @contains(value str) Io -> bool {
+    println("contains")
+    @title == value
+}
+
+fn main() Io -> () {
+    ro inside = false
+    ro inbox = false
+    for name in ["title", "phase"] {
+        if name!in "title phase" || !enabled() { println("bad") }
+    }
+    if false && key("extra") in names() { println("bad") }
+    if true || key("extra") !in names() {
+        if key("title") in names() && key("phase") !in names() {
+            if !inside && !inbox && "tit" in "title" && "x" !in
+                "title" { println("ok") }
+        }
+    }
+}

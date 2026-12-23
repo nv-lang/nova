@@ -9464,7 +9464,7 @@ impl Parser {
     }
 
     fn parse_eq(&mut self) -> Result<Expr, Diagnostic> {
-        let mut left = self.parse_cmp()?;
+        let (mut left, membership) = self.parse_cmp()?;
         let mut seen_equality = false;
         loop {
             let op = match self.peek().kind {
@@ -9475,13 +9475,16 @@ impl Parser {
             // Plan 150 / D248: a SECOND equality operator at this level means a
             // chained comparison (`a == b == c`) — hard error, same as
             // relational chains. Paren-aware (see parse_cmp).
-            if seen_equality {
+            if seen_equality || membership {
                 return Err(chained_comparison_error(left.span.merge(self.peek().span)));
             }
             seen_equality = true;
             self.bump();
             self.skip_newlines();
-            let right = self.parse_cmp()?;
+            let (right, right_membership) = self.parse_cmp()?;
+            if right_membership {
+                return Err(chained_comparison_error(left.span.merge(right.span)));
+            }
             let span = left.span.merge(right.span);
             left = Expr::new(
                 ExprKind::Binary {
@@ -9495,11 +9498,37 @@ impl Parser {
         Ok(left)
     }
 
-    fn parse_cmp(&mut self) -> Result<Expr, Diagnostic> {
+    // The flag belongs only to this level. Parentheses start a fresh comparison.
+    fn parse_cmp(&mut self) -> Result<(Expr, bool), Diagnostic> {
         let mut left = self.parse_bit_or()?;
         let mut seen_relational = false;
+        let mut membership = false;
         loop {
             let op = match self.peek().kind {
+                TokenKind::KwIn | TokenKind::Bang
+                    if matches!(self.peek().kind, TokenKind::KwIn)
+                        || matches!(self.peek_at(1).kind, TokenKind::KwIn) =>
+                {
+                    let op = self.peek().span;
+                    if seen_relational {
+                        return Err(chained_comparison_error(left.span.merge(op)));
+                    }
+                    let negative = matches!(self.peek().kind, TokenKind::Bang);
+                    if negative {
+                        if op.end != self.peek_at(1).span.start {
+                            return Err(Diagnostic::new(
+                                "[E_MEMBERSHIP_POSITION] write `!in` without a space".to_string(), op));
+                        }
+                        self.bump();
+                    }
+                    self.bump();
+                    self.skip_newlines();
+                    let right = self.parse_bit_or()?;
+                    left = Self::membership_expr(left, right, op, negative);
+                    seen_relational = true;
+                    membership = true;
+                    continue;
+                }
                 TokenKind::Lt => BinOp::Lt,
                 TokenKind::Le => BinOp::Le,
                 TokenKind::Gt => BinOp::Gt,
@@ -9527,7 +9556,36 @@ impl Parser {
                 span,
             );
         }
-        Ok(left)
+        Ok((left, membership))
+    }
+
+    // D519. Leave the original key in the argument slot for overload
+    // resolution (including mut/consume). The callee is the infix token,
+    // before the receiver. eval_order stages operands in source order.
+    fn membership_expr(key: Expr, receiver: Expr, op: Span, negative: bool) -> Expr {
+        let span = key.span.merge(receiver.span);
+        let method = Expr::new(ExprKind::Member {
+            obj: Box::new(receiver), name: "contains".into(),
+        }, op);
+        let call = Expr::new(ExprKind::Call {
+            func: Box::new(method), args: vec![CallArg::Item(key)], trailing: None,
+        }, span);
+        // Check the result even in an untyped or discarded expression.
+        // The only use in the scope of this binding is the generated tail.
+        let name = format!("__membership_result_{}", op.start);
+        let result = Stmt::Let(LetDecl {
+            mutable: false,
+            pattern: Pattern::Ident { name: name.clone(), span: op, is_mut: false, is_consume: false },
+            ty: Some(TypeRef::Named { path: vec!["bool".into()], generics: vec![], span: op }),
+            value: call, span, thread_storage: None, is_ghost: false, consume: false,
+        });
+        let mut tail = Expr::new(ExprKind::Ident(name), op);
+        if negative {
+            tail = Expr::new(ExprKind::Unary { op: UnOp::Not, operand: Box::new(tail) }, span);
+        }
+        Expr::new(ExprKind::Block(Block {
+            stmts: vec![result], trailing: Some(Box::new(tail)), span, placement: None, is_unsafe: false,
+        }), span)
     }
 
     /// Bitwise-or `|` (level 7 в spec). Не путаем с `||`.
@@ -10551,6 +10609,10 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.peek().span;
         match self.peek().kind.clone() {
+            TokenKind::KwIn => Err(Diagnostic::new(
+                "[E_MEMBERSHIP_POSITION] expected a key before the membership operator".to_string(),
+                start,
+            )),
             TokenKind::Hash if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread") => {
                 self.bump();
                 self.bump();

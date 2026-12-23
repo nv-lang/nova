@@ -17019,6 +17019,13 @@ impl<'a> TypeCheckCtx<'a> {
         }
         match self.assignable(value, ann, gs, gs, scope) {
             Compat::Bad { found } => {
+                if value.membership_operands().is_some() {
+                    errors.push(Diagnostic::new(
+                        format!("[E7301] membership requires `@contains` to return `bool`, found `{found}`"),
+                        value.span,
+                    ));
+                    return;
+                }
                 errors.push(
                     Diagnostic::new(
                         format!(

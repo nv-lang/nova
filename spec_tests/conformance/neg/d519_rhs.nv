@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MEMBERSHIP_POSITION
+module neg.d519_rhs
+
+fn invalid() -> bool {
+    // nova:expect E_MEMBERSHIP_POSITION
+    "x" != in
+}

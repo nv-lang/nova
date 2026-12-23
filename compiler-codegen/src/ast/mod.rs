@@ -2832,6 +2832,18 @@ impl Expr {
         }
     }
 
+    /// D519 lowers to an ordinary method call for resolution. Its callee
+    /// denotes the operator token between key and receiver. A dot call's
+    /// callee always starts at the receiver. Ignore empty synthetic spans.
+    pub fn membership_operands(&self) -> Option<(&Expr, &Expr)> {
+        let ExprKind::Call { func, args, trailing: None } = &self.kind else { return None };
+        let ExprKind::Member { obj, name } = &func.kind else { return None };
+        let [CallArg::Item(key)] = args.as_slice() else { return None };
+        (name == "contains" && func.span.start < func.span.end
+            && key.span.end <= func.span.start && func.span.end <= obj.span.start)
+            .then_some((key, obj))
+    }
+
     /// D38 turbofish: type_args — explicit hint для monomorphization, в bootstrap
     /// прозрачно. Возвращает inner base, разворачивая вложенные TurboFish; если
     /// expr — не TurboFish, возвращает себя.
