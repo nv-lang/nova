@@ -336,7 +336,7 @@ fn mark(s str, v int) Io -> int {
 }
 
 fn base() Io -> Pt {
-    mark("src")
+    mark("src", 0)
     Pt { x: 1, y: 2, z: 3 }
 }
 
