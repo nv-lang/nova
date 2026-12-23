@@ -322,7 +322,9 @@ in source order, and then the omitted defaults once each, in declaration
 order. An explicit value replaces the default, which then does not run.
 With a spread the source is evaluated once, then the overrides from left
 to right; no default runs. A record whose every field has a default is also
-built by `Rect {}`, with empty braces. The effects of a default belong to the place of
+built by `Rect {}`, with empty braces. In the head of `if` and in the scrutinee
+of `match` the braces belong to the construct, so `Rect {}` there is not a
+literal (`E_STMT_SEP_MISSING`). The effects of a default belong to the place of
 construction. `#serde(default)` is a separate rule: it restores a field
 that is missing in the data.
 

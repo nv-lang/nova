@@ -706,6 +706,10 @@ Spaces alone cannot separate statements or `match` arms. A semicolon
 between arms is invalid. When newlines separate arms, omit commas,
 including after the last arm. Argument lists, record literal fields
 and element lists allow a trailing comma.
+In the head of `if` and in the scrutinee of `match`, `Name {}` is not a form:
+the brace belongs to the construct and the result is `E_STMT_SEP_MISSING`.
+An empty `match 1 {}` is `E_MATCH_NON_EXHAUSTIVE`, the completeness of `match`.
+[D521](decisions/02-types.md#current-d521)
 [D452](decisions/03-syntax.md#current-d452)
 
 An unfinished expression continues across a newline, including after

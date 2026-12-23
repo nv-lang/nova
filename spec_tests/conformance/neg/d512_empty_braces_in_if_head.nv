@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
+// D512 as amended by D521 (owner decision 2026-12-23): in the head of `if`
+// the next brace belongs to the construct, so `Name {}` is not a form there.
+module neg.d512_empty_braces_in_if_head
+
+fn Column(body fn() -> ()) -> () { body() }
+
+fn main() -> () {
+    // nova:expect E_STMT_SEP_MISSING -- head of if
+    if Column {} {
+        println("then")
+    }
+}

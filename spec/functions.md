@@ -236,7 +236,10 @@ the name. The block must start with a child call `Name(`, a nested call `Name {`
 otherwise is not a call; write `Column() { child }`. Empty braces are decided
 when names are resolved ([D521](decisions/02-types.md#current-d521)): with a
 record type `Column` in view `Column {}` is a record literal, otherwise it is
-the call `Column() {}`. Explicit parentheses always name the function. A record
+the call `Column() {}`. Explicit parentheses always name the function. In the
+head of `if` and in the scrutinee of `match` the empty braces are not a form:
+the result is `E_STMT_SEP_MISSING`. A lone `match 1 {}` is
+`E_MATCH_NON_EXHAUSTIVE`, the completeness of `match`. A record
 reading always wins: `Column { x: 1 }`, `Column { x }`, `Column { x, y }` and
 `Column { ...c }` stay record literals. In the head of
 `if` and `match`, keep the parentheses or enclose the call in its own, as in

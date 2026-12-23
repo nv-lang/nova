@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
+// D512 as amended by D521 (owner decision 2026-12-23): in the scrutinee of
+// `match` the next brace belongs to the construct, so `Name {}` is not a form.
+module neg.d512_empty_braces_in_match_head
+
+fn Column(body fn() -> ()) -> () { body() }
+
+fn main() -> () {
+    // nova:expect E_STMT_SEP_MISSING -- scrutinee of match
+    match Column {} {
+        _ => println("arm")
+    }
+}

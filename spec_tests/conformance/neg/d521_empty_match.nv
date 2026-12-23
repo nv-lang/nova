@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MATCH_NON_EXHAUSTIVE
+// D521: a lone empty `match` is judged by the completeness of `match`. The
+// empty braces of `Name {}` play no part in it.
+module neg.d521_empty_match
+
+fn main() -> () {
+    // nova:expect E_MATCH_NON_EXHAUSTIVE
+    match 1 { }
+}

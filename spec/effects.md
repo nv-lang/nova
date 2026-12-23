@@ -182,7 +182,8 @@ In `forbid X { … }`, the compiler rejects a direct call to
 The default of a record field is evaluated at the place of construction, so its
 effects are required there. Under `--strict-effects` an undeclared one is
 `E_UNDECLARED_TRANSITIVE_EFFECT` ([D521](decisions/02-types.md#current-d521)).
-The same holds for a literal with no explicit field, `Cfg {}`.
+The same holds for a literal with no explicit field, `Cfg {}`; when no record
+type is in view, the effects are those of the call `Name() {}` it stands for.
 Several effects in the block are separated
 by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,

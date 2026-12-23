@@ -197,7 +197,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D482](02-types.md#current-d482) | [D521](02-types.md#current-d521) | [D102](03-syntax.md#current-d102) |
 | [D483](02-types.md#current-d483) | — | [D216](02-types.md#current-d216) |
 | [D484](03-syntax.md#current-d484) | [D519](03-syntax.md#current-d519) | — |
-| [D485](03-syntax.md#current-d485) | — | — |
+| [D485](03-syntax.md#current-d485) | [D521](02-types.md#current-d521) | — |
 | [D486](03-syntax.md#current-d486) | — | [D34](03-syntax.md#current-d34) |
 | [D497](02-types.md#current-d497) | — | [D53](02-types.md#current-d53), [D72](02-types.md#current-d72) |
 | [D511](03-syntax.md#current-d511) | [D516](03-syntax.md#current-d516) | [D40](03-syntax.md#current-d40), [D450](02-types.md#current-d450) |
@@ -207,4 +207,4 @@ This index covers decisions tagged for the consolidated specification.
 | [D515](02-types.md#current-d515) | — | [D72](02-types.md#current-d72) |
 | [D516](03-syntax.md#current-d516) | — | [D40](03-syntax.md#current-d40), [D511](03-syntax.md#current-d511) |
 | [D519](03-syntax.md#current-d519) | — | [D46](03-syntax.md#current-d46), [D484](03-syntax.md#current-d484) |
-| [D521](02-types.md#current-d521) | — | [D62](04-effects.md#current-d62), [D482](02-types.md#current-d482), [D512](03-syntax.md#current-d512) |
+| [D521](02-types.md#current-d521) | — | [D62](04-effects.md#current-d62), [D482](02-types.md#current-d482), [D485](03-syntax.md#current-d485), [D512](03-syntax.md#current-d512) |
