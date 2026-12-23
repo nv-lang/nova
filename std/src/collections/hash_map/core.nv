@@ -206,7 +206,7 @@ export fn HashMap[K, V] mut @cap(n int) -> @
 export fn HashMap[K, V] @get(key K) -> Option[V] {
     ro idx = @find_slot(key)
     match @buckets[idx] {
-        Occupied { value } => Some(value)        // partial: key игнорируется
+        Occupied { value, .. } => Some(value)        // partial: key игнорируется
         _                  => None
     }
 }
@@ -404,7 +404,7 @@ export fn HashMap[K, V] @filter(pred fn(K, V) -> bool) -> HashMap[K, V] {
 export fn HashMap[K, V] mut @remove(key K) -> Option[V] {
     ro idx = @find_slot(key)
     match @buckets[idx] {
-        Occupied { value } => {                  // partial: key игнорируется
+        Occupied { value, .. } => {                  // partial: key игнорируется
             @buckets[idx] = Tombstone
             @count -= 1
             @tombstones += 1
@@ -543,7 +543,7 @@ fn HashMap[K, V] @find_slot(key K) -> int {
                 // Запоминаем первый tombstone, продолжаем поиск.
                 if first_tombstone < 0 { first_tombstone = idx }
             }
-            Occupied { key: k } => {             // partial: value игнорируется
+            Occupied { key: k, .. } => {             // partial: value игнорируется
                 if k == key { return idx }
             }
         }
