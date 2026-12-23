@@ -9,15 +9,23 @@ case "${1:?action}" in
     Start|Next) ;;
     *) exit 2 ;;
 esac
+if [[ -n ${thread:-} ]]; then exec 2>"$session/delivery.err"; fi
 # Reserve one submission per predecessor before any irreversible I/O.
 key=first
 if [[ $1 == Next ]]; then key=$(basename "$previous"); fi
-mkdir "$session/send-$key"
+[[ ! -e $session/send-$key ]] || { echo "Pilot: send-$key already reserved" >&2; exit 1; }
 base=$(git rev-parse HEAD)
 root=$(mktemp -d "$home/managed.XXXXXXXX")
 printf '%s\n' "$base" > "$root/base"
 export root
-"$here/focus.sh" snapshot
+if ! "$here/focus.sh" snapshot; then
+    echo "Pilot: проверка цели не прошла. Запрос не отправлен. См. $root" >&2
+    exit 2
+fi
+# Persist intent before contacting bb. A failed or interrupted delivery is ambiguous.
+mkdir "$session/send-$key"
+printf '%s\n' "$root" > "$session/send-$key/target"
+printf "%s\n" "$session" > "$root/sending"
 bb thread tell "$thread" --mode auto --message-file - <<MSG
 Старт Carina Pilot. Режим $mode. Выполни очередную партию для достижения 100/118 актуализированных примеров с C. Ты управляешь ей целиком.
 Предыдущий запуск — $previous. $(cat "$root/focus.message")
@@ -35,4 +43,6 @@ bb thread tell "$thread" --mode auto --message-file - <<MSG
 При достижении цели или указании владельца остановиться создай "$root/stop".
 При блокировке опиши причину в operator.log и не подтверждай приёмку.
 MSG
-printf '%s\n' "$root" > "$session/current"
+mv -T "$root/sending" "$root/sent"
+printf '%s\n' "$root" > "$session/current.tmp"
+mv -T "$session/current.tmp" "$session/current"

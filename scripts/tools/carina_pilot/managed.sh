@@ -49,7 +49,16 @@ flush() {
 session=$(mktemp -d "$home/series.XXXXXXXX")
 export session thread here home pilot mode state project previous
 previous="начальная партия"
+pointer=$home/$thread.series
+export pointer
+"$here/boot.sh" snapshot
+session=$(<"$pointer")
 initial=1
+if [[ -s $session/current ]]; then
+    previous=$(<"$session/current")
+    initial=0
+    echo "Pilot продолжает наблюдение за $previous"
+fi
 once=0
 if [[ $mode == once ]]; then once=1; fi
 observed=0
@@ -83,7 +92,7 @@ while true; do
         printf '%s\t%s\n' "$key" "${!key}"
     done > "$session/facts"
     "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/series.md" \
-        "$session/facts" "$here/series-action.sh" >"$session/result" || { cat "$session/result" >&2; exit 1; }
+        "$session/facts" "$here/series-action.sh" >"$session/result" || { if [[ -s $session/delivery.err ]]; then cat "$session/delivery.err" >&2; fi; cat "$session/result" >&2; echo "Pilot: см. $session" >&2; exit 1; }
     case $(awk -F '\t' '$1=="next" {print $2}' "$session/result") in
         Start|Next)
             previous=$(<"$session/current")
@@ -96,7 +105,7 @@ while true; do
                 echo "Жду подтверждения приёмки в $root/accepted и решения ReadyForIntegrator."
                 reported=2
             fi ;;
-        Finish|Stop) echo "Pilot завершён."; exit 0 ;;
+        Finish|Stop) rm -- "$pointer"; echo "Pilot завершён."; exit 0 ;;
         *) exit 2 ;;
     esac
 done

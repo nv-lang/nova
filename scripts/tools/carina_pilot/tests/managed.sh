@@ -90,3 +90,58 @@ if bash "$here/series-action.sh" Start 2>replay.log; then exit 1; fi
 test ! -s requests
 grep -q send-first replay.log
 echo "PASS replay"
+
+# The transport double consumed its request and returned failure. A new process
+# must remember this even though the old process wrote no current receipt.
+if timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" >retry.log 2>&1; then exit 1; fi
+grep -Fq 'Повтора не будет' retry.log
+test ! -s requests
+echo "PASS ambiguous transport across sessions"
+
+# Interrupt after a completed submission. A different checkout cannot adopt it.
+export scenario=continue
+export PILOT_MODE=continuous
+mkdir -p nested/tools
+home=$PWD
+mkdir other
+git -C other init -q
+sed -i '/echo progress/a\    if [[ $scenario == pause ]]; then touch "$root/stop"; exit; fi' bb
+session=$(mktemp -d "$home/series.XXXXXXXX")
+root=$(mktemp -d "$home/managed.XXXXXXXX")
+echo "$session" > thr_resume.series
+echo "$session" > "$root/sent"
+echo "$root" > "$session/current"
+echo "$home" > "$session/repository"
+echo thr_resume > "$session/owner"
+git rev-parse HEAD > "$root/base"
+mkdir -p "$root/run/wave-1"
+cp "$root/base" "$root/run/base"
+echo resume >> fixture
+git -C "$PWD" commit -qs -F message --only -- fixture
+git diff HEAD^ HEAD -- fixture > "$root/run/wave-1/candidate.patch"
+printf 'wave\t1\nnext\tReadyForIntegrator\n' > "$root/run/decision"
+git rev-parse HEAD > "$root/accepted"
+echo L001 > "$root/focus.key"
+echo L001 > thr_resume.focus
+mkdir -p "$root/verified" examples/basics
+file=examples/basics/arithmetic.nv
+echo fixture > "$file"
+sha=$(sha256sum "$file" | cut -d' ' -f1)
+printf 'L001\t%s\t%s\t%s\treject\treject\t0\n' "$file" "$sha" "$sha" > "$root/verified/results.tsv"
+echo '{"message":"subset"}' > "$root/verified/L001-current.log"
+if (cd other && bash "$here/managed.sh" thr_resume "$home" "$pilot") >other.log 2>&1; then exit 1; fi
+grep -Fq 'другого дерева' other.log
+test ! -s requests
+# Missing proof before dispatch may be repaired and retried.
+mv "$file" source
+if timeout 10 bash "$here/managed.sh" thr_resume "$home" "$pilot" >broken.log 2>&1; then exit 1; fi
+test ! -e "$session/send-${root##*/}"
+test ! -s requests
+mv source "$file"
+export scenario=pause
+(cd nested/tools && timeout 10 bash "$here/managed.sh" thr_resume "$home" "$pilot") >resume.log 2>&1
+test "$(wc -l < nested/tools/requests)" = 1
+grep -Fq "$root" nested/tools/request
+grep -Fq 'Продолжай L001' nested/tools/request
+test ! -e thr_resume.series
+echo "PASS pinned checkout, preflight repair and resume from nested directory"

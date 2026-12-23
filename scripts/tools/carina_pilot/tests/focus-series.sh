@@ -9,7 +9,8 @@ export home=${2:?new absolute test directory} thread=thr_test
 mkdir "$home"
 cd "$home"
 export previous=$home/previous root
-mkdir -p previous/verified examples
+mkdir -p previous/verified examples scripts/tools/carina_pilot
+git init -q
 file=examples/basics/arithmetic.nv
 mkdir -p "$(dirname "$file")"
 echo test > "$file"
@@ -29,7 +30,7 @@ out=previous/verified
 tsv=$out/results.tsv
 printf 'L001\t%s\t%s\t%s\treject\treject\t0\n' "$file" "$sha" "$sha" > "$tsv"
 echo '{"message":"outside the subset"}' > "$out/L001-current.log"
-check waiting Keep
+(cd scripts/tools/carina_pilot && check waiting Keep)
 grep -Fq 'outside the subset' waiting/focus.message
 grep -Fxq L001 waiting/focus.required
 mkdir plan

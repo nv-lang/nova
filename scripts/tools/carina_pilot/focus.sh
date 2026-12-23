@@ -35,7 +35,8 @@ if [[ $previous == /* && -f $previous/focus.key ]]; then
     log=$out/$key-current.log
     if [[ -s $out/results.tsv ]]; then
         row=$(awk -F '\t' -v k="$key" -v p="$file" '$1==k && $2==p && $7=="0" {print $4, $6}' "$out/results.tsv")
-        sha=$(sha256sum "$file" | cut -d' ' -f1)
+        repo=$(git rev-parse --show-toplevel)
+        sha=$(sha256sum "$repo/$file" | cut -d' ' -f1)
         if [[ $row == "$sha C" && ! -e $previous/external.json && -s $out/$key-current.c ]] &&
             grep -qE '^/\* nova-effect-count:' "$out/$key-current.c"; then
             emitted=1
