@@ -6,9 +6,12 @@
 //   `@type_addr_of`: of WHAT an address may be taken, and of what type it is.
 //   The PLACE an address stands in is not a rule -- it stands anywhere a
 //   value does. The door also stores, in the checker's channel, WHICH binding
-//   an address is taken of: the lowering reads that and nowhere else.
+//   an address is taken of: the lowering reads that and nowhere else. Two
+//   operands are admitted: a plain local, and a `ro` parameter of a number
+//   or `bool` passed by value.
 // Used by: check/exprs.nv (`@type_expr`'s AddrOf arm) while a body is typed;
-//   lower/local_bindings.nv reads the recorded binding after the file is typed.
+//   lower/local_bindings.nv reads the recorded binding after the file is typed;
+//   emit_c/emit_c.nv gives an addressed parameter its stable cell.
 // Guarded by: acceptance -- the probes handed with the change (their expected
 //   C and refusal lines) are the integrator's to run.
 //
@@ -22,23 +25,33 @@
 // outlives the frame however it leaves. Nothing is assumed about a callee,
 // and the `unsafe { }` a raw-pointer extern call requires is D424's own rule.
 //
-// WHAT HAS NO SUCH STORAGE, and is refused by name: a parameter or the
-// receiver (the caller's storage crossed by pointer, or a copy -- D32), a
+// A `ro` PARAMETER of a number or `bool`, passed by value, has the same
+// storage: the emitter gives it ONE stable cell at the entry of the body,
+// initialized from the formal, and every read and `&` of the binding reaches
+// that cell (emit_c/emit_c.nv). The formal itself is never addressed -- the
+// caller's copy is not the binding's storage. An instance of a generic
+// declaration is typed per instance with concrete types, so `T = int` is a
+// number parameter like any other.
+//
+// WHAT HAS NO SUCH STORAGE, and is refused by name: any other parameter (the
+// receiver, a `mut` or `consume` formal, one the caller's storage backs --
+// D32 -- or one of a type that is neither a number nor `bool`), a
 // pattern binder, a loop variable, a spawn's consume binding, a constant or a
 // module value, a closure's capture, a field access, a call result, an
 // index. A literal and an index are the language's own refusals and are
 // named with its codes.
 module novac.check
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, NodeId, no_node, is_node}
 import ../builtins.{is_bool_literal}
 import ../sem.{branch_children, expr_leaf_name}
 import ../sem.{ParamMode}
-import ../types.{is_ty}
+import ../sem.{is_int_prim, is_float_prim}
+import ../types.{TyId, is_ty}
 
 /// The one refusal: an address of storage novac cannot keep alive. The list in
 /// the text is the whole of it; every case below goes through one door.
-const ADDR_OF_STORAGE_MSG = "outside the subset: the operand of `&` is compiled only as a plain local binding of the body -- a parameter, the receiver, a pattern binder, a loop variable, a constant, a module value, a closure's capture, a field access, a call result or an index has no address novac can keep alive (D216 section 4, pointer support E2-b)"
+const ADDR_OF_STORAGE_MSG = "outside the subset: the operand of `&` is compiled only as a plain local binding of the body or a `ro` parameter of a number or `bool` passed by value -- any other parameter, the receiver, a pattern binder, a loop variable, a constant, a module value, a closure's capture, a field access, a call result or an index has no address novac can keep alive (D216 section 4, pointer support E2-b)"
 
 /// The language's own reason for a literal operand.
 const ADDR_OF_LITERAL_MSG = "the operand of `&` is a literal: an address is taken of a place, never of a value without storage (E_AMP_LITERAL, E_AMP_RECORD_LITERAL; D216 section 4)"
@@ -76,8 +89,8 @@ fn Checker mut @refuse_addr_operand(kids []Node, op Node) -> () {
 }
 
 /// `&x`: the name is typed first (an unknown name is refused by its own door),
-/// then judged -- a bound name, no closure's capture, a plain local -- and the
-/// address is `*mut T` for a `mut` or `consume` binding and `*T` for a `ro`
+/// then judged -- a bound name, no closure's capture, a plain local or an
+/// addressable parameter -- and the address is `*mut T` for a `mut` or `consume` binding and `*T` for a `ro`
 /// one (D216 section 4), T the binding's own recorded type. The address node
 /// is then made to READ that binding in the channel: the name's read already
 /// names the binding, and the address node repeats it, so the lowering asks
@@ -117,7 +130,7 @@ fn Checker mut @judge_addr_root(e Node, op Node, root Node) -> () {
         @report_addr_unbound(kids, lit)
         return
     }
-    if @chan.capture_at(root.id_of()).is_some() || !@scope.is_plain_local(name) {
+    if @chan.capture_at(root.id_of()).is_some() {
         @report_addr_storage(kids)
         return
     }
@@ -127,6 +140,21 @@ fn Checker mut @judge_addr_root(e Node, op Node, root Node) -> () {
         // refusal is the cause.
         return
     }
+    if @scope.is_plain_local(name) {
+        // A plain local: its own cell is given when its binding is lowered
+        // (lower/local_bindings.nv); there is no parameter site to type.
+    } else {
+        ro site = @addr_parameter_site(root, name, t)
+        if !is_node(site) {
+            @report_addr_storage(kids)
+            return
+        }
+        // The parameter's type is written on ITS OWN SITE: the lowering gives
+        // the cell its type from there. An instance's site carries its
+        // concrete answer because THIS walk, under the instance's
+        // substitution, is the one that writes it.
+        @chan.record_type(site, t)
+    }
     ro is_mut = match @scope.mode_of_name(name) {
         ModeMut | ModeConsume => true
         ModeRo => false
@@ -134,6 +162,39 @@ fn Checker mut @judge_addr_root(e Node, op Node, root Node) -> () {
     // The address node reads the binding it is taken of (lower/ir_with.nv).
     @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(name), address: true)
     @record(e, @ctx.tys.ptr(t, is_mut))
+}
+
+/// The SITE of the bound `name` of type `t` if it is a parameter THIS function
+/// declares `ro`, of a number or `bool`, in storage of its own -- the one
+/// parameter whose address novac can keep alive (D216 section 4; D32 passes a
+/// primitive by value), or `no_node()`. Asked by the binding's IDENTITY,
+/// never by its spelling: the name must resolve to a row of the sealed
+/// parameter block, and the channel's definition of the row the name node
+/// READ must be owned by the function being typed and have a site of its own.
+/// The receiver's site IS its owner (typing.nv binds it on the declaration);
+/// a closure's or a handler's parameter, and a local that shadows the formal,
+/// are rows past the seal. `ro` alone already refuses `mut` and `consume`; a
+/// formal the caller's storage backs is `indirect`.
+fn Checker @addr_parameter_site(root Node, name str, t TyId) -> NodeId {
+    if !@scope.is_ro_param(name) { return no_node() }
+    ro id = @chan.binding_read(root.id_of())
+    if id < 0 { return no_node() }
+    ro b = @chan.binding_def(id)
+    if b.owner != @scope.owner { return no_node() }
+    // The receiver's site IS its owner (typing.nv binds it on the
+    // declaration): it is not a parameter, whatever its type.
+    if b.site == b.owner { return no_node() }
+    // Unreachable today for a `ro` number (only `inout` forms are indirect,
+    // check/params.nv) and kept on purpose: a by-value formal is the premise
+    // of the cell, and the day a `ro` number arrives indirectly this line is
+    // what refuses it.
+    if b.indirect { return no_node() }
+    // D216 section 4: the escape analysis was "extended to primitives" -- a
+    // number or `bool`, the primitives a C formal holds by value.
+    if is_int_prim(@ctx.tys, t) || is_float_prim(@ctx.tys, t) || t == @ctx.prims.bool_id {
+        return b.site
+    }
+    no_node()
 }
 
 /// An operand that names no binding of the scope: a bool literal is the

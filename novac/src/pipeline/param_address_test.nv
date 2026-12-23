@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: the address of a scalar parameter, `&x` over `x int`. The
+//   checker's one address-of door refused a parameter as storage it cannot keep
+//   alive, together with the receiver, a pattern binder and a closure's capture
+//   (check/address.nv). The language says otherwise: `&x` is safe for every
+//   type, a primitive included, and an address that ESCAPES -- here by the
+//   return -- has its binding moved to the heap (D216 section 4; D488
+//   rule 2 passes a `ro` primitive of up to three words by copy, so the
+//   address is the callee's own copy). A generic body takes the address in
+//   the instance of each substitution: `int` and `bool` are both scalar
+//   copies on that path.
+// Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+// Guarded by: check-novac-module-tests.
+//
+// WHAT THE TESTS DO NOT PIN. No C name of a function, a parameter or an
+// instance: the emitter's spelling is not the rule under test. The refusals
+// are judged by their CAUSE -- the code of a type the return door refuses, the
+// single diagnostic at the operand of `&` for a `mut` parameter, a capture --
+// without depending on the full list of unsupported storage classes.
+// THE ONE EXCEPTION: the cell of an addressed parameter is checked by its C
+// line -- `nova_alloc(sizeof(<C type>))` and the assignment from the formal's
+// own C spelling -- because the initialization of the cell is the rule under
+// test there, and the body prints it nowhere else.
+
+module novac.pipeline
+
+test "D216: the address of a `ro` numeric parameter is returned as `*int` (D216 section 4)" {
+    ro (d, c) = compile_to_c("fn addr(x int) -> *int => &x\n\
+fn main() Io -> () {\n\
+ addr(7)\n\
+}", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c != "", "accepted, but no C was handed back")
+}
+
+test "D216: a generic body takes the address of its parameter per instance -- `int` and `bool`" {
+    ro (d_int, c_int) = compile_to_c("fn addr[T](v T) -> *T => &v\n\
+fn main() Io -> () {\n\
+ addr[int](5)\n\
+}", std_decls())
+    assert(d_int.len() == 0, messages(d_int))
+    assert(c_int != "", "accepted, but no C was handed back")
+    // The scalar CONTROL: `bool` is the other primitive whose parameter is a
+    // copy, and an instance walk that grew `addr[int]` alone leaves it out.
+    ro (d_bool, c_bool) = compile_to_c("fn addr[T](v T) -> *T => &v\n\
+fn main() Io -> () {\n\
+ addr[bool](true)\n\
+}", std_decls())
+    assert(d_bool.len() == 0, messages(d_bool))
+    assert(c_bool != "", "accepted, but no C was handed back")
+    // Both instances of ONE body, in one program.
+    ro (d_both, c_both) = compile_to_c("fn addr[T](v T) -> *T => &v\n\
+fn main() Io -> () {\n\
+ addr[int](5)\n\
+ addr[bool](true)\n\
+}", std_decls())
+    assert(d_both.len() == 0, messages(d_both))
+    assert(c_both != "", "accepted, but no C was handed back")
+    assert(c_both.contains("nova_alloc(sizeof(nova_int))"), "missing integer cell")
+    assert(c_both.contains("nova_alloc(sizeof(nova_bool))"), "missing boolean cell")
+    assert(c_both.contains(") = v;"), "the formal must initialize the cell")
+}
+
+test "D216: the address of a `mut` numeric parameter is still refused, never an ice" {
+    // `&x` of a `mut` binding is `*mut T` wherever the subset takes an
+    // address (check/address.nv). This is the BOUNDARY OF CARINA, not the
+    // rule of the language: D488 rule 3 passes `mut x int` BY POINTER, any
+    // size -- the formal is the caller's own storage, so its changes are seen
+    // by the caller -- and D216 section 4 admits the address; novac gives a
+    // cell to a `ro` parameter alone today, and a cell is a copy: given to a
+    // `mut` formal it would hide the changes from the caller (the reason this
+    // is a refusal, not an omission).
+    // The cause is pinned as a DIFFERENCE: the first test of this file is the
+    // same shape over `x int`, clean, and the one change here is the
+    // parameter's mode. Exactly one diagnostic, so no
+    // second door speaks for it (a variable is passed: the `mut` mismatch of a
+    // literal argument never fires).
+    ro (d, c) = compile_to_c("fn addr(mut x int) -> *mut int => &x\n\
+fn main() Io -> () {\n\
+ mut n = 7\n\
+ addr(n)\n\
+}", std_decls())
+    assert(c == "", "refused, and C handed back anyway")
+    assert(d.len() > 0, "the address of a `mut` parameter was accepted")
+    assert(!messages(d).contains("internal compiler error"), messages(d))
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("operand of `&`"), messages(d))
+}
+
+test "D216: a `ro` parameter does not yield `*mut int` (No. 375, D246 amend)" {
+    // `&x` of a `ro` source is `*T` -- the pointee's writability is the
+    // type's question, and no declared return changes it at the source. The
+    // oracle names E_POINTER_MUT_FROM_RO_SOURCE; novac has no such door and
+    // the return door refuses the pair by name. The CAUSE pinned here is the
+    // refused pair of pointer types, whichever of the two doors says it.
+    ro (d, c) = compile_to_c("fn addr(x int) -> *mut int => &x\n\
+fn main() Io -> () {\n\
+ addr(7)\n\
+}", std_decls())
+    assert(c == "", "refused, and C handed back anyway")
+    assert(d.len() > 0, "a `ro` parameter yielded a writable pointer")
+    assert(!messages(d).contains("internal compiler error"), messages(d))
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("E7301"), messages(d))
+    assert(messages(d).contains("cannot return value of type `*int`"), messages(d))
+    assert(messages(d).contains("declared `-> *mut int`"), messages(d))
+    // CONTROL: the same source returned as `*int` is the first test of this
+    // file -- clean, so the one diagnostic is the writable return and not the
+    // address. The code alone does not say WHICH type `&x` got: a `*int`
+    // returned as `*mut int` and a `*mut int` born of a `ro` source are the
+    // same pair here, and both are refusals of this cause.
+}
+
+test "D216: the address of a parameter captured by a closure is refused" {
+    // Inside a closure `x` is the capture's cell, not the parameter's storage:
+    // even when the parameter itself has stable storage, the name in
+    // the body of a closure may not pass for it. Pinned as a DIFFERENCE: the
+    // first test of this file takes the same address outside a closure and is
+    // clean, so the one diagnostic here is the capture. The closure is built
+    // and called in the same body and its address goes nowhere, so no escape
+    // door of a stack capture speaks in its place.
+    ro (d, c) = compile_to_c("fn addr(x int) {\n\
+ ro later = || { &x }\n\
+ later()\n\
+}\n\
+fn main() Io -> () {\n\
+ addr(7)\n\
+}", std_decls())
+    assert(c == "", "refused, and C handed back anyway")
+    assert(d.len() > 0, "the address of a captured parameter was accepted")
+    assert(!messages(d).contains("internal compiler error"), messages(d))
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("operand of `&`"), messages(d))
+}

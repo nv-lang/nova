@@ -320,6 +320,24 @@ fn Lowerer mut @named_pattern_binding(site Node, ty TyId, name str) -> Local {
     local
 }
 
+/// Give the parameter of source identity `identity` the ONE stable cell its
+/// address needs (D216 section 4): a fresh binding local of the type the
+/// checker wrote on the parameter's own site, behind a cell, and the identity
+/// re-recorded to it -- so every later read and `&` of the binding resolves
+/// to the cell through `binding_c_name`, ahead of the formal's reserved place.
+/// The formal keeps its ABI; the emitter initializes the cell from it.
+/// IDEMPOTENT: an identity that already holds a local is answered with that
+/// local, not a second cell. Called only from `seed_source_bindings`.
+fn Lowerer mut @give_parameter_cell(identity int, ty TyId, name str, scope int) -> Local {
+    for b in @ir.source_bindings {
+        if b.identity == identity { return b.local }
+    }
+    ro local = @ir.named(ty, name, scope: scope, fresh: true)
+    @ir.give_cell(local)
+    @ir.remember_source_binding(identity, local)
+    local
+}
+
 /// Reserve source names and the function's parameter spellings before allocating locals.
 export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
     for b in @out.binding_defs { @ir.reserve_source_name(b.name) }
@@ -347,6 +365,16 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
             ro name = if b.name == RECV_BINDING { RECV_C_NAME } else { c_ident(b.name) }
             ro place = if b.indirect { "(*${name})" } else { name }
             @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name, access: place)
+            // An ADDRESSABLE parameter (check/address.nv marked it, and wrote
+            // its type on its site) gets its stable cell here, once, at the
+            // entry of the body -- ahead of every local of the body, so no
+            // body local precedes it in the binding table.
+            if b.addressed && fn_node.kind_of() == NodeKind.FnDecl && b.site != fn_node.id_of() {
+                ro ty = @out.type_of(b.site)
+                ro _ = @give_parameter_cell(i, ty, b.name, raw_node(b.scope))
+            } else {
+                // The receiver, a closure's parameter or an unaddressed binding takes no cell.
+            }
         } else {
             // A body binding gets its local when lowered, not a reserved formal name.
         }

@@ -81,7 +81,7 @@ import ../sem.{decl_index_of_ty}
 import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR}
 import ../types.{TyId, is_ty, raw_ty}
 import ../types.{no_ty}
-import ../lower.{FnBuilder, Lowerer, Local, Cond, no_local}
+import ../lower.{FnBuilder, Lowerer, Local, Cond, no_local, raw_local}
 
 /// No type arguments: the ONE spelling of "this instance substitutes nothing",
 /// so the day substitutions arrive there is one place to stop passing it.
@@ -673,6 +673,46 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
     @body.append(")")
 }
 
+/// The stable cells of the ADDRESSABLE parameters (D216 section 4): a `ro`
+/// formal of a number or `bool` whose address the body takes gets one cell
+/// at the entry of the body, given by the lowering in
+/// `seed_source_bindings`, and is initialized from the formal HERE by the
+/// declaration printer (`emit_local_head`) -- the same line an addressed
+/// local gets, with the formal's incoming C name as the value. The formal
+/// keeps its place in the signature; the ABI does not move. A parameter is
+/// selected by its IDENTITY holding a local, the very fact the lowering
+/// records; nothing here depends on the body not being lowered yet. One
+/// cell per parameter: the reserved table has each identity once.
+fn Emitter mut @emit_parameter_cells() -> () {
+    for p in @lo.ir.source_parameters {
+        ro local = @parameter_cell(p.identity)
+        if raw_local(local) >= 0 {
+            ro d = @lo.ir.decl_of(local)
+            assert(d.cell != "", "emit: a parameter identity is bound to a local without stable storage")
+            assert(p.place == p.c_name, "emit: a parameter cell for a formal the caller's storage backs (D32)")
+            @emit_local_head(d)
+            @body.append("${p.c_name};\n")
+        } else {
+            // A formal nobody addresses keeps its reserved place: no cell.
+        }
+    }
+}
+
+/// The local the source parameter identity `identity` holds -- the cell the
+/// lowering gave it -- or `no_local()` when the identity still resolves to
+/// the reserved formal alone.
+fn Emitter @parameter_cell(identity int) -> Local {
+    mut found = 0
+    mut local = no_local()
+    for b in @lo.ir.source_bindings {
+        if b.identity != identity { continue }
+        found += 1
+        local = b.local
+    }
+    assert(found <= 1, "emit: a parameter identity holds more than one cell")
+    local
+}
+
 /// One callable, signature and body: the ONE door that writes a C function,
 /// whether it is a function of the file or an instance of a generic one. The
 /// substitution and the concrete types ARRIVE here; nothing below substitutes.
@@ -700,6 +740,7 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
     // its placement here through the one door and prints it (emit_place.nv).
     @lo.ir = FnBuilder.new(ret)
     @lo.seed_source_bindings(f)
+    @emit_parameter_cells()
     // `-> @` (D409): the receiver is returned automatically -- the tail is a
     // statement, and a return with no value returns the receiver.
     @ret_self = returns_receiver(kids)
