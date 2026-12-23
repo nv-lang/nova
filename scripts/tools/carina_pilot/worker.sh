@@ -173,9 +173,11 @@ review)
     [[ $(cat "$dir/author.id") != "$(cat "$dir/reviewer.id")" ]]
     receive reviewer
     [[ $(sha256sum < "$dir/change.patch" | cut -d' ' -f1) == "$digest" ]]
-    verdict=$(bash "$(dirname "$0")/verdict.sh" "$dir/reviewer.report" "$digest")
-    if [[ $verdict == "REVISE $digest" ]]; then progress "Рецензент запросил доработку"; exit 10; fi
-    [[ $verdict == "APPROVE $digest" ]]
+    here=$(cd "$(dirname "$0")" && pwd)
+    verdict=$("$PILOT_BIN" --review "$here/machines/verdict.alula.md" "$here/registry/verdict.md" \
+        "$dir/reviewer.report" "$digest")
+    if grep -Fxq $'next\tRevise' <<<"$verdict"; then progress "Рецензент запросил доработку"; exit 10; fi
+    grep -Fxq $'next\tApprove' <<<"$verdict"
     progress "Правка одобрена"
     cp "$dir/change.patch" "$task/approved.patch"
     printf '%s  task-%s/approved.patch\n' "$digest" "$slot" >> "$batch/approved"

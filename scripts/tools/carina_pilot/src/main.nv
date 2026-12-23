@@ -139,12 +139,36 @@ fn collect_samples(mut host Host, facts []str) Os Io -> () {
     }
 }
 
+fn read_digest(env ReadEnv, argv []Value) -> Value => env.read("digest")
+fn closing(env ReadEnv, argv []Value) -> Value => env.read("closing")
+
+fn review_input(mut host Host, path str, hash str) Fs Os Io -> () {
+    validate(hash.byte_len() == 64, "digest length")
+    for ch in hash { validate("0123456789abcdef".contains(ch), "digest alphabet") }
+    ro body = source(path)
+    ro end = body.byte_len() - (if body.ends_with("\n") { 1 } else { 0 })
+    mut rows = []Value.new()
+    mut last = ""
+    for line in body[0..end].split("\n") {
+        rows.push(Text(line))
+        last = line
+    }
+    host.world_put("rows", List(rows))
+    host.world_put("digest", Text(hash))
+    host.world_put("closing", Text(last))
+    host.bind_volatile("digest", read_digest)
+    host.bind_volatile("final_line", closing)
+    host.bind_volatile("report_lines", read_rows)
+}
+
 fn main() Os Fs Io -> () {
     ro a = args()
     ro cycle = a.len() > 1 && a[1] == "--cycle"
     ro series = a.len() > 1 && a[1] == "--supervise"
-    ro width = if cycle { 6 } else if series { 5 } else { 7 }
-    if a.len() != width && (cycle || a.len() != width + 1) {
+    ro review = a.len() > 1 && a[1] == "--review"
+    ro width = if cycle || review { 6 } else if series { 5 } else { 7 }
+    if a.len() != width && (cycle || review || a.len() != width + 1) {
+        println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
         println("Usage: pilot --cycle MACHINE REGISTRY COUNT RUNNER")
         println("Usage: pilot --supervise MACHINE REGISTRY FACTS [RUNNER]")
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
@@ -152,7 +176,7 @@ fn main() Os Fs Io -> () {
     }
     ro runner = if cycle || a.len() > width { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if cycle || series { 1 } else { 0 }
+    ro offset = if review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -171,7 +195,9 @@ fn main() Os Fs Io -> () {
             mut host = new_host()
             host.bind_volatile("new_id", new_id)
             if runner != "" { host.world_put("runner", Text(runner)) }
-            if cycle {
+            if review {
+                review_input(host, a[4], a[5])
+            } else if cycle {
                 host.world_put("count", Int(count))
                 host.bind_volatile("task_count", read_count)
                 host.bind_acting("perform", invoke)

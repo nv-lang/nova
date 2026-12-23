@@ -7,6 +7,8 @@ pilot=$(realpath "${1:?pilot}")
 mkdir "${2:?new session scratch directory}"
 cd "$2"
 sandbox=$PWD
+# The verdict machine runs in the isolated binary, as run-cycle.sh hands it to the worker.
+export PILOT_BIN=$pilot
 export PILOT_PROJECT=local-test PATH="$sandbox:$PATH" LC_ALL=C.UTF-8 BB_THREAD_ID=thr_testparent
 mkdir plan repo
 cd repo
@@ -80,12 +82,16 @@ spawn)
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
         verdict=APPROVE
         case "$CASE:$tree" in
-            revise:*task-1/try-1/*|limit:*) verdict=REVISE ;;
+            revise:*task-1/try-1/*|early:*task-1/try-1/*|limit:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;
             mismatch:*) digest=stale ;;
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
+        # early: REVISE with the exact digest above a final APPROVE still returns the task.
+        if [[ $CASE == early && $verdict == REVISE ]]; then printf 'APPROVE %s\n' "$digest" >> "$PILOT_ROOT/$id"; fi
+        # trailing: findings after APPROVE leave no final approval.
+        if [[ $CASE == trailing ]]; then echo findings >> "$PILOT_ROOT/$id"; fi
         if [[ $CASE == revise && $verdict == REVISE ]]; then echo findings >> "$PILOT_ROOT/$id"; fi
     fi
     if [[ $CASE == extra && $tree == */review ]]; then echo keep > "$tree/unexpected"; fi
@@ -223,6 +229,12 @@ test "$(wc -l < ../happy/listed)" = 4
 run_case revise ReadyForIntegrator 0
 test "$(events revise)" = assign,assign,collect,review,retire,revise,collect,review,retire,collect,review,retire,merge,accept
 test "$(grep -c '^revise' ../revise/events)" = 1
+# REVISE with the exact digest anywhere beats APPROVE at the end.
+run_case early ReadyForIntegrator 0
+test "$(events early)" = "$(events revise)"
+# APPROVE that is not the final line is no verdict: no retire, no retry.
+run_case trailing TransportFailure 2
+test "$(events trailing)" = assign,assign,collect,review
 retired revise
 # Both attempts of task 1 and the one of task 2: six archives.
 test "$(wc -l < ../revise/archives)" = 6

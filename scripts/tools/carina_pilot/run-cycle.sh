@@ -5,6 +5,7 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 pilot=${1:?pilot}
+export PILOT_BIN=$(realpath "$pilot")
 plan=${2:?trusted plan directory}
 root=${3:?new absolute directory in session scratch}
 export PILOT_REPO=$(git rev-parse --show-toplevel)
