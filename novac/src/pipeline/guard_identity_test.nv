@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: D446 -- which LOCK a `#guarded_by(lock_field)` field names, read off
+//   the real field rows (`Ctx.fields.rows`) after the semantic collection, on
+//   both roads that fill them: the file's OWN declarations (sem/collect.nv) and
+//   the HANDED ones (sem/handed_fields.nv). The `guard` flag says only THAT a
+//   field is guarded; `guard_name` says WHICH lock, and a proof of the guard
+//   (not built yet) is only as good as that name.
+// Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+// Guarded by: check-novac-module-tests, check-novac-file-size.py.
+//
+// The rows are asked directly -- not through a diagnostic -- because today every
+// guarded field is refused whatever lock it names, so a refusal cannot tell two
+// locks apart. The refusal half is here too, for a HANDED record only: a read
+// without a guard stays refused, and a plain neighbour still reads. The file's
+// own accesses are not compiled here: `@judge_attr` stops the unit before
+// check ("an effect attribute is read but not compiled yet").
+
+module novac.pipeline
+
+import ../parse.{parse}
+import ../sem.{InteropTable, raw_frow, field_range_of, decl_of_ty, ty_of_decl}
+import ../types.{TyId, no_ty, is_ty}
+import ../diag.{Diagnostic}
+
+/// Every diagnostic message joined.
+fn gi_messages(d []Diagnostic) -> str {
+    mut all = ""
+    for x in d { all = "${all}${x.message}\n" }
+    all
+}
+
+/// The unit's context: collected, not checked.
+fn gi_context(text str, decls []Node) -> Ctx =>
+    context(parse(tokens_of(text)), decls, interop_surface())
+
+/// The term of a declared type, through the name door.
+fn gi_ty(ctx Ctx, name str) -> TyId {
+    match ctx.defs.type_decl(name) {
+        Some(d) => ty_of_decl(ctx, d)
+        None => no_ty()
+    }
+}
+
+/// The REAL rows of record `name`, one per line, in declaration order:
+/// `name|guard|guard_name|private`. An absent record answers `no record`.
+fn gi_rows(ctx Ctx, name str) -> str {
+    ro t = gi_ty(ctx, name)
+    if !is_ty(t) { return "no record ${name}" }
+    match field_range_of(decl_of_ty(ctx, t)) {
+        None => "no record ${name}"
+        Some(span) => {
+            mut out = ""
+            for i in 0..span.1 {
+                ro f = ctx.fields.rows[raw_frow(span.0) + i]
+                out = "${out}${f.name}|${f.guard}|${f.guard_name}|${f.private}\n"
+            }
+            out
+        }
+    }
+}
+
+/// A record with TWO locks: `a` guards `data_a`, `b` guards `data_b`; plain
+/// fields stand before, between and after them. The lock's type is the
+/// parameter: an `int` of the file's own, the handed `Mutex` elsewhere.
+fn gi_body(lock str) -> str => "{\n\
+    ro a ${lock}\n\
+    #guarded_by(a) mut data_a int\n\
+    ro b ${lock}\n\
+    #guarded_by(b) mut data_b int\n\
+    plain int\n\
+}\n"
+
+/// The rows `gi_body` must produce: each guarded field names ITS OWN lock,
+/// every unguarded field is open and names none.
+const GI_WANT = "a|false||false\n\
+data_a|true|a|false\n\
+b|false||false\n\
+data_b|true|b|false\n\
+plain|false||false\n"
+
+test "D446: the file's own record keeps the NAME of each field's lock, not only the flag" {
+    ro src = "type GuardedPair ${gi_body("int")}fn main() {\n println(1)\n}"
+    ro ctx = gi_context(src, parse_decls(std_decls()))
+    assert(gi_rows(ctx, "GuardedPair") == GI_WANT, gi_rows(ctx, "GuardedPair"))
+}
+
+test "D446: a generic record of the file names the lock per field too" {
+    ro src = "type Cell[T] {\n\
+        ro head int\n\
+        #guarded_by(head) mut item T\n\
+        #guarded_by(tail) mut size int\n\
+        ro tail int\n\
+    }\nfn main() {\n println(1)\n}"
+    ro ctx = gi_context(src, parse_decls(std_decls()))
+    ro want = "head|false||false\n\
+item|true|head|false\n\
+size|true|tail|false\n\
+tail|false||false\n"
+    assert(gi_rows(ctx, "Cell") == want, gi_rows(ctx, "Cell"))
+}
+
+/// A handed module: `Mutex` as a mock, another module's record, and a private one.
+fn gi_handed() -> []str {
+    mut decls = std_decls()
+    decls.push("module std.runtime.sync\nexport type Mutex(*())\n")
+    decls.push("module std.chan\nimport std.runtime.sync.{Mutex}\nexport type Channel ${gi_body("Mutex")}")
+    decls.push("module std.chan\nimport std.runtime.sync.{Mutex}\n\
+export type Hidden priv {\n\
+    ro a Mutex\n\
+    #guarded_by(a) mut data int\n\
+    plain int\n\
+}\n")
+    decls
+}
+
+test "D446: a handed record of ANOTHER module carries both lock names into its rows" {
+    ro src = "module client\nimport std.chan.{Channel}\nfn main() {\n println(1)\n}"
+    ro ctx = gi_context(src, parse_decls(gi_handed()))
+    assert(gi_rows(ctx, "Channel") == GI_WANT, gi_rows(ctx, "Channel"))
+}
+
+test "D446: a PRIVATE handed record keeps its lock name on the private road" {
+    ro src = "module std.chan\nfn main() {\n println(1)\n}"
+    ro ctx = gi_context(src, parse_decls(gi_handed()))
+    ro want = "a|false||true\n\
+data|true|a|true\n\
+plain|false||true\n"
+    assert(gi_rows(ctx, "Hidden") == want, gi_rows(ctx, "Hidden"))
+}
+
+test "D446: a handed generic record names the lock per field" {
+    mut decls = std_decls()
+    decls.push("module std.chan\nexport type Cell[T] {\n\
+        ro head int\n\
+        #guarded_by(head) mut item T\n\
+        #guarded_by(tail) mut size int\n\
+        ro tail int\n\
+    }\n")
+    ro src = "module client\nimport std.chan.{Cell}\nfn main() {\n println(1)\n}"
+    ro ctx = gi_context(src, parse_decls(decls))
+    ro want = "head|false||false\n\
+item|true|head|false\n\
+size|true|tail|false\n\
+tail|false||false\n"
+    assert(gi_rows(ctx, "Cell") == want, gi_rows(ctx, "Cell"))
+}
+
+test "D446: a handed record of the SAME module (a neighbour file) names both locks" {
+    mut decls = std_decls()
+    decls.push("module app\nexport type Channel ${gi_body("int")}")
+    ro ctx = gi_context("module app\nfn main() {\n println(1)\n}", parse_decls(decls))
+    assert(gi_rows(ctx, "Channel") == GI_WANT, gi_rows(ctx, "Channel"))
+}
+
+test "D446: a guarded field's own row is the only one marked -- the attribute does not leak to the next field" {
+    ro src = "type Leak {\n\
+        ro a int\n\
+        #guarded_by(a) mut data int\n\
+        after int\n\
+    }\nfn main() {\n println(1)\n}"
+    ro ctx = gi_context(src, parse_decls(std_decls()))
+    ro want = "a|false||false\n\
+data|true|a|false\n\
+after|false||false\n"
+    assert(gi_rows(ctx, "Leak") == want, gi_rows(ctx, "Leak"))
+}
+
+test "D446: reading a HANDED guarded field is still refused, its plain neighbour still reads" {
+    // The flag alone closed the field; the name must not open it.
+    ro end = "\nfn main() {\n println(1)\n}"
+    ro prefix = "module client\nimport std.chan.{Channel}\n"
+    ro handed_a = compile_with("${prefix}fn get(c Channel) -> int => c.data_a${end}", parse_decls(gi_handed()),
+                               interop_surface())
+    assert(handed_a.len() == 1, gi_messages(handed_a))
+    assert(handed_a[0].message.contains("needs a proven guard (#guarded_by, D446)"), gi_messages(handed_a))
+    ro handed_b = compile_with("${prefix}fn get(c Channel) -> int => c.data_b${end}", parse_decls(gi_handed()),
+                               interop_surface())
+    assert(handed_b.len() == 1, gi_messages(handed_b))
+    assert(handed_b[0].message.contains("needs a proven guard (#guarded_by, D446)"), gi_messages(handed_b))
+    ro plain = compile_with("${prefix}fn get(c Channel) -> int => c.plain${end}", parse_decls(gi_handed()),
+                            interop_surface())
+    assert(plain.len() == 0, gi_messages(plain))
+}
