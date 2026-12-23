@@ -15,16 +15,23 @@ mkdir -p "$batch"
 mkdir "$batch/$stage-$slot-$attempt.lock"
 printf '%s\t%s\t%s\t%s\n' "$@" >> "$root/events"
 
+# The title is the task's first line, frozen and bounded by run-cycle.sh.
+title() {
+    local title
+    IFS= read -r title < "$plan/$slot.title" || :
+    printf '%s' "${title:-задача $slot}"
+}
+
 progress() {
     printf '[%s/%s · %s] %s\n' "$wave" "$slot" "$attempt" "$*" | tee -a "$root/progress" >&2
 }
 
 case "$stage" in
-assign) progress "Выдаю задание $slot из $PILOT_COUNT" ;;
-collect) progress "Жду результат автора" ;;
-confirm) progress "Подтверждаю квитанцию автора" ;;
-review) progress "Начинаю независимое ревью" ;;
-revise) progress "Возвращаю правку с замечаниями" ;;
+assign) progress "Выдаю задание $slot из $PILOT_COUNT: $(title)" ;;
+collect) progress "Жду результат автора: $(title)" ;;
+confirm) progress "Подтверждаю квитанцию автора: $(title)" ;;
+review) progress "Начинаю независимое ревью: $(title)" ;;
+revise) progress "Возвращаю правку с замечаниями: $(title)" ;;
 merge) progress "Объединяю одобренные изменения" ;;
 accept) progress "Запускаю общую проверку" ;;
 esac
@@ -42,7 +49,7 @@ submit() {
         --model 'account:zai-individual-coding-plan\GLM-5.4' --reasoning-level low \
         --title "Pilot $wave/$slot/$attempt $role" --prompt-file "$dir/$role.prompt" --json > "$dir/$role.json"
     jq -er '.id | select(test("^thr_[a-z0-9]+$"))' "$dir/$role.json" > "$dir/$role.id"
-    progress "$role $(cat "$dir/$role.id")"
+    progress "$role $(cat "$dir/$role.id"): $(title)"
 }
 
 receive() {

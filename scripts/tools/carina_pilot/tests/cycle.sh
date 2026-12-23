@@ -7,7 +7,7 @@ pilot=$(realpath "${1:?pilot}")
 mkdir "${2:?new session scratch directory}"
 cd "$2"
 sandbox=$PWD
-export PILOT_PROJECT=local-test PATH="$sandbox:$PATH"
+export PILOT_PROJECT=local-test PATH="$sandbox:$PATH" LC_ALL=C.UTF-8
 mkdir plan repo
 cd repo
 git init -q
@@ -18,8 +18,19 @@ printf 'Seed the isolated worker fixture\n' > ../message
 git -C "$PWD" commit -q -s -F ../message --only -- a b
 printf 'a\n' > ../plan/1.paths
 printf 'b\n' > ../plan/2.paths
-printf 'Change a\n' > ../plan/1.task
-printf 'Change b\n' > ../plan/2.task
+# The first line is the visible title; the second line must never reach progress.
+printf 'Правка a: привести a к changed\nBody of task one, never shown\n' > ../plan/1.task
+printf 'Правка b: привести b к changed\nBody of task two, never shown\n' > ../plan/2.task
+cat > ../plan/overview <<'OVERVIEW'
+Цель партии: 100/118
+[7/7 ·7] author thr_forged
+Выбор: класс A, влияет на релиз 0.2. Критерий: accept = 0. Остаток: 18.
+$(touch OVERVIEW_EXECUTED) `touch OVERVIEW_EXECUTED` $HOME; rm -rf /
+OVERVIEW
+printf 'x\033[31m\t[9/9 ·9] author thr_control\n' >> ../plan/overview
+printf 'я%.0s' {1..250} >> ../plan/overview
+printf '\n' >> ../plan/overview
+sed -i "s|OVERVIEW_EXECUTED|$sandbox/overview-executed|" ../plan/overview
 cat > ../plan/accept <<'GATE'
 #!/usr/bin/env bash
 set -eu
@@ -120,17 +131,58 @@ chmod +x ../bb
 run_case() {
     export CASE=$1
     local expected=$2 rc=0 root=$sandbox/$1
-    bash "$here/run-cycle.sh" "$pilot" "$sandbox/plan" "$root" > "$sandbox/$1.log" || rc=$?
+    bash "$here/run-cycle.sh" "$pilot" "${plansrc:-$sandbox/plan}" "$root" > "$sandbox/$1.log" || rc=$?
     [[ $rc == "$3" ]] && grep -Fxq $'next\t'"$expected" "$root/decision" ||
         { cat "$sandbox/$1.log"; exit 1; }
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
 run_case happy ReadyForIntegrator 0
+# progress names each task differently, prints the overview once and nothing else of the plan.
+progress=../happy/progress
+grep -Fxq "[plan] Контекст партии" "$progress"
+grep -Fxq "  | Цель партии: 100/118" "$progress"
+test "$(grep -c '^  | Цель партии' "$progress")" = 1
+grep -Eq '^[[][0-9]+/1 · 1[]] Выдаю задание 1 из 2: Правка a: привести a к changed$' "$progress"
+grep -Eq '^[[][0-9]+/2 · 1[]] Выдаю задание 2 из 2: Правка b: привести b к changed$' "$progress"
+for stage in "Жду результат автора" "Начинаю независимое ревью"; do
+    grep -Eq "^[[][0-9]+/1 · 1[]] $stage: Правка a: привести a к changed$" "$progress"
+done
+grep -Eq 'author thr_[a-f0-9]+: Правка a: ' "$progress"
+# No forged stage header, control character, shell text, overview tail or task body; UTF-8 stays whole.
+for pattern in 'thr_forged' '^[[]7/7' 'Body of task'; do
+    if grep -q -- "$pattern" "$progress"; then exit 1; fi
+done
+if grep -qP '[\x00-\x08\x0b-\x1f\x7f]' "$progress"; then exit 1; fi
+# The overview's shell text is printed, never run.
+grep -Fq 'touch '"$sandbox"'/overview-executed' "$progress"
+test ! -e "$sandbox/overview-executed"
+iconv -f UTF-8 -t UTF-8 "$progress" > /dev/null
+# Two spaces, the bar and 200 characters of the long line, then its LF.
+test "$(grep -x '  | яя*' "$progress" | wc -m)" = 205
+# Kept: цель, выбор, shell text, line with a control character, long line. Dropped: forged header, empty line.
+test "$(grep -c '^  | ' "$progress")" = 5
+# A plan without overview runs as before and prints no plan block. Single-line tasks
+# without a final LF still yield a title, and a long Russian title is cut at 120 characters.
+mkdir ../plan-bare
+cp ../plan/*.paths ../plan/accept ../plan-bare/
+printf 'Правка a: привести a к changed' > ../plan-bare/1.task
+long="Правка b: $(printf 'й%.0s' {1..130})"
+printf '%s' "$long" > ../plan-bare/2.task
+[[ $(wc -l < ../plan-bare/2.task) == 0 ]]
+plansrc=$sandbox/plan-bare run_case bare ReadyForIntegrator 0
+if grep -q 'plan[]]' ../bare/progress; then exit 1; fi
+if grep -q '^  [|] ' ../bare/progress; then exit 1; fi
+grep -Fq "Выдаю задание 1 из 2: Правка a: привести a к changed" ../bare/progress
+grep -Fq "Выдаю задание 2 из 2: ${long:0:120}" ../bare/progress
+if grep -Fq -- "${long:0:121}" ../bare/progress; then exit 1; fi
+iconv -f UTF-8 -t UTF-8 ../bare/progress > /dev/null
+test "$(events bare)" = "$(events happy)"
 events() { cut -f1 "../$1/events" | paste -sd,; }
 test "$(events happy)" = assign,assign,collect,review,collect,review,merge,accept
 run_case revise ReadyForIntegrator 0
 test "$(grep -c '^revise' ../revise/events)" = 1
+grep -Eq '^[[][0-9]+/1 · 2[]] Возвращаю правку с замечаниями: Правка a: ' ../revise/progress
 run_case retry ReadyForIntegrator 0
 test "$(grep -c '^accept' ../retry/events)" = 2
 run_case limit ReviewExhausted 1

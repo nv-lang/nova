@@ -17,14 +17,47 @@ mkdir "$root/plan"
 cp "$plan/accept" "$root/plan/"
 printf '%s\n' "$PILOT_BASE" > "$root/base"
 shopt -s nullglob
+# Human context in progress only: operator text, made harmless before it is frozen.
+# One line in, one bounded line out; never part of events, decision or the Alula protocol.
+export LC_ALL=C.UTF-8
+[[ $(locale charmap) == UTF-8 ]]
+# 1: the limit in characters; bash substringing under C.UTF-8 never splits a multibyte character.
+safe() {
+    local line count=0 limit=${1:-200}
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        line=${line//[[:cntrl:]]/ }
+        line=${line//[$'\u200b'-$'\u200f'$'\u202a'-$'\u202e'$'\u2066'-$'\u2069'$'\ufeff']/ }
+        count=$((count + 1))
+        # A service-looking header would be read as a stage record.
+        [[ $count -le 40 && -n ${line//[[:space:]]/} && ! $line =~ ^[[:space:]]*\[[0-9]+/[0-9]+ ]] || continue
+        printf '%s\n' "${line:0:limit}"
+    done
+}
 jobs=("$plan"/*.task)
 export PILOT_COUNT=${#jobs[@]}
 for ((i=1; i<=PILOT_COUNT; i++)); do
     [[ -s $plan/$i.task && -s $plan/$i.paths ]]
     cp "$plan/$i.task" "$plan/$i.paths" "$root/plan/"
+    IFS= read -r title < "$plan/$i.task" || [[ -n $title ]]
+    printf '%s\n' "$title" | iconv -f UTF-8 -t UTF-8 >/dev/null ||
+        { echo "plan/$i.task: first line is not UTF-8" >&2; exit 2; }
+    printf '%s\n' "$title" | safe 120 > "$root/plan/$i.title"
     while IFS= read -r path || [[ -n $path ]]; do
         [[ $path =~ ^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$ && $path != *..* && $path != */.git/* ]]
     done < "$plan/$i.paths"
 done
+if [[ -f $plan/overview ]]; then
+    iconv -f UTF-8 -t UTF-8 "$plan/overview" > /dev/null ||
+        { echo "plan/overview: not UTF-8" >&2; exit 2; }
+    safe < "$plan/overview" > "$root/plan/overview"
+fi
+# No overview: no block at all.
+if [[ -s $root/plan/overview ]]; then
+    {
+        echo '[plan] Контекст партии'
+        while IFS= read -r line; do printf '  | %s\n' "$line"; done < "$root/plan/overview"
+    } | tee -a "$root/progress" >&2
+fi
 "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "$here/worker.sh" |
     tee "$root/decision"
