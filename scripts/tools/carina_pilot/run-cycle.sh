@@ -12,6 +12,19 @@ export PILOT_BASE=$(git rev-parse --verify HEAD)
 export PILOT_ROOT=$root
 : "${PILOT_PROJECT:?bb project id required}"
 [[ $root == /* && -x $plan/accept && -x $pilot ]]
+batch=$(dirname "$root")
+if [[ -f $batch/focus.owner ]]; then
+    owner=$(<"$batch/focus.owner")
+    [[ $owner =~ ^thr_[a-z0-9]+$ && -s $plan/focus ]] || exit 2
+    key=$(<"$plan/focus")
+    [[ $key =~ ^L[0-9]{3}$ ]] || exit 2
+    focus_path=$(awk -F '\t' -v k="$key" '$1==k { print $2 }' "$here/../carina-examples-118.tsv")
+    [[ -n $focus_path ]] || exit 2
+    if [[ -f $batch/focus.required && $(<"$batch/focus.required") != "$key" ]]; then
+        echo "Pilot: закреплён другой пример $(<"$batch/focus.required")" >&2
+        exit 2
+    fi
+fi
 mkdir "$root"
 mkdir "$root/plan"
 cp "$plan/accept" "$root/plan/"
@@ -58,6 +71,15 @@ if [[ -s $root/plan/overview ]]; then
         echo '[plan] Контекст партии'
         while IFS= read -r line; do printf '  | %s\n' "$line"; done < "$root/plan/overview"
     } | tee -a "$root/progress" >&2
+fi
+if [[ -f $batch/focus.owner ]]; then
+    printf '%s\n' "$key" > "$batch/focus.key"
+    cp "$batch/focus.key" "$root/plan/focus"
+    ledger=$(dirname "$batch")/$owner.focus
+    tmp=$(mktemp "$ledger.XXXXXXXX")
+    cp "$batch/focus.key" "$tmp"
+    mv -T "$tmp" "$ledger"
+    echo "Целевой пример $key — $focus_path" | tee -a "$root/progress" >&2
 fi
 "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "$here/worker.sh" |
     tee "$root/decision"
