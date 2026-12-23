@@ -406,11 +406,6 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        // Kill switch `NOVA_KILL_D523_HANDLER_VALUE=1` removes the check
-        // whole (proof both ways, as NOVA_KILL_1409).
-        if std::env::var_os("NOVA_KILL_D523_HANDLER_VALUE").is_some() {
-            return;
-        }
         // A lambda and a literal keep their own D31/D87 diagnostics.
         match &binding.handler.kind {
             ExprKind::ClosureLight { .. }
