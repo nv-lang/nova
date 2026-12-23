@@ -90,11 +90,9 @@ gather() {
     git -C "$work" diff --binary HEAD > "$1"
 }
 
-# An explicit DONE must name this exact base, wave, slot and attempt. Succeeds when no
-# line of the report is a wrong DONE, so a wrong one never reaches review or confirm.
-check_done() {
-    # No -q: with pipefail an early-exiting reader can SIGPIPE the first grep on a long report.
-    ! grep -Ex 'DONE([[:space:]].*)?' "$dir/author.report" | grep -Fxv -- "DONE $base/$wave/$slot/$attempt" > /dev/null
+judge_receipt() {
+    "$PILOT_BIN" --receipt "$api/machines/receipt.alula.md" "$api/registry/receipt.md" \
+        "$dir/author.report" "DONE $base/$wave/$slot/$attempt" "$stage" "$(wc -c < "$1")" > "$dir/$stage.result" || exit $?
 }
 
 # The author's first receipt: thread id and delta digest, taken by collect.
@@ -148,22 +146,16 @@ assign|revise)
 collect)
     receive author
     gather "$dir/change.patch"
-    check_done
-    if [[ ! -s $dir/change.patch && -s $dir/author.report ]]; then exit 12; fi
-    [[ -s $dir/change.patch ]]
-    # No DONE at all leaves the receipt to confirm.
-    expected="DONE $base/$wave/$slot/$attempt"
     receipt "$dir/change.patch" > "$dir/author.receipt"
-    [[ $(tail -1 "$dir/author.report") == "$expected" ]] || exit 11
+    judge_receipt "$dir/change.patch"
     ;;
 confirm)
     # No new thread and no message to the author: the same author is verified again
     # and its delta must equal the first receipt byte for byte.
     [[ -s $dir/author.receipt && -s $dir/change.patch ]]
     receive author
-    check_done
     gather "$dir/confirm.patch"
-    [[ -s $dir/confirm.patch ]]
+    judge_receipt "$dir/confirm.patch"
     cmp -- "$dir/change.patch" "$dir/confirm.patch"
     [[ $(receipt "$dir/confirm.patch") == "$(cat "$dir/author.receipt")" ]]
     cp "$dir/author.receipt" "$dir/confirmed"

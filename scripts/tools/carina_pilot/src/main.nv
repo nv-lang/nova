@@ -152,9 +152,7 @@ fn collect_samples(mut host Host, facts []str) Os Io -> () {
     }
 }
 
-fn review_input(mut host Host, path str, hash str) Fs Os Io -> () {
-    validate(hash.byte_len() == 64, "digest length")
-    for ch in hash { validate("0123456789abcdef".contains(ch), "digest alphabet") }
+fn review_input(mut host Host, path str) Fs Os Io -> () {
     ro body = source(path)
     ro end = body.byte_len() - (if body.ends_with("\n") { 1 } else { 0 })
     mut rows = []Value.new()
@@ -162,7 +160,6 @@ fn review_input(mut host Host, path str, hash str) Fs Os Io -> () {
         rows.push(Text(line))
     }
     host.world_put("rows", List(rows))
-    host.world_put("input/digest", Text(hash))
     host.bind_volatile("report_lines", read_rows)
 }
 
@@ -171,13 +168,15 @@ fn main() Os Fs Io -> () {
     ro cycle = a.len() > 1 && a[1] == "--cycle"
     ro publish = a.len() > 1 && a[1] == "--publish"
     ro series = publish || (a.len() > 1 && a[1] == "--supervise")
-    ro review = a.len() > 1 && a[1] == "--review"
+    ro receipt = a.len() > 1 && a[1] == "--receipt"
+    ro review = receipt || (a.len() > 1 && a[1] == "--review")
     ro storage = a.len() > 1 && a[1] == "--storage"
-    ro width = if storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
+    ro width = if receipt || storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
     ro bad_width = a.len() != width && (storage || cycle || review || a.len() != width + 1)
     if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!publish && bad_width) {
         println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
+        println("Usage: pilot --receipt MACHINE REGISTRY REPORT MARKER PHASE DELTA")
         println("Usage: pilot --cycle MACHINE REGISTRY COUNT [EXPECTED ACTUAL] RUNNER")
         println("Usage: pilot --publish MACHINE REGISTRY FACTS FIELD PATH [FIELD PATH ...]")
         println("Usage: pilot --supervise MACHINE REGISTRY FACTS [RUNNER]")
@@ -205,6 +204,7 @@ fn main() Os Fs Io -> () {
             mut host = new_host()
             host.bind_volatile("new_id", new_id)
             for tool in registry.tools {
+                if tool.name == "first_word" { host.bind_pure(tool.name, first_word) }
                 if tool.name == "input_text" { host.bind_volatile(tool.name, input_text) }
                 if tool.name == "queue_snapshot" && series { host.bind_volatile(tool.name, read_rows) }
                 if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
@@ -215,7 +215,17 @@ fn main() Os Fs Io -> () {
                 host.bind_volatile("measure", measure)
                 host.bind_acting("dispatch", dispatch)
             } else if review {
-                review_input(host, a[4], a[5])
+                review_input(host, a[4])
+                if receipt {
+                    host.world_put("input/marker", Text(a[5]))
+                    host.world_put("input/phase", Text(a[6]))
+                    ro bytes = a[7].to_int() ?? -1
+                    validate(bytes >= 0, "patch size")
+                    host.world_put("input/delta", Text("${bytes}"))
+                } else {
+                    validate(a[5].byte_len() == 64 && full_oid(a[5]), "digest")
+                    host.world_put("input/digest", Text(a[5]))
+                }
             } else if cycle {
                 if width == 8 {
                     validate(a[5] != "" && a[6] != "", "empty revision")
