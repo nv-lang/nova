@@ -130,6 +130,7 @@ export type NodeKind enum
     /// binding `BindStmt` a function body writes with the same keyword).
     | LetDecl
     | Index
+    | BlockExpr /// A lexical block in a value position, holding one Block.
     | Unsafe /// `unsafe { ... }` -- a BLOCK expression (D216 s8): the value is the block's tail
     | DepthErr
     | Field

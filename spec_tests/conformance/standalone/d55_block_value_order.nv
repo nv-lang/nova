@@ -1,0 +1,45 @@
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT 10 36 9 3
+// EXPECT_STDOUT false
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT true
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d55_block_value_order
+
+type Boxed { count int, weight int }
+
+fn tick(n int) Io -> int {
+    println(n)
+    n
+}
+
+fn add(a int, b int) -> int => a + b
+
+fn decide(flag bool) Io -> bool => flag && {
+    ro hit = tick(7)
+    hit == 7
+}
+
+fn main() Io {
+    ro count = 9
+    ro item = Boxed {
+        count: {
+            mut acc = 0
+            for i in 0..5 { acc += i }
+            acc
+        },
+        weight: {
+            ro factor = 4
+            factor * count
+        }
+    }
+    ro plain = Boxed { count, weight: 11 }
+    ro total = add(tick(1), {
+        ro x = tick(2)
+        x
+    })
+    println("${item.count} ${item.weight} ${plain.count} ${total}")
+    println(decide(false))
+    println(decide(true))
+}

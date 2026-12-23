@@ -838,6 +838,17 @@ fn Cursor mut @atom() -> Node {
         return @node(NodeKind.ArrayLit, kids)
     }
     if @peek() == TokenKind.LBrace && !@no_ctor {
+        // D55: a field label, spread or punned name introduces a constructor.
+        // In expression position the remaining braces enclose a lexical block.
+        ro first = @peek(skip: 1)
+        ro second = @peek(skip: 2)
+        ro pun = first == TokenKind.Ident && (second == TokenKind.Comma || second == TokenKind.RBrace)
+        ro receiver = first == TokenKind.At && second == TokenKind.Ident &&
+            (@peek(skip: 3) == TokenKind.RBrace || @peek(skip: 3) == TokenKind.Colon)
+        if first != TokenKind.RBrace && !pun && !receiver && !@brace_opens_ctor() {
+            ro body = @block()
+            return @node(NodeKind.BlockExpr, []Node.of(body))
+        }
         // Anonymous constructor `{ ...p, y: 10.0 }` — the record type comes
         // from the spread's EXPRESSION. The parser does not name it: naming a
         // type is the registry's answer, and the spread already carries the

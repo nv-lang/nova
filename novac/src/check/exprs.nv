@@ -197,6 +197,17 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
         @type_try(e)
     } else if k == NodeKind.Unsafe {
         @type_unsafe(e)
+    } else if k == NodeKind.BlockExpr {
+        ro body = branch_children(e)[0]
+        ro mark = @out.len()
+        ro result = @type_block_value(body, true)
+        if is_ty(result) {
+            @record(e, result)
+        } else if mark == @out.len() {
+            @reject_first_leaf_of(branch_children(body), "a value block needs a final expression")
+        } else {
+            // The body already named the invalid statement.
+        }
     } else if k == NodeKind.MatchExpr {
         // A `match` AS A VALUE where an `if` value stands -- an argument, an
         // element, a field, the right of an assignment, a scrutinee (sweep 9):

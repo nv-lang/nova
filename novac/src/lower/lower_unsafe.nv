@@ -15,10 +15,10 @@ import ../tree.{Node}
 import ../sem.{branch_children}
 import ../types.{TyId}
 
-/// `unsafe { ... }` as a VALUE: the block placed into a temporary of `ty`.
-fn Lowerer mut @lower_unsafe_value(e Node, ty TyId) -> Local {
+/// A lexical or unsafe block places its tail in a typed temporary.
+fn Lowerer mut @lower_scoped_value(body Node, ty TyId) -> Local {
     ro t = @ir.temp(ty)
-    @lower_block_stmts_value(branch_children(e)[1], t)
+    @lower_block_stmts_value(body, t)
     t
 }
 

@@ -515,6 +515,8 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
         @flow_scope_block(st, fl)
     } else if k == NodeKind.Unsafe {
         @flow_scope_block(unsafe_block_of(st), fl)
+    } else if k == NodeKind.BlockExpr {
+        @flow_scope_block(branch_children(st)[0], fl, carried: is_last)
     } else if k == NodeKind.SpawnStmt && spawn_has_block(st) {
         // Both forms own their local bindings. Only explicit captures move at entry.
         @flow_spawn_consume(st, fl)
@@ -690,6 +692,8 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
         @flow_scope_block(e, fl)
     } else if k == NodeKind.Unsafe {
         @flow_scope_block(unsafe_block_of(e), fl)
+    } else if k == NodeKind.BlockExpr {
+        @flow_scope_block(branch_children(e)[0], fl, carried: moved)
     } else if is_compound_kind(k) {
         @flow_nested(e, fl, moved && owned)
     } else {

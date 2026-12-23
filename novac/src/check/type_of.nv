@@ -614,7 +614,7 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // else, disagreeing branches), and readers act on `no_ty()`.
         return chan.type_if_known(e.id_of())
     }
-    if k == NodeKind.Unsafe {
+    if k == NodeKind.Unsafe || k == NodeKind.BlockExpr {
         // `@type_unsafe` records the block's tail type before anyone asks (274.11
         // E.10 step 3c); silence is a refused block or a statement-shaped one.
         return chan.type_if_known(e.id_of())

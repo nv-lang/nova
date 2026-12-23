@@ -888,7 +888,7 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
     // `x?` (D85) lays down the same Some-test, and its None branch RETURNS (lower_coalesce.nv).
     if k == NodeKind.Try { return Some(@lower_try(e)) }
     // `a && b` / `a || b` whose right side holds one: a branch (lower_hoist.nv, 1619).
-    if needs_own_lowering(e) { return Some(@lower_short_circuit(e)) }
+    if is_short_circuit(e) && needs_own_lowering(e) { return Some(@lower_short_circuit(e)) }
     if k == NodeKind.IfExpr || k == NodeKind.IfStmt {
         // A tail `if` and an if-expression lay down the same pair (wave B14); the door
         // hands back the local it declared.
@@ -898,7 +898,8 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
         // The same pair with the Option machinery around it (registry 1189).
         return Some(@lower_if_let_value(e, ty))
     }
-    if k == NodeKind.Unsafe { return Some(@lower_unsafe_value(e, ty)) }
+    if k == NodeKind.BlockExpr { return Some(@lower_scoped_value(branch_children(e)[0], ty)) }
+    if k == NodeKind.Unsafe { return Some(@lower_scoped_value(branch_children(e)[1], ty)) }
     if k == NodeKind.WithStmt {
         // A `with` in VALUE position (D61 section 10): the scope of the
         // statement form, the body's tail laid into a temporary, and the

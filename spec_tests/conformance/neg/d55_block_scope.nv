@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR undefined identifier `hidden`
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d55_block_scope
+
+type Holder { n int }
+fn main() Io {
+    ro h = Holder { n: { ro hidden = 41
+        hidden + 1
+    } }
+    println(hidden)
+}
