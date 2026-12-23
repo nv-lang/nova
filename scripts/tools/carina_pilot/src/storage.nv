@@ -4,7 +4,7 @@ module carina_pilot.main
 import std.text
 import std.io.{ErrorKind}
 import std.fs.{Fs, Path, symlink_metadata, write_atomic}
-import alula.machine.{Int}
+import alula.machine.{Int, Value, record_get}
 import alula.host.{Host}
 
 /// Missing is distinct from an inaccessible entry or a dangling link.
@@ -79,4 +79,28 @@ fn publish_snapshot(a []str) Fs Os Io -> () {
     put_line("${a[6]}/repository", a[7])
     put_line("${a[6]}/owner", a[5])
     put_line("${a[4]}/${a[5]}.series", a[6])
+}
+
+/// Only the caller supplies paths. Validate the entire projection before
+/// writing. Empty optional fields are absent. The last file commits the set.
+fn publish_fields(a []str, data Value) Fs Os Io -> () {
+    mut paths = []str.new()
+    mut values = []str.new()
+    if Record { fields } = data {
+        for i in 5..a.len() {
+            if i % 2 == 0 { continue }
+            ro path = a[i + 1]
+            validate(!path.contains("//") && !path.contains("/./") && !path.contains("/../"), "ambiguous output path")
+            validate(path.starts_with("/") && !paths.contains(path) && !present(path), "output path")
+            paths.push(path)
+            match record_get(fields, a[i]) {
+                Some(Text(t)) => values.push(t)
+                _ => validate(false, "output field")
+            }
+        }
+    }
+    validate(values.len() > 0 && values[values.len() - 1] != "", "missing publication marker")
+    for i in 0..paths.len() {
+        if values[i] != "" { put_line(paths[i], values[i]) }
+    }
 }

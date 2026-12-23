@@ -78,3 +78,45 @@ root=$home/duplicated
 mkdir "$root"
 if "$here/focus.sh" snapshot; then exit 1; fi
 echo 'PASS duplicate with regression remains blocked'
+
+# No runner is used for publication. The last target is the completion marker.
+publish() {
+    "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/series.md" "$1" \
+        required "$home/required" message "$2" owner "$home/marker" > decision
+}
+refuse() {
+    if publish "$1" "$2"; then exit 1; fi
+    test ! -e marker && test ! -e required
+}
+for stage in unassigned restart waiting missing success; do
+    grep -Fxq "$thread" "$stage/focus.owner"
+done
+test ! -e success/focus.required
+test ! -e missing/focus.required
+grep -Fq 'Выбери один' success/focus.message
+grep -Fq 'внешняя зависимость' missing/focus.message
+grep -Fq 'Продолжай L001' waiting/focus.message
+sed '/^input\/owner/d' waiting/focus.facts > no-owner
+sed '/^input\/key/d' waiting/focus.facts > no-key
+refuse no-owner "$home/message-out"
+refuse no-key "$home/message-out"
+refuse waiting/focus.facts "$home/required"
+refuse waiting/focus.facts relative
+echo intact > existing
+refuse waiting/focus.facts "$home/existing"
+grep -Fxq intact existing
+ln -s existing link
+refuse waiting/focus.facts "$home/link"
+grep -Fxq intact existing
+if publish waiting/focus.facts "$home/absent/message"; then exit 1; fi
+test ! -e marker
+grep -Fxq L001 required
+echo 'PASS publication, destination isolation and interrupted output before marker'
+# A broken Keep transition must be observable in the published files.
+sed 's/required = key/required = ""/' "$here/machines/focus.alula.md" > mutant
+"$pilot" --publish mutant "$here/registry/series.md" waiting/focus.facts \
+    required "$home/lost" message "$home/text" owner "$home/written" > mutated
+grep -Fxq $'next\tKeep' mutated
+test ! -e lost
+grep -Fxq "$thread" written
+echo 'PASS mutation dropping the required key'

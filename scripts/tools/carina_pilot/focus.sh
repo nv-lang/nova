@@ -2,24 +2,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Acting side and fact adapter for CarinaFocus and CarinaEvidence. Never dispatch a bb request here.
 set -euo pipefail
-case $1 in
-    Keep)
-        printf '%s\n' "$key" > "$root/focus.required"
-        printf 'Продолжай %s (%s) до выдачи C. %s\n' "$key" "$file" "$cause" > "$root/focus.message"
-        exit ;;
-    Choose|Completed|Deferred)
-        case $1 in
-            Completed) echo "Выдача C подтверждена для $key ($file)." ;;
-            Deferred) echo "Для $key подтверждена внешняя зависимость. $cause" ;;
-        esac > "$root/focus.message"
-        echo 'Выбери один ближайший к выдаче C актуализированный пример и закрепи его.' >> "$root/focus.message"
-        exit ;;
-    Fault) echo "Pilot: противоречивые данные о выбранном примере" >&2; exit 1 ;;
-    snapshot) ;;
-    *) exit 2 ;;
-esac
+[[ $1 == snapshot ]] || exit 2
 # The shell only observes: the classification of the evidence is CarinaEvidence's.
-export root key file cause
 key= file= cause='Результат ещё не измерен.'
 pinned=0
 ledger=$home/$thread.focus
@@ -80,8 +64,10 @@ done > "$root/focus.evidence"
 # The classification is copied from the decision, never made here. A partial one is refused.
 { printf 'pinned\t%s\n' "$pinned"; grep -aE $'^(emitted|external|valid)\t[01]$' "$root/focus.verified"; } > "$root/focus.facts"
 [[ $(wc -l < "$root/focus.facts") == 4 ]] || exit 2
-"$pilot" --supervise "$here/machines/focus.alula.md" "$here/registry/series.md" \
-    "$root/focus.facts" "$here/focus.sh" > "$root/focus.decision"
-test -s "$root/focus.message"
-printf "%s\n" "$thread" > "$root/focus.owner"
+for name in key file cause; do
+    [[ -z ${!name} ]] || printf 'input/%s\t%s\n' "$name" "${!name}"
+done >> "$root/focus.facts"
+printf 'input/owner\t%s\n' "$thread" >> "$root/focus.facts"
+"$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/series.md" "$root/focus.facts" \
+    required "$root/focus.required" message "$root/focus.message" owner "$root/focus.owner" > "$root/focus.decision"
 cat "$root/focus.message" >> "$root/operator.log"

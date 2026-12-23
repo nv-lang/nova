@@ -169,19 +169,22 @@ fn review_input(mut host Host, path str, hash str) Fs Os Io -> () {
 fn main() Os Fs Io -> () {
     ro a = args()
     ro cycle = a.len() > 1 && a[1] == "--cycle"
-    ro series = a.len() > 1 && a[1] == "--supervise"
+    ro publish = a.len() > 1 && a[1] == "--publish"
+    ro series = publish || (a.len() > 1 && a[1] == "--supervise")
     ro review = a.len() > 1 && a[1] == "--review"
     ro storage = a.len() > 1 && a[1] == "--storage"
     ro width = if storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
-    if a.len() != width && (storage || cycle || review || a.len() != width + 1) {
+    ro bad_width = a.len() != width && (storage || cycle || review || a.len() != width + 1)
+    if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!publish && bad_width) {
         println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
         println("Usage: pilot --cycle MACHINE REGISTRY COUNT [EXPECTED ACTUAL] RUNNER")
+        println("Usage: pilot --publish MACHINE REGISTRY FACTS FIELD PATH [FIELD PATH ...]")
         println("Usage: pilot --supervise MACHINE REGISTRY FACTS [RUNNER]")
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
         exit_process(2)
     }
-    ro runner = if cycle || a.len() > width { a[a.len() - 1] } else { "" }
+    ro runner = if cycle || (!publish && a.len() > width) { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
     ro offset = if storage || review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
@@ -261,11 +264,11 @@ fn main() Os Fs Io -> () {
                 }
                 _ => exit_process(2)
             }
-            if storage && rc == 0 {
+            if (storage || publish) && rc == 0 {
                 match host.world_get("command") {
                     Text(command) => {
                         validate(command == state.name, "storage action")
-                        if command == "Fresh" { publish_snapshot(a) }
+                        if publish { publish_fields(a, state.data) } else if command == "Fresh" { publish_snapshot(a) }
                     }
                     _ => validate(false, "missing storage action")
                 }
