@@ -954,3 +954,15 @@ test "D45 a forward expression chain resolves before its block caller" {
     assert(c.contains("nova_int novac_fn_outer__nova_int__to_nova_int("), c)
     assert(n_diags("fn first(x int) => second(x)\nfn second(x int) => first(x)") > 0)
 }
+
+test "D347 distinguish a closed block from a name in a different function" {
+    ro body = "fn main() Io {\n if true {\n ro item = 1\n println(item)\n }\n println(item)\n}"
+    ro (expired, _) = compile_to_c(body, std_decls())
+    assert(expired.len() == 1, messages(expired))
+    assert(expired[0].code == "E_NOVAC_LANG", messages(expired))
+    assert(expired[0].message == "undefined identifier `item`", messages(expired))
+    ro other = "fn other() Io {\n ro item = 1\n println(item)\n}\nfn main() Io {\n println(item)\n}"
+    ro (missing, _) = compile_to_c(other, std_decls())
+    assert(missing.len() == 1, messages(missing))
+    assert(missing[0].code == "E_NOVAC_SUBSET", messages(missing))
+}

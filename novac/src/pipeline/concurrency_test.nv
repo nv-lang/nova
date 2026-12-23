@@ -96,7 +96,8 @@ test "supervised: a binding does NOT leak out of the spawn body (E4)" {
     // the answer, not a concurrency-flavoured copy of it.
     ro d = compile_with("fn g() -> int {\n    supervised {\n        spawn {\n            ro x = 1\n            println(x)\n        }\n        println(x)\n    }\n    0\n}\nfn main() {\n    println(g())\n}", parse_decls([]str.new()), interop_surface())
     assert(d.len() == 1, messages(d))
-    assert(d[0].message.contains("unknown name"), d[0].message)
+    assert(d[0].code == "E_NOVAC_LANG", messages(d))
+    assert(d[0].message == "undefined identifier `x`", messages(d))
 }
 
 test "supervised: a bare word (no brace) is an ordinary name, refused not silent (E4)" {

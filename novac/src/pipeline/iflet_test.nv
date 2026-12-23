@@ -43,7 +43,8 @@ test "if-let: a call initializer, an else branch, a returning then-branch (W1)" 
     // The binder is NOT in scope in the else branch.
     ro (d3, _) = compile_to_c("fn show(xs Vec[int], i int) -> () {\n if Some(v) = xs.get(i) {\n  println(v)\n } else {\n  println(v)\n }\n}\nfn main() {\n ro xs = [5]\n show(xs, 0)\n}", std)
     assert(d3.len() == 1, messages(d3))
-    assert(messages(d3).contains("unknown name"), messages(d3))
+    assert(d3[0].code == "E_NOVAC_LANG", messages(d3))
+    assert(d3[0].message == "undefined identifier `v`", messages(d3))
     // `else` without a block: the gap is named once.
     ro (d4, _) = compile_to_c("fn show(xs Vec[int], i int) -> () {\n if Some(v) = xs.get(i) {\n  println(v)\n } else 5\n}\nfn main() {\n ro xs = [5]\n show(xs, 0)\n}", std)
     assert(d4.len() == 1, messages(d4))

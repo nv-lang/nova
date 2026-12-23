@@ -112,13 +112,18 @@ fn Scope mut @bind(name str, t TyId, mode ParamMode, interrupt_at int, plain boo
 fn Scope @mark() -> int => @shadowed.len()
 
 /// Leave a block: undo every binding made since the mark, in reverse order,
-/// restoring what each name meant before.
+/// restoring what each name meant before. A name that was never bound before
+/// its block does not go back to "never seen": it takes the internal mark -2
+/// (below "absent", so every `find`/`row_of` door still says unbound; only
+/// `was_local` reads it), so a later read can tell a name that ESCAPED its
+/// block from a spelling mistake.
 fn Scope mut @release(mark int) -> () {
     while @shadowed.len() > mark {
         ro i = @shadowed.len() - 1
         ro name = @shadowed_names[i]
         ro prev = @shadowed[i]
-        @names.put(name, prev)
+        ro back = if prev < 0 { -2 } else { prev }   // -2: the escaped-local mark
+        @names.put(name, back)
         ro _ = @shadowed.pop()
         ro _n = @shadowed_names.pop()
     }
@@ -163,9 +168,18 @@ fn Scope @is_plain_local(name str) -> bool {
     @binds[row].plain
 }
 
-/// The row of the binding `name` resolves to now, -1 when unbound.
+/// The row of the binding `name` resolves to now, -1 when unbound -- and a
+/// name marked -2 is unbound: the mark stays inside the scope.
 #realtime nogc
-fn Scope @row_of(name str) -> int => @names.find(name)
+fn Scope @row_of(name str) -> int {
+    ro row = @names.find(name)
+    if row < 0 { -1 } else { row }
+}
+
+/// Was `name` a local of THIS function whose block has closed, so a read of
+/// it now is a use outside its lexical scope (not a misspelling)?
+#realtime nogc
+fn Scope @was_local(name str) -> bool => @names.find(name) == -2
 
 /// Is this name bound in the current scope? The TOLERANT half of the pair
 /// (the same shape as `type_id`/`type_id_of`, 274.3/F-B4): `check` asks

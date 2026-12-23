@@ -72,6 +72,19 @@ fn Checker mut @reject(t Token, msg str) -> () {
     @refuse_kind(t, msg, DiagKind.LangError)
 }
 
+/// The one classification of a name that resolves to nothing (the simple-name
+/// door calls this, nothing else decides it): a local whose block has closed
+/// is a scope error the spec forbids, in the Oracle's wording; any other
+/// spelling is the generic unknown name, kept word for word.
+fn Checker mut @report_unbound(t Token) -> () {
+    ro n = t.text
+    if @scope.was_local(n) {
+        @reject(t, "undefined identifier `${n}`")
+    } else {
+        @refuse(t, "unknown name: nothing with this name is bound at this point")
+    }
+}
+
 /// The same door with an EXPLICIT span, for a refusal whose subject is a run
 /// of tokens rather than one (274.3/F24). A junk run of five tokens used to be
 /// underlined at its first byte: the editor squiggle covered `%` and left the

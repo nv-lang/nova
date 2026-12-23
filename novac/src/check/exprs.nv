@@ -578,7 +578,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
                                 return
                             }
                         }
-                        @refuse(t, "unknown name: nothing with this name is bound at this point")
+                        @report_unbound(t)
                     } else {
                         // The variant branch above already decided this
                         // name: recorded its value or refused its payload.

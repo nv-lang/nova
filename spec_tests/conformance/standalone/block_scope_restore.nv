@@ -1,0 +1,21 @@
+// EXPECT_STDOUT outer 7
+// EXPECT_STDOUT inner 700
+// EXPECT_STDOUT outer 7
+// EXPECT_STDOUT later true
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.block_scope_restore
+
+// After a plain `if` body ends, its bindings are gone: the outer `ro` of the
+// same name is visible again unchanged, and the freed name is reusable for a
+// differently typed binding afterwards.
+fn main() Io -> () {
+    ro value = 7
+    println("outer ${value}")
+    if value > 1 {
+        ro value = value * 100
+        println("inner ${value}")
+    }
+    println("outer ${value}")
+    ro value = value > 6
+    println("later ${value}")
+}

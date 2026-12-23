@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR undefined identifier `local_value`
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.block_scope_after_if
+
+// A `ro` bound in the body of a plain `if` (not a block expression) is local
+// to that body: the name must not resolve once the body has ended. The single
+// diagnostic is anchored at the last token of the name `local_value`.
+fn main() Io -> () {
+    ro outer_value = 3
+    if outer_value > 1 {
+        ro local_value = outer_value * 2
+        println(local_value)
+    }
+    println(local_value)
+}
