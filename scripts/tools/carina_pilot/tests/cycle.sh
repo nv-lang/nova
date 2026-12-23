@@ -51,6 +51,8 @@ cmd=$2
 shift 2
 case $cmd in
 spawn)
+    # Every author and reviewer must be a child of the coordinating thread.
+    [[ " $* " == *" --parent-self "* ]] || exit 2
     while (($#)); do
         case $1 in
             --environment) tree=$2 ;;
