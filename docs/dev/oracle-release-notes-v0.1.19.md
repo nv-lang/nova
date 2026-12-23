@@ -50,6 +50,11 @@ and Intel.
   inherit a binding. Use `#thread(main)`, `#thread(same)`, `#thread(new)`
   or `#thread(pool)` on the launch. A type can declare `#thread(main)` or
   `#thread(same)` to pin its instances' owner.
+- Rename the contiguous-buffer protocol in generic signatures. `AsSlice[T]`
+  is removed without an alias. Write `[S Contiguous[T]]` and call `@ptr()`
+  instead of `@as_ptr()`. `[]T` satisfies the protocol through its `#impl`.
+  A fixed array `[N]T` satisfies it through the synthesized `@ptr()` and
+  `@len()`, with its own element type only.
 - Declare module storage. Under
   [D518](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/08-runtime.md#current-d518),
   a module variable needs `#thread(main)`, `#thread(local)` or
@@ -378,15 +383,17 @@ and Intel.
 
 ## Added
 
-- Pass a fixed array returned by a call as a read-only slice argument under
+- Use a fixed array as a slice under
   [D500](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d500).
-  The callee must be verified as a reader that does not let the argument
-  escape, and the element types must match. The view borrows the array and
-  allocates nothing: `fn last(xs []u8) -> u8 => xs[3]` accepts
-  `last(bytes4())` where `bytes4() -> [4]u8`. A named binding of type
-  `[N]T`, a `mut` or `consume` parameter, a callee that returns or forwards
-  the argument and a different element type are rejected with `E7301`.
-  Build an owned `[]T` for those cases. A fixed array has no `clone`.
+  A named or returned array of type `[N]T` binds to a `[]T` parameter when
+  the callee is verified as a reader that does not let the argument escape.
+  `ro v []T = a` creates a read-only view over a named array `a`. Both borrow
+  the array and allocate nothing. `mut arr []T = a` copies the elements into
+  an owned slice. The element types must match. A `mut` or `consume`
+  parameter, a callee that returns or forwards the argument, returning or
+  reassigning a view, passing a view as a method argument and a different
+  element type are rejected with `E7301`. Build an owned `[]T` for those
+  cases. A fixed array has no `clone`.
 - Select conditional compilation features with
   `nova check --features tls src/main.nv`. The command-line list replaces
   `NOVA_FEATURES` for this invocation. Pass `--features=` to disable
