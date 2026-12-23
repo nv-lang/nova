@@ -567,7 +567,7 @@ export fn collect_imports(file Node, decls []Node, interop InteropTable, imports
     // Methods after types, for the neighbouring reason: `harvest_methods` drops a
     // signature whose parameter or return type the registry does not know.
     harvest_methods(decls, module_dotted(file), ctx.types, ctx.defs, ctx.tys, ctx.fns,
-                    ctx.coerces, ctx.handed, target_os, imports)
+                    ctx.coerces, ctx.handed, target_os, imports, interop)
     // CONSTRUCTORS of the parenthesised record form, and AFTER the collector
     // on purpose: `own_cnt` is fixed inside `collect_types_with` (the last
     // line of it), so a row added there would answer `compiles_body == true`
@@ -596,7 +596,10 @@ fn Ctx mut @mark_module_locals() -> () {
     for i in 0..@fns.rows.len() {
         ro row = FnRow(i)
         ro tree = @handed.tree_of(row)
-        if tree < @interop.std_cnt || !@in_program(row) {
+        // Runtime symbols imported from std still obey the defining module's
+        // export boundary. Only its own bodies may call private helpers.
+        ro runtime_free = tree >= 0 && @fns.rows[i].extern_nova
+        if !runtime_free && (tree < @interop.std_cnt || !@in_program(row)) {
             @fns.program_local.push(false)
             @fns.extension.push(false)
             continue

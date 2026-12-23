@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module runtime_free.neg_1
+
+// ONE seeded cause: the PRIVATE operation is called directly from a module
+// that does not own it. `fiber_wake_raw` is declared in std.runtime.sync
+// as a free `extern "nova" fn` without `export` (D282); the only door this
+// file has is the exported wrapper `fiber_wake` (pos_1.nv). The arguments
+// are right -- two ints for two int parameters, scope 0 names no fiber --
+// so the cause is the VISIBILITY of the name and nothing else.
+//
+// The TEXT of the refusal depends on the base. On a base where a free
+// `extern "nova" fn` of a handed module takes no row (harvest.nv), the call
+// reaches no D47 check and Carina answers with its unknown-name text:
+// "`fiber_wake_raw` is not a callable novac knows in an expression". On the
+// shared candidate, where mark_module_locals covers extern "nova", the
+// integrator's measurement gives the D47 text pinned below. The marker
+// names the D47 wording; a base without those rows reddens it visibly.
+
+// NOVAC_EXPECT `fiber_wake_raw` is private to module `runtime.sync` (D47)
+
+import std.runtime.sync.{fiber_wake_raw}
+
+fn main() {
+    fiber_wake_raw(0, 0)
+    println(7)
+}

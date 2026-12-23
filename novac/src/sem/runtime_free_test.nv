@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The runtime table must reject conflicting signatures in either order.
+module novac.sem
+
+test "duplicate runtime interfaces revoke both declarations" {
+    mut table = InteropTable.new()
+    table.add("F sample first () int")
+    table.add("F sample second int")
+    assert(table.has("nova_fn_first"))
+    assert(table.has("nova_fn_second"))
+    table.add("F sample first int")
+    table.add("F sample second () int")
+    assert(!table.has("nova_fn_first"))
+    assert(!table.has("nova_fn_second"))
+}
+
+test "unit is a result only in a free runtime interface" {
+    mut table = InteropTable.new()
+    table.add("F sample legal ()")
+    table.add("F sample invalid int ()")
+    assert(table.has("nova_fn_legal"))
+    assert(!table.has("nova_fn_invalid"))
+}
+
+test "a malformed duplicate cannot leave a valid runtime interface live" {
+    mut table = InteropTable.new()
+    table.add("F sample missing int")
+    table.add("F sample missing")
+    table.add("F sample unknown Bogus")
+    table.add("F sample unknown int")
+    assert(!table.has("nova_fn_missing"))
+    assert(!table.has("nova_fn_unknown"))
+}

@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/sem/runtime_free.nv -- CONFIRMED free `extern "nova" fn`: a
+// declaration of a HANDED module whose C symbol the link provably carries.
+//
+// Donor: none -- a linker's symbol table with signatures, asked one step
+//        before the linker would. The SAME question `InteropTable @has` answers
+//        for a bare identifier, asked of a whole interface.
+// Role: layer 3 (sem) -- the third half of the interop surface, beside the
+//       identifiers (`InteropTable @add`) and the receiver ABI: the free
+//       runtime functions the resource (shell_headers.txt, `F` rows) names with
+//       their whole interface.
+// Used by: `emit_c.shell_surface` (one `F` row per line, once per process),
+//          `harvest_fn` (is THIS declaration confirmed? -- the only door that
+//          lets a free `extern "nova" fn` of a handed module take a row).
+// Guarded by: check-novac-ctx-tables.py (the table is `Ctx.interop`'s),
+//             check-novac-no-alloc-in-lookup (the question door allocates
+//             nothing), check-novac-file-size.py.
+//
+// THE RULE. A free `extern "nova" fn` of a handed module takes a row ONLY when
+// the declaration and one `F` row agree on EVERYTHING: the owner module, the
+// name, the ABI, the arity, the result type and each parameter's type -- and the
+// declaration is a plain one: no type parameters, no effect, no `mut`/`consume`
+// parameter, no callback, no default, no overload, no body, no `#cfg` novac
+// cannot decide. Nothing is registered by name alone: std's intrinsic surface
+// (`assert`, `panic`, the effect ops) is declared the same way and its calls
+// keep their special doors.
+//
+// THE TYPES are Nova SCALARS, spelled by their universe row (`int`, `u8`,
+// `f64`...), and `()` as a RESULT alone -- what one C prototype and one Nova
+// declaration can be shown to agree on. Any other type (a record, a slice, a
+// pointer, a fn -- a callback) is not a row of the resource, so it is refused
+// here by the table rather than by a list.
+//
+// THE SYMBOL is `nova_fn_<name>` (D282: the runtime's functions live in
+// `nova_rt/*.h` under that spelling), spelled WITHOUT the module path -- the one
+// place the module is left out. It stays on the row (`handed_from`), so D29
+// visibility is the defining module's business and not the symbol's.
+
+module novac.sem
+
+import ../tree.{Node, NodeKind}
+import ../types.{TyId, Interner}
+import ../builtins.{BuiltinType, PrimFamily}
+import ../names.{NameTable}
+
+/// The result `()` of an `F` row: no scalar has this ordinal.
+const FREE_UNIT int = -1
+
+/// A type of the declaration the resource does not carry: neither `()` as a
+/// result nor a scalar.
+const FREE_OTHER int = -2
+
+/// The targets the resource is proven for: windows (bit 0) and linux (bit 1),
+/// the bit idiom of `cfg_combine_outcomes`. A declaration that is on for none
+/// of them (`#cfg(macos)` alone) takes no row: the resource says nothing of
+/// the unit that would be linked there. Widen this mask when it does.
+const FREE_PROVEN_MASK int = 3
+
+/// Read one `F <module> <name> <ret> [<param> ...]` row of the resource, handed
+/// to `InteropTable @add` as the whole line. A row whose spelling or types this
+/// reader cannot read is kept in the chain and answers no forever; a module
+/// that declares one name twice is an OVERLOAD -- the C symbol `nova_fn_<name>`
+/// cannot tell the two apart, so neither is confirmed. The symbol is not
+/// registered here: a table door builds nothing, and `@has` answers for it
+/// (`@free_carried`) from the live rows.
+fn InteropTable mut @read_free_row(line str) -> () {
+    mut parts = []str.new()
+    for w in line.split(" ") {
+        if w != "" {
+            parts.push(w)
+        } else {
+            // A run of spaces separates nothing.
+        }
+    }
+    if parts.len() < 3 { return }
+    ro home = parts[1]
+    ro name = parts[2]
+    // Before anything is read of the row itself: a second row of one module
+    // and name is an overload, and an unreadable one is no better than none --
+    // the earlier row must not stay confirmed behind it. Neither takes a row.
+    ro sym = free_symbol(name)
+    if @revoke_free(home, sym) { return }
+    ro ord_of = if parts.len() < 4 { FREE_OTHER } else { free_ordinal_of(parts[3]) }
+    @free_owner.push(home)
+    @free_off.push(@free_types.len())
+    @free_cnt.push(parts.len() - 4)
+    @free_ret.push(ord_of)
+    @free_prev.push(@free_head(sym))
+    @free_names.put(sym, @free_off.len() - 1)
+    if ord_of == FREE_OTHER {
+        // Remember the invalid name so declaration order cannot hide a conflict.
+        @free_cnt[@free_cnt.len() - 1] = -1
+        return
+    }
+    for i in 4..parts.len() {
+        ro p = free_ordinal_of(parts[i])
+        if p == FREE_OTHER || p == FREE_UNIT {
+            // An unreadable parameter type (`()` is a RESULT alone): the row stays in place (the chain
+            // is by index) and answers no forever.
+            @free_cnt[@free_cnt.len() - 1] = -1
+            return
+        } else {
+            // A scalar: it belongs to the row.
+        }
+        @free_types.push(p)
+    }
+}
+
+/// Is `sym` the C symbol of a LIVE `F` row? What `InteropTable @has` asks
+/// beside the identifiers, so the call site's shell question is answered for a
+/// confirmed declaration without a built string. The chain is keyed by the
+/// whole symbol (`nova_fn_<name>`), so the lookup slices nothing.
+#realtime nogc
+fn InteropTable @free_carried(sym str) -> bool {
+    mut p = @free_head(sym)
+    while p >= 0 {
+        if @free_cnt[p] >= 0 { return true }
+        p = @free_prev[p]
+    }
+    false
+}
+
+/// The index of the LAST row read under the symbol `sym`, -1 when there is
+/// none. The reader's question, apart from the reader so that one builds nothing.
+#realtime nogc
+fn InteropTable @free_head(sym str) -> int => @free_names.find(sym)
+
+/// Revoke every row of `home`/`sym`: an overload of a name already read.
+/// Answers whether a row WAS revoked, so that the reader gives the new row
+/// the same verdict -- neither of the two is confirmed.
+fn InteropTable mut @revoke_free(home str, sym str) -> bool {
+    mut p = @free_head(sym)
+    mut revoked = false
+    while p >= 0 {
+        if @free_owner[p] == home {
+            @free_cnt[p] = -1
+            revoked = true
+        } else {
+            // Another module's row of the same name stays as it was.
+        }
+        p = @free_prev[p]
+    }
+    revoked
+}
+
+/// The question the harvest asks of a handed free runtime declaration: does the
+/// surface carry a row for `home`/`sym` with EXACTLY this result and these
+/// parameter types (primitive ordinals, `FREE_UNIT` for `()`)? Allocation-free:
+/// the chain is walked by index and each type is one comparison.
+#realtime nogc
+fn InteropTable @free_confirmed(home str, sym str, ret int, params []int) -> bool {
+    mut p = @free_head(sym)
+    while p >= 0 {
+        ro same = @free_owner[p] == home && @free_cnt[p] == params.len() && @free_ret[p] == ret
+        if same && @free_types_equal(p, params) { return true }
+        p = @free_prev[p]
+    }
+    false
+}
+
+/// Do row `p`'s parameters equal `params`, slot by slot?
+#realtime nogc
+fn InteropTable @free_types_equal(p int, params []int) -> bool {
+    for i in 0..params.len() {
+        if @free_types[@free_off[p] + i] != params[i] {
+            return false
+        } else {
+            // This slot is equal: the next one decides.
+        }
+    }
+    true
+}
+
+/// The universe ordinal a type TOKEN of the resource names: `FREE_UNIT` for
+/// `()`, `FREE_OTHER` for anything the primitive rows do not spell that way.
+/// Asked once per resource line, never on the lookup path.
+fn free_ordinal_of(token str) -> int {
+    if token == "()" { return FREE_UNIT }
+    for i in 0..BuiltinType.ALL.len() {
+        ro bt = BuiltinType.ALL[i]
+        if bt.name == token && row_is_free_scalar(bt) {
+            return i
+        } else {
+            // Another row: the walk goes on.
+        }
+    }
+    FREE_OTHER
+}
+
+/// May a value of this primitive row cross ONE C prototype beyond doubt?
+fn row_is_free_scalar(bt BuiltinType) -> bool {
+    match bt.family {
+        PfInt | PfFloat | PfBool | PfChar => true
+        PfStr | PfUnit | PfAny | PfNever => false
+    }
+}
+
+/// The ordinal of a DECLARATION's type for `@free_confirmed`: `FREE_UNIT` for
+/// the unit, `FREE_OTHER` for anything that is not a scalar primitive.
+fn free_ordinal(tys Interner, t TyId) -> int {
+    match prim_row_of(tys, t) {
+        Some(r) => if row_is_free_scalar(r) {
+            tys.prim_ordinal_of(t)
+        } else if r.family == PrimFamily.PfUnit {
+            FREE_UNIT
+        } else {
+            FREE_OTHER
+        }
+        None => FREE_OTHER
+    }
+}
+
+/// Count, by NAME, every FREE runtime declaration (`extern` of the nova ABI)
+/// of a handed tree. A name the tree declares twice is an OVERLOAD, and no row
+/// of the resource can say which of the two `nova_fn_<name>` is -- so neither
+/// takes a row. One walk per tree, beside the walk `harvest_in` makes; the
+/// declarations through `file_decls`, the one door that sees past `export`.
+fn note_nova_free(tree Node, mut counts NameTable) -> () {
+    for d in file_decls(tree) {
+        count_nova_free(d, counts)
+    }
+}
+
+/// The walk under one declaration of the file.
+fn count_nova_free(n Node, mut counts NameTable) -> () {
+    if n.kind_of() == NodeKind.FnDecl {
+        ro kids = branch_children(n)
+        ro name = free_fn_name(kids)
+        if name != "" && !has_recv(kids) && abi_is_nova(kids) {
+            ro seen = name_count(counts, name)
+            counts.put(name, seen + 1)
+        } else {
+            // Not a free runtime declaration: nothing to count.
+        }
+        // A declaration is not walked into: its body declares no free function.
+        return
+    }
+    match n {
+        Leaf(_) => {}
+        Branch { children, .. } => {
+            for c in children {
+                count_nova_free(c, counts)
+            }
+        }
+    }
+}
+
+/// How many free runtime declarations of `name` stand in the tree being read
+/// (0 when none does).
+#realtime nogc
+fn nova_free_declared(counts NameTable, name str) -> int => name_count(counts, name)
+
+/// The id bound to `name` in `counts`, 0 for none -- the counting writer's
+/// READER, apart and marked, so that the writer itself asks no table.
+#realtime nogc
+fn name_count(counts NameTable, name str) -> int {
+    ro n = counts.find(name)
+    if n < 0 { 0 } else { n }
+}
+
+/// Does this declaration lead with `extern` of the nova ABI?
+fn abi_is_nova(kids []Node) -> bool {
+    match extern_abi_at(kids) {
+        Some(a) => a == "nova"
+        None => false
+    }
+}
+
+/// Does the declaration hang on a receiver (then it is not free)?
+fn has_recv(kids []Node) -> bool {
+    for c in kids {
+        if c.kind_of() == NodeKind.Recv {
+            return true
+        } else {
+            // Not the receiver group.
+        }
+    }
+    false
+}
+
+/// Does the declaration carry a body -- a block or `=> expr`?
+fn declares_body(kids []Node) -> bool {
+    for c in kids {
+        if c.kind_of() == NodeKind.Block || c.kind_of() == NodeKind.FnExprBody {
+            return true
+        } else {
+            // Neither form of a body.
+        }
+    }
+    false
+}
+
+/// Is this HANDED free runtime declaration CONFIRMED by the surface: plain,
+/// decided for the target, and equal to one `F` row in owner, name, arity,
+/// result and every parameter? The one door that answers it; a `no` leaves the
+/// declaration without a row, exactly as before this file existed.
+fn free_nova_confirmed(kids []Node, handed_from str, param_ids []ParamDef, ret_t TyId, ret_plain bool,
+                       tparam_cnt int, declared int, interop InteropTable, tys Interner,
+                       target_mask int, target_unknown int) -> bool {
+    if !abi_is_nova(kids) || declares_body(kids) || tparam_cnt != 0 || declared != 1 {
+        return false
+    } else {
+        // Plain, alone in its tree and generic in nothing: read on.
+    }
+    if !ret_plain { return false }
+    for c in kids {
+        if c.kind_of() == NodeKind.EffectItem {
+            return false
+        } else {
+            // Not an effect of the signature.
+        }
+    }
+    // A `#cfg` novac cannot decide says nothing about the linked unit, and the
+    // resource is proven for the targets of `FREE_PROVEN_MASK` alone.
+    if target_unknown != 0 || (target_mask & FREE_PROVEN_MASK) == 0 { return false }
+    ro ret = free_ordinal(tys, ret_t)
+    if ret == FREE_OTHER { return false }
+    mut params = []int.new()
+    for p in param_ids {
+        if p.mode != ParamMode.ModeRo || p.default_expr.is_some() { return false }
+        ro o = free_ordinal(tys, p.type_id)
+        if o == FREE_OTHER {
+            // Not a scalar (a callback, a record, a pointer): no row of the
+            // resource names it.
+            return false
+        } else {
+            // A scalar: it belongs to the comparison.
+        }
+        params.push(o)
+    }
+    interop.free_confirmed(handed_from, free_symbol(free_fn_name(kids)), ret, params)
+}
+
+/// The name of a free function declaration: the first identifier leaf after
+/// the `fn` keyword -- read by the DOOR (slots.nv `decl_name_at`), not at index
+/// one: an `extern "C" fn` declaration puts its ABI STRING there, and this
+/// reader registered the FFI row of another module under the literal `"C"`
+/// (D282, task 131). "" when the declaration is too broken to carry one.
+fn free_fn_name(kids []Node) -> str {
+    match decl_name_at(kids) {
+        Some(at) => {
+            ro n = kids[at]
+            if n.kind_of() != NodeKind.LeafNode { return "" }
+            if leaf_kind(n) != TokenKind.Ident { return "" }
+            leaf_text(n)
+        }
+        None => ""
+    }
+}
+
+/// Is this node a binding-mode keyword (`ro`/`mut`) standing before a type?
+/// Asked of the first node after `->`, where std writes `-> ro []u8`.
+fn is_mode_leaf(n Node) -> bool {
+    if n.kind_of() != NodeKind.LeafNode { return false }
+    leaf_kind(n) == TokenKind.KwRo || leaf_kind(n) == TokenKind.KwMut
+}

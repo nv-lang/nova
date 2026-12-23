@@ -48,7 +48,7 @@ fn harvest_own_method(kids []Node, types []TypeDef, mut defs DefTable,
                              target_unknown_mask int = 0, target_os str = "") -> Option[FnRow] {
     ro before = fns.rows.len()
     harvest_fn(kids, "", "", types, defs, tys, fns, target_mask, target_unknown_mask, target_os,
-               []RelativeModule.new())
+               []RelativeModule.new(), InteropTable.new(), 0)
     if fns.rows.len() > before {
         Some(FnRow(fns.rows.len() - 1))
     } else {
@@ -64,7 +64,7 @@ fn harvest_own_method(kids []Node, types []TypeDef, mut defs DefTable,
 /// are marked and also rejected — silent choosing is not allowed.
 fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
                    mut fns FnTable, mut coerces []CoercePair, mut bodies HandedBodies,
-                   target_os str, imports []RelativeModule) -> () {
+                   target_os str, imports []RelativeModule, interop InteropTable) -> () {
     bodies.caller_module = own_module
     mut tree = 0
     for d in decls {
@@ -78,8 +78,10 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         // them, not as the compiled file does (registry #1764): the
         // file's own `ErrorKind` must not become std.io's return type.
         defs.read_as(if module_dotted(d) == own_module { "" } else { module_dotted(d) })
+        bodies.nova_free.clear()
+        note_nova_free(d, bodies.nova_free)
         harvest_in(d, module_dotted(d), own_module, types, defs, tys, fns, coerces, tree, bodies,
-                   7, 0, target_os, imports)
+                   7, 0, target_os, imports, interop)
         resolve_const_defaults(d, fns, first)
         tree += 1
     }
@@ -174,14 +176,16 @@ fn apply_const_defaults(index NameTable, lits []Node, mut fns FnTable, first int
 /// it ended up.
 fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
               mut fns FnTable, mut coerces []CoercePair, tree int, mut bodies HandedBodies,
-              inherited_mask int, inherited_unknown int, target_os str, imports []RelativeModule) -> () {
+              inherited_mask int, inherited_unknown int, target_os str, imports []RelativeModule,
+              interop InteropTable) -> () {
     match n {
         Leaf(_) => {}
         Branch { kind, children, .. } => {
             if kind == NodeKind.FnDecl {
                 ro before = fns.rows.len()
                 ro key = harvest_fn(children, handed_from, own_module, types, defs, tys, fns,
-                                    inherited_mask, inherited_unknown, target_os, imports)
+                                    inherited_mask, inherited_unknown, target_os, imports, interop,
+                                    nova_free_declared(bodies.nova_free, free_fn_name(children)))
                 if fns.rows.len() > before {
                     // The row this declaration became, and where its body lives.
                     bodies.note(FnRow(before), key.name, head_index(tys, key.on), tree, n, handed_from)
@@ -218,7 +222,7 @@ fn harvest_in(n Node, handed_from str, own_module str, types []TypeDef, mut defs
                     inherited_mask, inherited_unknown, local_mask, local_unknown)
                 ro before = fns.rows.len()
                 harvest_in(c, handed_from, own_module, types, defs, tys, fns, coerces, tree, bodies,
-                           target_mask, target_unknown, target_os, imports)
+                           target_mask, target_unknown, target_os, imports, interop)
                 if is_attr_marked(marked, c.id_of()) && fns.rows.len() > before {
                     harvest_coerce_pair(fns, coerces, FnRow(fns.rows.len() - 1))
                 } else {
@@ -438,7 +442,7 @@ type HarvestKey value {
 /// honest rejection at the point of use. Answers the declaration's key either way.
 fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut defs DefTable, mut tys Interner,
               mut fns FnTable, target_mask int, target_unknown_mask int,
-              target_os str, imports []RelativeModule) -> HarvestKey {
+              target_os str, imports []RelativeModule, interop InteropTable, declared int) -> HarvestKey {
     mut recv_name = ""
     mut recv_kids = []Node.new()
     mut recv_at = -1
@@ -648,24 +652,33 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     // `FnIndex @free_view`). A copy of the file's OWN module (the self-build
     // hands the unit back) still adds nothing, and a competing type or constant keeps
     // its bare name. A selected function still needs its module-qualified row.
-    // A FREE `extern "nova" fn` of a handed module takes NO row: std's whole
-    // intrinsic surface (assert, panic, the effect ops) is DECLARED that way,
-    // and their calls are read by SPECIAL doors (check/assert_call.nv et al),
-    // not by the free-call path. Until task 131 these declarations registered
-    // nothing -- the old name heuristic read kids[1], which is the ABI STRING
-    // here, and answered "" -- and that accident was LOAD-BEARING: teaching
-    // the reader the real name (decl_name_at) made the rows appear, the name
-    // table answered with them, and every `assert` call landed on the shell
+    // A FREE `extern "nova" fn` of a handed module takes a row ONLY when the
+    // interop surface CONFIRMS it (sem/runtime_free.nv): one resource row equal
+    // in owner, name, arity, result and every parameter, and a plain signature.
+    // The rest of std's intrinsic surface (assert, panic, the effect ops) is
+    // DECLARED the same way and takes NO row: its calls are read by SPECIAL
+    // doors (check/assert_call.nv et al), not by the free-call path. That was
+    // an accident until task 131 -- the old name heuristic answered "" -- and a
+    // LOAD-BEARING one: with rows, every `assert` call landed on the shell
     // question the shell cannot answer. The `extern "C"` half DOES take its
     // row: that is the package FFI layer's form (D282, task 131), and its
     // calls are ordinary free calls by the literal name.
-    if is_free && !is_extern_c(kids) {
+    ro nova_free = is_free && abi_is_nova(kids)
+    if is_free && !is_extern_c(kids) && !nova_free {
         match extern_abi_at(kids) {
             Some(_) => { return HarvestKey { name: mname, on: no_ty(), free: true } }
             None => {}
         }
     } else {
-        // Not an extern free declaration of another ABI: register below.
+        // `extern "C"`, a plain `fn`, or a `nova` one judged below, types read.
+    }
+    // Judged HERE, once the types are read: an unconfirmed one takes no row.
+    ro ret_plain = !(ret_kids.len() > 1 && is_mode_leaf(ret_kids[1])) && !returns_receiver(kids)
+    if nova_free && !free_nova_confirmed(kids, handed_from, param_ids, ret_t, ret_plain, tps.len(), declared,
+                                         interop, tys, target_mask, target_unknown_mask) {
+        return key
+    } else {
+        // Not a runtime declaration, or a confirmed one: it goes on to a row.
     }
     mut row_only = false
     if is_free {
@@ -709,10 +722,12 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     }
     // An `extern "C" fn` of a HANDED module (a program module's FFI layer, or
     // std's own): the row's one fact, the same mark the file's own collector
-    // sets (D282, task 131). `extern "nova"` rows take no mark: their symbol
-    // is the registry's spelling, and the shell question answers them as before.
+    // sets (D282, task 131). A CONFIRMED `extern "nova"` one takes the nova mark:
+    // its symbol is `nova_fn_<name>` (sem/runtime_free.nv), its module stays.
     if is_free && is_extern_c(kids) {
         fns.mark_extern_c()
+    } else if nova_free {
+        fns.mark_extern_c(nova: true)
     } else {
         // A bodied declaration, or an extern of another ABI: no FFI mark.
     }
@@ -727,23 +742,6 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
         // type -- never by bare name.
     }
     key
-}
-
-/// The name of a free function declaration: the first identifier leaf after
-/// the `fn` keyword -- read by the DOOR (slots.nv `decl_name_at`), not at index
-/// one: an `extern "C" fn` declaration puts its ABI STRING there, and this
-/// reader registered the FFI row of another module under the literal `"C"`
-/// (D282, task 131). "" when the declaration is too broken to carry one.
-fn free_fn_name(kids []Node) -> str {
-    match decl_name_at(kids) {
-        Some(at) => {
-            ro n = kids[at]
-            if n.kind_of() != NodeKind.LeafNode { return "" }
-            if leaf_kind(n) != TokenKind.Ident { return "" }
-            leaf_text(n)
-        }
-        None => ""
-    }
 }
 
 /// The type-parameter NAMES a receiver group binds, in SLOT order: the
@@ -795,13 +793,6 @@ fn recv_head_at(rk []Node, at int) -> int {
     ro prev = rk[at - 1]
     if prev.kind_of() == NodeKind.LeafNode && leaf_kind(prev) == TokenKind.EmptyBrackets { return at - 1 }
     at
-}
-
-/// Is this node a binding-mode keyword (`ro`/`mut`) standing before a type?
-/// Asked of the first node after `->`, where std writes `-> ro []u8`.
-fn is_mode_leaf(n Node) -> bool {
-    if n.kind_of() != NodeKind.LeafNode { return false }
-    leaf_kind(n) == TokenKind.KwRo || leaf_kind(n) == TokenKind.KwMut
 }
 
 /// The TERMS of the handed NEWTYPES, interned once every handed name exists --

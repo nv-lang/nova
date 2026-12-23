@@ -611,6 +611,10 @@ export fn c_free_symbol(ctx Ctx, row FnRow) -> str =>
 fn free_symbol_scheme(ctx Ctx, row FnRow) -> str {
     if ctx.is_host_os_bridge(row) { return HOST_OS_C_FN }
     ro fd = ctx.fns.rows[raw_row(row)]
+    // A CONFIRMED runtime declaration of a handed module (D282, sem/runtime_free.nv):
+    // the runtime's symbol, which never carries a module path. The module
+    // stays on the row for D29; only the C name leaves it out.
+    if fd.extern_nova { return free_symbol(fd.name) }
     consume s = StringBuilder.new(cap: 48)
     s.append("nova_fn_")
     append_symbol_path(s, fd.handed_from, fd.name)
@@ -618,6 +622,18 @@ fn free_symbol_scheme(ctx Ctx, row FnRow) -> str {
     // `()` was a readable type argument, std.os's `env(key, value) ->
     // Result[(), IoError]` was dropped and `env(key)` was the only one.
     s.append(free_overload_tail(ctx, row))
+    s
+}
+
+/// The C symbol of a free RUNTIME function: `nova_fn_<name>`, the runtime's
+/// spelling (D282), without the module path. The ONE source of it -- the scheme
+/// above for a confirmed declaration, and the reader of the resource's `F` rows
+/// (sem/runtime_free.nv) for the row it keys its chain by. Built off the lookup
+/// path alone.
+fn free_symbol(name str) -> str {
+    consume s = StringBuilder.new(cap: 32)
+    s.append("nova_fn_")
+    s.append(name)
     s
 }
 

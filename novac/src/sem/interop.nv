@@ -55,6 +55,13 @@ export type InteropTable {
     decl_paths []str /// D29: paths normalized once, indexed by handed declaration tree.
     decl_dirs []str /// Directory of each normalized path, used to identify folder modules.
     decl_names []str /// per handed declaration tree (its index in the decls handed to `collect`): the file name it was read from -- a contract in a body instantiated from it prints that name (274.11 E.10 step 4c); empty when the decls were not described
+    free_names NameTable /// C symbol `nova_fn_<name>` -> the LAST `F` row of that name (its index; the chain is `free_prev`) (NsInterop namespace; sem/runtime_free.nv)
+    free_prev []int /// per `F` row: the earlier row of the same name, -1 at the chain's end
+    free_owner []str /// per `F` row: its module as the resource spells it, without `std.`
+    free_ret []int /// per `F` row: the result -- a primitive ordinal, or -1 for `()`
+    free_off []int /// per `F` row: where its parameter ordinals start in `free_types`
+    free_cnt []int /// per `F` row: how many parameters it has; -1 for a row that confirms nothing (an overload, an unreadable type)
+    free_types []int /// the parameter ordinals of every `F` row, concatenated
     decl_texts []str /// per handed declaration tree: the very text it was parsed from -- a token's position is its slice's distance from THAT buffer (`SourceText.offset_of`), so a copy would not do
 }
 
@@ -95,11 +102,21 @@ export fn InteropTable.new() -> InteropTable =>
       modules: NameTable.new(NamespaceId.NsInterop), stubs: NameTable.new(NamespaceId.NsInterop),
       receiver_abi: NameTable.new(NamespaceId.NsInterop),
       struct_bodies: NameTable.new(NamespaceId.NsInterop), decl_names: []str.new(), decl_texts: []str.new(),
+      free_names: NameTable.new(NamespaceId.NsInterop), free_prev: []int.new(), free_owner: []str.new(),
+      free_ret: []int.new(), free_off: []int.new(), free_cnt: []int.new(), free_types: []int.new(),
       decl_paths: []str.new(), decl_dirs: []str.new() }
 
 /// Register one identifier the shell carries. A repeat is a no-op: the shell
 /// mentions a symbol as often as it uses it, and the table records THAT it does.
 export fn InteropTable mut @add(sym str) -> () {
+    // A `F <module> <name> <ret> [<param> ...]` row of the resource names a free
+    // runtime function with its whole interface (sem/runtime_free.nv).
+    if sym.starts_with("F ") {
+        @read_free_row(sym)
+        return
+    } else {
+        // An identifier: registered below.
+    }
     if @names.find(sym) >= 0 { return }
     @names.put(sym, @sym_cnt)
     @sym_cnt += 1
@@ -111,7 +128,8 @@ export fn InteropTable mut @add(sym str) -> () {
 /// constant whatever it is given, and printing its name would compile a silent
 /// wrong value -- `==` over two vectors of the erased layer was always false.
 #realtime nogc
-export fn InteropTable @has(sym str) -> bool => @names.find(sym) >= 0 && @stubs.find(sym) < 0
+export fn InteropTable @has(sym str) -> bool =>
+    (@names.find(sym) >= 0 || @free_carried(sym)) && @stubs.find(sym) < 0
 
 /// Does the linked shell CARRY `sym` -- a stub included? The C-name door's
 /// question (`Ctx @c_name_fixed`, sem/c_name_door.nv): what the unit already

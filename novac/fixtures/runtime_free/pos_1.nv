@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module runtime_free.pos_1
+
+// The LEGAL wrapper around the private wake (D282): `fiber_wake` is
+// exported by std.runtime.sync, `fiber_wake_raw` behind it is not. This file
+// imports both names it is allowed to see -- the token's type and the
+// wrapper -- and calls the wrapper from OUTSIDE its module, on a path a
+// `bool` parameter keeps unexecuted. The token is a plain constructed value
+// with scope 0, which the runtime's raw door ignores, so no fiber is woken
+// whichever way the call is reached.
+//
+// The call must SURVIVE: a call on an unexecuted branch is still a call, and
+// it is not to be dropped as unreachable code (L104). The program prints 7
+// and nothing else.
+
+import std.runtime.sync.{WakeToken, fiber_wake}
+
+fn wake_when_asked(t WakeToken, armed bool) -> () {
+    if armed {
+        fiber_wake(t)
+    }
+}
+
+fn main() {
+    ro t = WakeToken(0, 0)
+    wake_when_asked(t, false)
+    println(7)
+}

@@ -35,6 +35,7 @@ export type HandedBodies {
     heads []int /// per noted row: the declaration the method hangs on (its index), -1 for a free function
     same_prev []int /// per noted row: the noted row of the same NAME read before it (its index here), -1 at the chain's end
     by_name NameTable /// callable name -> the LAST noted row of that name (its index here): the head of the chain `same_prev` continues
+    nova_free NameTable /// FREE runtime declarations (`extern` of the nova ABI) of the tree being read, by name -> count: a name declared twice is an overload and takes no confirmed row (sem/runtime_free.nv); refilled per tree
     homes []str /// per noted row: the module it was handed from (`handed_from`; "" for std read without a module line) -- a FREE function's overloads are counted within its module
 }
 
@@ -44,7 +45,7 @@ fn HandedBodies.new() -> HandedBodies =>
       inferred: []bool.new(), slot: []int.new(),
       trees: []int.new(), decls: []Node.new(), rows: []FnRow.new(),
       heads: []int.new(), same_prev: []int.new(), by_name: NameTable.new(NamespaceId.NsCallables),
-      homes: []str.new() }
+      nova_free: NameTable.new(NamespaceId.NsCallables), homes: []str.new() }
 
 /// Note that `row`, named `name`, was read from the `FnDecl` node `decl` of
 /// handed tree `tree`. The rows are noted in READING order, so the same-name
