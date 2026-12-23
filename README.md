@@ -39,7 +39,9 @@ Nova supports structured concurrency with `spawn`, `parallel for`, and
 Use `consume` for resources that need cleanup at the end of a scope.
 
 To build your first program, start with [Installation](#installation).
-The [full language specification](spec/) is available in Russian.
+The [language specification](spec/nova-spec.md) is maintained in English
+and Russian; every normative rule traces to a numbered decision in
+[spec/decisions/](spec/decisions/).
 
 ## Code examples
 
@@ -208,43 +210,70 @@ programmer writes nothing special.
 ## Contents
 
 - [Language specification](spec/nova-spec.md) — consolidated chapters in English and Russian
-- [spec/overview.ru.md](spec/overview.ru.md) — main ideas, what is borrowed from where, tooling
-- [spec/revolutionary.ru.md](spec/revolutionary.ru.md) — **flagship features**: effects + handlers, AI-first design, contracts, time-travel debugging
-- [spec/syntax.ru.md](spec/syntax.ru.md) — syntax examples
-- [spec/effects.ru.md](spec/effects.ru.md) — effect system (introduction)
-- [spec/open-questions.ru.md](spec/open-questions.ru.md) — unresolved questions
-- [spec/decisions/](spec/decisions/) — design decision log with rationale
+- [spec/README.md](spec/README.md) — specification editions and how to read them
+- [spec/overview.md](spec/overview.md) — main ideas, what is borrowed from where, tooling
+- [spec/revolutionary.md](spec/revolutionary.md) — **flagship features**: effects + handlers, AI-first design, contracts
+- [spec/syntax.md](spec/syntax.md), [spec/effects.md](spec/effects.md), [spec/concurrency.md](spec/concurrency.md), [spec/modules.md](spec/modules.md), [spec/runtime.md](spec/runtime.md), [spec/conversions.md](spec/conversions.md) — the chapters
+- [spec/decisions/](spec/decisions/) — the decision log: every normative rule with its rationale
 - [docs/guide/typed-pointers.md](docs/guide/typed-pointers.md) — `*T` family canonical syntax (V2/V3 right-binding rule, `safe` keyword, modifier composition rules)
-- [compiler-codegen/](compiler-codegen/) — Nova compiler (Rust): parser, type-checker, C-backend codegen, native runtime
+- [compiler-codegen/](compiler-codegen/) — Oracle, the reference compiler (Rust): parser, type checker, C backend, native runtime
+- [novac/](novac/) — Carina, the self-hosted compiler written in Nova
 
 ## Ecosystem
 
-The compiler, the standard library, and the specification live in this
+The compilers, the standard library, and the specification live in this
 repository. Libraries and tools that can ship independently live in separate
 repositories; Nova packages are resolved and pinned via `nova.lock.toml`.
 Some packages include native C components alongside Nova code.
 
+### Compilers
+
+| Compiler | What it is | Released |
+|---|---|---|
+| Oracle | The reference compiler (Rust) and the `nova` CLI. Use it for everyday work: `nova check`, `nova build`, `nova test`. | [0.1.18](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18) |
+| [Carina](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) | The self-hosted compiler written in Nova, in [`novac/`](novac/). Alpha: language and package support are still limited. | [0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
+
+### Packages
+
 | Package | What it is | Released |
 |---|---|---|
-| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS client/server over mbedTLS | [v0.2.1](https://github.com/nv-lang/nova-tls/tree/v0.2.1) |
-| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1 client and protocol core; server framework is in Polaris | [v0.2.1](https://github.com/nv-lang/nova-http/tree/v0.2.1) |
-| [nova-compress](https://github.com/nv-lang/nova-compress) | `deflate` / `gzip` / `zlib` / Brotli codecs | [v0.1.3](https://github.com/nv-lang/nova-compress/tree/v0.1.3) |
-| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — web framework: router, extractors, middleware, auth, websockets | [v0.2.4](https://github.com/nv-lang/nova-polaris/tree/v0.2.4) |
+| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — web framework: router, extractors, middleware, auth, websockets | [v0.3.2](https://github.com/nv-lang/nova-polaris/tree/v0.3.2) |
+| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1 client and protocol core; the server framework is in Polaris | [v0.4.1](https://github.com/nv-lang/nova-http/tree/v0.4.1) |
+| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS client/server over mbedTLS | [v0.4.0](https://github.com/nv-lang/nova-tls/tree/v0.4.0) |
+| [nova-compress](https://github.com/nv-lang/nova-compress) | `deflate` / `gzip` / `zlib` / Brotli codecs | [v0.3.0](https://github.com/nv-lang/nova-compress/tree/v0.3.0) |
+| [nova-socks](https://github.com/nv-lang/nova-socks) | SOCKS5 client (RFC 1928/1929): CONNECT, username/password auth, IPv4 and domain addresses | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Arbitrary-precision numbers in pure Nova, without C dependencies | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
-| [nova-socks](https://github.com/nv-lang/nova-socks) | Pure-Nova SOCKS5 client (CONNECT, username/password authentication) | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | DuckDB binding for Nova, with native libraries | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
-| [nova-postgres](https://github.com/nv-lang/nova-postgres) | PostgreSQL wire-protocol core and plaintext `std.net` adapter; work in progress, TLS composed by consumers | [v0.1.0](https://github.com/nv-lang/nova-postgres/tree/v0.1.0) |
+| [nova-postgres](https://github.com/nv-lang/nova-postgres) | PostgreSQL wire-protocol core and plaintext `std.net` adapter; work in progress, TLS composed by consumers | [v0.1.1](https://github.com/nv-lang/nova-postgres/tree/v0.1.1) |
+| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — the state-machine language core written in Nova | [v0.35.0](https://github.com/nv-lang/nova-alula/tree/v0.35.0) |
+
+### Tools and infrastructure
+
+| Project | What it is | Released |
+|---|---|---|
+| [nova-lsp](nova-lsp/) | Language server shipped with Oracle (`nova-lsp`), with a VS Code extension | follows Oracle |
 | [tree-sitter-nova](https://github.com/nv-lang/tree-sitter-nova) | Tree-sitter grammar for Nova | [v0.1.0](https://github.com/nv-lang/tree-sitter-nova/tree/v0.1.0) |
+| [editors/](editors/) | Syntax highlighting plugins for several editors | follows this repository |
+| [nova-ui](https://github.com/nv-lang/nova-ui) | NovaUI — components and tools for interactive interfaces in Nova | in development, no tagged release |
+| [www](https://github.com/nv-lang/www) | Source of [nv-lang.org](https://nv-lang.org) | — |
+
+### Built with Nova
+
+| Project | What it is |
+|---|---|
+| [Canopus](https://github.com/nv-lang/canopus) | Coordinates ACP coding agents: local and remote daemons, a web UI, a CLI. Built with Nova and Alula. |
+| Carina | The self-hosted compiler in this repository. |
 
 ## Status
 
-Both compilers are available as prereleases for Windows and Linux.
-Language features and APIs can change between versions.
+Both compilers ship as prereleases for Windows x86-64 and Linux x86-64.
+Language features and APIs can change between releases; each release notes
+the migration steps.
 
 | Compiler | Use | Release |
 |---|---|---|
-| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) |
-| Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.4](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
+| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.18](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18) — [release notes](docs/dev/oracle-release-notes-v0.1.18.md) |
+| Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) — [release notes](docs/dev/carina-release-notes-v0.2.4.md) |
 
 Oracle is written in Rust. The parser, type checker, C code generator,
 and runtime are in [`compiler-codegen/`](compiler-codegen/).
@@ -282,11 +311,11 @@ The `nova` command is in [`nova-cli/`](nova-cli/).
 
 ## Installation
 
-1. Download the Oracle 0.1.10 archive for Windows x86-64 or Linux x86-64
-   and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+1. Download the Oracle 0.1.18 archive for Windows x86-64 or Linux x86-64
+   and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18)
 2. Open the extracted directory. On Windows, run `. .\setup-env.ps1`
    in PowerShell. On Linux, run `source ./setup-env.sh` in Bash.
-3. Run `nova --version`. The command should print `nova 0.1.10`.
+3. Run `nova --version`. The command should print `nova 0.1.18`.
 4. Install a C compiler to build programs. Follow the
    [quickstart](docs/guide/quickstart.md) to create your first program.
 

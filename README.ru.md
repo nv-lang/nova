@@ -208,44 +208,71 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 ## Содержание
 
 - [Спецификация языка](spec/nova-spec.ru.md) — сводные главы на русском и английском
+- [spec/README.ru.md](spec/README.ru.md) — редакции спецификации и как её читать
 - [spec/overview.ru.md](spec/overview.ru.md) — главные идеи, что заимствует у кого, tooling
-- [spec/revolutionary.ru.md](spec/revolutionary.ru.md) — **флагманские возможности**: effects + handlers, AI-first дизайн, контракты, time-travel debugging
-- [spec/syntax.ru.md](spec/syntax.ru.md) — примеры синтаксиса
-- [spec/effects.ru.md](spec/effects.ru.md) — система эффектов (базовое введение)
-- [spec/open-questions.ru.md](spec/open-questions.ru.md) — нерешённые вопросы
+- [spec/revolutionary.ru.md](spec/revolutionary.ru.md) — **флагманские возможности**: effects + handlers, AI-first дизайн, контракты
+- [spec/syntax.ru.md](spec/syntax.ru.md), [spec/effects.ru.md](spec/effects.ru.md), [spec/concurrency.ru.md](spec/concurrency.ru.md), [spec/modules.ru.md](spec/modules.ru.md), [spec/runtime.ru.md](spec/runtime.ru.md), [spec/conversions.ru.md](spec/conversions.ru.md) — главы
 - [spec/decisions/](spec/decisions/) — журнал дизайн-решений с эволюцией
 - [docs/guide/typed-pointers.md](docs/guide/typed-pointers.md) — каноничный синтаксис семейства `*T` (правило право-связывания V2/V3, ключевое слово `safe`, правила композиции модификаторов)
-- [compiler-codegen/](compiler-codegen/) — компилятор Nova (Rust): парсер, type-checker, C-backend codegen, нативный runtime
+- [compiler-codegen/](compiler-codegen/) — Oracle, эталонный компилятор (Rust): парсер, type-checker, C-backend codegen, нативный runtime
+- [novac/](novac/) — Carina, самокомпилируемый компилятор на Nova
 
 ## Экосистема
 
-Компилятор, стандартная библиотека и спецификация живут в этом
+Компиляторы, стандартная библиотека и спецификация живут в этом
 репозитории. Библиотеки и инструменты, которые можно поставлять независимо,
 живут в отдельных репозиториях; пакеты Nova разрешаются и фиксируются через
 `nova.lock.toml`. Некоторые пакеты включают нативные компоненты на C вместе
 с кодом на Nova.
 
+### Компиляторы
+
+| Компилятор | Что это | Выпущено |
+|---|---|---|
+| Oracle | Эталонный компилятор (Rust) и команда `nova`. Для повседневной работы: `nova check`, `nova build`, `nova test`. | [0.1.18](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18) |
+| [Carina](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) | Самокомпилируемый компилятор на Nova, в [`novac/`](novac/). Альфа: поддержка языка и пакетов пока ограничена. | [0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
+
+### Пакеты
+
 | Пакет | Что это | Выпущено |
 |---|---|---|
-| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS-клиент/сервер на базе mbedTLS | [v0.2.1](https://github.com/nv-lang/nova-tls/tree/v0.2.1) |
-| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1-клиент и протокольное ядро; серверный фреймворк — в Polaris | [v0.2.1](https://github.com/nv-lang/nova-http/tree/v0.2.1) |
-| [nova-compress](https://github.com/nv-lang/nova-compress) | Кодеки `deflate` / `gzip` / `zlib` / Brotli | [v0.1.3](https://github.com/nv-lang/nova-compress/tree/v0.1.3) |
-| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — веб-фреймворк: маршрутизатор, экстракторы, middleware, аутентификация, websocket'ы | [v0.2.4](https://github.com/nv-lang/nova-polaris/tree/v0.2.4) |
+| [nova-polaris](https://github.com/nv-lang/nova-polaris) | Polaris ⭐ — веб-фреймворк: маршрутизатор, экстракторы, middleware, аутентификация, websocket'ы | [v0.3.2](https://github.com/nv-lang/nova-polaris/tree/v0.3.2) |
+| [nova-http](https://github.com/nv-lang/nova-http) | HTTP/1.1-клиент и протокольное ядро; серверный фреймворк — в Polaris | [v0.4.1](https://github.com/nv-lang/nova-http/tree/v0.4.1) |
+| [nova-tls](https://github.com/nv-lang/nova-tls) | TLS-клиент/сервер на базе mbedTLS | [v0.4.0](https://github.com/nv-lang/nova-tls/tree/v0.4.0) |
+| [nova-compress](https://github.com/nv-lang/nova-compress) | Кодеки `deflate` / `gzip` / `zlib` / Brotli | [v0.3.0](https://github.com/nv-lang/nova-compress/tree/v0.3.0) |
+| [nova-socks](https://github.com/nv-lang/nova-socks) | Клиент SOCKS5 (RFC 1928/1929): CONNECT, аутентификация по имени и паролю, адреса IPv4 и домены | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Числа произвольной точности на чистом Nova, без C-зависимостей | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
-| [nova-socks](https://github.com/nv-lang/nova-socks) | Клиент SOCKS5 на чистом Nova (CONNECT, аутентификация по имени и паролю) | [v0.1.3](https://github.com/nv-lang/nova-socks/tree/v0.1.3) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | Привязка DuckDB для Nova с нативными библиотеками | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
-| [nova-postgres](https://github.com/nv-lang/nova-postgres) | Ядро протокола PostgreSQL и plaintext-адаптер на `std.net`; работа продолжается, TLS подключает потребитель | [v0.1.0](https://github.com/nv-lang/nova-postgres/tree/v0.1.0) |
+| [nova-postgres](https://github.com/nv-lang/nova-postgres) | Ядро протокола PostgreSQL и plaintext-адаптер на `std.net`; работа продолжается, TLS подключает потребитель | [v0.1.1](https://github.com/nv-lang/nova-postgres/tree/v0.1.1) |
+| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — ядро языка конечных автоматов, написанное на Nova | [v0.35.0](https://github.com/nv-lang/nova-alula/tree/v0.35.0) |
+
+### Инструменты и инфраструктура
+
+| Проект | Что это | Выпущено |
+|---|---|---|
+| [nova-lsp](nova-lsp/) | Языковой сервер в поставке Oracle (`nova-lsp`) с расширением для VS Code | вместе с Oracle |
 | [tree-sitter-nova](https://github.com/nv-lang/tree-sitter-nova) | Грамматика tree-sitter для Nova | [v0.1.0](https://github.com/nv-lang/tree-sitter-nova/tree/v0.1.0) |
+| [editors/](editors/) | Плагины подсветки синтаксиса для нескольких редакторов | вместе с репозиторием |
+| [nova-ui](https://github.com/nv-lang/nova-ui) | NovaUI — компоненты и инструменты для интерактивных интерфейсов на Nova | в разработке, тегов нет |
+| [www](https://github.com/nv-lang/www) | Исходники сайта [nv-lang.org](https://nv-lang.org) | — |
+
+### Сделано на Nova
+
+| Проект | Что это |
+|---|---|
+| [Canopus](https://github.com/nv-lang/canopus) | Координация ACP-агентов: локальные и удалённые демоны, веб-интерфейс, CLI. Написан на Nova и Alula. |
+| Carina | Самокомпилируемый компилятор в этом репозитории. |
 
 ## Статус
 
 Оба компилятора публикуются как предварительные выпуски для Windows
-и Linux. Синтаксис и API могут меняться между версиями.
+и Linux. Синтаксис и API могут меняться между версиями; шаги миграции
+описаны в заметках о каждом выпуске.
 
 | Компилятор | Для чего использовать | Выпуск |
 |---|---|---|
-| Oracle | Основной инструмент Nova. Используйте `nova check`, `nova build` и `nova test`. | [Oracle 0.1.10](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10) |
-| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.4](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
+| Oracle | Основной инструмент Nova: `nova check`, `nova build`, `nova test`. | [Oracle 0.1.18](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18), [заметки](docs/dev/oracle-release-notes-v0.1.18.md) |
+| Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4), [заметки](docs/dev/carina-release-notes-v0.2.4.md) |
 
 Oracle реализован на Rust. Парсер, проверка типов, генерация C и среда
 выполнения находятся в [`compiler-codegen/`](compiler-codegen/). Команда
@@ -279,12 +306,12 @@ Oracle реализован на Rust. Парсер, проверка типов
 
 ## Установка
 
-1. Скачайте архив Oracle 0.1.10 для Windows x86-64 или Linux x86-64 и
-   распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+1. Скачайте архив Oracle 0.1.18 для Windows x86-64 или Linux x86-64 и
+   распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.18)
 2. Откройте каталог распакованного архива. В Windows выполните
    `. .\setup-env.ps1` в PowerShell. В Linux выполните
    `source ./setup-env.sh` в Bash.
-3. Выполните `nova --version`. Команда должна вывести `nova 0.1.10`.
+3. Выполните `nova --version`. Команда должна вывести `nova 0.1.18`.
 4. Для сборки программ установите C-компилятор. Подготовьте первую
    программу по [руководству быстрого старта](docs/guide/quickstart.md).
 
