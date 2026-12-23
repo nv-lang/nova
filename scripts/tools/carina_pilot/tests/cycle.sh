@@ -86,6 +86,7 @@ spawn)
             mismatch:*) digest=stale ;;
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
+        if [[ $CASE == revise && $verdict == REVISE ]]; then echo findings >> "$PILOT_ROOT/$id"; fi
     fi
     if [[ $CASE == extra && $tree == */review ]]; then echo keep > "$tree/unexpected"; fi
     echo "$tree" > "$PILOT_ROOT/$id.path"

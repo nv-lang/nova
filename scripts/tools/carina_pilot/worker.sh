@@ -173,7 +173,7 @@ review)
     [[ $(cat "$dir/author.id") != "$(cat "$dir/reviewer.id")" ]]
     receive reviewer
     [[ $(sha256sum < "$dir/change.patch" | cut -d' ' -f1) == "$digest" ]]
-    verdict=$(tail -1 "$dir/reviewer.report")
+    verdict=$(bash "$(dirname "$0")/verdict.sh" "$dir/reviewer.report" "$digest")
     if [[ $verdict == "REVISE $digest" ]]; then progress "Рецензент запросил доработку"; exit 10; fi
     [[ $verdict == "APPROVE $digest" ]]
     progress "Правка одобрена"

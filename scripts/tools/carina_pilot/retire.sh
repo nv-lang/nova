@@ -8,7 +8,7 @@ root=${PILOT_ROOT:?}
 [[ ${BASH_REMATCH[1]} == "$root" && $(realpath -- "$dir") == "$dir" ]]
 base=$(cat "$root/base")
 digest=$(sha256sum < "$dir/change.patch" | cut -d' ' -f1)
-verdict=$(tail -1 "$dir/reviewer.report")
+verdict=$(bash "$(dirname "$0")/verdict.sh" "$dir/reviewer.report" "$digest")
 [[ $verdict == "APPROVE $digest" || $verdict == "REVISE $digest" ]]
 [[ $(cat "$dir/author.receipt") == "$(cat "$dir/author.id")"$'\t'"$digest" ]]
 objects=$(git -C "${PILOT_REPO:?}" rev-parse --path-format=absolute --git-path objects)
