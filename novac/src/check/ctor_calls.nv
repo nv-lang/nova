@@ -48,9 +48,10 @@ fn Checker mut @record_newtype_ctor(e Node, kids []Node, type_id TyId) -> () {
     }
     // THE PARENTHESISED FORM CONSTRUCTS BY CALL, and its constructor is an
     // ORDINARY FUNCTION (the owner's rule, 2026-09-03): `register_paren_ctors`
-    // put a row in the callable table at collect, so arity, named arguments,
-    // defaults and coercion are the EXISTING resolver's answers -- this door
-    // only routes there and records the construction.
+    // put a row in the callable table at collect -- for the file's own named
+    // records and, when HANDED, for the imported ones -- so arity, named
+    // arguments, defaults and coercion are the EXISTING resolver's answers --
+    // this door only routes there and records the construction.
     // `PositionalTuple` answers FALSE here and that is a DEFERRAL, not an
     // oversight: `register_paren_ctors` (sem.nv) puts a constructor row only
     // for the NAMED form. The oracle cannot emit the positional one from TWO
@@ -157,6 +158,21 @@ fn Checker mut @record_paren_ctor(e Node, kids []Node, type_id TyId) -> () {
     match @res.lookup(@ctx.fns, @ctx.tys, cname, key, CallForm.FreeCall) {
         FnFound(row) => {
             ro fd = @ctx.fns.rows[raw_row(row)]
+            // THE ROW IS THE DECLARATION'S: constructors of HANDED named
+            // records are rows of this table too, so a same-named record of
+            // another module can stand under this call -- the typed key fits
+            // its fields and the call constructs another declaration. That row
+            // is not this call's, so the ordinary free-call refuser names the
+            // cause, by the existing door. DEFENSIVE today: `sem` writes a
+            // handed row only when the compiled file's view of the name is that
+            // row's declaration, so the branch is reached by no corpus file;
+            // a generic record (unsupported) would be the first to.
+            if fd.ret_id != type_id {
+                @refuse_free_call(kids, cname, key)
+                return
+            } else {
+                // The row returns the callee's type: the construction is recorded below.
+            }
             // `CalleeFn`, not `CalleeCtor`, and that is the owner's rule made
             // literal: the constructor IS a function, so it is recorded as one
             // -- and the emitter then HAS the row, which is what a defaulted

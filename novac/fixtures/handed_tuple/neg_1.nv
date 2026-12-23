@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module handed_tuple.neg_1
+
+// ONE seeded cause: the constructor of a handed named tuple is called with
+// one argument where its declaration has two positional parameters and
+// neither has a default (D102). The name is known and the first argument
+// fits its slot, so the refusal names the parameter left without a value --
+// the same text a function of this file gets (handed_free_fn/neg_2.nv).
+
+// NOVAC_EXPECT this call omits `slot`, a parameter with no default value
+
+import std.runtime.sync.{WakeToken}
+
+fn main() {
+    ro t = WakeToken(3)
+    println(t.scope)
+    println(t.slot)
+}

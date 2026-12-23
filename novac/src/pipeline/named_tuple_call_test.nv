@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: the emission door of a free call whose row returns a NAMED TUPLE: the
+//   compound literal is for the type's own CONSTRUCTOR row, and a FUNCTION
+//   returning the same type -- the file's own or a handed one -- is a call
+//   under its symbol, arguments included.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: check-novac-module-tests.sh, check-novac-file-size.py.
+// novac/src/pipeline/named_tuple_call_test.nv -- a call is not a construction.
+
+module novac.pipeline
+
+import ../sem.{InteropTable}
+
+/// How many times `needle` occurs in `hay`.
+fn nt_count_of(hay str, needle str) -> int {
+    ro hb = hay.bytes()
+    mut n = 0
+    for i in 0..hb.len() {
+        if matches_at(hb, i, needle) { n += 1 } else {}
+    }
+    n
+}
+
+/// Whether `c` holds the initialiser `<head> <name>(... <arg> ...)`: a line
+/// that opens the place, calls `name` and carries `arg`. The old emission
+/// used the argument as a field initializer instead of calling the function.
+fn nt_call(c str, head str, name str, arg str) -> bool {
+    for line in c.lines() {
+        if line.contains(head) && line.contains(name) && line.contains(arg) { return true }
+    }
+    false
+}
+
+test "a function returning a named tuple is a CALL, the type's own name is the construction" {
+    // LOCAL CONTROL. The constructor row prints the compound literal, once per
+    // construction written; a function of this file returning the same type
+    // is called under our own symbol.
+    ro own = "module nt.own\ntype Pair(x int, y int)\nfn keep(p Pair) -> Pair => p\n"
+    ro own_main = "fn main() {\n ro q = keep(Pair(1, 2))\n println(q.x)\n}\n"
+    ro (d0, c0) = compile_to_c_with(own.concat(own_main), []Node.new(), InteropTable.new())
+    assert(d0.len() == 0, messages(d0))
+    assert(nt_count_of(c0, "((NovaTuple_Pair){") == 1, "local construction")
+    ro lit = "((NovaTuple_Pair){"
+    assert(nt_call(c0, "NovaTuple_Pair q = ", "keep", lit), "lost local call")
+
+    // THE CARRIER. `nt_build_pair_probe` is a row HANDED from another module --
+    // registered after the file's own, like a constructor row, and returning a
+    // named tuple, again like one. It is still a function with a body: the
+    // unit makes it from the handed body and CALLS it. The old condition
+    // printed a compound literal and used the argument as a field.
+    ro handed = "module std.ntgeom\nexport type Pair(x int, y int)\n"
+    ro handed_fn = "export fn nt_build_pair_probe(a int) -> Pair => Pair(a, a + 1)\n"
+    mut std = std_decls()
+    std.push(handed.concat(handed_fn))
+    ro decls = parse_decls(std)
+    ro prog_head = "module novac.user\nimport std.ntgeom.{Pair, nt_build_pair_probe}\n"
+    ro prog_main = "fn main() {\n ro p = nt_build_pair_probe(3)\n println(p.y)\n}\n"
+    ro (d1, c1) = compile_to_c_with(prog_head.concat(prog_main), decls, described_bare(std))
+    assert(d1.len() == 0, messages(d1))
+    // The call site: the place, the function's symbol, ITS argument.
+    ro site = "NovaTuple_Pair p = "
+    assert(nt_call(c1, site, "nt_build_pair_probe", "3LL"), "lost handed call")
+}

@@ -25,7 +25,7 @@ import ../sem.{raw_crow, carrier_of, c_callable, c_method_symbol, c_overload_sym
 import ../sem.{CheckOut, vec_op_c, c_static_symbol}
 import ../sem.{expr_leaf_name}
 import ../sem.{branch_children, leaf_text, leaf_kind, is_expr_kind, call_callee_text, c_type, c_struct}
-import ../sem.{shape_of}
+import ../sem.{shape_of, decl_of_ty}
 import ../sem.{c_ident}
 import ../sem.{int_literal_c_text, literal_digits, char_literal_code, interp_slices}
 import ../tree.{raw_node}
@@ -607,23 +607,20 @@ fn Emitter mut @emit_expr(e Node) -> () {
                 }
                 @body.append("${@variant_maker(v, nt)}(")
             }
-            // A CONSTRUCTOR is a function whose return type is a
-            // parenthesised record and whose body novac does not emit -- so
-            // the call site prints the ORACLE's own construction, a compound
-            // literal on the stack (`((NovaTuple_Pair){1LL, 2LL})`, read off
-            // its C 2026-09-03), never a call to a C function that exists
-            // nowhere. One expression, so nothing is hoisted (274.6 V2b).
             CalleeSynthDisplay(_) => ice("emit: a call hoist for a synthesized display -- the synthesis is a slot, not a written call")
             CalleeEffectOp(_) => ice("emit: a call hoist for an effect operation -- an operation call is a method-call form, printed by its own arm")
             CalleeFn(row) => {
                 ro rt = @ctx.fns.rows[raw_row(row)].ret_id
-                // Same deferral as the checker's routing door: only the
-                // NAMED form has a constructor row today, so only it can
-                // reach this arm. The three places -- registration (sem),
-                // routing (check/calls) and this emission -- move together;
-                // when V3 registers positional constructors, all three turn.
+                // Only synthetic named tuple constructors use a compound literal.
+                // Imported functions also follow own_cnt, but their arguments
+                // belong to a call and cannot initialize the result fields.
+                ro fd = @ctx.fns.rows[raw_row(row)]
                 ro ctor = match shape_of(@ctx, rt) {
-                    NamedTuple => !@ctx.fns.compiles_body(row)
+                    NamedTuple => is_ty(rt) && @ctx.tys.names_a_decl(rt)
+                                  && !fd.has_recv && !is_ty(fd.owner)
+                                  && !@ctx.fns.compiles_body(row) && fd.handed_from == ""
+                                  && !fd.extern_c && !fd.extern_nova
+                                  && fd.name == decl_of_ty(@ctx, rt).name
                     Record | ValueRecord | PositionalTuple | AnonNamedTuple | AnonPositionalTuple => false
                 }
                 if ctor {

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module handed_tuple.neg_2
+
+// ONE seeded cause: the first parameter of the handed constructor (`scope`)
+// is declared `int` and the call hands it a `bool` literal. The arity
+// is right and the second argument fits, so the cause is the TYPE of the
+// first argument and nothing else: no `#coerce` pair (D429) joins `bool`
+// to `int`, and `bool` is not a numeric primitive, so D491's narrowing text
+// does not apply either.
+
+// NOVAC_EXPECT this argument's type is not the one this function declares here
+
+import std.runtime.sync.{WakeToken}
+
+fn main() {
+    ro t = WakeToken(true, 5)
+    println(t.scope)
+    println(t.slot)
+}

@@ -56,7 +56,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, NodeId, raw_node, is_node}
 import ../diag.{ice}
 import ../names.{NameTable, NamespaceId, DeclId, raw_decl, no_decl, is_decl}
-import ../builtins.{TypeKind, COERCE_ATTR, UNIT_TYPE_NAME, HANDLER_CTOR}
+import ../builtins.{TypeKind, COERCE_ATTR, UNIT_TYPE_NAME, HANDLER_CTOR, PRIV_MARKER}
 import ../types.{Interner, TyId, no_ty, is_ty}
 
 /// WHICH ROWS a type declaration owns, and IN WHICH SPACE.
@@ -575,6 +575,9 @@ export fn collect_imports(file Node, decls []Node, interop InteropTable, imports
     // answers false, which is the truth: the emitter prints a compound literal
     // for it, never a call (274.6 V2b).
     register_paren_ctors(file, ctx.types, ctx.defs, ctx.tys, ctx.fns)
+    // ...and of every parenthesised record HANDED to this unit -- the
+    // constructors of handed named tuples -- by the same door.
+    register_handed_paren_ctors(file, decls, ctx.types, ctx.defs, ctx.tys, ctx.fns, ctx.handed)
     // The interop surface is HANDED, like the declarations: the collector never
     // reads the shell itself -- one reader per input, and the reader of this one
     // lives beside the shell (emit_c.shell_surface).
@@ -663,23 +666,161 @@ fn register_paren_ctors(file Node, types []TypeDef, defs DefTable,
             }
         }
         if !is_ty(ret) { continue }
-        mut params = []ParamDef.new()
-        for fc in branch_children(c) {
-            if fc.kind_of() != NodeKind.Field { continue }
-            ro fk = branch_children(fc)
-            ro nm = match field_name_at(fk) {
-                None => continue
-                Some(i) => leaf_text(fk[i])
-            }
-            ro ft = match field_type_at(fk) {
-                None => no_ty()
-                Some(i) => ty_of_type_ref(fk, i, no_ty(), []str.new(),
-                                          []TyId.new(), types, defs, tys)
-            }
-            params.push(ParamDef { name: nm, type_id: ft, mode: ParamMode.ModeRo,
-                                   default_expr: param_default_slot(fk) })
-        }
+        ro params = paren_ctor_params(c, types, defs, tys, false)
         if params.len() == 0 { continue }
         fns.add(tname, ret, false, params, []str.new(), []str.new())
     }
+}
+
+/// The FIELDS of one parenthesised record declaration as the parameter list of
+/// its constructor (decision 3 of `register_paren_ctors`). Empty = no row: a
+/// declaration with no field, or one whose field has no readable type.
+///
+/// `strict` (a HANDED declaration) answers empty for a field the reading view
+/// cannot type and for a DEFAULTED field: a default is a NODE of the tree it
+/// was written in, and a handed tree's node is not this file's to type -- so
+/// such a declaration gets no constructor row and the call is refused at the
+/// point of use. The file's own fields are read as before.
+fn paren_ctor_params(c Node, types []TypeDef, defs DefTable, mut tys Interner, strict bool) -> []ParamDef {
+    mut params = []ParamDef.new()
+    for fc in branch_children(c) {
+        if fc.kind_of() != NodeKind.Field { continue }
+        ro fk = branch_children(fc)
+        ro nm = match field_name_at(fk) {
+            None => continue
+            Some(i) => leaf_text(fk[i])
+        }
+        ro ft = match field_type_at(fk) {
+            None => no_ty()
+            Some(i) => ty_of_type_ref(fk, i, no_ty(), []str.new(),
+                                      []TyId.new(), types, defs, tys)
+        }
+        if strict && (!is_ty(ft) || param_default_slot(fk).is_some()) { return []ParamDef.new() }
+        params.push(ParamDef { name: nm, type_id: ft, mode: ParamMode.ModeRo,
+                               default_expr: param_default_slot(fk) })
+    }
+    params
+}
+
+/// Does the table already hold the constructor row of THIS declaration -- the
+/// same name returning the same term with the same arity? The unit's own
+/// module is handed back to it (`NOVAC_SELF_PATH`) with the compiled file among
+/// it, and two identical rows are a tie the lookup refuses (D84) about a call
+/// the author wrote once. Asked before any row is added.
+///
+/// A row HANDED from a declaration (`handed.tree_of`) is not a constructor's:
+/// a free function of another module that happens to spell a type's name must
+/// not pass for that type's row and silence it. Constructor rows and the
+/// compiled file's own rows have no handed tree.
+fn has_ctor_row(fns FnTable, handed HandedBodies, tname str, ret TyId, cnt int) -> bool {
+    for r in 0..fns.rows.len() {
+        ro d = fns.rows[r]
+        if handed.tree_of(FnRow(r)) >= 0 { continue }
+        if d.name == tname && !d.has_recv && !is_ty(d.owner) && d.ret_id == ret && d.param_cnt == cnt {
+            return true
+        } else {
+            // Another name, another declaration or another arity: not this row.
+        }
+    }
+    false
+}
+
+/// The declaration `name` of module `home`, as that module's own -- the walk
+/// `DefTable @exported_type` takes, with the moduleless handed files (std's
+/// `#prelude`) admitted: `home` "" with `@exported_type` answers None.
+fn decl_from_home(defs DefTable, home str, name str) -> Option[DeclId] {
+    mut i = defs.first_def(name)
+    while i >= 0 {
+        ro at = i
+        i = defs.prev_def(at)
+        if defs.is_own(at) || defs.is_private(at) || defs.home_at(at) != home { continue }
+        match defs.def_at(at).target {
+            DefType(id) => return Some(id)
+            DefConst(_) | DefFn(_) => {}
+        }
+    }
+    None
+}
+
+/// The CONSTRUCTOR of every parenthesised record declaration HANDED to this
+/// unit -- the class of `WakeToken(3, 5)`, the constructors of handed named
+/// tuples: the type was read by
+/// `harvest_types`, but its constructor row was registered for the compiled
+/// file alone, so `import std.runtime.sync.{WakeToken}` and a call inside a
+/// handed generic's body (`Chan[T] @wake_recv`) reached a type with no row.
+///
+/// The row is the SAME row `register_paren_ctors` writes, after `own_cnt`: no
+/// body to emit, `handed_from` "" (the emitter prints a compound literal for
+/// it, no shell symbol is spelled from the module), so `compiles_body` answers
+/// false as for the file's own.
+///
+/// FOUR bindings, each to a DECLARATION and never to a spelling:
+///
+/// 1. The declaration is the one its own module names (`decl_from_home`), and
+///    the COMPILED FILE must name that same declaration: a same-named type of
+///    the file, or of another module, shadows it (the rule `harvest_types_pass`
+///    registered by), and a row here would answer `Pair(1, 2)` about a foreign
+///    `Pair` while the call constructs another.
+/// 2. A PRIVATE declaration (D281) gets no row: it is registered for its own
+///    module's bodies alone, and this row is visible to every asker. The same
+///    for a declaration with ANY type-level `priv` marker and for one with a
+///    `priv` field: the oracle refuses both from outside the module
+///    (`E_FIELD_MODULE_PRIVATE`, `E_PRIV_FIELD_INIT`), and a row here would
+///    accept what it refuses. Asked of the declaration's OWN tree, before the
+///    reading view is set.
+/// 3. Its FIELDS are read as that module sees the names (registry #1764), the
+///    door `fill_handed_fields` opens; a field whose type that view cannot read
+///    registers nothing.
+/// 4. No DEFAULT (see `paren_ctor_params`), and no second row for a
+///    declaration that already has one.
+///
+/// Positional tuples stay out, for the reason `register_paren_ctors` gives.
+fn register_handed_paren_ctors(file Node, decls []Node, types []TypeDef, mut defs DefTable,
+                               mut tys Interner, mut fns FnTable, handed HandedBodies) -> () {
+    ro own_module = module_dotted(file)
+    for d in decls {
+        ro home = module_dotted(d)
+        // NO MODULE IS NOBODY'S MODULE (D281, as `fill_handed_fields` reads it).
+        ro same_module = own_module != "" && home == own_module
+        for c in file_decls(d) {
+            if c.kind_of() != NodeKind.TypeDecl { continue }
+            if shape_of_record_decl(c) != RecordShape.NamedTuple { continue }
+            ro nk = branch_children(c)
+            if nk.len() < 2 || nk[1].kind_of() != NodeKind.LeafNode { continue }
+            ro tname = leaf_text(nk[1])
+            if priv_marker_at(nk) >= 0 { continue }
+            if has_priv_field(c) { continue }
+            ro decl = match decl_from_home(defs, home, tname) {
+                None => continue
+                Some(id) => id
+            }
+            // The file's own view: what `Pair(1, 2)` names HERE.
+            // No name, or another declaration of that name: not this tuple.
+            ro seen = defs.type_decl(tname) ?? no_decl()
+            if seen != decl { continue }
+            if raw_decl(decl) >= types.len() { continue }
+            ro td = types[raw_decl(decl)]
+            if !is_ty(td.ty_id) { continue }
+            defs.read_as(if same_module { "" } else { home })
+            ro params = paren_ctor_params(c, types, defs, tys, true)
+            defs.read_as("")
+            if params.len() == 0 { continue }
+            if has_ctor_row(fns, handed, tname, td.ty_id, params.len()) { continue }
+            fns.add(tname, td.ty_id, false, params, []str.new(), []str.new())
+        }
+    }
+}
+
+/// Does the record declaration `c` carry a field written `priv` (D220)? Read
+/// off the declaration's tree, so it asks the author's spelling and not a view.
+fn has_priv_field(c Node) -> bool {
+    for fc in branch_children(c) {
+        if fc.kind_of() != NodeKind.Field { continue }
+        if field_visibility_of(branch_children(fc)) == PRIV_MARKER {
+            return true
+        } else {
+            // A public or unmarked field: the next one may be private.
+        }
+    }
+    false
 }

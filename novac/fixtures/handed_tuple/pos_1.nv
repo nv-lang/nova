@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module handed_tuple.pos_1
+
+// A NAMED TUPLE of a handed std module, constructed OUTSIDE its own module by
+// the parenthesised form (D29): `WakeToken(scope int, slot int)` is declared
+// in std.runtime.sync and built here, where no channel of any scheduler is
+// involved -- a plain value is all the construction is. Both fields are read
+// back in the declaration's order, so the program prints 3 and then 5.
+
+import std.runtime.sync.{WakeToken}
+
+fn main() {
+    ro t = WakeToken(3, 5)
+    println(t.scope)
+    println(t.slot)
+}
