@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d500_named_param_mut_consume_neg
+
+// The 2026-12-23 owner decision extends D500 to NAMED arrays and to the slot
+// forms (ro view / implicit clone) — but NOT to `mut`- and `consume`
+// parameters: D500 point 4 (2026-11-29) keeps those positions behind EXPLICIT
+// creation of an owned `[]T` («`mut`- и `consume`-позиции ... требуют явного
+// создания собственного `[]T`»), and an implicit compiler clone would
+// contradict that norm. Both rows therefore stay rejected with E7301; the
+// clone the decision grants lives in the SLOT inits
+// (standalone/d500_named_fixed_view_pos.nv). The source binding is `mut` on
+// purpose: a readonly source into a `mut` parameter would ALSO trip the
+// pre-existing E_READONLY_COERCE soundness rule on the same line, and two
+// diagnostics on one line cannot be line-pinned by `nova:expect` — the pin
+// here isolates exactly the D500 door (the representation mismatch).
+
+fn take(mut xs []int) -> int => xs.len()
+
+fn own(consume xs []int) -> []int => xs
+
+fn main() {
+    mut a [3]int = [1, 2, 3]
+    // nova:expect E7301 -- a fixed array into a `mut` parameter: D500 point 4 grants no implicit clone at parameter positions
+    mut t = take(a)
+    // nova:expect E7301 -- a `consume` parameter needs an explicitly created owned `[]T` (D500 point 4)
+    ro o = own(a)
+    println("${t} ${o.len()}")
+}

@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d500_named_escape_neg
+
+// The D500 lifetime condition survives the named-array extension: a read-only
+// view (and anything derived from it) must not outlive the scope where the
+// array is valid. A callee that returns the read-only argument is rejected
+// (not a verified leaf reader); a view BINDING cannot escape by return or by
+// assignment to another name. (`esc` returns `-> ro []int` so the pin isolates
+// the D500 escape — a `-> []int` return would also trip the pre-existing
+// E_READONLY_COERCE launder rule on the same line, which one pin cannot carry.
+// The "mut binding over the view" row is rejected by the pre-existing
+// E_READONLY_COERCE content rule and by the D500 door at the same line — per
+// the test conventions, a same-line diagnostic PAIR is a checker module-test
+// subject, not a fixture pin, so it is not pinned here.)
+
+fn leak(xs []int) -> ro []int => xs
+
+fn esc() -> ro []int {
+    ro a [3]int = [1, 2, 3]
+    ro v []int = a
+    // nova:expect E7301 -- returning the view binding would let it outlive the array's scope (D500)
+    return v
+}
+
+fn main() {
+    ro a [3]int = [1, 2, 3]
+    // nova:expect E7301 -- the callee returns the read-only view argument; not a verified leaf reader (D500)
+    ro l = leak(a)
+    ro v []int = a
+    mut w []int = []int.of(0, 0, 0)
+    // nova:expect E7301 -- assigning the view to another name hands the array's storage a longer-lived binding (D500)
+    w = v
+    println("${l.len()} ${w.len()} ${esc().len()}")
+}

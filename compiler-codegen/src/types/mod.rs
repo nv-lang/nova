@@ -996,6 +996,10 @@ pub struct ModuleEnv {
     gen_witness_sites: HashSet<(Span, Span)>,
     /// D500: proven direct argument sites and their storage and view types.
     pub fixed_views: HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
+    /// D500 (owner decision 2026-12-23): proven implicit-clone init sites
+    /// (`mut arr []int = a`) and their (storage, view) types — emit_c lowers
+    /// each into a fresh owning `[]T` with the elements copied.
+    pub array_clones: HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>,
     pub types: HashMap<String, TypeDecl>,
     pub fns: HashMap<String, Vec<FnDecl>>,
     pub consts: HashMap<String, ConstDecl>,
@@ -2420,6 +2424,7 @@ fn check_module_impl(
     // #1480: a view no read-only-by-mode position judged sits in an owned one.
     type_check_ctx.report_coerce_view_into_owned(&mut errors);
     env.fixed_views = type_check_ctx.fixed_views.take();
+    env.array_clones = type_check_ctx.array_clones.take();
     env.coerce_sites = type_check_ctx.coerce_sites_buf.take();
     // Plan 104.10 Ф.2 (D379): lift the opt-in IDE per-expression type map. Empty unless
     // `record_expr_types` was set (i.e. via check_module_with_expr_types) — zero-overhead
@@ -4733,6 +4738,23 @@ struct TypeCheckCtx<'a> {
     /// per §0, not in `emit_c.rs`). Same snapshot/restore discipline as
     /// `ro_binding_names` (fn-entry params, `f1_block` block scope).
     consume_binding_names: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// D500 (owner decision 2026-12-23): local names whose CURRENT binding is
+    /// a fixed-array VIEW — a `[]T`-typed value whose (data, len, cap) header
+    /// points at a `[N]T` storage the binding does not own. Created by
+    /// `ro v []int = a` (named array initializer) and propagated through ro
+    /// aliasing (`ro w = v`). Same snapshot/restore discipline as
+    /// `ro_binding_names` (f1_block block scope). A view must not outlive the
+    /// scope where the array is valid (D500 п.3): escaping uses — return,
+    /// reassignment, method arguments, closure/spawn captures — are rejected
+    /// with E7301; indexing, `len()` and a call argument to a verified D500
+    /// reader (fixed_view_reader) are allowed.
+    view_binding_names: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// D500: FUNCTION-scoped mirror of `view_binding_names` (the
+    /// `ro_alias_names` pattern). `f1_block` restores `view_binding_names` at
+    /// block exit, but the fn body's TRAILING-expression return check runs
+    /// AFTER that restore — so the trailing check reads this set, which is
+    /// remembered once per binding and only reset at fn exit / rebinding.
+    view_binding_fn_names: std::cell::RefCell<std::collections::HashSet<String>>,
     /// Plan 172.5 (D326 R10): names of the current function's `mut ref`
     /// parameters. A `ref` borrow lives only for the synchronous call — it must
     /// NOT escape (no store, no closure/spawn capture, no return; return/store
@@ -4923,6 +4945,13 @@ struct TypeCheckCtx<'a> {
     /// value against a position's type. Lifted into `ModuleEnv.proven_const_values`.
     proven_const_values_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, i128>>,
     fixed_views: std::cell::RefCell<HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>>,
+    /// D500 (owner decision 2026-12-23): proven fixed-array CLONE init sites
+    /// and their (storage, view) types — `mut arr []int = a` initializes the
+    /// owning `[]T` slot with an implicit element copy ("getting a mutable
+    /// `[]T` is the compiler doing `(ro []T).clone()` implicitly"). Lifted
+    /// into `ModuleEnv.array_clones` and consumed by emit_c, which emits the
+    /// allocation + element copy (nova_fixarr_slice_copy).
+    array_clones: std::cell::RefCell<HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>>,
     /// Registry 221.1 #1451/#1452: lifted into `ModuleEnv.coerce_sites` (see there).
     coerce_sites_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, coerce_door::CoerceSite>>,
     /// Registry 221.1 #1451/#1452: >0 while `assignable` is asked speculatively
@@ -6024,6 +6053,9 @@ impl<'a> TypeCheckCtx<'a> {
             sum_wrap_kinds_buf: std::cell::RefCell::new(HashMap::new()),
             proven_const_values_buf: std::cell::RefCell::new(HashMap::new()),
             fixed_views: Default::default(),
+            array_clones: Default::default(),
+            view_binding_names: std::cell::RefCell::new(std::collections::HashSet::new()),
+            view_binding_fn_names: std::cell::RefCell::new(std::collections::HashSet::new()),
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
             unsafe_gated_casts: std::cell::RefCell::new(HashMap::new()),
@@ -10561,6 +10593,10 @@ impl<'a> TypeCheckCtx<'a> {
         // локалей одной функции не должны ничего значить в следующей.
         let ro_alias_snap_fn: std::collections::HashSet<String> =
             std::mem::take(&mut *self.ro_alias_names.borrow_mut());
+        // D500: the fn-scoped view mirror lives exactly one function, like the
+        // alias provenance above.
+        let view_fn_snap: std::collections::HashSet<String> =
+            std::mem::take(&mut *self.view_binding_fn_names.borrow_mut());
         if is_entry_fn {
             for p in &fd.params {
                 // Add non-mut, non-consume params to ro_binding_names so
@@ -10696,6 +10732,22 @@ impl<'a> TypeCheckCtx<'a> {
                 } else if let Some(ret) = &fd.return_type {
                     // implicit tail return (block trailing) coerces to the return type …
                     if let Some(trailing) = &b.trailing {
+                        // D500 п.3: a trailing-expression return is still a return —
+                        // a fixed-array view must not escape by it. (Reads the
+                        // fn-scoped mirror: f1_block already restored the
+                        // block-scoped set above.)
+                        if let ExprKind::Ident(name) = &trailing.kind {
+                            if self.view_binding_fn_names.borrow().contains(name) {
+                                errors.push(Diagnostic::new(
+                                    format!(
+                                        "[E7301] returning `{name}` would let the fixed-array view \
+                                         outlive the scope where the array is valid (D500). Return a \
+                                         copy (`{name}.clone()`) or slice the array explicitly.",
+                                        name = name),
+                                    trailing.span,
+                                ));
+                            }
+                        }
                         // [M-closure-trailing-scalar-coercion-no-typecheck] fix (see the
                         // dedicated block above `check_closure_scalar_return`'s definition).
                         self.check_closure_scalar_return(trailing, ret, errors);
@@ -10787,6 +10839,8 @@ impl<'a> TypeCheckCtx<'a> {
         *self.ro_binding_names.borrow_mut() = ro_snap_fn;
         // №717: тот же рубеж для алиас-провенанса.
         *self.ro_alias_names.borrow_mut() = ro_alias_snap_fn;
+        // D500: same fn boundary for the view mirror.
+        *self.view_binding_fn_names.borrow_mut() = view_fn_snap;
         // №309/№317: restore consume_binding_names symmetrically.
         *self.consume_binding_names.borrow_mut() = consume_snap_fn;
         // Plan 172.5 (D326 R10): restore the enclosing fn's mut-ref-param set.
@@ -10830,6 +10884,10 @@ impl<'a> TypeCheckCtx<'a> {
         // №309/№317: same block-scope snapshot/restore for consume_binding_names.
         let consume_snapshot: std::collections::HashSet<String> =
             self.consume_binding_names.borrow().clone();
+        // D500: same block-scope snapshot/restore for view_binding_names — a
+        // fixed-array view binding ends with its block, exactly like the name.
+        let view_snapshot: std::collections::HashSet<String> =
+            self.view_binding_names.borrow().clone();
         // Plan 221.1 №286 residual gap (window p286): seed first-send T-
         // inference hints for bare `Channel.new` bindings in THIS block
         // BEFORE walking its statements — see `seed_channel_bare_send_hints`.
@@ -10854,6 +10912,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         *self.ro_binding_names.borrow_mut() = ro_snapshot;
         *self.consume_binding_names.borrow_mut() = consume_snapshot;
+        *self.view_binding_names.borrow_mut() = view_snapshot;
     }
 
     /// [реестр 221.1 №493] Reconstruct the `TypeRef` scope a block's OWN
@@ -11386,6 +11445,43 @@ impl<'a> TypeCheckCtx<'a> {
                         set.insert(name);
                     }
                 }
+                // D500 (owner decision 2026-12-23): view-alias axis. A binding
+                // initialized directly from an existing view alias inherits the
+                // view — BUT only through an immutable binding: a `mut`/`consume`
+                // binding over a view would allow writes or a move into the
+                // array's storage, which the ro view does not own. Rebinding the
+                // name replaces its viewness (shadow semantics, like
+                // `ro_binding_names` above). The fn-scoped mirror is kept in
+                // sync — see `view_binding_fn_names`.
+                if let Some(name) = pattern_simple_name(&d.pattern) {
+                    let src_is_view = matches!(&d.value.kind, ExprKind::Ident(src)
+                        if self.view_binding_names.borrow().contains(src));
+                    let inherits = src_is_view && !d.mutable && !d.consume;
+                    {
+                        let mut set = self.view_binding_names.borrow_mut();
+                        let mut fn_set = self.view_binding_fn_names.borrow_mut();
+                        set.remove(&name);
+                        fn_set.remove(&name);
+                        if inherits {
+                            set.insert(name.clone());
+                            fn_set.insert(name.clone());
+                        }
+                    }
+                    if src_is_view && !inherits {
+                        if let ExprKind::Ident(src) = &d.value.kind {
+                            errors.push(Diagnostic::new(
+                                format!(
+                                    "[E7301] cannot bind `{name}` as {} over the fixed-array view \
+                                     `{src}` — a mutable or consuming binding would write into or move \
+                                     storage the view does not own (D500). Copy the elements explicitly \
+                                     from the array itself.",
+                                    if d.consume { "consume" } else { "mut" },
+                                    name = name, src = src),
+                                d.value.span,
+                            ));
+                        }
+                    }
+                }
                 // Ф.1: annotation ↔ RHS.
                 if let (Some(ann), Some(name)) =
                     (&d.ty, pattern_simple_name(&d.pattern))
@@ -11630,6 +11726,20 @@ impl<'a> TypeCheckCtx<'a> {
                 if matches!(op, AssignOp::Assign) {
                     self.coerce_assignment(target, value, gs, scope, errors);
                     self.check_assignment_value(target, value, gs, scope, errors); // #1611
+                    // D500 п.3/п.4: assigning a view to another name would hand
+                    // the array's storage a longer-lived (or writable) binding.
+                    if let ExprKind::Ident(src) = &value.kind {
+                        if self.view_binding_names.borrow().contains(src) {
+                            errors.push(Diagnostic::new(
+                                format!(
+                                    "[E7301] cannot assign the fixed-array view `{src}` to another \
+                                     binding — the view must not outlive the scope where the array is \
+                                     valid (D500). Copy the elements explicitly if an owned `[]T` is needed.",
+                                    src = src),
+                                value.span,
+                            ));
+                        }
+                    }
                 }
                 // D175/D176 (Plan 108): check that we're not assigning to a
                 // readonly field or through a readonly index.
@@ -11788,6 +11898,20 @@ impl<'a> TypeCheckCtx<'a> {
                     self.note_gen_exit(v, scope);
                     self.f4_check_value(v, scope, errors);
                     self.check_unit_block_return(v, scope);
+                    // D500 п.3: a fixed-array view must not outlive the scope
+                    // where the array is valid — returning it is an escape.
+                    if let ExprKind::Ident(name) = &v.kind {
+                        if self.view_binding_names.borrow().contains(name) {
+                            errors.push(Diagnostic::new(
+                                format!(
+                                    "[E7301] returning `{name}` would let the fixed-array view outlive \
+                                     the scope where the array is valid (D500). Return a copy \
+                                     (`{name}.clone()`) or slice the array explicitly.",
+                                    name = name),
+                                v.span,
+                            ));
+                        }
+                    }
                     // №375 (window p375-ptr2): `return &ro_x` from a fn
                     // declared `-> *mut T`.
                     if let Some(ret_ty) = self.current_fn_return_ty.borrow().clone() {
@@ -16861,6 +16985,38 @@ impl<'a> TypeCheckCtx<'a> {
         // checked at the annotation, independent of `assignable`'s structural
         // Ptr-category compat (which cannot see the mut/readonly pointee split).
         self.check_addrof_mut_from_ro_source(value, ann, scope, errors);
+        // D500 (owner decision 2026-12-23): a NAMED fixed array coerces into an
+        // `[]T` slot — a zero-cost ro VIEW on a ro binding, an implicit element
+        // CLONE on a `mut` binding. Only a named array qualifies: its storage is
+        // valid in the enclosing scope, so a view over it cannot outlive the
+        // binding's own block (D500 п.3's lifetime condition holds structurally).
+        // A callee-returned array keeps the explicit forms (a temporary has no
+        // place the view could legally point at beyond the statement). The
+        // element type must match exactly — the view is a slice of the same `T`.
+        if value.id.is_set() {
+            if let ExprKind::Ident(_) = &value.kind {
+                if let Some(ty) = self.infer_expr_type(value, scope) {
+                    let storage = self.spell_through_aliases(&ty);
+                    if let TypeRef::FixedArray(_, item, _) = &storage {
+                        let ann_spelled = self.spell_through_aliases(ann);
+                        if let TypeRef::Array(elem, _) = &ann_spelled {
+                            if typeref_equal(item, elem) {
+                                if binding_mut {
+                                    self.array_clones.borrow_mut()
+                                        .insert(value.id, (storage.clone(), ann_spelled.clone()));
+                                } else {
+                                    self.fixed_views.borrow_mut()
+                                        .insert(value.id, (storage.clone(), ann_spelled.clone()));
+                                    self.view_binding_names.borrow_mut().insert(name.to_string());
+                                    self.view_binding_fn_names.borrow_mut().insert(name.to_string());
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         match self.assignable(value, ann, gs, gs, scope) {
             Compat::Bad { found } => {
                 errors.push(
@@ -20560,6 +20716,29 @@ impl<'a> TypeCheckCtx<'a> {
         // №2494: until this call is judged, a same-named type's methods are the
         // ones declared on THIS receiver's declaration.
         let _recv_decl = self.enter_receiver_decl(obj, scope);
+        // D500 п.3: a fixed-array view must not reach a method that could store
+        // or return it — the generic-bound path has no reader proof for method
+        // bodies. Conservative: ANY method argument that IS a bare view binding
+        // is rejected with E7301; bulk readers go through the free-fn D500 door,
+        // copies are explicit. (The receiver itself is unaffected: reads through
+        // a view — `v[i]`, `v.len()` — stay legal, and a `mut` view cannot exist.)
+        for a in args {
+            if let CallArg::Item(e) = a {
+                if let ExprKind::Ident(n) = &e.kind {
+                    if self.view_binding_names.borrow().contains(n) {
+                        errors.push(Diagnostic::new(
+                            format!(
+                                "[E7301] cannot pass the fixed-array view `{n}` as a method argument — \
+                                 the callee is not a verified D500 reader, so the view could outlive \
+                                 the scope where the array is valid. Copy the elements explicitly.",
+                                n = n),
+                            e.span,
+                        ));
+                        return;
+                    }
+                }
+            }
+        }
         // №2494: the receiver's declaration is known and owns no such method --
         // the same-named method of another same-named declaration does not
         // answer. A user value type's methods are complete here (declared in
@@ -23266,10 +23445,16 @@ impl<'a> TypeCheckCtx<'a> {
                 None => checked_ty,
             };
             // D500: only after overload selection. A returned array has fresh
-            // caller storage, so no sibling argument can invalidate its place.
+            // caller storage, so no sibling argument can invalidate its place;
+            // a NAMED array (owner decision 2026-12-23) is valid in the enclosing
+            // scope, so a view over it lives through the call. The callee must
+            // still be a verified leaf reader (fixed_view_reader): the view must
+            // not outlive the call. Existing view bindings (created by a ro slot
+            // init) ride the same door — passing one onward requires the same
+            // reader proof, anything else is an escape.
             if let TypeRef::Array(elem, _) = checked_ty {
                 let source = arg.expr();
-                if matches!(source.kind, ExprKind::Call { .. }) && source.id.is_set()
+                if source.id.is_set()
                     && !param.is_mut && !param.consume && !param.is_variadic
                     && matches!(crate::ast::ParamIsolation::from_param(param),
                         crate::ast::ParamIsolation::Unspecified | crate::ast::ParamIsolation::Borrow)
@@ -23277,15 +23462,38 @@ impl<'a> TypeCheckCtx<'a> {
                     && callee.generics.is_empty() && callee.contracts.is_empty()
                     && !callee.blocking_attr
                     && !callee.effects.iter().any(|e| effect_named(e, "SameThread") || effect_named(e, "MainThread"))
-                    && fixed_view_reader(&callee.body, &param.name)
                 {
-                    if let Some(ty) = self.infer_expr_type(source, scope) {
-                        let storage = self.spell_through_aliases(&ty);
-                        if let TypeRef::FixedArray(_, item, _) = &storage {
-                            if typeref_equal(item, elem) {
+                    let named_array_storage = self.infer_expr_type(source, scope)
+                        .map(|t| self.spell_through_aliases(&t));
+                    let named_array = matches!(&named_array_storage,
+                        Some(TypeRef::FixedArray(_, item, _)) if typeref_equal(item, elem));
+                    let is_view = matches!(&source.kind, ExprKind::Ident(n)
+                        if self.view_binding_names.borrow().contains(n));
+                    if named_array || is_view {
+                        if fixed_view_reader(&callee.body, &param.name) {
+                            if named_array {
+                                let storage = named_array_storage.as_ref().unwrap().clone();
                                 self.fixed_views.borrow_mut().insert(source.id, (storage, checked_ty.clone()));
                                 continue;
                             }
+                            // An existing view binding: already a `[]T` header —
+                            // the ordinary argument path is correct for it.
+                        } else {
+                            let found = named_array_storage.as_ref()
+                                .map(|t| typeref_display(t))
+                                .unwrap_or_else(|| "a fixed-array view".to_string());
+                            errors.push(
+                                Diagnostic::new(
+                                    format!(
+                                        "[E7301] cannot pass `{found}` as argument `{}` of type `{}`",
+                                        param.name, typeref_display(checked_ty),
+                                    ),
+                                    source.span,
+                                ).with_note(
+                                    "D500 requires a verified read-only, non-escaping reader: the fixed-array view must not outlive the call. Copy the elements explicitly if a longer-lived `[]T` is needed."
+                                ),
+                            );
+                            continue;
                         }
                     }
                 }
@@ -34532,7 +34740,9 @@ impl<'a> TypeCheckCtx<'a> {
     /// over-report is sound; the escape ban is what keeps the no-lifetimes model
     /// safe. Cheap no-op when the enclosing fn has no `mut ref` params.
     fn check_ref_escape_capture(&self, body: &Expr, errors: &mut Vec<Diagnostic>) {
-        if self.mut_ref_param_names.borrow().is_empty() {
+        if self.mut_ref_param_names.borrow().is_empty()
+            && self.view_binding_names.borrow().is_empty()
+        {
             return;
         }
         let mut names = std::collections::HashSet::new();
@@ -34541,7 +34751,9 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     fn check_ref_escape_capture_block(&self, body: &Block, errors: &mut Vec<Diagnostic>) {
-        if self.mut_ref_param_names.borrow().is_empty() {
+        if self.mut_ref_param_names.borrow().is_empty()
+            && self.view_binding_names.borrow().is_empty()
+        {
             return;
         }
         let mut names = std::collections::HashSet::new();
@@ -34556,6 +34768,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let mr = self.mut_ref_param_names.borrow();
+        let vb = self.view_binding_names.borrow();
         for name in captured {
             if mr.contains(name) {
                 errors.push(Diagnostic::new(
@@ -34566,6 +34779,20 @@ impl<'a> TypeCheckCtx<'a> {
                          лайфтайма; захват мог бы пережить вызов → висячий указатель. \
                          Скопируй нужное значение в локал перед захватом.",
                         name
+                    ),
+                    span,
+                ));
+            }
+            // D500 п.3: a fixed-array view must not be captured by a closure or
+            // spawned body — the body can outlive the scope where the array is
+            // valid, so the view would dangle.
+            if vb.contains(name) {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E7301] the fixed-array view `{name}` is captured by a closure/`spawn`/\
+                         `parallel`/`supervised`/`detach` body (D500): the body can outlive the \
+                         scope where the array is valid, so the view would dangle. Copy the \
+                         elements into an owned `[]T` before capturing."
                     ),
                     span,
                 ));
