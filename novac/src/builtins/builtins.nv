@@ -671,6 +671,7 @@ export type PrimFamily enum
 /// range rule (D227 rule 3) and the mixed-width rule (D405) read them; the
 /// non-numeric rows carry 0 and false because the questions do not apply.
 export type BuiltinType value {
+    hash_fn str /// D109 runtime method, empty when absent or declared by the library
     name str /// canonical Nova spelling
     c_name str /// runtime ABI spelling (nova_rt.h)
     family PrimFamily /// which rules apply to it
@@ -706,21 +707,36 @@ export type BuiltinType value {
 // and its reader door `builtin_types()` that stood here while the oracle
 // could not export a `ro` vector are gone.
 export ro BuiltinType.ALL []BuiltinType = [
-    BuiltinType { name: "int", c_name: "nova_int", family: PrimFamily.PfInt, bits: 64, signed: true },
-    BuiltinType { name: STR_TYPE, c_name: "nova_str", family: PrimFamily.PfStr, bits: 0, signed: false },
-    BuiltinType { name: "bool", c_name: "nova_bool", family: PrimFamily.PfBool, bits: 0, signed: false },
-    BuiltinType { name: "f64", c_name: "nova_f64", family: PrimFamily.PfFloat, bits: 64, signed: true },
-    BuiltinType { name: "uint", c_name: "nova_uint", family: PrimFamily.PfInt, bits: 64, signed: false },
-    BuiltinType { name: "i8", c_name: "int8_t", family: PrimFamily.PfInt, bits: 8, signed: true },
-    BuiltinType { name: "i16", c_name: "int16_t", family: PrimFamily.PfInt, bits: 16, signed: true },
-    BuiltinType { name: "i32", c_name: "int32_t", family: PrimFamily.PfInt, bits: 32, signed: true },
-    BuiltinType { name: "i64", c_name: "int64_t", family: PrimFamily.PfInt, bits: 64, signed: true },
-    BuiltinType { name: "u8", c_name: "nova_byte", family: PrimFamily.PfInt, bits: 8, signed: false },
-    BuiltinType { name: "u16", c_name: "uint16_t", family: PrimFamily.PfInt, bits: 16, signed: false },
-    BuiltinType { name: "u32", c_name: "uint32_t", family: PrimFamily.PfInt, bits: 32, signed: false },
-    BuiltinType { name: "u64", c_name: "uint64_t", family: PrimFamily.PfInt, bits: 64, signed: false },
-    BuiltinType { name: "f32", c_name: "nova_f32", family: PrimFamily.PfFloat, bits: 32, signed: true },
-    BuiltinType { name: "char", c_name: "nova_char", family: PrimFamily.PfChar, bits: 0, signed: false },
+    BuiltinType { name: "int", c_name: "nova_int", family: PrimFamily.PfInt, bits: 64, signed: true,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: STR_TYPE, c_name: "nova_str", family: PrimFamily.PfStr, bits: 0, signed: false,
+                  hash_fn: "" },
+    BuiltinType { name: "bool", c_name: "nova_bool", family: PrimFamily.PfBool, bits: 0, signed: false,
+                  hash_fn: "nova_bool_hash" },
+    BuiltinType { name: "f64", c_name: "nova_f64", family: PrimFamily.PfFloat, bits: 64, signed: true,
+                  hash_fn: "nova_f64_hash" },
+    BuiltinType { name: "uint", c_name: "nova_uint", family: PrimFamily.PfInt, bits: 64, signed: false,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "i8", c_name: "int8_t", family: PrimFamily.PfInt, bits: 8, signed: true,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "i16", c_name: "int16_t", family: PrimFamily.PfInt, bits: 16, signed: true,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "i32", c_name: "int32_t", family: PrimFamily.PfInt, bits: 32, signed: true,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "i64", c_name: "int64_t", family: PrimFamily.PfInt, bits: 64, signed: true,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "u8", c_name: "nova_byte", family: PrimFamily.PfInt, bits: 8, signed: false,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "u16", c_name: "uint16_t", family: PrimFamily.PfInt, bits: 16, signed: false,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "u32", c_name: "uint32_t", family: PrimFamily.PfInt, bits: 32, signed: false,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "u64", c_name: "uint64_t", family: PrimFamily.PfInt, bits: 64, signed: false,
+                  hash_fn: "nova_int_hash" },
+    BuiltinType { name: "f32", c_name: "nova_f32", family: PrimFamily.PfFloat, bits: 32, signed: true,
+                  hash_fn: "" },
+    BuiltinType { name: "char", c_name: "nova_char", family: PrimFamily.PfChar, bits: 0, signed: false,
+                  hash_fn: "nova_int_hash" },
     // THE UNIT. Its source spelling is `()`, not a word -- so it is the one
     // entry of this table whose `name` is punctuation, and that is deliberate:
     // the table maps a SOURCE SPELLING to a runtime ABI name, and the unit has
@@ -729,13 +745,15 @@ export ro BuiltinType.ALL []BuiltinType = [
     //
     // It goes LAST so no seeded ordinal moves: `Prims` reads the first four by
     // index, and an insertion above would have silently renamed them.
-    BuiltinType { name: "()", c_name: "nova_unit", family: PrimFamily.PfUnit, bits: 0, signed: false },
+    BuiltinType { name: "()", c_name: "nova_unit", family: PrimFamily.PfUnit, bits: 0, signed: false,
+                  hash_fn: "" },
     // `any` (E.9 step 4b): the top type, an EMPTY protocol by the spec (D53,
     // 02-types.md:1008) and a boxed value at run time (D54, 03-syntax.md:4193) --
     // a row of the universe here, named: its C spelling is the runtime's `void*`
     // on a `NovaAny`, and no operator or printer takes it. After `()`, so no
     // ordinal moves.
-    BuiltinType { name: "any", c_name: "void*", family: PrimFamily.PfAny, bits: 0, signed: false },
+    BuiltinType { name: "any", c_name: "void*", family: PrimFamily.PfAny, bits: 0, signed: false,
+                  hash_fn: "" },
     // `never` (registry 221.1 / 274.11 B10 part 3): the BOTTOM type (D26) -- no
     // value has it, and a value of it is compatible with every type. Until this
     // row the word was refused as "a type form not compiled yet", and a handed
@@ -744,7 +762,8 @@ export ro BuiltinType.ALL []BuiltinType = [
     // Its C spelling is the oracle's (`nova_int`, compiler-codegen emit_c.rs, the
     // primitive map): a function declared `-> never` returns that in C and never
     // does. Last, so no ordinal moves.
-    BuiltinType { name: "never", c_name: "nova_int", family: PrimFamily.PfNever, bits: 0, signed: false }]
+    BuiltinType { name: "never", c_name: "nova_int", family: PrimFamily.PfNever, bits: 0, signed: false,
+                  hash_fn: "" }]
 
 /// THE ROW of a primitive by its universe ordinal -- family, width, signedness
 /// and both spellings in one value, for the doors in `sem/type_shape` that

@@ -27,7 +27,7 @@ import ../lex.{is_ident_start, is_ident_byte, is_space}
 import ../sem.{LitPool, effect_slot_c}
 import ../sem.{literal_as_c_text}
 import ../sem.{InteropTable, CNames}
-import ../builtins.{HOST_OS_C_FN}
+import ../builtins.{HOST_OS_C_FN, BuiltinType}
 import ../diag.{ice}
 import ../lower.{FnBuilder, Lowerer}
 
@@ -125,6 +125,11 @@ export fn shell_surface() -> InteropTable {
     // The approved bootstrap hook is header-backed rather than spelled in the
     // embedded shell template, so add its existing ABI identifier to the surface.
     t.add(HOST_OS_C_FN)
+    // D109: these inline functions live in nova_rt.h.
+    for bt in BuiltinType.ALL {
+        if bt.hash_fn == "" { continue }
+        t.add(bt.hash_fn)
+    }
     t
 }
 

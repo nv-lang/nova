@@ -1,0 +1,5 @@
+module primitive_hash.neg_1
+
+// NOVAC_EXPECT this type has no such method in the declarations novac was handed
+fn wrong(x u32) -> u64 => x.hash(1)
+fn main() Io { println(wrong(1)) }

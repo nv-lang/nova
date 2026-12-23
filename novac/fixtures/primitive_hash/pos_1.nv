@@ -1,0 +1,12 @@
+module primitive_hash.pos_1
+
+// D109. Compare within a process: the runtime seed is not a golden value.
+fn same(x u32) -> u64 => x.hash()
+fn main() Io {
+    ro x u32 = 65
+    println(x.hash() == same(65))
+    ro yes = true
+    println(yes.hash() == yes.hash())
+    println('A'.hash() == x.hash())
+    println(1.0.hash() == 1.0.hash())
+}

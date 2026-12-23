@@ -25,6 +25,7 @@ import ../tree.{Node, NodeKind, NodeId, raw_node, is_node}
 import ../diag.{ice}
 import ../names.{NameTable, NamespaceId, DeclId, raw_decl, no_decl, is_decl}
 import ../builtins.{TypeKind, BuiltinType, COERCE_ATTR, UNIT_TYPE_NAME, PRIV_MARKER, is_field_visibility_word}
+import ../builtins.{RECV_BINDING}
 import ../types.{Interner, TyId, no_ty, is_ty}
 
 /// The type and declaration registry of ONE file (without methods:
@@ -797,6 +798,15 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     // Setting it anywhere else would make the invariant depend on call order.
     mut own = fns
     own.seal_own()
+    // D109: primitive hash methods have signatures but no Nova body.
+    // Seed only after the file prefix so mono never requests one.
+    ro unsigned = ty_of_row(types, seeded[12])
+    for i in 0..seeded.len() {
+        if BuiltinType.ALL[i].hash_fn == "" { continue }
+        ro recv = ParamDef { name: RECV_BINDING, type_id: ty_of_row(types, seeded[i]),
+                              mode: ParamMode.ModeRo, default_expr: None }
+        own.add("hash", unsigned, true, [recv], []str.new(), []str.new())
+    }
     Ctx { target_os, types, foreign_types_cnt, tys, prims, defs, fields, variant_rows, variant_names, payload_types,
           payload_names, gates,
           fn_decl_rows, fns: own,

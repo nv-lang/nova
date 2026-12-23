@@ -139,6 +139,16 @@ export fn c_overload_symbol(ctx Ctx, row FnRow, recv_t TyId, args []TyId) -> str
     // The ROW's spelling first: a `consume` receiver of a plain type is the
     // shell's `_consume_` (registry 1564, `shell_method_symbol`) -- one truth
     // for the question `Ctx @instantiates` asks and the name the emitter prints.
+    ro fd_hash = ctx.fns.rows[raw_row(row)]
+    if fd_hash.name == "hash" && fd_hash.param_cnt == 1 && !ctx.fns.compiles_body(row) {
+        if Some(bt) = prim_row_of(ctx.tys, recv_t) {
+            if bt.hash_fn != "" { return bt.hash_fn }
+        } else {
+            // A user-defined key.
+        }
+    } else {
+        // Ordinary method.
+    }
     ro base = shell_method_symbol(ctx, row, recv_t)
     ro it = impl_of_proto(ctx, recv_t)
     if is_prelude_cancel_token(ctx, it) {
