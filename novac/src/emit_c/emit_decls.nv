@@ -775,11 +775,18 @@ fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
         for j in 0..@ctx.tys.arg_count(t) { @emit_required_record(@ctx.tys.arg(t, j), done) }
         return
     }
-    if @ctx.tys.kind_of(t) != TypeKind.TkRecord { return }
+    if @ctx.tys.kind_of(t) != TypeKind.TkRecord && @ctx.tys.kind_of(t) != TypeKind.TkSum { return }
     ro i = decl_index_of_ty(@ctx, t)
     if i < 0 || i >= done.len() || done[i] || !@ctx.fields.portable[i] { return }
     if c_name_of_program_type(@ctx, t) { return }
     done[i] = true
+    if @ctx.tys.kind_of(t) == TypeKind.TkSum {
+        @open_once(c_struct(@ctx, t))
+        @emit_type_fwd(i)
+        @emit_sum_decl(i)
+        @close_once()
+        return
+    }
     ro span = field_range_of(@ctx.types[i]) ?? (no_frow(), 0)
     for j in raw_frow(span.0)..raw_frow(span.0) + span.1 {
         @emit_required_record(@ctx.fields.rows[j].type_id, done)
