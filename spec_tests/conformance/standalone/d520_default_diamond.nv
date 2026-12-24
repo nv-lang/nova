@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// §3 item 5: two fields of one record take defaults that take the same
+// defaults; each default is walked once, with no limit on the depth.
+module standalone.d520_default_diamond
+
+#attr(field)
+export type T0 {
+    a T1 = T1 {}
+    b T1 = T1 {}
+}
+
+export type T1 {
+    a T2 = T2 {}
+    b T2 = T2 {}
+}
+
+export type T2 {
+    a T3 = T3 {}
+    b T3 = T3 {}
+}
+
+export type T3 {
+    a T4 = T4 {}
+    b T4 = T4 {}
+}
+
+export type T4 {
+    a T5 = T5 {}
+    b T5 = T5 {}
+}
+
+export type T5 {
+    a T6 = T6 {}
+    b T6 = T6 {}
+}
+
+export type T6 {
+    a T7 = T7 {}
+    b T7 = T7 {}
+}
+
+export type T7 {
+    a T8 = T8 {}
+    b T8 = T8 {}
+}
+
+export type T8 {
+    a T9 = T9 {}
+    b T9 = T9 {}
+}
+
+export type T9 {
+    a T10 = T10 {}
+    b T10 = T10 {}
+}
+
+export type T10 {
+    a T11 = T11 {}
+    b T11 = T11 {}
+}
+
+export type T11 {
+    a T12 = T12 {}
+    b T12 = T12 {}
+}
+
+export type T12 {
+    v int = 1
+}
+
+type Task {
+    #t0
+    title str
+}
+
+fn main() -> () {}

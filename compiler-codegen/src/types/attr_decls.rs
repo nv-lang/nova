@@ -52,6 +52,18 @@ pub(super) fn attr_name_of(type_name: &str) -> String {
 }
 
 /// The declared attribute nearest to an unknown name, for the hint.
+/// D520 §3 item 5. The defaults met along the chains of one judgement.
+/// `active` are being expanded: one met twice makes a cycle. `clean` are
+/// expanded to a static value, which holds on every path: a default met
+/// again is not walked twice, so a chain of diamonds costs the chain and
+/// not two to the depth. No depth limit: a cycle is the only way a chain
+/// does not end, and it is caught by name, not by counting.
+#[derive(Default)]
+struct DefaultWalk {
+    active: Vec<(String, String)>,
+    clean: Vec<(String, String)>,
+}
+
 fn nearest<'i>(name: &str, known: impl Iterator<Item = &'i String>) -> Option<String> {
     fn distance(a: &str, b: &str) -> usize {
         let a: Vec<char> = a.chars().collect();
@@ -336,22 +348,16 @@ impl<'a> TypeCheckCtx<'a> {
     ) {
         let name = attr_name_of(&attr.type_name);
         let at = uses[0].span;
+        // §3 item 1: every argument of every application, as written.
         let mut given: Vec<(&String, Option<&Expr>, Span)> = Vec::new();
         for u in uses {
             for arg in &u.args {
-                if let Some((_, _, first)) = given.iter().find(|(n, _, _)| *n == &arg.name) {
-                    let text = format!(
-                        "[E_ATTR_DUPLICATE_ARGUMENT] `{}` is given twice to `#{name}` on {on} (D520).",
-                        arg.name
-                    );
-                    errors.push(Diagnostic::new(text.clone(), *first));
-                    errors.push(Diagnostic::new(text, arg.span));
-                    continue;
-                }
                 given.push((&arg.name, arg.value.as_ref(), arg.span));
             }
         }
-        for (arg_name, value, span) in &given {
+        // §6: name, then type, then static value.
+        let mut named: Vec<usize> = Vec::new();
+        for (i, (arg_name, value, span)) in given.iter().enumerate() {
             let Some(field) = attr.fields.iter().find(|f| f.name == **arg_name) else {
                 errors.push(Diagnostic::new(format!(
                     "[E_ATTR_UNKNOWN_ARGUMENT] `{}` is not a parameter of `#{name}`; its parameters are: {} (D520).",
@@ -360,6 +366,7 @@ impl<'a> TypeCheckCtx<'a> {
                 ), *span));
                 continue;
             };
+            named.push(i);
             let scope = HashMap::new();
             let gs = GenericScope::default();
             let value = match value {
@@ -393,7 +400,7 @@ impl<'a> TypeCheckCtx<'a> {
             self.check_default_value(value, &field.ty, &gs, &scope, errors);
             // A value that failed a check has none to compute.
             let fault = (errors.len() == before)
-                .then(|| self.static_fault(value, &field.ty, &gs, &scope, module, &mut Vec::new()))
+                .then(|| self.static_fault(value, &field.ty, &gs, &scope, module, &mut DefaultWalk::default()))
                 .flatten();
             if let Some((why, at)) = fault {
                 errors.push(Diagnostic::new(format!(
@@ -416,15 +423,40 @@ impl<'a> TypeCheckCtx<'a> {
                     let scope = HashMap::new();
                     let gs = GenericScope::default();
                     // Its checks as a value ran where it was declared (D521).
-                    if let Some((why, where_)) =
-                        self.static_fault(value, &field.ty, &gs, &scope, module, &mut Vec::new())
-                    {
-                        errors.push(Diagnostic::new(format!(
-                            "[E_ATTR_ARGUMENT_NOT_STATIC] the default that `#{name}` on {on} takes for `{}` {why}: a default taken by an attribute is a constant expression without effects (D520).",
-                            field.name
-                        ), where_));
+                    if let Some((why, where_)) = self.static_fault(
+                        value,
+                        &field.ty,
+                        &gs,
+                        &scope,
+                        module,
+                        &mut DefaultWalk::default(),
+                    ) {
+                        // §3 item 5: the default is judged where it is
+                        // applied, so the error stands on the application; the
+                        // same default may be static for one application and
+                        // not for another.
+                        errors.push(
+                            Diagnostic::new(format!(
+                                "[E_ATTR_ARGUMENT_NOT_STATIC] the default that `#{name}` on {on} takes for `{}` {why}: a default taken by an attribute is a constant expression without effects (D520).",
+                                field.name
+                            ), at)
+                            .with_note_at("this application takes the default, which is declared here", where_),
+                        );
                     }
                 }
+            }
+        }
+        // §3 item 3, judged last (§6: name, type, static value, then this):
+        // a name given twice, with both positions.
+        // parameter has no name to repeat: it was refused as unknown.
+        for i in &named {
+            let (arg_name, _, span) = &given[*i];
+            if let Some((_, _, first)) = given[..*i].iter().find(|(n, _, _)| n == arg_name) {
+                let text = format!(
+                    "[E_ATTR_DUPLICATE_ARGUMENT] `{arg_name}` is given twice to `#{name}` on {on} (D520)."
+                );
+                errors.push(Diagnostic::new(text.clone(), *first));
+                errors.push(Diagnostic::new(text, *span));
             }
         }
     }
@@ -441,7 +473,7 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         module: &Module,
-        active: &mut Vec<(String, String)>,
+        walk: &mut DefaultWalk,
     ) -> Option<(String, Span)> {
         let _file = self.enter_file(value.span.file_id);
         let lit = self.empty_brace_record_view(value).unwrap_or_else(|| value.clone());
@@ -468,24 +500,44 @@ impl<'a> TypeCheckCtx<'a> {
             return Some(("spreads a value, which is not a constant expression".to_string(), lit.span));
         }
         for field in fields {
-            let (decl, inner) = schema.fields.iter().find(|d| d.name == field.name).zip(field.value.as_ref())?;
+            // №2656: a field the record does not have, and a field written
+            // short, are not skipped as if they had a static value.
+            let Some(decl) = schema.fields.iter().find(|d| d.name == field.name) else {
+                return Some((
+                    format!("has the field `{}`, which `{}` does not have", field.name, schema.display),
+                    field.span,
+                ));
+            };
             let inner_declared = subst_typeref(&decl.ty, &schema.subst);
-            if let Some(fault) = self.static_fault(inner, &inner_declared, gs, scope, module, active) {
+            let Some(inner) = field.value.as_ref() else {
+                // The short form `{ name }` stands for `name: name`: its value
+                // is the name, judged as any other expression of the field.
+                let name = crate::ast::Expr::new(crate::ast::ExprKind::Ident(field.name.clone()), field.span);
+                if let Some(fault) = self.static_fault(&name, &inner_declared, gs, scope, module, walk) {
+                    return Some(fault);
+                }
+                continue;
+            };
+            if let Some(fault) = self.static_fault(inner, &inner_declared, gs, scope, module, walk) {
                 return Some(fault);
             }
         }
         for decl in super::record_lit_schema::omitted_defaults(schema.fields, fields).into_iter().flatten() {
             let key = (schema.display.clone(), decl.name.clone());
             let Some(inner) = &decl.default else { continue };
-            if active.contains(&key) {
+            if walk.active.contains(&key) {
                 return Some(("expands the defaults it takes in a cycle".to_string(), inner.span));
             }
-            active.push(key);
-            let fault = self.static_fault(inner, &decl.ty, gs, scope, module, active);
-            active.pop();
+            if walk.clean.contains(&key) {
+                continue;
+            }
+            walk.active.push(key.clone());
+            let fault = self.static_fault(inner, &decl.ty, gs, scope, module, walk);
+            walk.active.pop();
             if fault.is_some() {
                 return fault;
             }
+            walk.clean.push(key);
         }
         None
     }
