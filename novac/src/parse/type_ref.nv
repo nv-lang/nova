@@ -62,23 +62,42 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
         // leaf when it is written and nothing when it is not -- the checker
         // reads mutability off the leaves, so a default leaf would be a lie.
     }
-    // A POINTER type: `*T` and `*mut T` -- std writes `mut data *mut T`,
-    // `ptr *u8`, `-> *mut T`. The pointee goes through this same door, so
-    // `*mut []T` and `*Vec[T]` need no second rule.
-    if @peek() == TokenKind.Star {
-        out.push(@take())
-        if @peek_ident(UNINIT_WORD) {
+    // Array prefixes, possibly stacked and in any order (D27): `[][]int`,
+    // `[2][3]int`, `[2][]int`. A slice is the one token `[]`; a FIXED array
+    // is three flat leaves, `[`, the size and `]`, before the element -- no
+    // node, because the size is a plain leaf and the element is read by the
+    // code below like any other type (`[4]Vec[int]`, `[4](int, str)`), or,
+    // through the pointer door, `[4]*u8` and `[]*mut T`. Only an integer token
+    // starts a size. A missing closer gets its own gap, so a
+    // wrong size stays what the caller's own grammar says about it.
+    mut in_array_prefix = true
+    mut has_array_prefix = false
+    while in_array_prefix {
+        if @peek() == TokenKind.EmptyBrackets {
             out.push(@take())
+            has_array_prefix = true
+        } else if @at_fixed_array() {
+            out.push(@take())
+            out.push(@take())
+            @push_expected(out, TokenKind.RBracket)
+            has_array_prefix = true
+            // A fresh field on the next line must keep its name. A lone
+            // element name on a continuation line is still a valid type.
+            if !@peek_same_line() && @peek() == TokenKind.Ident &&
+                @peek(skip: 1) == TokenKind.Ident && @peek_same_line(skip: 1) {
+                out.push(@error_node(TokenKind.Ident))
+                return out
+            } else {
+                // Read the next prefix or the element.
+            }
+        } else if @peek() == TokenKind.Star {
+            @push_pointee(out, qualified)
+            return out
         } else {
-            // The pointee may carry the ordinary mutability qualifier.
+            // The run is over: what stands here is the element type.
+            in_array_prefix = false
         }
-        out.append(@type_ref(qualified: qualified))
-        return out
-    } else {
-        // Not a pointer: the shapes below answer.
     }
-    // Slice prefixes, possibly stacked: `[][]int`.
-    while @peek() == TokenKind.EmptyBrackets { out.push(@take()) }
     // A function type: `fn(int, str) -> bool`. The parameter list is a
     // balanced paren run -- the types inside are read by the same door when
     // the checker walks them, so nothing is lost by taking the run whole.
@@ -151,6 +170,11 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
             // A plain named type (`int`, `Token`): no argument list was
             // written, so none is invented.
         }
+    } else if has_array_prefix {
+        // A prefix with no element (`x [4],`, `type X([4])`): the three
+        // leaves are not a type, and a non-empty list would tell the caller
+        // one was read. The gap is named HERE, in the door that took them.
+        out.push(@error_node(TokenKind.Ident))
     } else {
         // Not on a type at all, and the EMPTY list is the answer (see the doc
         // above): the caller knows whether a type was required and refuses
@@ -158,6 +182,31 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
     }
     out
 }
+
+/// The rest of a pointer type, after the reader saw `*`: the star, the
+/// optional pointee word and the pointee through this same door, so
+/// `*mut [4]u8` and `[4]*[]u8` need no rule of their own. A star with no
+/// pointee (`[4]*,`) leaves an Err node, not a type of one star.
+fn Cursor mut @push_pointee(mut out []Node, qualified bool) -> () {
+    out.push(@take())
+    if @peek_ident(UNINIT_WORD) {
+        out.push(@take())
+    } else {
+        // The pointee may carry the ordinary mutability qualifier.
+    }
+    ro mark = out.len()
+    out.append(@type_ref(qualified: qualified))
+    if out.len() == mark {
+        out.push(@error_node(TokenKind.Ident))
+    } else {
+        // The pointee was read.
+    }
+}
+
+/// A fixed size starts with an integer (D27). The required-token
+/// reader handles both a present closing bracket and a missing one.
+fn Cursor @at_fixed_array() -> bool =>
+    @peek() == TokenKind.LBracket && @peek(skip: 1) == TokenKind.IntLit
 
 /// The type-parameter list `[T]` / `[K, V]` after a fn or a type name.
 ///

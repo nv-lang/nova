@@ -80,3 +80,16 @@ test "shape: a bracket run without a dot after it leaves the bare `[]` alone" {
     ro index = "fn f(v Box[int]) {\n    g([]v[0])\n}\n"
     assert(tree_reserialize(parse(lex(index))) == index)
 }
+
+test "D27: pointers and payloads retain the complete fixed type" {
+    for src in []str.of(
+        "type Event enum Data([4]u8) | End\n",
+        "type Event enum Data { salt [4]u8 } | End\n",
+        "fn f(ptr *mut [4]u8, cells [4]*u8) -> [2]*mut u8\n",
+        "fn f() {\n ro local [2]int = [1, 2]\n}\n",
+    ) {
+        ro root = parse(lex(src))
+        assert(tree_reserialize(root) == src, src)
+        assert(count_err(root) == 0, src)
+    }
+}

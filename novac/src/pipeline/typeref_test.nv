@@ -113,3 +113,19 @@ test "a call through a poisoned typed binding keeps the initializer diagnostic (
     assert(d.len() == 1, messages(d))
     assert(messages(d).contains("unknown name"), messages(d))
 }
+
+test "D27: a fixed annotation cannot fall back to a vector or disappear" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\nexport fn Vec[T] @len() -> int => 0\n")
+    for src in []str.of(
+        "type Row { bytes [4]u8 }",
+        "fn read(bytes [4]u8) -> int => 0",
+        "fn make() -> [2]int => [1, 2]",
+        "fn main() { ro a [2]int = [1, 2] }",
+    ) {
+        ro (ds, _) = compile_to_c(src, std)
+        assert(messages(ds).contains("fixed array layout"), messages(ds))
+    }
+    ro (ok, _) = compile_to_c("fn first(xs []int) -> int => xs[0]\nfn main() {\n println(first([1, 2]))\n}", std)
+    assert(ok.len() == 0, messages(ok))
+}

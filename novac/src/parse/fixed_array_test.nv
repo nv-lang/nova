@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: parse_test.nv and typed_array_test.nv -- the tree-level witness
+//   (the shape is READ, not reserialized); NOT taken: golden files.
+// Role: acceptance tests of the fixed-array type `[N]T` (D27) in the places
+//   a type stands -- a record field between neighbours, a parameter, a
+//   result -- for `[16]u8`, `[2][3]int`, `[2][]int` and the plain `[]int`
+//   control. The type stays FLAT LEAVES inside its carrier (`Field`, `Param`,
+//   `RetType`): no node is invented for the size or the brackets, and the
+//   leaves stand in source order. Broken input names its gap (the zero-width
+//   Err of expect.nv) and keeps the neighbours; input cut at EOF is consumed
+//   to EOF, loses nothing and names the loss.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// novac/src/parse/fixed_array_test.nv -- `[N]T` keeps its size, element and carriers.
+module novac.parse
+
+import ../lex.{lex, TokenKind, spelling_of}
+import ../tree.{Node, NodeKind, tree_reserialize}
+
+/// The direct children of a node; none for a leaf.
+fn fxa_children(n Node) -> []Node {
+    match n {
+        Branch { children, .. } => children
+        Leaf(_) => []Node.new()
+    }
+}
+
+/// A node spelled as `Name(child child ...)` for the three carriers a type
+/// stands in; any other node is `node(...)`. A leaf
+/// with no text is the gap `@push_expected` plants, and it is spelled by the
+/// kind it wanted (#850). A missing right bracket is written as `<missing ]>`.
+fn fxa_shape(n Node) -> str {
+    match n {
+        Leaf(t) => {
+            if t.text != "" { return t.text }
+            // The spelling is asked OUTSIDE the string: a slot holds no
+            // string of its own.
+            ro wanted = spelling_of(t.kind) ?? ""
+            "<missing ${wanted}>"
+        }
+        Branch { kind, children, .. } => {
+            ro name = if kind == NodeKind.Err {
+                "Err"
+            } else if kind == NodeKind.Field {
+                "Field"
+            } else if kind == NodeKind.Param {
+                "Param"
+            } else if kind == NodeKind.RetType {
+                "RetType"
+            } else {
+                "node"
+            }
+            // The separator goes BEFORE every child but the first: the name
+            // and the opening parenthesis are one word.
+            mut s = "${name}("
+            mut first = true
+            for c in children {
+                if !first { s = "${s} " }
+                first = false
+                s = "${s}${fxa_shape(c)}"
+            }
+            "${s})"
+        }
+    }
+}
+
+/// Every node of `kind` in the tree, in source order, spelled by `fxa_shape`.
+fn fxa_of_kind(n Node, kind NodeKind) -> []str {
+    mut out = []str.new()
+    if n.kind_of() == kind { out.push(fxa_shape(n)) }
+    for c in fxa_children(n) {
+        out.append(fxa_of_kind(c, kind))
+    }
+    out
+}
+
+/// How many nodes of `kind` the tree holds.
+fn fxa_count(n Node, kind NodeKind) -> int {
+    mut k = 0
+    if n.kind_of() == kind { k += 1 }
+    for c in fxa_children(n) {
+        k += fxa_count(c, kind)
+    }
+    k
+}
+
+/// How many gaps the tree holds that wanted the token `wanted`: an Err node
+/// whose one leaf carries no text and that kind.
+fn fxa_gaps(n Node, wanted TokenKind) -> int {
+    mut g = 0
+    if n.kind_of() == NodeKind.Err {
+        for c in fxa_children(n) {
+            match c {
+                Leaf(t) => {
+                    if t.text == "" && t.kind == wanted { g += 1 }
+                }
+                Branch { .. } => {
+                    // An Err around real tokens keeps their text: not a gap.
+                }
+            }
+        }
+    }
+    for c in fxa_children(n) {
+        g += fxa_gaps(c, wanted)
+    }
+    g
+}
+
+/// How many Err nodes hold a token that was WRITTEN (a leaf with text): a
+/// zero-width gap makes none.
+fn fxa_err_with_text(n Node) -> int {
+    mut e = 0
+    if n.kind_of() == NodeKind.Err {
+        for c in fxa_children(n) {
+            match c {
+                Leaf(t) => {
+                    if t.text != "" { e += 1 }
+                }
+                Branch { .. } => {
+                    // An Err around a branch holds no written token itself.
+                }
+            }
+        }
+    }
+    for c in fxa_children(n) {
+        e += fxa_err_with_text(c)
+    }
+    e
+}
+
+/// The kind of the LAST leaf of the tree. `Eof` means the cursor travelled to
+/// the end of the input; `ErrorTok` means the tree holds no leaf at all.
+fn fxa_last_kind(n Node) -> TokenKind {
+    match n {
+        Leaf(t) => t.kind
+        Branch { children, .. } => {
+            if children.len() == 0 {
+                TokenKind.ErrorTok
+            } else {
+                fxa_last_kind(children[children.len() - 1])
+            }
+        }
+    }
+}
+
+/// The whole file parses, loses nothing and plants no Err at all.
+fn fxa_clean(src str) -> () {
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    assert(fxa_count(f, NodeKind.Err) == 0)
+    assert(fxa_last_kind(f) == TokenKind.Eof)
+}
+
+test "D27: a record keeps [16]u8 as flat leaves between its neighbours" {
+    // The size, both brackets and the element are four leaves of the SAME
+    // Field as the name -- nothing is grouped, reordered or dropped, and the
+    // fields on both sides keep their own shape.
+    ro src = "type Addr {\n    port int\n    mac [16]u8\n    name str\n}\n"
+    fxa_clean(src)
+    ro fields = fxa_of_kind(parse(lex(src)), NodeKind.Field)
+    assert(fields.len() == 3)
+    assert(fields[0] == "Field(port int)")
+    assert(fields[1] == "Field(mac [ 16 ] u8)")
+    assert(fields[2] == "Field(name str)")
+}
+
+test "D27: a record keeps [2][3]int, [2][]int and []int each as written" {
+    // D27: `[N1][N2]T` -- the sizes stand in the order of indexing. A fixed
+    // array OF slices (`[2][]int`) is not the slice `[]int` of the control,
+    // and the two must not collapse into one another.
+    ro src = "type Grid {\n    m [2][3]int\n    rows [2][]int\n    xs []int\n}\n"
+    fxa_clean(src)
+    ro fields = fxa_of_kind(parse(lex(src)), NodeKind.Field)
+    assert(fields.len() == 3)
+    assert(fields[0] == "Field(m [ 2 ] [ 3 ] int)")
+    assert(fields[1] == "Field(rows [ 2 ] [] int)")
+    assert(fields[2] == "Field(xs [] int)")
+}
+
+test "D27: a parameter and a result keep [16]u8, and the other slots keep theirs" {
+    // Three carriers of the same type. The parameter list ends where it
+    // should: the `)` is not read as part of the size, and the body's own
+    // expression is no parameter and no result.
+    ro src = "fn f(mac [16]u8, port int) -> [16]u8 {\n    0\n}\n"
+    fxa_clean(src)
+    ro f = parse(lex(src))
+    ro params = fxa_of_kind(f, NodeKind.Param)
+    assert(params.len() == 2)
+    assert(params[0] == "Param(mac [ 16 ] u8 ,)")
+    assert(params[1] == "Param(port int)")
+    ro results = fxa_of_kind(f, NodeKind.RetType)
+    assert(results.len() == 1)
+    assert(results[0] == "RetType(-> [ 16 ] u8)")
+}
+
+test "D27: a nested fixed type reads the same in a parameter and in a result" {
+    ro src = "fn g(m [2][3]int, rows [2][]int, xs []int) -> [2][3]int {\n    m\n}\n"
+    fxa_clean(src)
+    ro f = parse(lex(src))
+    ro params = fxa_of_kind(f, NodeKind.Param)
+    assert(params.len() == 3)
+    assert(params[0] == "Param(m [ 2 ] [ 3 ] int ,)")
+    assert(params[1] == "Param(rows [ 2 ] [] int ,)")
+    assert(params[2] == "Param(xs [] int)")
+    ro results = fxa_of_kind(f, NodeKind.RetType)
+    assert(results.len() == 1)
+    assert(results[0] == "RetType(-> [ 2 ] [ 3 ] int)")
+}
+
+test "D27: control -- the plain slice reads alone in a parameter and in a result" {
+    // The baseline the fixed-array tests are read against, and the one
+    // positive here that the parser of today already meets.
+    ro src = "fn h(xs []int, rows [][]int) -> []int {\n    xs\n}\n"
+    fxa_clean(src)
+    ro f = parse(lex(src))
+    ro params = fxa_of_kind(f, NodeKind.Param)
+    assert(params.len() == 2)
+    assert(params[0] == "Param(xs [] int ,)")
+    assert(params[1] == "Param(rows [] [] int)")
+    ro results = fxa_of_kind(f, NodeKind.RetType)
+    assert(results.len() == 1)
+    assert(results[0] == "RetType(-> [] int)")
+}
+
+test "D27: a left-out `]` is named once, and the neighbours stay whole" {
+    // ONE mistake, ONE Err (layer 2's rule): the gap says which token was
+    // wanted, the field before it is untouched, the field after it is still
+    // read as a field, and not one byte is lost. The one Err IS the gap: no
+    // second recovery (the record's own `}`) may be seeded by this mistake.
+    ro src = "type Addr {\n    port int\n    mac [16 u8\n    name str\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    assert(fxa_gaps(f, TokenKind.RBracket) == 1)
+    assert(fxa_count(f, NodeKind.Err) == 1)
+    assert(fxa_last_kind(f) == TokenKind.Eof)
+    ro fields = fxa_of_kind(f, NodeKind.Field)
+    assert(fields.len() == 3)
+    assert(fields[0] == "Field(port int)")
+    assert(fields[2] == "Field(name str)")
+}
+
+test "D27: a left-out element type is named once, and the neighbours stay whole" {
+    // Recovery policy: two identifiers together on the next line start
+    // a fresh field. A single name may continue the element type.
+    // read as the missing element, and that field is still a field of its own.
+    ro src = "type Addr {\n    port int\n    mac [16]\n    name str\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    assert(fxa_gaps(f, TokenKind.Ident) == 1)
+    assert(fxa_count(f, NodeKind.Err) == 1)
+    assert(fxa_last_kind(f) == TokenKind.Eof)
+    ro fields = fxa_of_kind(f, NodeKind.Field)
+    assert(fields.len() == 3)
+    assert(fields[0] == "Field(port int)")
+    assert(fields[2] == "Field(name str)")
+}
+
+test "D27: a left-out `]` in a parameter names the gap, and the list closes" {
+    // The same mistake in the other carrier: the `)` is not swallowed as part
+    // of the size, the body is still a body, and the one Err is the gap.
+    ro src = "fn f(mac [16 u8, port int) {\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    assert(fxa_gaps(f, TokenKind.RBracket) == 1)
+    assert(fxa_count(f, NodeKind.Err) == 1)
+    assert(fxa_last_kind(f) == TokenKind.Eof)
+    ro params = fxa_of_kind(f, NodeKind.Param)
+    assert(params.len() == 2)
+    assert(params[1] == "Param(port int)")
+}
+
+test "D27: a left-out element in a parameter names the gap, not the next name" {
+    // `[16]` then the list's comma: the comma is not the element, and the
+    // parameter after it is a parameter of its own.
+    ro src = "fn f(mac [16], port int) {\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    assert(fxa_gaps(f, TokenKind.Ident) == 1)
+    assert(fxa_count(f, NodeKind.Err) == 1)
+    assert(fxa_last_kind(f) == TokenKind.Eof)
+    ro params = fxa_of_kind(f, NodeKind.Param)
+    assert(params.len() == 2)
+    assert(params[1] == "Param(port int)")
+}
+
+test "D27: a left-out size is the slice `[]T` to the parser, and is said so" {
+    // The single EmptyBrackets token introduces a slice and requires no size.
+    ro src = "type Addr {\n    mac []u8\n}\n"
+    fxa_clean(src)
+    ro fields = fxa_of_kind(parse(lex(src)), NodeKind.Field)
+    assert(fields.len() == 1)
+    assert(fields[0] == "Field(mac [] u8)")
+}
+
+test "D27: input cut inside the type is read to EOF, loses nothing and names the loss" {
+    // Progress on EOF: the cursor reaches the end (the test RETURNING is the
+    // proof against the spin of a zero-width gap), not one byte vanishes, and
+    // the cut is not taken for a finished form -- a missing closer is refused,
+    // not accepted in silence (#809, #815). Each input keeps its WHOLE shape:
+    // what stood complete before the cut is intact, and the Err is counted
+    // only where the cut itself left an unfinished form.
+    ro rec = parse(lex("type Addr {\n    port int\n    mac [16]u8"))
+    assert(tree_reserialize(rec) == "type Addr {\n    port int\n    mac [16]u8")
+    assert(fxa_last_kind(rec) == TokenKind.Eof)
+    assert(fxa_count(rec, NodeKind.Err) >= 1)
+    ro fields = fxa_of_kind(rec, NodeKind.Field)
+    assert(fields.len() == 2)
+    assert(fields[0] == "Field(port int)")
+    assert(fields[1] == "Field(mac [ 16 ] u8)")
+
+    // The type complete, the list not closed: the parameter keeps its type.
+    ro par = parse(lex("fn f(mac [16]u8"))
+    assert(tree_reserialize(par) == "fn f(mac [16]u8")
+    assert(fxa_last_kind(par) == TokenKind.Eof)
+    assert(fxa_count(par, NodeKind.Err) >= 1)
+    ro params = fxa_of_kind(par, NodeKind.Param)
+    assert(params.len() == 1)
+    assert(params[0] == "Param(mac [ 16 ] u8)")
+    assert(fxa_of_kind(par, NodeKind.RetType).len() == 0)
+
+    // A complete signature may be bodiless (extern declarations).
+    ro res = parse(lex("fn f() -> [16]u8"))
+    assert(tree_reserialize(res) == "fn f() -> [16]u8")
+    assert(fxa_last_kind(res) == TokenKind.Eof)
+    assert(fxa_count(res, NodeKind.Err) == 0)
+    ro results = fxa_of_kind(res, NodeKind.RetType)
+    assert(results.len() == 1)
+    assert(results[0] == "RetType(-> [ 16 ] u8)")
+
+    // Cut INSIDE the type: the result is begun, and the form is unfinished.
+    // The leaves read before the cut stay; how the door spells the missing
+    // element is its own recovery, so only the count is asked.
+    for src in []str.of("fn f() -> [16", "fn f() -> [16]", "fn f() -> [2][3]") {
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src)
+        assert(fxa_last_kind(f) == TokenKind.Eof)
+        // Unfinished, so refused -- and refused by a GAP, never by an Err
+        // that swallows the tokens read before the cut.
+        assert(fxa_count(f, NodeKind.Err) >= 1)
+        assert(fxa_err_with_text(f) == 0)
+        ro begun = fxa_of_kind(f, NodeKind.RetType)
+        assert(begun.len() == 1)
+        assert(begun[0] != "RetType(->)")
+    }
+}

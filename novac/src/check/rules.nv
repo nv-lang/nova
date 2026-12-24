@@ -45,6 +45,7 @@ import ../types.{TyId, no_ty, is_ty}
 /// with the caller's wording, and the type FORMS the subset cannot read yet
 /// are told apart from a missing type entirely.
 fn Checker mut @report_if_missing_type(kids []Node, msg str, allow_pointer bool = false) -> () {
+    if @report_fixed_array(kids) { return }
     // The TYPE is located by the shared door, not by index: a parameter may
     // carry a leading MODE leaf (`fn take(consume v int)`), and `kids[1]`
     // then reads the NAME as the type. Same class as the method-declaration
@@ -235,6 +236,7 @@ fn Checker mut @report_typed_local(children []Node, tname str, known bool) -> ()
 /// The SHAPE of a declared return type: `-> []int`, `-> Vec[T]`, `-> (a, b)`,
 /// and function results are read by the signature door. Reject unsupported heads.
 fn Checker mut @report_if_return_form(kids []Node) -> () {
+    if @report_fixed_array(kids) { return }
     if kids.len() < 2 { return }
     // THE UNIT IS NOT A TUPLE. `-> ()` and `-> (a, b)` both start with `(`, and
     // lumping them together refused the form novac's OWN source is written in --

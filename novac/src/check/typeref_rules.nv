@@ -539,3 +539,24 @@ fn uninit_pointer_mode(nodes []Node, i int) -> bool {
     word.is_ident() && leaf_text(word) == UNINIT_WORD &&
         prev.kind_of() == NodeKind.LeafNode && leaf_kind(prev) == TokenKind.Star
 }
+
+/// D27 stores elements inline. Until the type and C layout are available,
+/// point at the size instead of losing the annotation or inferring a vector.
+/// Only inspect the declaration, never an index in a default or initializer.
+fn Checker mut @report_fixed_array(kids []Node) -> bool {
+    for i in 0..kids.len() {
+        ro c = kids[i]
+        if c.kind_of() != NodeKind.LeafNode { continue }
+        if leaf_kind(c) == TokenKind.Assign { break }
+        if leaf_kind(c) == TokenKind.LBracket && i + 2 < kids.len() &&
+            kids[i + 1].kind_of() == NodeKind.LeafNode && leaf_kind(kids[i + 1]) == TokenKind.IntLit &&
+            kids[i + 2].kind_of() == NodeKind.LeafNode && leaf_kind(kids[i + 2]) == TokenKind.RBracket {
+            @report_first_leaf_of(kids[i..i + 1],
+                "outside the subset: D27 fixed array layout is not compiled yet (274.16 P18)")
+            return true
+        } else {
+            // A name, a qualifier or a different type constructor.
+        }
+    }
+    false
+}
