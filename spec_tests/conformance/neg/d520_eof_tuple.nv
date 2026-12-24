@@ -5,5 +5,5 @@
 module neg.d520_eof_tuple
 
 fn main() -> () {
-    ro x = (1, 
+    ro x = (1,
 // nova:expect unexpected end of file in expression -- 2655: 11251, `parse_primary`: the elements of a tuple; the list ends with a refusal at the end of the input
