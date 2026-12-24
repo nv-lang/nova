@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d521_default_nested_type
+
+// D521: a declared default is an explicit value of its field and takes the
+// checks of one where it is declared, whether or not a construction reads
+// it. Each record literal in it is judged where it stands: on its own, in a
+// nested record, as an argument, in an array, as the spread donor, before a
+// member access.
+fn wrap(x Style) -> int { x.size }
+export type Style {
+    tone str
+    size int
+}
+
+export type Card {
+    // nova:expect E7301
+    style Style = Style { tone: 4, size: 2 }
+}
+
+export type Frame {
+    // nova:expect E7301
+    card Card = Card { style: Style { tone: "red", size: "x" } }
+}
+
+export type Arg {
+    // nova:expect E7301
+    n int = wrap(Style { tone: 4, size: 2 })
+}
+
+export type Array {
+    // nova:expect E7301
+    items []Style = [Style { tone: 4, size: 2 }]
+}
+
+export type Donor {
+    // nova:expect E7301
+    style Style = Style { ...Style { tone: 4, size: 2 }, size: 3 }
+}
+
+export type Access {
+    // nova:expect E7301
+    n int = Style { tone: 4, size: 2 }.size
+}
+
+fn main() -> () {}

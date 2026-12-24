@@ -655,8 +655,43 @@ impl<'a> TypeCheckCtx<'a> {
                 id: crate::ast::ExprId::UNSET,
                 debug_only: false,
             };
+            let schema_subst = self
+                .named_lit_schema(&[td.name.clone()], td.span)
+                .map(|(s, _)| s.subst.clone())
+                .unwrap_or_default();
             if let Some((schema, _)) = self.named_lit_schema(&[td.name.clone()], td.span) {
                 self.check_default_field_types(&schema, &added, lit.span, &gs, &scope, errors);
+            }
+            // A default is an explicit value of its field, judged as one.
+            for field in fields {
+                let Some(value) = &field.default else { continue };
+                let declared = subst_typeref(&field.ty, &schema_subst);
+                self.check_default_value(value, &declared, &gs, &scope, errors);
+            }
+        }
+    }
+
+    /// D521. A declared default is an explicit value of its field and takes
+    /// the checks of one, whether or not a construction reads it: the two
+    /// walks a value in a function body takes — the construction site
+    /// (`walk_expr`: completeness, access) and the typing with the field's
+    /// type expected. Every record literal in it is judged where it stands.
+    /// A fault both walks name is reported once.
+    fn check_default_value(
+        &self,
+        value: &Expr,
+        declared: &TypeRef,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let mut found = Vec::new();
+        self.walk_expr(value, gs, &mut found);
+        let mut scope = scope.clone();
+        self.f1_expr_expected(value, gs, &mut scope, &mut found, Some(declared));
+        for d in found {
+            if !errors.iter().any(|seen| seen.message == d.message && seen.span == d.span) {
+                errors.push(d);
             }
         }
     }

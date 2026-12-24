@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MISSING_FIELD_IN_LITERAL
+module neg.d521_default_nested_missing
+
+// D521: a record of a declared default is constructed completely: a field
+// without a default is given, in the literal on its own and in a nested one.
+fn wrap(x Style) -> int { x.size }
+export type Style {
+    tone str
+    size int
+}
+
+export type Card {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    style Style = Style { tone: "red" }
+}
+
+export type Frame {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    card Card = Card { style: Style { size: 2 } }
+}
+
+export type Arg {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    n int = wrap(Style { tone: "red" })
+}
+
+export type Array {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    items []Style = [Style {}]
+}
+
+export type Sign {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    style Style = Style {}
+}
+
+fn main() -> () {}
