@@ -188,3 +188,49 @@ fn main() Io -> () {\n\
     ro (d, c) = compile_to_c(src, []str.new())
     assert(d.len() == 0 && c != "", messages(d))
 }
+
+test "D61 imported sum layouts precede both orientations of Result" {
+    mut decls = applied_sum_decls()
+    decls.push("module std.sensor\nexport type SensorFault enum Offline | BadReading(str)\n")
+    for pair in ["int, SensorFault", "SensorFault, int"] {
+        ro head = "import std.sensor.{SensorFault}\ntype Fetch effect { fn get(n int) -> Result[${pair}] }\n"
+        ro (ds, c) = compile_to_c("${head}fn main() {}\n", decls)
+        assert(ds.len() == 0, messages(ds))
+        ro fault = c.find("struct Nova_SensorFault {") ?? -1
+        ro name = if pair == "int, SensorFault" {
+            "struct NovaRes_nova_int_Nova_SensorFault_p {"
+        } else {
+            "struct NovaRes_Nova_SensorFault_p_nova_int {"
+        }
+        ro result = c.find(name) ?? -1
+        assert(fault >= 0 && result > fault, "sum at ${fault}, Result at ${result}")
+        assert(c.contains("nova_str _0;\n        } BadReading;") && c.contains("} Offline;"))
+    }
+}
+
+test "D61 missing payload types cannot yield partial imported sums" {
+    mut decls = applied_sum_decls()
+    decls.push("module std.sensor\nexport type SensorFault enum Offline | BadReading(UnknownReading)\n")
+    ro head = "import std.sensor.{SensorFault}\ntype Fetch effect { fn get(n int) -> Result[int, SensorFault] }\n"
+    ro (ds, c) = compile_to_c("${head}fn main() {}\n", decls)
+    assert(ds.len() == 1 && c == "", messages(ds))
+    assert(messages(ds).contains("has no runtime pieces"), messages(ds))
+}
+
+test "D61 handler constructs an imported error and the caller reads its payload" {
+    mut decls = applied_sum_decls()
+    decls.push("module std.sensor\nexport type SensorFault enum Offline | BadReading(str)\n")
+    ro head = "import std.sensor.{SensorFault}\ntype Fetch effect { fn get(n int) -> Result[int, SensorFault] }\n"
+    ro start = "fn main() {\n ro h = effect Fetch {\n get(n int) -> Result[int, SensorFault] => Err("
+    ro tail = ")\n }\n match h.get(1) {\n Ok(v) => println(v)\n Err(e) => match e {\n"
+    ro arms = " Offline => println(0)\n BadReading(s) => println(s)\n }\n }\n}\n"
+    ro (ds, c) = compile_to_c("${head}${start}SensorFault.BadReading(\"bad\")${tail}${arms}", decls)
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("} BadReading;") && c.contains("NOVA_TAG_SensorFault_BadReading"))
+    for payload in ["Unknown(\"x\")", "SensorFault.Offline(1)"] {
+        ro (bad, out) = compile_to_c("${head}${start}${payload}${tail}${arms}", decls)
+        assert(bad.len() > 0 && out == "", messages(bad))
+        ro reason = if payload.starts_with("Unknown") { "not a callable" } else { "different number of payload" }
+        assert(messages(bad).contains(reason), messages(bad))
+    }
+}
