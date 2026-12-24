@@ -789,3 +789,45 @@ test "D58, capture the lower endpoint before a call in the upper one changes its
     assert(save >= 0 && change > save, "the initial value must precede the mutating call")
     assert(!c.contains("for (nova_int n = origin;"), "the loop must use the saved lower endpoint")
 }
+
+test "D486: the empty pattern matches a unit payload without projecting a tuple field" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Result[T,E] enum Ok(T) | Err(E)\n")
+    ro src = "fn number(r Result[(), int]) -> int => match r {\n Ok(()) => 37\n Err(n) => n\n}\nfn main() {\n println(number(Ok(())))\n println(number(Err(23)))\n}"
+    ro (ds, c) = compile_to_c(src, std)
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("novac_fn_number"))
+    ro custom = "type Reply enum Sent(()) | Failed(int)\nfn main() {\n ro r = Sent(())\n match r {\n Sent(()) => println(1)\n Failed(n) => println(n)\n }\n}"
+    ro (other, _) = compile_to_c(custom, std)
+    assert(other.len() == 0, messages(other))
+}
+
+test "D486: unit is not a nonempty tuple and an empty pattern is not a wildcard" {
+    for pair in []str.of("int", "(int, int)") {
+        ro src = "type Reply enum Sent(${pair}) | Failed\nfn get(r Reply) -> int => match r {\n Sent(()) => 1\n Failed => 0\n}\nfn main() {\n println(1)\n}"
+        ro (ds, _) = compile_to_c(src, std_decls())
+        assert(messages(ds).contains("tuple pattern"), messages(ds))
+    }
+    for pat in []str.of("(..)", "(x, y)") {
+        ro src = "type Reply enum Sent(()) | Failed\nfn get(r Reply) -> int => match r {\n Sent(${pat}) => 1\n Failed => 0\n}\nfn main() {\n println(1)\n}"
+        ro (ds, _) = compile_to_c(src, std_decls())
+        assert(messages(ds).contains("a tuple pattern needs"), messages(ds))
+    }
+}
+
+test "D123: nested tuple payloads precede their enclosing union even without a constructor call" {
+    ro src = "type Reply enum Sent(((int, int), int), int) | Failed\nfn main() {\n println(1)\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro inner = c.find("typedef struct _NovaTuple_2_8_nova_int_8_nova_int {") ?? -1
+    ro nested = c.find("typedef struct _NovaTuple_2_34__NovaTuple_2_8_nova_int_8_nova_int_8_nova_int {") ?? -1
+    ro outer = c.find("struct Nova_Reply {") ?? -1
+    assert(inner >= 0 && nested > inner && outer > nested)
+}
+
+test "D123: a nested tuple takes one position before its scalar sibling" {
+    ro src = "type Reply enum Sent(((int, int), int), int) | Failed\nfn main() {\n ro r = Sent(((2, 3), 5), 7)\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains(".f0 = _novac_tmp_t") && c.contains(".f1 = ((nova_int)5LL)"))
+}
