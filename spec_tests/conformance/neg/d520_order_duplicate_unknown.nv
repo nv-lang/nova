@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_UNKNOWN_ARGUMENT
+// §6: the order of the checks is name, type, static value, then a name given
+// twice. A name that is no parameter is refused as unknown on both of its
+// lines first; it has no name to repeat.
+module neg.d520_order_duplicate_unknown
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    // nova:expect E_ATTR_UNKNOWN_ARGUMENT -- §6: the name is judged first
+    #ui(colour = 1)
+    // nova:expect E_ATTR_UNKNOWN_ARGUMENT -- §6: the name is judged first
+    #ui(colour = 1)
+    title str
+}
+
+fn main() -> () {}

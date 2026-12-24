@@ -8,7 +8,7 @@ export type Probe {
     x int
 }
 
-// nova:expect E_ATTR_DECLARATION_TARGET
+// nova:expect E_ATTR_DECLARATION_TARGET -- §1: `#attr` stands before a record declaration, and what follows is a method
 #attr(field)
 fn Probe.m(self Probe) -> int { self.x }
 

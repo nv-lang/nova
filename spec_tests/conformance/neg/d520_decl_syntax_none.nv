@@ -3,7 +3,7 @@
 // D520 section 1 item 2: at least one target is required.
 module neg.d520_decl_syntax_none
 
-// nova:expect E_ATTR_DECLARATION_SYNTAX
+// nova:expect E_ATTR_DECLARATION_SYNTAX -- §1: `#attr()` names no target
 #attr()
 type Empty {
     x int

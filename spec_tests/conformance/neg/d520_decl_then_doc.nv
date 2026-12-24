@@ -5,7 +5,7 @@ module neg.d520_decl_then_doc
 // D520 section 1 item 1: the declaration stands directly before the `type`,
 // like every directive. A doc-comment between them ends it, as it does for
 // `#deprecated`; the comment goes first (see `d520_attr_positions`).
-// nova:expect E_ATTR_DECLARATION_TARGET
+// nova:expect E_ATTR_DECLARATION_TARGET -- §1: `#attr` stands directly before the declaration, and a doc comment is not part of it
 #attr(field)
 /// a card
 export type Card {

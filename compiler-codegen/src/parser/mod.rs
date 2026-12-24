@@ -5069,7 +5069,10 @@ impl Parser {
                 self.bump();
                 self.skip_newlines();
                 let mut words = Vec::new();
-                while !matches!(self.peek().kind, TokenKind::RParen) {
+                // №2655: the list is bounded by the end of the input. `bump`
+                // does not move past the last token, so a file cut inside
+                // `#attr(` would never leave this loop.
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
                     let at = self.peek().span;
                     let text = match &self.peek().kind {
                         TokenKind::Ident(n) => n.clone(),
@@ -5084,8 +5087,15 @@ impl Parser {
                         self.skip_newlines();
                     }
                 }
-                let end = self.bump().span;
-                self.attr_decl = Some(crate::ast::AttrDecl { words, span: span.merge(end) });
+                let close = self.peek().span;
+                if matches!(self.peek().kind, TokenKind::Eof) {
+                    return Err(Diagnostic::new(
+                        "expected `)` closing the targets of `#attr`, got end of file",
+                        close,
+                    ));
+                }
+                self.bump();
+                self.attr_decl = Some(crate::ast::AttrDecl { words, span: span.merge(close) });
             } else {
                 let use_ = self.parse_attr_use()?;
                 self.attr_uses.push(use_);
@@ -5108,7 +5118,7 @@ impl Parser {
         if matches!(self.peek().kind, TokenKind::LParen) {
             self.bump();
             self.skip_newlines();
-            while !matches!(self.peek().kind, TokenKind::RParen) {
+            while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
                 let at = self.peek().span;
                 let (arg, _) = self.parse_ident()?;
                 let value = if matches!(self.peek().kind, TokenKind::Eq) {
@@ -5123,6 +5133,13 @@ impl Parser {
                 if self.eat(&TokenKind::Comma).is_some() {
                     self.skip_newlines();
                 }
+            }
+            let close = self.peek().span;
+            if matches!(self.peek().kind, TokenKind::Eof) {
+                return Err(Diagnostic::new(
+                    format!("expected `)` closing the arguments of `#{name}`, got end of file"),
+                    close,
+                ));
             }
             self.bump();
         }

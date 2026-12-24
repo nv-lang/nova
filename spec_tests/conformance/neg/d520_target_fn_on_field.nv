@@ -6,7 +6,7 @@ module neg.d520_target_fn_on_field
 import spec_tests.conformance.d520_support.route.{Route}
 
 type Task {
-    // nova:expect E_ATTR_TARGET_MISMATCH
+    // nova:expect E_ATTR_TARGET_MISMATCH -- §2 item 3: `#route` is declared for functions and is applied to a field
     #route(method = "GET", path = "/tasks")
     title str
 }

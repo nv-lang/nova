@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR expected identifier
+// №2655: the file ends after the name of an argument.
+module neg.d520_eof_use_arg
+
+// nova:expect expected identifier -- №2655: the next token after `a` is the newline, not `)` and not the end
+#ui(a

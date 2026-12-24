@@ -6,13 +6,13 @@ module neg.d520_default_record_missing
 // constructed completely, with the empty braces too.
 #attr(field)
 export type Card {
-    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    // nova:expect E_MISSING_FIELD_IN_LITERAL -- D52: the default omits a field that has no default of its own
     style Style = Style { tone: "red" }
 }
 
 #attr(field)
 export type Sign {
-    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    // nova:expect E_MISSING_FIELD_IN_LITERAL -- D52: the empty braces omit it too
     style Style = Style {}
 }
 

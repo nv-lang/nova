@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2655: 13139, `parse_handler_methods`: the parameters of a handler method. The file is cut inside the list; the
+// compiler refuses on the line of the end of the input, it does not hang.
+// EXPECT_COMPILE_ERROR expected identifier, got newline
+module neg.d520_eof_handler_method
+
+fn m() -> () {
+    protocol Lamp {
+// nova:expect expected identifier, got newline -- 2655: 13139, `parse_handler_methods`: the parameters of a handler method; the list ends with a refusal at the end of the input
+        op(

@@ -3,7 +3,7 @@
 // D520 section 6: a word that is not a target.
 module neg.d520_decl_syntax_word
 
-// nova:expect E_ATTR_DECLARATION_SYNTAX
+// nova:expect E_ATTR_DECLARATION_SYNTAX -- §1: `widget` is not a target of an attribute
 #attr(widget)
 type Widget {
     x int

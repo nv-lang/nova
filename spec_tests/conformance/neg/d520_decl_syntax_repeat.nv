@@ -3,7 +3,7 @@
 // D520 section 6: a target given twice.
 module neg.d520_decl_syntax_repeat
 
-// nova:expect E_ATTR_DECLARATION_SYNTAX
+// nova:expect E_ATTR_DECLARATION_SYNTAX -- §1: the target `field` is given twice
 #attr(field, field)
 type Twice {
     x int

@@ -9,19 +9,19 @@ module neg.d520_default_record_type
 fn wrap(x Style) -> int { x.size }
 #attr(field)
 export type Card {
-    // nova:expect E7301
+    // nova:expect E7301 -- D52: the default is a value of its type: `tone: 4`
     style Style = Style { tone: 4, size: 2 }
 }
 
 #attr(field)
 export type Frame {
-    // nova:expect E7301
+    // nova:expect E7301 -- D52: a nested value of the default too
     card Card = Card { style: Style { tone: "red", size: "x" } }
 }
 
 #attr(field)
 export type Arg {
-    // nova:expect E7301
+    // nova:expect E7301 -- D52: a record passed to a call is judged as a value first
     n int = wrap(Style { tone: 4, size: 2 })
 }
 
@@ -35,6 +35,7 @@ export type Task {
     title str
     #frame
     note str
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §3 item 5: `wrap` is not a `const fn`, so the default `n` is not static at the application
     #arg
     body str
 }

@@ -5,7 +5,7 @@ module neg.d520_target_on_type
 
 import spec_tests.conformance.d520_support.ui.{Ui}
 
-// nova:expect E_ATTR_TARGET_MISMATCH
+// nova:expect E_ATTR_TARGET_MISMATCH -- §2 item 3: `#ui` is declared for fields and is applied to a type declaration
 #ui
 type Task {
     title str
