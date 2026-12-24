@@ -20,6 +20,7 @@ check() {
     printf 'input/decision\t%s\ninput/candidate\tcandidate\ninput/reviewed\t%s\ninput/inputs\t%s\ninput/prior\t%s\nverified\t%s\nrelease\t%s\nattempted\t%s\n' \
         "$3" "$4" "$5" "$6" "$7" "$8" "$9" >facts
     if (( $# > 9 )); then printf "input/outcome\t%s\ninput/failed_tree\t%s\ninput/failed_inputs\t%s\n" "${10}" "${11}" "${12}" >>facts; [[ -n ${12} ]] || sed -i '$d' facts; fi
+    if [[ ${complete-1} != missing ]]; then printf "complete\t%s\n" "${complete-1}" >>facts; fi
     : >actions
     "$pilot" --supervise machine "$here/registry/series.md" facts "$PWD/runner" >result || rc=$?
     [[ $rc == "$code" ]]
@@ -31,6 +32,9 @@ check() {
     if [[ $code != 1 ]]; then grep -Fxq $'next\t'"$expected" result; fi
 }
 ready=ReadyForIntegrator
+complete=missing check Hold 2 "$ready" candidate b a 0 0 0
+complete=0 check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old a
+complete=2 check Hold 2 "$ready" candidate a a 1 0 0
 check Hold 2 TransportFailure candidate a a 1 0 0
 check Hold 2 "$ready" draft a a 1 0 0
 check Hold 2 "$ready" candidate a a 1 1 1
