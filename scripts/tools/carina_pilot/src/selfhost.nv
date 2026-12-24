@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.os.{Command, Stdio, Tree, real_proc}
+import std.time.duration
+import alula.machine.{Value, Int}
+import alula.host.{Host, ActEnv}
+
+/// Only consume published evidence in the operator's private directory.
+fn selfhost_input(mut host Host, root str) Fs Os Io -> () {
+    validate(root.starts_with("/") && present(root, directory: true), "absolute batch path")
+    validate(!present("${root}/bootstrap", directory: true), "existing build, inspect receipt")
+    host.world_put("root", Text(root))
+    host.world_put("input/action", Text(one_line("${root}/build.action")))
+    host.world_put("input/digest", Text(one_line("${root}/build.inputs")))
+    host.world_put("input/tree", Text(one_line("${root}/prepared/tree.id")))
+    collect_samples(host, table("${root}/build.facts"))
+    ro manifest = source("${root}/build.manifest")
+    for key in ["seed.tgz", "source/novac/src/main.nv", "source/scripts/tools/carina_selfhost.py"] {
+        validate(manifest.contains("  ${root}/prepared/${key}\n"), "incomplete build manifest")
+    }
+}
+
+fn selfhost_step(mut env ActEnv, argv []Value) -> Value {
+    with Proc = real_proc() { Int(selfhost_action(env, argv)) }
+}
+
+/// The external build tool verifies the seed and executes the native smoke.
+fn selfhost_action(mut env ActEnv, argv []Value) Proc -> int {
+    ro op = match argv[0] { Text(s) => s, _ => return 257 }
+    ro root = match env.read("root") { Text(s) => s, _ => return 257 }
+    ro dest = "${root}/bootstrap"
+    ro build = "${dest}/build"
+    if op == "manifest" {
+        ro tree = match env.read("input/tree") { Text(s) => s, _ => return 257 }
+        if !full_oid(tree) { return 257 }
+        ro hash = match env.read("input/digest") { Text(s) => s, _ => return 257 }
+        if hash.byte_len() != 64 || !full_oid(hash) { return 257 }
+        mut cmd = Command.new("/usr/bin/sha256sum")
+        cmd.arg("${root}/build.manifest")
+        match cmd.output() {
+            Ok(out) => if out.status.code != 0 || !out.stdout.to_str_lossy().starts_with("${hash}  ") { return 257 }
+            Err(_) => return 257
+        }
+        ro rc = archive_command("sha256sum", ["--check", "--strict", "--quiet", "${root}/build.manifest"])
+        if rc == 0 { env.write("checked", Int(1)) }
+        return rc
+    }
+    if op == "claim" && env.has("checked") {
+        ro rc = archive_command("mkdir", ["-m", "700", "${root}/build.claim"])
+        if rc == 0 { env.write("claimed", Int(1)) }
+        return rc
+    }
+    if op == "run" && env.has("claimed") && !env.has("started") {
+        env.write("started", Int(1))
+        ro src = "${root}/prepared/source"
+        mut cmd = Command.new("/usr/bin/python3")
+        cmd.env_clear().env("PATH", "/usr/bin:/bin").env("NOVA_MAXPROCS", "2").env("TMPDIR", root)
+        cmd.arg("-B").arg("${src}/scripts/tools/carina_selfhost.py")
+        cmd.arg("--repo").arg(src).arg("--seed").arg("${root}/prepared/seed.tgz").arg("--out").arg(dest)
+        cmd.stdin(Stdio.Null).stdout(Stdio.Inherit).stderr(Stdio.Inherit).tree(Tree.Group)
+        match cmd.start() {
+            Err(_) => return 257
+            Ok(consume started) => {
+                consume child = started
+                match child.wait_timeout(5400.to_seconds()) {
+                    Ok(Some(st)) => if st.sig == 0 { return st.code } else { return 257 }
+                    Ok(None) => return 256
+                    Err(_) => return 257
+                }
+            }
+        }
+    }
+    if op == "receipt" { return archive_command("test", ["-s", "${dest}/receipt.json"]) }
+    if op == "early" { return archive_command("cmp", ["-s", "${build}/stage1.c", "${build}/stage2.c"]) }
+    if op == "late" { return archive_command("cmp", ["-s", "${build}/stage2.c", "${build}/stage3.c"]) }
+    if op == "smoke" { return archive_command("test", ["-x", "${build}/hello"]) }
+    257
+}

@@ -166,6 +166,8 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 
 fn main() Os Fs Io -> () {
     ro a = args()
+    ro build_run = a.len() > 1 && a[1] == "--selfhost"
+    if build_run { validate(a.len() == 5, "expected MACHINE REGISTRY ROOT") }
     ro prepare = a.len() == 8 && a[1] == "--prepare"
     if a.len() > 1 && a[1] == "--prepare" { validate(prepare, "expected MACHINE REGISTRY TREE SOURCE SEED DEST") }
     ro checkpoint = a.len() >= 7 && a[1] == "--checkpoint"
@@ -178,7 +180,7 @@ fn main() Os Fs Io -> () {
     ro storage = a.len() > 1 && a[1] == "--storage"
     ro width = if native { 10 } else if receipt || storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
     ro bad_width = a.len() != width && (native || storage || cycle || review || a.len() != width + 1)
-    if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!publish && !checkpoint && bad_width) {
+    if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!build_run && !publish && !checkpoint && bad_width) {
         println("Usage: pilot --native MACHINE REGISTRY MANIFEST OLD_DIR OLD_TSV DIR TSV FOCUS")
         println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
@@ -191,7 +193,7 @@ fn main() Os Fs Io -> () {
     }
     ro runner = if !prepare && (!checkpoint && cycle || (!checkpoint && !publish && a.len() > width)) { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if prepare || checkpoint || native || storage || review || cycle || series { 1 } else { 0 }
+    ro offset = if build_run || prepare || checkpoint || native || storage || review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -216,7 +218,11 @@ fn main() Os Fs Io -> () {
                 if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
-            if prepare {
+            if build_run {
+                selfhost_input(host, a[4])
+                host.bind_acting("build_step", selfhost_step)
+                host.bind_volatile("measure", measure)
+            } else if prepare {
                 prepare_input(host, a)
                 host.bind_acting("archive_step", archive_step)
             } else if checkpoint {
@@ -277,7 +283,7 @@ fn main() Os Fs Io -> () {
                     return
                 }
             }
-            mut rc = if prepare || checkpoint || cycle || native { 2 } else { 0 }
+            mut rc = if build_run || prepare || checkpoint || cycle || native { 2 } else { 0 }
             match state.data {
                 Record { fields } => {
                     for field in fields {
@@ -293,6 +299,7 @@ fn main() Os Fs Io -> () {
                 }
                 _ => exit_process(2)
             }
+            if prepare && rc == 0 && state.name == "Prepared" { put_line("${a[7]}/tree.id", a[4]) }
             if (storage || publish) && rc == 0 {
                 match host.world_get("command") {
                     Text(command) => {
