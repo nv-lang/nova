@@ -273,9 +273,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
                 if vd.name != vt.text { continue }
                 ro vrow = VariantRow(j)
                 if vd.payload_cnt == 0 && arg_from < 0 {
-                    @record(e, vd.sum_id)
-                    @chan.record_callee(e.id_of(),
-                        CalleeTarget.CalleeVariant(vrow), []TyId.new(), identity_slots(0))
+                    @type_bare_variant_value(e, vt, vrow)
                 } else {
                     @judge_qualified_payload(e, kids, vt, vrow, arg_from)
                 }

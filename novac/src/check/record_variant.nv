@@ -27,7 +27,7 @@ import ../sem.{pattern_head_text, pattern_qualifier, pattern_fields, patfield_na
 import ../sem.{decl_of_ty, payload_as_seen, payload_named, variant_in_sum, ctor_head_variant}
 import ../sem.{VariantRow, raw_vrow, is_vrow, no_vrow, branch_children, leaf_text, ParamMode, ctor_field_name}
 import ../sem.{variant_named_in, variant_sum_count, Ctx}
-import ../sem.{SlotBind, no_row}
+import ../sem.{SlotBind, no_row, is_shell_applied_sum}
 import ../types.{TyId, no_ty, is_ty}
 
 /// A pattern with a HEAD and braces: `Branch { id, .. }` names a record-form
@@ -96,14 +96,12 @@ fn Checker mut @bind_headed_record_pattern(pat Node, ty TyId, ak []Node, dmode P
 /// Assign written fields to a named variant's payload in declaration order.
 /// The shared constructor judge types them in source order only after all
 /// field names, duplicates and omissions have been checked.
-fn Checker mut @variant_ctor_slots(ctor Node, v VariantRow, mut slots []SlotBind) -> () {
+fn Checker mut @variant_ctor_slots(ctor Node, v VariantRow, target TyId, mut slots []SlotBind) -> () {
     ro kids = branch_children(ctor)
     if @refused_lost_payload(kids, v) { return }
     ro vr = @ctx.variant_rows[raw_vrow(v)]
-    if @variant_sum_is_generic(v) {
-        // A generic sum's instance is inferred from a payload by position
-        // (`@type_generic_variant_call`); a brace construction has no door
-        // for it yet.
+    if @variant_sum_is_generic(v) && !is_shell_applied_sum(@ctx, target) {
+        // No concrete layout in this position: keep the unsupported form closed.
         @report_first_leaf_of(kids, GENERIC_RECORD_VARIANT_MSG)
         return
     }
@@ -202,3 +200,14 @@ const GENERIC_RECORD_VARIANT_MSG = "outside the subset: a record-form variant of
 
 /// `Node.Nope { .. }`: the qualifier names a sum that declares no such variant.
 const QUALIFIED_CTOR_NO_VARIANT_MSG = "a type name takes a variant after the dot, and this is not one of its variants"
+
+/// A variant head names a sum declaration. Only a position of that exact
+/// sum can supply the arguments needed to construct its named payload.
+fn Checker @contextual_ctor(head TyId, result_slot bool) -> TyId {
+    ro want = @value_expect
+    if is_ty(head) && is_shell_applied_sum(@ctx, want) && decl_of_ty(@ctx, want).ty_id == head {
+        return want
+    }
+    if result_slot { return @result_ctor_type(head) }
+    head
+}

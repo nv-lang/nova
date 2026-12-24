@@ -642,7 +642,7 @@ fn Checker mut @type_method_call(e Node) -> () {
     }
     mut shape = []ArgSpec.new()
     ro arg_row = @method_arg_row(kids, rmark, shape)
-    ro pre = @expected_ids(arg_row, saved_expect)
+    ro pre = @method_ids(arg_row, saved_expect, shape)
     mut argi = 1
     mut i = 0
     for c in kids {

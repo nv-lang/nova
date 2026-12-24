@@ -29,7 +29,7 @@ import ../sem.{shape_of, decl_of_ty}
 import ../sem.{c_ident}
 import ../sem.{int_literal_c_text, literal_digits, char_literal_code, interp_slices}
 import ../tree.{raw_node}
-import ../sem.{c_tag, c_maker, VariantRow, raw_vrow, no_vrow, call_arg_at, raw_row, slot_default_of}
+import ../sem.{c_tag, VariantRow, raw_vrow, no_vrow, call_arg_at, raw_row, slot_default_of}
 import ../sem.{slice_shape_of, is_value_sum, is_payload_free_sum, row_recv_by_pointer}
 import ../sem.{row_returns_recv_pointer}
 import ../builtins.{EQUAL_METHOD, RECV_C_NAME, VEC_INDEX_METHOD, PANIC_FN, caller_loc_name}
@@ -416,7 +416,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
                     if @is_option_inst(nt) {
                         @emit_option_none(nt)
                     } else {
-                        @body.append("${c_maker(@ctx, v)}()")
+                        @body.append("${@variant_maker(v, nt)}()")
                     }
                     return
                 }

@@ -6,7 +6,7 @@
 module novac.emit_c
 
 import ../tree.{Node, is_node}
-import ../sem.{expr_leaf_name, c_maker}
+import ../sem.{expr_leaf_name}
 import ../builtins.{is_bool_literal, is_true_literal, bool_c_literal}
 import ../diag.{ice}
 
@@ -39,7 +39,11 @@ fn Emitter mut @emit_name(e Node) -> () {
                 match @out.callee_of(e.id_of()).target {
                     CalleeVariant(v) => {
                         ro ty = @out.type_if_known(e.id_of())
-                        if @is_option_inst(ty) { @emit_option_none(ty) } else { @body.append("${c_maker(@ctx, v)}()") }
+                        if @is_option_inst(ty) {
+                            @emit_option_none(ty)
+                        } else {
+                            @body.append("${@variant_maker(v, ty)}()")
+                        }
                     }
                     // A local fn callee (door A) is recorded on the CALL
                     // node, never a bare name -- this match cannot see one.

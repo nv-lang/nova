@@ -621,8 +621,11 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
     }
     if k == NodeKind.RecordCtor {
         ro kids = branch_children(e)
+        // A contextual sum constructor and an anonymous record both carry the settled type.
+        ro settled = chan.type_if_known(e.id_of())
         // A record-form VARIANT's construction is a value of its SUM.
         if Some(v) = ctor_head_variant(ctx, kids[0]) {
+            if is_ty(settled) { return settled }
             return ctx.variant_rows[raw_vrow(v)].sum_id
         } else {
             // A record's own name, or the anonymous form below.
@@ -643,7 +646,6 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         // name where the position owns a refusal) or a construction its own
         // door refused; the ice below stands for a caller that asks about a
         // construction no door ever settled.
-        ro settled = chan.type_if_known(e.id_of())
         if is_ty(settled) { return settled }
         // Anonymous `{ ...src, ... }`: the record type is the spread's.
         for c in kids {

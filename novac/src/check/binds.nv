@@ -36,6 +36,7 @@ import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_o
 import ../sem.{c_instance_ctor, c_method_symbol, c_overload_symbol}
 import ../sem.{ty_source_name, variants_named, slice_shape_of}
 import ../types.{TyId, no_ty, is_ty}
+import ../sem.{payload_as_seen}
 
 /// A binding: typed by its initializer (below), and then the one question the
 /// binding's MODE asks of a typed initializer -- an `embed` under `mut` or
@@ -494,7 +495,7 @@ fn Checker mut @judge_record_ctor(ctor Node, vtype TyId) -> () {
     ro before = @out.len()
     mut slots = []SlotBind.new()
     if is_vrow(vrow) {
-        @variant_ctor_slots(ctor, vrow, slots)
+        @variant_ctor_slots(ctor, vrow, vtype, slots)
     } else {
         @judge_record_shape(ctor, vtype)
     }
@@ -512,7 +513,8 @@ fn Checker mut @judge_record_ctor(ctor Node, vtype TyId) -> () {
         } else if ck == NodeKind.CtorField {
             ro want = if is_vrow(vrow) {
                 ro at = payload_named(@ctx, vrow, ctor_field_name(c))
-                @ctx.payload_types[@ctx.variant_rows[raw_vrow(vrow)].payload_off + at]
+                ro pt = @ctx.payload_types[@ctx.variant_rows[raw_vrow(vrow)].payload_off + at]
+                payload_as_seen(@ctx, vtype, pt)
             } else {
                 @ctor_field_expect(vtype, ctor_field_name(c))
             }

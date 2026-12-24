@@ -12,6 +12,8 @@
 
 module novac.check
 
+import ../sem.{variant_in_sum}
+
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{is_shell_applied_sum}
@@ -65,7 +67,8 @@ fn Checker mut @type_if_let_in_scope(st Node, as_value bool) -> () {
         }
         return
     }
-    if shape != PatShape.Variant && !names_variant {
+    ro headed = shape == PatShape.Record && pattern_head_text(pat) != ""
+    if shape != PatShape.Variant && !names_variant && !headed {
         // `_`, a literal, `|` at the root: LANGUAGE errors; the rest is debt.
         if @refused_cond_root(pat, kids) {
             // SILENT-OK: the door just asked reported the language error
@@ -92,7 +95,7 @@ fn Checker mut @type_if_let_in_scope(st Node, as_value bool) -> () {
     }
     if @out.len() > before { return }
     ro ot = type_of(init, @ctx, @scope, @chan)
-    if !@is_variant_scrutinee(ot) {
+    if !@is_variant_scrutinee(ot) || (headed && !variant_in_sum(@ctx, ot, pattern_head_text(pat)).is_some()) {
         @reject_first_leaf_of(kids, IFLET_INIT_MSG)
         return
     }

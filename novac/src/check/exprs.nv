@@ -884,7 +884,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
                 // `type_of` about a name the registry does not hold.
             } else {
                 ro head = type_of(e, @ctx, @scope, @chan)
-                ro ct = if result_slot { @result_ctor_type(head) } else { head }
+                ro ct = @contextual_ctor(head, result_slot)
                 if is_ty(ct) {
                     @record(e, ct)
                     @judge_record_ctor(e, ct)

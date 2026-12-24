@@ -24,7 +24,7 @@ import ../lex.{TokenKind}
 import ../sem.{leaf_kind}
 import ../sem.{c_ident, leaf_text, shape_of}
 import ../diag.{ice}
-import ../sem.{c_type, vec_op_c, raw_vrow, is_value_record, c_maker, VariantRow}
+import ../sem.{c_type, vec_op_c, raw_vrow, is_value_record, payload_as_seen, VariantRow}
 // M3a: lowering `println` asks the tree three questions (is this an argument, what does the
 // callee spell, what are the children) and the output printer asks the carrier of a type.
 import ../sem.{branch_children, is_expr_kind, carrier_of, slice_shape_of, literal_elems}
@@ -596,7 +596,7 @@ fn Emitter mut @emit_variant_ctor(e Node, v VariantRow, ty TyId) -> str {
         ro tmp = "_novac_tmp_t${@fresh_uniq()}"
         if fk.len() > 1 { @hoist_array_lits(fk[2]) } else { // Punning hoists nothing.
         }
-        ro slot_t = @ctx.payload_types[vr.payload_off + at]
+        ro slot_t = payload_as_seen(@ctx, ty, @ctx.payload_types[vr.payload_off + at])
         @body.append("    ${c_type(@ctx, slot_t)} ${tmp} = ")
         if fk.len() > 1 {
             // A diverging field value takes the slot's own type (registry 1792).
@@ -613,7 +613,7 @@ fn Emitter mut @emit_variant_ctor(e Node, v VariantRow, ty TyId) -> str {
         vals.push(tmp)
     }
     ro out = "_novac_tmp_t${@fresh_uniq()}"
-    @body.append("    ${c_type(@ctx, ty)} ${out} = ${c_maker(@ctx, v)}(")
+    @body.append("    ${c_type(@ctx, ty)} ${out} = ${@variant_maker(v, ty)}(")
     for j in 0..slots.len() {
         if j > 0 { @body.append(", ") } else { // The first argument has no separator.
         }

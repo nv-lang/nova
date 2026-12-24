@@ -110,3 +110,18 @@ fn Checker mut @type_arg_expecting(c Node, want TyId) -> () {
     }
     @value_expect = saved
 }
+
+/// Receiver arguments are fixed before written arguments. A parameter
+/// supplied by the receiver gives even a nullary variant its concrete sum.
+fn Checker @method_ids(row FnRow, expect TyId, shape []ArgSpec) -> []TyId {
+    mut ids = @expected_ids(row, expect)
+    if ids.len() == 0 || shape.len() == 0 { return ids }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro recv = @ctx.fns.params[fd.param_off].type_id
+    for slot in 0..ids.len() {
+        ro t = slot_binding_in(@ctx.tys, recv, shape[0].type_id, slot)
+        if !is_ty(t) || !@ctx.tys.is_concrete(t) { continue }
+        ids[slot] = t
+    }
+    ids
+}
