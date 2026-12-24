@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d520_default_record_type
+
+// D520 section 3 item 5: a default an application takes is judged where it
+// is applied, as the explicit value of its field is (D521). A record literal
+// written as a default keeps no wrong field type: on its own, in a nested
+// record, under a call.
+fn wrap(x Style) -> int { x.size }
+#attr(field)
+export type Card {
+    // nova:expect E7301
+    style Style = Style { tone: 4, size: 2 }
+}
+
+#attr(field)
+export type Frame {
+    // nova:expect E7301
+    card Card = Card { style: Style { tone: "red", size: "x" } }
+}
+
+#attr(field)
+export type Arg {
+    // nova:expect E7301
+    n int = wrap(Style { tone: 4, size: 2 })
+}
+
+export type Style {
+    tone str
+    size int
+}
+
+export type Task {
+    #card
+    title str
+    #frame
+    note str
+    #arg
+    body str
+}
+
+fn main() -> () {}

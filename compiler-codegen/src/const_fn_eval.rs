@@ -1673,6 +1673,34 @@ pub fn rewrite_const_fn_calls_with_layout(
 /// Plan 114.4.4 Ф.3 V3: control flow в const fn body — block execution
 /// result. Value(v) — normal completion; Break/Continue — loop control;
 /// Unit — block ended без produced value.
+/// D520: evaluates a constant expression written outside any function — an
+/// argument of an attribute, or a default it takes — by the rules of
+/// `const fn` (D199). The functions are the fully-const ones given; the
+/// identifiers are the constants given. A record literal is judged by the
+/// caller, field by field: a default it omits is an expression of its own.
+pub(crate) struct StaticEvaluator {
+    ev: OwnedEvaluator,
+    consts: HashMap<String, ConstValue>,
+}
+
+impl StaticEvaluator {
+    pub(crate) fn new(fns: Vec<FnDecl>) -> Self {
+        Self { ev: OwnedEvaluator::new(fns), consts: HashMap::new() }
+    }
+
+    /// Adds the constant `name`, its value computed from the constants
+    /// known so far. `Err` leaves it out.
+    pub(crate) fn add_const(&mut self, name: &str, value: &Expr) -> Result<(), Diagnostic> {
+        let v = self.ev.eval_expr(value, &self.consts, "", 0)?;
+        self.consts.insert(name.to_string(), v);
+        Ok(())
+    }
+
+    pub(crate) fn eval(&mut self, expr: &Expr) -> Result<ConstValue, Diagnostic> {
+        self.ev.eval_expr(expr, &self.consts, "", 0)
+    }
+}
+
 enum BlockFlow {
     Value(ConstValue),
     Break(ConstValue),

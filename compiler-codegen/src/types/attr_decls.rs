@@ -6,6 +6,7 @@
 //! the decision) waits for the field descriptors of task NovaUI 004.
 use super::*;
 
+
 /// A declared attribute as a target of applications, reached under one name.
 #[derive(Clone)]
 struct DeclaredAttr<'a> {
@@ -386,10 +387,18 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => {}
                 }
             }
-            if let Err(why) = self.static_value(value, 0, module) {
+            // The value takes the checks of an explicit value of its type,
+            // then is computed by the rules of `const fn` (D199).
+            let before = errors.len();
+            self.check_default_value(value, &field.ty, &gs, &scope, errors);
+            // A value that failed a check has none to compute.
+            let fault = (errors.len() == before)
+                .then(|| self.static_fault(value, &field.ty, &gs, &scope, module, &mut Vec::new()))
+                .flatten();
+            if let Some((why, at)) = fault {
                 errors.push(Diagnostic::new(format!(
                     "[E_ATTR_ARGUMENT_NOT_STATIC] the value of `{arg_name}` in `#{name}` {why}: an argument of an attribute is a constant expression without effects (D520)."
-                ), value.span));
+                ), at));
             }
         }
         // §3 item 4: the defaults after the merge, and the required ones last.
@@ -404,75 +413,123 @@ impl<'a> TypeCheckCtx<'a> {
                 ), at)),
                 // §3 item 5: the default an application really takes is judged here.
                 Some(value) => {
-                    if let Err(why) = self.static_value(value, 0, module) {
+                    let scope = HashMap::new();
+                    let gs = GenericScope::default();
+                    // Its checks as a value ran where it was declared (D521).
+                    if let Some((why, where_)) =
+                        self.static_fault(value, &field.ty, &gs, &scope, module, &mut Vec::new())
+                    {
                         errors.push(Diagnostic::new(format!(
                             "[E_ATTR_ARGUMENT_NOT_STATIC] the default that `#{name}` on {on} takes for `{}` {why}: a default taken by an attribute is a constant expression without effects (D520).",
                             field.name
-                        ), at));
+                        ), where_));
                     }
                 }
             }
         }
     }
 
-    /// D520 §2 item 5 and §3 item 5: a value computable statically, without
-    /// effects: literals, a module-level constant, arithmetic and calls of
-    /// `const fn` over such values, a record whose explicit values and taken
-    /// defaults are such.
-    fn static_value(&self, e: &Expr, depth: u8, module: &Module) -> Result<(), String> {
-        use ExprKind::*;
-        if depth > 32 {
-            return Err("is nested too deeply to judge".to_string());
+    /// D520 §2 item 5 and §3 item 5: why `value`, of the type `declared`,
+    /// has no static value, and where. A record literal is its fields, each
+    /// judged as a value of its own field; the defaults it omits are judged
+    /// the same way, and one met twice along the chain has no value. Every
+    /// other expression is computed by the evaluator of `const fn` (D199).
+    fn static_fault(
+        &self,
+        value: &Expr,
+        declared: &TypeRef,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        module: &Module,
+        active: &mut Vec<(String, String)>,
+    ) -> Option<(String, Span)> {
+        let _file = self.enter_file(value.span.file_id);
+        let lit = self.empty_brace_record_view(value).unwrap_or_else(|| value.clone());
+        let ExprKind::RecordLit { type_name, fields, .. } = &lit.kind else {
+            let mut evaluator = self.static_evaluator(module);
+            return match evaluator.eval(value) {
+                Ok(_) => None,
+                Err(d) => Some((format!("is not a constant expression: {}", self.plain_reason(&d)), d.span)),
+            };
+        };
+        let schema = match type_name {
+            Some(path) => self.named_lit_schema(path, lit.span).map(|(s, _)| s),
+            None => match declared.strip_modifiers() {
+                TypeRef::Named { path, generics, span, .. } => path
+                    .last()
+                    .and_then(|last| self.record_schema_of_type(last, generics, *span, 0)),
+                _ => None,
+            },
+        };
+        let Some(schema) = schema else {
+            return Some(("is not a constant expression".to_string(), lit.span));
+        };
+        if fields.iter().any(|f| f.is_spread) {
+            return Some(("spreads a value, which is not a constant expression".to_string(), lit.span));
         }
-        let rec = |x: &Expr| self.static_value(x, depth + 1, module);
-        match &e.kind {
-            IntLit(_) | FloatLit(_) | StrLit(_) | HexBlobLit(_) | BoolLit(_) | UnitLit | CharLit(_)
-            | NullPtrLit => Ok(()),
-            Unary { operand, .. } => rec(operand),
-            TupleLit(items) => items.iter().try_for_each(rec),
-            Binary { left, right, .. } => rec(left).and_then(|_| rec(right)),
-            RecordLit { type_name: Some(path), fields, .. } => {
-                fields.iter().filter_map(|f| f.value.as_ref()).try_for_each(rec)?;
-                let td = path.last().and_then(|last| self.types_get_here(last));
-                if let Some(TypeDeclKind::Record(decl_fields)) = td.map(|t| &t.kind) {
-                    for f in decl_fields {
-                        let explicit = fields.iter().any(|g| g.name == f.name);
-                        if !explicit {
-                            if let Some(d) = &f.default {
-                                rec(d)?;
-                            }
-                        }
-                    }
-                }
-                Ok(())
+        for field in fields {
+            let (decl, inner) = schema.fields.iter().find(|d| d.name == field.name).zip(field.value.as_ref())?;
+            let inner_declared = subst_typeref(&decl.ty, &schema.subst);
+            if let Some(fault) = self.static_fault(inner, &inner_declared, gs, scope, module, active) {
+                return Some(fault);
             }
-            Call { func, args, .. } if matches!(&func.kind, Ident(_)) => {
-                let ExprKind::Ident(callee) = &func.kind else { unreachable!() };
-                let mut statics = true;
-                for a in args {
-                    statics &= rec(a.expr()).is_ok();
-                }
-                let decls: Vec<&&FnDecl> = self.sig.fn_decls.get(callee).into_iter().flatten().collect();
-                let [f] = decls.as_slice() else {
-                    return Err(format!("calls `{callee}`, which is not a `const fn`"));
-                };
-                if !f.return_is_const {
-                    let effect = f.effects.first().map(|e| format!(" and has effect `{}`", typeref_display(e))).unwrap_or_default();
-                    return Err(format!("calls `{callee}`, which is not a `const fn`{effect}"));
-                }
-                statics.then_some(()).ok_or_else(|| format!("passes a non-constant argument to `{callee}`"))
-            }
-            Ident(name) => {
-                let found = module.items.iter().find_map(|item| match item {
-                    Item::Const(c) if c.name == *name => Some(&c.value),
-                    _ => None,
-                });
-                match found {
-                    Some(v) => rec(v),
-                    None => Err(format!("reads `{name}`, which is not a module-level constant")),
-                }
-            }
-            _ => Err("is not a constant expression".to_string()),
         }
+        for decl in super::record_lit_schema::omitted_defaults(schema.fields, fields).into_iter().flatten() {
+            let key = (schema.display.clone(), decl.name.clone());
+            let Some(inner) = &decl.default else { continue };
+            if active.contains(&key) {
+                return Some(("expands the defaults it takes in a cycle".to_string(), inner.span));
+            }
+            active.push(key);
+            let fault = self.static_fault(inner, &decl.ty, gs, scope, module, active);
+            active.pop();
+            if fault.is_some() {
+                return fault;
+            }
+        }
+        None
+    }
+
+    /// The evaluator's reason without its code, in the words of D520: a
+    /// function that is not a `const fn` is named with its first effect.
+    fn plain_reason(&self, d: &Diagnostic) -> String {
+        let inner = d.message.rsplit_once("] ").map_or(d.message.as_str(), |(_, r)| r);
+        const NOT_FOUND: (&str, &str) = ("const fn `", "` not found (D199).");
+        if let Some(name) = inner.strip_prefix(NOT_FOUND.0).and_then(|r| r.strip_suffix(NOT_FOUND.1)) {
+            let effect = self
+                .sig
+                .fn_decls
+                .get(name)
+                .and_then(|fs| fs.first())
+                .and_then(|f| f.effects.first())
+                .map(|e| format!(" and has effect `{}`", typeref_display(e)))
+                .unwrap_or_default();
+            return format!("calls `{name}`, which is not a `const fn`{effect}");
+        }
+        inner.trim_end_matches('.').to_string()
+    }
+
+    /// D520. The evaluator of `const fn` (D199) for the values of the
+    /// applications of this module: its fully-const functions — from every
+    /// module in view, a default resolves in the one that declared it — and
+    /// its module-level constants, each computed from the ones before it.
+    fn static_evaluator(&self, module: &Module) -> crate::const_fn_eval::StaticEvaluator {
+        let mut fns: Vec<crate::ast::FnDecl> = Vec::new();
+        for decls in self.sig.fn_decls.values() {
+            for f in decls {
+                let all_const = !f.params.is_empty() && f.params.iter().all(|p| p.is_const);
+                if (all_const || f.params.is_empty()) && f.return_is_const && !fns.iter().any(|g| g.span == f.span) {
+                    fns.push((**f).clone());
+                }
+            }
+        }
+        let mut ev = crate::const_fn_eval::StaticEvaluator::new(fns);
+        let items = module.items.iter().chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()));
+        for item in items {
+            if let crate::ast::Item::Const(c) = item {
+                let _ = ev.add_const(&c.name, &c.value);
+            }
+        }
+        ev
     }
 }

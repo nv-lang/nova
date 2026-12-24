@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MISSING_FIELD_IN_LITERAL
+module neg.d520_default_record_missing
+
+// D520 section 3 item 5: a record of a default an application takes is
+// constructed completely, with the empty braces too.
+#attr(field)
+export type Card {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    style Style = Style { tone: "red" }
+}
+
+#attr(field)
+export type Sign {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    style Style = Style {}
+}
+
+export type Style {
+    tone str
+    size int
+}
+
+export type Task {
+    #card
+    title str
+    #sign
+    note str
+}
+
+fn main() -> () {}

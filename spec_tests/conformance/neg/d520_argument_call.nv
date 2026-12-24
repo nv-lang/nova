@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_NOT_STATIC
+module neg.d520_argument_call
+
+// D520 section 2 item 5: an argument is computed by the rules of `const fn`
+// (D199): its calls are typed and complete, and it has a value.
+fn twice(const n int) -> const int => n * 2
+
+#attr(field)
+export type Card {
+    n int
+}
+
+export type Task {
+    // nova:expect E7301
+    #card(n = twice("x"))
+    title str
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    #card(n = twice())
+    note str
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    #card(n = 1 / 0)
+    body str
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    #card(n = twice(1 / 0))
+    foot str
+}
+
+fn main() -> () {}

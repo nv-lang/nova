@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d520_argument_record
+
+// D520 section 2 item 5: an argument is an explicit value of its parameter
+// and takes the checks of one. A record literal in it keeps no wrong field
+// type: on its own, in a nested record, under a call. A value that failed a
+// check is not also reported as not constant.
+fn wrap(x Style) -> int { x.size }
+#attr(field)
+export type Card {
+    style Style
+}
+
+#attr(field)
+export type Frame {
+    card Card
+}
+
+#attr(field)
+export type Arg {
+    n int
+}
+
+export type Style {
+    tone str
+    size int
+}
+
+export type Task {
+    // nova:expect E7301
+    #card(style = Style { tone: 4, size: 2 })
+    title str
+    // nova:expect E7301
+    #frame(card = Card { style: Style { tone: "red", size: "x" } })
+    note str
+    // nova:expect E7301
+    #arg(n = wrap(Style { tone: 4, size: 2 }))
+    body str
+}
+
+fn main() -> () {}

@@ -64,7 +64,7 @@ pub(super) fn missing_field_message(type_display: &str, missing: &[&str]) -> Str
 impl<'a> TypeCheckCtx<'a> {
     /// The schema of a declared type, as a record-literal target: a plain
     /// record (through aliases), never a `#from_fields` map type.
-    fn record_schema_of_type(
+    pub(super) fn record_schema_of_type(
         &self,
         name: &str,
         args: &[TypeRef],
@@ -125,7 +125,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// `T { .. }`, `Sum.V { .. }`, `V { .. }`, `Self { .. }`. The second value
     /// says whether this door owns completeness: the plain named record has
     /// its own site (#1142, `walk_expr`), everything else is new here.
-    fn named_lit_schema(&self, path: &[String], at: Span) -> Option<(LitSchema<'a>, bool)> {
+    pub(super) fn named_lit_schema(&self, path: &[String], at: Span) -> Option<(LitSchema<'a>, bool)> {
         let last = path.last()?;
         if last == "Self" {
             let recv = self.current_recv_type.borrow().clone()?;
@@ -455,7 +455,7 @@ pub(super) fn check_record_default_order(module: &Module, errors: &mut Vec<Diagn
 /// D521. The declared defaults a literal omits, in declaration order. `None`
 /// when the literal has a spread (the donor supplies every field) or omits no
 /// defaulted field.
-pub(super) fn omitted_defaults<'f>(
+pub(in crate::types) fn omitted_defaults<'f>(
     decl_fields: &'f [RecordField],
     fields: &[RecordLitField],
 ) -> Option<Vec<&'f RecordField>> {
@@ -677,7 +677,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// (`walk_expr`: completeness, access) and the typing with the field's
     /// type expected. Every record literal in it is judged where it stands.
     /// A fault both walks name is reported once.
-    fn check_default_value(
+    pub(super) fn check_default_value(
         &self,
         value: &Expr,
         declared: &TypeRef,
