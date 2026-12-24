@@ -53,6 +53,11 @@ tell)
     fi
     printf 'wave\t1\nnext\tReadyForIntegrator\n' > "$root/run/decision"
     case $scenario in
+        collection)
+            mkdir "$root/run/plan"
+            echo "D27. Сохранить размер массива" > "$root/run/plan/1.title"
+            printf 'attempt\t1\ncleanup\t0\nСбор результатов приостановлен.\nresult_code\t2\nslot\t1\nstatus\t4\ntotal\t4\nwave\t1\nnext\tTransportFailure\n' > "$root/run/decision"
+            exit ;;
         empty) printf "next\tNoDelta\n" > "$root/run/decision"; exit ;;
         failed) printf 'next\tBatchExhausted\n' > "$root/run/decision" ;;
         unrelated) sed -i 's|/fixture|/another|g' "$root/run/wave-1/candidate.patch" ;;
@@ -76,7 +81,7 @@ echo 'Test launcher receipt' > message
 echo seed > fixture
 git add -- fixture
 git -C "$PWD" commit -qs -F message --only -- fixture
-for scenario in continue moved lost missing partial stale failed empty unrelated once; do
+for scenario in continue moved lost missing partial stale failed empty collection unrelated once; do
     export scenario PILOT_MODE=continuous
     if [[ $scenario == once ]]; then PILOT_MODE=once; fi
     : > requests
@@ -95,6 +100,9 @@ for scenario in continue moved lost missing partial stale failed empty unrelated
     echo "PASS $scenario"
 done
 
+grep -Fq 'Задача 1 из 4 — D27. Сохранить размер массива' collection.log
+test "$(grep -c 'Сбор результатов приостановлен' collection.log)" = 1
+if grep -Eq 'TransportFailure|^(attempt|cleanup|slot|result_code|status|total|wave|next)[[:space:]]' collection.log; then exit 1; fi
 if grep -q $'\t' missing.log; then exit 1; fi
 grep -Fxq "[06:01:02] Проверка оператора" missing.log
 grep -Fxq "[07:08:09] [Волна 1, задача 2, попытка 3] Проверяю пример" missing.log

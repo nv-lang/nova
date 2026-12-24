@@ -63,22 +63,41 @@ mode=${PILOT_MODE:-continuous}
 [[ $mode == once || $mode == continuous ]] || exit 2
 trap 'echo "Pilot остановлен. Уже выданная работа продолжится в чате."; exit 0' INT TERM
 declare -A seen=()
+# Display a complete decision once. The raw protocol remains in run/decision.
+show_decision() {
+    local file=$1
+    TZ=Europe/Moscow awk -F "\t" -v t="$(stat -c %Y "$file")" -v plan="$root/run/plan" '
+        NF==2 { field[$1]=$2; next }
+        NF==1 && length { message=$0 }
+        END {
+            stamp=strftime("[%H:%M:%S]",t)
+            slot=field["slot"]
+            if (slot ~ /^[1-9][0-9]*$/ && field["total"] ~ /^[1-9][0-9]*$/) {
+                titlefile=plan "/" slot ".title"
+                if ((getline title < titlefile)>0)
+                    print stamp, "Задача", slot, "из", field["total"], "—", title
+                close(titlefile)
+            }
+            if (message!="") print stamp, message
+        }' "$file"
+}
 flush() {
     for f in "$root/operator.log" "$root/run/progress" "$root/run/decision"; do
         [[ -f $f ]] || continue
+        key="$f/$(stat -c %i "$f")"
         n=$(wc -l < "$f")
-        old=${seen[$f]:-0}
+        old=${seen[$key]:-0}
         if ((n > old)); then
             if [[ $f == "$root/run/decision" ]]; then
-                sed -n "$((old+1)),${n}p" "$f" | awk -F "\t" 'NF==1' |
-                    TZ=Europe/Moscow awk -v t="$(stat -c %Y "$f")" '{print strftime("[%H:%M:%S]",t), $0}'
+                grep -q $'^next\t[A-Za-z]\+$' "$f" || continue
+                show_decision "$f"
             elif [[ $f == "$root/run/progress" ]]; then
                 sed -n "$((old+1)),${n}p" "$f" | sed -E \
                     's@^(\[[0-9:]{8}\] )?\[([0-9]+)/0 · 0\]@\1[Волна \2, вся партия]@;s@^(\[[0-9:]{8}\] )?\[([0-9]+)/([0-9]+) · ([0-9]+)\]@\1[Волна \2, задача \3, попытка \4]@'
             else
                 sed -n "$((old+1)),${n}p" "$f"
             fi
-            seen[$f]=$n
+            seen[$key]=$n
         fi
     done
 }

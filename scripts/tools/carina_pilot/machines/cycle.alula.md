@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 7
+- revision: 8
 - alula_version: 0.35
 - language: en
 
@@ -69,7 +69,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 |---|---|---|
 | status == 12 | notice = "Исполнитель вернул отчёт без изменений." | NoDelta |
 | status == 11 | status = perform("confirm", slot, attempt, wave) | Confirmed |
-| status != 0 | notice = "Не удалось получить результат автора." | TransportFailure |
+| status != 0 | notice = "Сбор результатов приостановлен. Pilot не смог подтвердить ответ автора. Перед ревью нужно сверить отчёт и изменения в рабочей копии. Партия пока не принята." | TransportFailure |
 | else | status = perform("review", slot, attempt, wave) | Reviewed |
 
 ### Confirmed — fork
