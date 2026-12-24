@@ -210,6 +210,12 @@ put the payload in a separate field. The two names must differ. A content
 key requires a tag. Neither key can accompany `untagged`, whose automatic
 derivation is gated.
 
+[D524](decisions/03-syntax.md#current-d524) writes a named argument as
+`name: value`: `#serde(tag: "kind")`, `content: "data"`, `rename: "id"`.
+The spelling with `=` shown above is the former one and will be refused with
+`E_ATTR_ARGUMENT_EQUALS` once the Oracle implements D524; the flags
+(`untagged`, `default`) do not change.
+
 For records, `rename_all` sets the naming convention (D435). A field's
 `rename = "id"` overrides it. On input, try the resulting name first,
 then each `alias` in declaration order. The first present key wins.

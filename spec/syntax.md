@@ -1581,6 +1581,18 @@ The `!` operator cannot be overloaded.
 Do not use them for other purposes.
 
 [D519](decisions/03-syntax.md#current-d519) defines membership.
+[D524](decisions/03-syntax.md#current-d524) revises how a named argument of
+an attribute is written: `name: value`, as in a named argument of a call —
+`#ui(order: 1)`, `#stable(since: "1.0")`, `#serde(rename: "x")`. The rule is
+one for a declared attribute and for a compiler directive with named
+arguments (the documentation attributes of [D105](decisions/09-tooling.md#current-d105) among them). Flags stay (`#ui(hidden)`), positional arguments stay
+(`#since("1.0")`), and `=` keeps its meaning outside an attribute's
+parentheses (a field default `x int = 1`, an assignment). The former spelling
+`name = value` is refused with `E_ATTR_ARGUMENT_EQUALS`. `#cfg(...)` is a
+predicate and is not touched. The examples of D520 below are written in the
+former spelling; read `label: …` for `label = …` until the Oracle implements
+D524.
+
 [D520](decisions/03-syntax.md#current-d520) lets a library declare an
 attribute. An attribute is an ordinary record marked with `#attr` and its
 targets, `field` or `fn`:

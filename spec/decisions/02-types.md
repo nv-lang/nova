@@ -18204,11 +18204,15 @@ Q14 depth-guard (both sides, default 128); Q15 exact-integer-check (no silent-lo
 
 ## D382 — declaration attributes `#serde(...)` (Plan 180 Ф.6) {#d382}
 <a name="current-d382"></a>
-<!-- feature: syntax; revised-by: D520; revises: - -->
+<!-- feature: syntax; revised-by: D520 D524; revises: - -->
 
 > **Дополнено [D520](03-syntax.md#current-d520)** (2026-12-24): `#serde`
 > перестаёт быть единственным признаваемым пространством имён — библиотека
 > объявляет атрибуты как обычные записи.
+>
+> **Дополнено [D524](03-syntax.md#current-d524)** (2026-12-24): ключ со
+> значением пишется `tag: "t"`, не `tag="t"`; запись с `=` отвергается
+> `E_ATTR_ARGUMENT_EQUALS`. Флаги (`untagged`, `default`) не меняются.
 
 **Grammar.** A declaration attribute is `#name(arg (`,` arg)*)`, `arg := ident
 [ `=` StrLit ]` — i.e. bare flags (`#serde(untagged)`), string-valued keys
