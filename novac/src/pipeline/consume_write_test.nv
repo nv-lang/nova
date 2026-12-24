@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: fixed_array_test.nv -- small programs through the one door
+//   `compile_to_c`; NOT taken: golden C.
+// Role: acceptance tests of the WRITE RIGHTS of an owner (D184 `consume`
+//   binding, D35 `consume @` receiver, a `consume` parameter) and of the
+//   refusal of the same writes through `ro` (D175 «binding dominates», D176):
+//   a field of the owner's own type, an element of its field, parentheses, a
+//   method, and a parameter in its three modes. A negative pins the code
+//   (`E_READONLY_FIELD` for a reached place, `E_LOCAL_NOT_MUT` for the binding
+//   itself) and the ABSENCE of C; a positive is clean and emits C. No
+//   linear-type obligation is invented here: the programs end their owners the
+//   ordinary way (`consume @`).
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file.
+// novac/src/pipeline/consume_write_test.nv -- an owner writes, `ro` does not.
+
+module novac.pipeline
+
+/// An owner type and the ordinary end of its ownership.
+const COUNTER = "type Counter consume { n int }\nfn Counter consume @finish() -> () { consume @ }\n"
+/// An owner type with a vector field: the index form of a store.
+const BAG = "type Bag consume { xs []int }\nfn Bag consume @finish() -> () { consume @ }\n"
+/// The same two fields in a plain record: the `ro` pair of a store.
+const ROW = "type Row { n int }\n"
+const ROWS = "type Rows { xs []int }\n"
+
+/// The program is refused BY the given code and leaves NO C.
+fn assert_refused_code(src str, code str) {
+    ro (d, c) = compile_to_c(src, overload_std())
+    assert(d.len() > 0, "accepted: ${src}")
+    assert(!messages(d).contains("ICE"), messages(d))
+    assert(messages(d).contains(code), messages(d))
+    assert(c == "", "a refused program emitted C")
+}
+
+/// A reached place (`x.f`, `x[i]`) behind a `ro` root: the oracle's stable code.
+fn assert_readonly(src str) {
+    assert_refused_code(src, "E_READONLY_FIELD")
+}
+
+/// A binding itself reassigned: a `ro` or `consume` binding is not `mut`.
+fn assert_not_mut(src str) {
+    assert_refused_code(src, "E_LOCAL_NOT_MUT")
+}
+
+/// The program is clean and emits C.
+fn assert_compiles(src str) {
+    ro (d, c) = compile_to_c(src, overload_std())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("main"), "no C for an accepted program")
+}
+
+test "D184: an owner writes a field of its own type; `ro` does not" {
+    assert_compiles("${COUNTER}fn main() {\n consume c Counter = Counter { n: 0 }\n c.n = 9\n c.n += 1\n println(c.n)\n c.finish()\n}")
+    // PAIR: the same stores under a `ro` binding.
+    assert_readonly("${ROW}fn main() {\n ro r = Row { n: 0 }\n r.n = 9\n}")
+    assert_readonly("${ROW}fn main() {\n ro r = Row { n: 0 }\n r.n += 9\n}")
+    // Parentheses around the root change nothing, in either direction.
+    assert_compiles("${COUNTER}fn main() {\n consume c Counter = Counter { n: 0 }\n (c).n = 9\n println(c.n)\n c.finish()\n}")
+    assert_readonly("${ROW}fn main() {\n ro r = Row { n: 0 }\n (r).n = 9\n}")
+    // The binding ITSELF: a field store is not a reassignment; the owner is not `mut`.
+    assert_not_mut("${COUNTER}fn main() {\n consume c Counter = Counter { n: 0 }\n c = Counter { n: 9 }\n}")
+    assert_not_mut("${ROW}fn main() {\n ro r = Row { n: 0 }\n r = Row { n: 9 }\n}")
+}
+
+test "D184: an owner writes an element of its own field; `ro` does not" {
+    assert_compiles("${BAG}fn main() {\n consume b Bag = Bag { xs: [1, 2] }\n b.xs[0] = 9\n (b).xs[1] = 8\n println(b.xs[0])\n b.finish()\n}")
+    // PAIR: the same field under a `ro` binding.
+    assert_readonly("${ROWS}fn main() {\n ro r = Rows { xs: [1, 2] }\n r.xs[0] = 9\n}")
+    assert_readonly("${ROWS}fn main() {\n ro r = Rows { xs: [1, 2] }\n (r).xs[0] = 9\n}")
+}
+
+test "D35: a `consume @` method writes `@field`; `@` without `consume` does not" {
+    assert_compiles("type Counter consume { n int }\nfn Counter consume @bump() -> () {\n @n = @n + 1\n consume @\n}\nfn main() {\n consume c Counter = Counter { n: 1 }\n c.bump()\n}")
+    assert_compiles("type Counter consume { n int }\nfn Counter consume @clear() -> () {\n (@).n = 0\n consume @\n}\nfn main() {\n consume c Counter = Counter { n: 1 }\n c.clear()\n}")
+    // The binding ITSELF: `@ = other` re-binds the closed owner. Parentheses
+    // change nothing -- the target is the bare `@`, not a reached place.
+    assert_not_mut("type Counter consume { n int }\nfn Counter consume @rebind() -> () {\n @ = Counter { n: 9 }\n consume @\n}\nfn main() {\n consume c Counter = Counter { n: 1 }\n c.rebind()\n}")
+    assert_not_mut("type Counter consume { n int }\nfn Counter consume @rebind() -> () {\n (@) = Counter { n: 9 }\n consume @\n}\nfn main() {\n consume c Counter = Counter { n: 1 }\n c.rebind()\n}")
+    assert_compiles("type Bag consume { xs []int }\nfn Bag consume @put() -> () {\n @xs[0] = 9\n consume @\n}\nfn main() {\n consume b Bag = Bag { xs: [1, 2] }\n b.put()\n}")
+    // PAIR: the same stores with `@` alone.
+    assert_readonly("${ROW}fn Row @bump() -> () {\n @n = 9\n}\nfn main() {\n ro r = Row { n: 1 }\n r.bump()\n}")
+    assert_readonly("${ROW}fn Row @bump() -> () {\n (@).n = 9\n}\nfn main() {\n ro r = Row { n: 1 }\n r.bump()\n}")
+    assert_readonly("${ROWS}fn Rows @put() -> () {\n @xs[0] = 9\n}\nfn main() {\n ro r = Rows { xs: [1, 2] }\n r.put()\n}")
+}
+
+test "D176: a `consume` and a `mut` parameter write; a `ro` parameter does not" {
+    assert_compiles("${COUNTER}fn set(consume c Counter) -> () {\n c.n = 9\n c.finish()\n}\nfn main() {\n consume c Counter = Counter { n: 0 }\n set(c)\n}")
+    assert_compiles("${BAG}fn put(consume b Bag) -> () {\n b.xs[0] = 9\n b.finish()\n}\nfn main() {\n consume b Bag = Bag { xs: [1, 2] }\n put(b)\n}")
+    assert_compiles("${ROW}fn set(mut r Row) -> () {\n r.n = 9\n}\nfn main() {\n mut r = Row { n: 0 }\n set(r)\n println(r.n)\n}")
+    assert_compiles("${ROWS}fn put(mut r Rows) -> () {\n r.xs[0] = 9\n}\nfn main() {\n mut r = Rows { xs: [1, 2] }\n put(r)\n println(r.xs[0])\n}")
+    // PAIR: the same bodies under a `ro` parameter (written without `mut`, D176).
+    assert_readonly("${ROW}fn set(r Row) -> () {\n r.n = 9\n}\nfn main() {\n ro r = Row { n: 0 }\n set(r)\n}")
+    assert_readonly("${ROWS}fn put(r Rows) -> () {\n r.xs[0] = 9\n}\nfn main() {\n ro r = Rows { xs: [1, 2] }\n put(r)\n}")
+    assert_readonly("${ROW}fn set(ro r Row) -> () {\n r.n = 9\n}\nfn main() {\n ro r = Row { n: 0 }\n set(r)\n}")
+}
+
+test "D347: a re-binding in one scope decides the store by the NEW binding" {
+    // `mut r = r` unfreezes; `ro r = r` freezes.
+    assert_compiles("${ROW}fn main() {\n ro r = Row { n: 1 }\n mut r = r\n r.n = 9\n println(r.n)\n}")
+    assert_readonly("${ROW}fn main() {\n mut r = Row { n: 1 }\n r.n = 2\n ro r = r\n r.n = 9\n}")
+    // A re-bound owner: the `ro` re-binding no longer writes.
+    assert_readonly("${COUNTER}fn main() {\n consume c Counter = Counter { n: 1 }\n c.n = 2\n ro c = c\n c.n = 9\n c.finish()\n}")
+}
+
+test "D131: a consuming receiver is accessible only until consume @" {
+    ro head = "type Session consume { phase int }\nfn Session consume @close() -> int {\n"
+    ro tail = "\n}\nfn main() Io -> () {\n consume s = Session { phase: 7 }\n println(s.close())\n}"
+    assert_compiles("${head} @phase = 8\n ro saved = @phase\n consume @\n saved${tail}")
+    assert_refused_code("${head} consume @\n @phase${tail}", "used after it was consumed")
+    assert_refused_code("${head} consume @\n @phase = 8\n 0${tail}", "used after it was consumed")
+}
