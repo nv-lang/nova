@@ -1,0 +1,16 @@
+{
+  "kind": "test", "machine": "CarinaWorkload", "name": "priority", "start_at": 1000,
+  "steps": [{
+    "do": "feed",
+    "event": {"kind": "start", "input": {
+      "queue": [{"$record":"Task","fields":{"key":"wait","ready":false,"compatible":true,"needs_binary":false}},
+                {"$record":"Task","fields":{"key":"overlap","ready":true,"compatible":false,"needs_binary":false}},
+                {"$record":"Task","fields":{"key":"dependent","ready":true,"compatible":true,"needs_binary":true}},
+                {"$record":"Task","fields":{"key":"first","ready":true,"compatible":true,"needs_binary":false}},
+                {"$record":"Task","fields":{"key":"second","ready":true,"compatible":true,"needs_binary":false}}],
+      "reviewed": true, "release": false, "repair": false,
+      "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": 258
+    }},
+    "expect": {"state":"Gather","outcome":"answer:Gather","data":{"result_code":3,"notice":"Добавить first. Совместимых задач 2. Прошло 446 с, предыдущая сборка 189 с, проверки 258 с."},"open":[],"sent":[]}
+  }]
+}

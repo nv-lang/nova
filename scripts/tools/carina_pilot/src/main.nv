@@ -180,7 +180,9 @@ fn main() Os Fs Io -> () {
     ro cycle = a.len() > 1 && a[1] == "--cycle"
     ro native = a.len() > 1 && a[1] == "--native"
     ro publish = a.len() > 1 && a[1] == "--publish"
-    ro series = publish || (a.len() > 1 && a[1] == "--supervise")
+    ro snapshot = a.len() > 1 && a[1] == "--snapshot"
+    if snapshot { validate(a.len() == 5, "expected MACHINE REGISTRY INPUT_JSON") }
+    ro series = snapshot || publish || (a.len() > 1 && a[1] == "--supervise")
     ro receipt = a.len() > 1 && a[1] == "--receipt"
     ro review = receipt || (a.len() > 1 && a[1] == "--review")
     ro storage = a.len() > 1 && a[1] == "--storage"
@@ -221,7 +223,7 @@ fn main() Os Fs Io -> () {
                 if tool.name == "first_word" { host.bind_pure(tool.name, first_word) }
                 if tool.name == "input_text" { host.bind_volatile(tool.name, input_text) }
                 if tool.name == "queue_snapshot" && series { host.bind_volatile(tool.name, read_rows) }
-                if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
+                if tool.name == "probe_status" && series && !snapshot && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
             if packages {
@@ -274,14 +276,15 @@ fn main() Os Fs Io -> () {
                     host.world_put("rows", List(observations(table(a[3]), table(a[4]), a[5])))
                     host.bind_volatile("observations", read_rows)
                 }
-                collect_samples(host, table(a[width - 1]))
-                if series { queue_input(host) }
+                if !snapshot { collect_samples(host, table(a[width - 1])) }
+                if series && !snapshot { queue_input(host) }
                 host.bind_volatile("measure", measure)
                 host.bind_acting("dispatch", dispatch)
             }
             for issue in host.check_bindings(registry) { validate(false, issue) }
             mut env = StepEnvironment.new()
-            ro start = Incoming.incoming(EventKind.Input, "start", None, "")
+            ro payload = if snapshot { source(a[4]) } else { "" }
+            ro start = Incoming.incoming(EventKind.Input, "start", None, payload)
             ro step = alula_step(machine, machine.initial(), start, env, host)
             if Int(code) = host.world_get("delivery") {
                 if code != 0 { println("Runner failed")

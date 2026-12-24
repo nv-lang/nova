@@ -1,7 +1,7 @@
 # Machine: CarinaBuild
 
 - machine: CarinaBuild
-- revision: 3
+- revision: 4
 - alula_version: 0.35
 - language: en
 
@@ -24,6 +24,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | name | type | initial | non_decreasing |
 |---|---|---|---|
 | decision | str | "" | — |
+| workload | str | "" | — |
 | candidate | str | "" | — |
 | reviewed | str | "" | — |
 | inputs | str | "" | — |
@@ -47,7 +48,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted")<br>complete = measure("complete")<br>failed_tree = input_text("failed_tree")<br>failed_inputs = input_text("failed_inputs")<br>outcome = input_text("outcome") | Admit |
+| workload = input_text("workload")<br>decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted")<br>complete = measure("complete")<br>failed_tree = input_text("failed_tree")<br>failed_inputs = input_text("failed_inputs")<br>outcome = input_text("outcome") | Admit |
 
 ### Admit — fork
 
@@ -56,6 +57,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | decision != "ReadyForIntegrator" \|\| candidate == "" \|\| candidate != reviewed | notice = "Сначала завершите общую проверку и личное ревью текущего дерева." | Hold |
 | inputs == "" \|\| !bit(verified) \|\| !bit(release) \|\| !bit(attempted) | notice = "Неполные данные для выбора сборки." | Hold |
 | complete != 1 | notice = "Проверьте комплектность исходников, подмодулей и архива до резервирования сборки." | Hold |
+| workload != "" && workload != "Prepare" | notice = "Накопление партии не завершено. Проверьте решение CarinaWorkload." | Hold |
 | verified == 1 && prior == "" | notice = "В подтверждении отсутствует состав сборки." | Hold |
 | attempted == 0 && (failed_tree != "" \|\| failed_inputs != "" \|\| outcome != "") | notice = "Противоречивые данные предыдущей попытки." | Hold |
 | attempted == 1 && outcome == "BuildFailed" && failed_tree != "" && failed_tree != candidate && failed_inputs != "" && failed_inputs != inputs | action = "Build"<br>notice = "Исправленное дерево проверено. Одна сборка в отдельном каталоге восстановления."<br>result_code = 0 | Build |

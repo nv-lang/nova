@@ -1,0 +1,12 @@
+{
+  "kind": "test", "machine": "CarinaWorkload", "name": "review", "start_at": 1000,
+  "steps": [{
+    "do": "feed",
+    "event": {"kind": "start", "input": {
+      "queue": [{"$record":"Task","fields":{"key":"P18","ready":true,"compatible":true,"needs_binary":false}}],
+      "reviewed": false, "release": true, "repair": false,
+      "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": 258
+    }},
+    "expect": {"state":"Hold","outcome":"answer:Hold","data":{"result_code":2},"open":[],"sent":[]}
+  }]
+}

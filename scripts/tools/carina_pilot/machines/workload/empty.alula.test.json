@@ -1,0 +1,12 @@
+{
+  "kind": "test", "machine": "CarinaWorkload", "name": "empty", "start_at": 1000,
+  "steps": [{
+    "do": "feed",
+    "event": {"kind": "start", "input": {
+      "queue": [],
+      "reviewed": true, "release": false, "repair": false,
+      "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": 258
+    }},
+    "expect": {"state":"Prepare","outcome":"answer:Prepare","data":{"result_code":0},"open":[],"sent":[]}
+  }]
+}
