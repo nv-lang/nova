@@ -32,6 +32,7 @@ tell)
     echo progress > "$root/operator.log"
     printf "[06:01:02] Проверка оператора\n" >> "$root/operator.log"
     printf "[07:08:09] [1/2 · 3] Проверяю пример\n[1/0 · 0] Проверяю партию\n" > "$root/run/progress"
+    printf '[08:15:05] [1/1 · 2] Возвращаю правку с замечаниями: P18 PostgreSQL\n[08:15:07] [1/1 · 2] author thr_a: P18 PostgreSQL\n[08:15:07] [1/1 · 2] Жду результат автора: P18 PostgreSQL\n[08:16:00] [1/1 · 2] Начинаю независимое ревью: P18 PostgreSQL\n[08:16:01] [1/1 · 2] reviewer thr_b: P18 PostgreSQL\n' >> "$root/run/progress"
     if [[ $(wc -l < requests) == 2 ]]; then touch "$root/stop"; exit; fi
     mkdir "$root/run/wave-1"
     git rev-parse HEAD > "$root/run/base"
@@ -104,6 +105,9 @@ grep -Fq 'Задача 1 из 4 — D27. Сохранить размер мас�
 test "$(grep -c 'Сбор результатов приостановлен' collection.log)" = 1
 if grep -Eq 'TransportFailure|^(attempt|cleanup|slot|result_code|status|total|wave|next)[[:space:]]' collection.log; then exit 1; fi
 if grep -q $'\t' missing.log; then exit 1; fi
+test "$(grep -c 'P18 PostgreSQL' missing.log)" = 2
+grep -Fq 'Возвращаю правку с замечаниями: P18 PostgreSQL' missing.log
+grep -Fq 'Начинаю независимое ревью: P18 PostgreSQL' missing.log
 grep -Fxq "[06:01:02] Проверка оператора" missing.log
 grep -Fxq "[07:08:09] [Волна 1, задача 2, попытка 3] Проверяю пример" missing.log
 grep -Fq "[Волна 1, вся партия] Проверяю партию" missing.log
