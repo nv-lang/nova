@@ -74,17 +74,26 @@ receive() {
 
 # Verify the author's clone and write its exact delta to $1. One implementation for
 # collect and confirm: same base, only permitted paths, no whitespace damage, not empty.
+check_path() {
+    if ! grep -Fxq -- "$1" "$plan/$slot.paths"; then
+        local display
+        printf -v display '%q' "$1"
+        progress "Файл вне задания — ${display:0:160}"
+        exit 13
+    fi
+}
+
 gather() {
     local work=$dir/work path
     [[ $(git -C "$work" rev-parse HEAD) == "$base" ]]
     git -C "$work" ls-files --others --exclude-standard -z > "$dir/new"
     while IFS= read -r -d '' path; do
-        grep -Fxq -- "$path" "$plan/$slot.paths"
+        check_path "$path"
         git -C "$work" add -N -- "$path"
     done < "$dir/new"
     git -C "$work" diff --no-renames --name-only -z HEAD > "$dir/changed"
     while IFS= read -r -d '' path; do
-        grep -Fxq -- "$path" "$plan/$slot.paths"
+        check_path "$path"
     done < "$dir/changed"
     git -C "$work" diff --check HEAD
     git -C "$work" diff --binary HEAD > "$1"

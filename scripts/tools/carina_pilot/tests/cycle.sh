@@ -269,6 +269,10 @@ run_case exhaust BatchExhausted 1
 for fault in quota wrongdir timeout stale forged scope same swap mismatch dirty; do
     run_case "$fault" TransportFailure 2
 done
+grep -Fq 'Файл вне задания — unexpected' ../scope/progress
+grep -Fq 'Проверка состава правок остановлена' ../scope/decision
+test -s ../scope/wave-1/task-1/try-1/work/unexpected
+test ! -e ../scope/wave-1/task-1/try-1/reviewer.id
 # A refused archive keeps the review code and the batch ready, but the clone stays.
 run_case archive-fail ReadyForIntegrator 0
 test "$(events archive-fail)" = "$cycle1"
