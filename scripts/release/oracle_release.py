@@ -102,6 +102,8 @@ LINUX_WORKFLOW = "oracle-release-linux.yml"
 WINDOWS_WORKFLOW = "windows-oracle-package.yml"
 GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-platforms.py"
 NOTES_GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-note-links.py"
+# The SHA a tracked note uses for a permalink written before its commit exists.
+ZERO_SHA = "0" * 40
 TAG_PREFIX = "oracle-v"
 SUMS = "SHA256SUMS"
 # How long `wait` lets the sibling run take: the packaging jobs are capped at
@@ -248,6 +250,14 @@ def notes_for(tag, source_sha, repo_root, repo):
     if re.search(r"<!--\s*DRAFT\b|\bTODO\b", content, re.IGNORECASE):
         raise Stopped("release notes still marked draft or TODO: %s" % relative)
     body = content.split(heading, 1)[1].strip()
+    # The notes are frozen in the source commit before its SHA exists, so the
+    # tracked text pins its permalinks with the zero SHA and says so in one
+    # comment. Pin them to the source commit and drop that comment only.
+    placeholder = re.compile(r"<!--\s*PLACEHOLDER LINKS:(?:(?!-->).)*-->", re.DOTALL)
+    found = placeholder.search(body)
+    if found and ZERO_SHA in found.group(0) and tag in found.group(0):
+        body = placeholder.sub("", body, count=1).strip()
+    body = body.replace(ZERO_SHA, source_sha)
     if "<!--" in body:
         raise Stopped("release notes body contains an unpublished comment: %s" % relative)
     if len(body) < 80 or not re.search(r"(?m)^## (?:Upgrading|Changed|Fixed|Added|Known issues|Artifacts)\s*$", body):
