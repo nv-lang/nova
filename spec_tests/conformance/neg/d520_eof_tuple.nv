@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2655: 11251, `parse_primary`: the elements of a tuple. The file is cut inside the list; the
+// compiler refuses on the line of the end of the input, it does not hang.
+// EXPECT_COMPILE_ERROR unexpected end of file in expression
+module neg.d520_eof_tuple
+
+fn main() -> () {
+    ro x = (1, 
+// nova:expect unexpected end of file in expression -- 2655: 11251, `parse_primary`: the elements of a tuple; the list ends with a refusal at the end of the input

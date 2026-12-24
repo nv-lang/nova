@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2655: 14100, `parse_stmt_or_expr`: the arguments of `apply`. The file is cut inside the list; the
+// compiler refuses on the line of the end of the input, it does not hang.
+// EXPECT_COMPILE_ERROR unexpected newline in expression
+module neg.d520_eof_apply
+
+lemma l(x int) => x
+
+#verify
+fn u(x int) -> int
+    ensures result == x
+{
+// nova:expect unexpected newline in expression -- 2655: 14100, `parse_stmt_or_expr`: the arguments of `apply`; the list ends with a refusal at the end of the input
+    apply l(
