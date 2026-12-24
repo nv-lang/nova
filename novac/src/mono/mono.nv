@@ -52,6 +52,8 @@ export type Instance value {
 /// element is an `Instance`; a flag on the row could not tell `id[int]` from
 /// `id[str]`, which is the whole point of E2-b2.
 export type Reach {
+    cells []int /// Handed module values in dependency order.
+    cell_checks []CheckOut /// Each initializer uses its original tree identity space.
     walked []bool /// rows whose file-channel calls have already been visited
     seen []bool /// indexed by fn row; true = a NON-generic callable reached from a root
     inst []Instance /// generic callables reached, one element per substitution
@@ -162,7 +164,8 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
         // point and is reached from the others: its walk goes on.
         None => {
             if !in_program {
-                return Reach { walked, seen, inst, subst, ptypes }
+                return Reach { walked, seen, inst, subst, ptypes,
+                       cells: []int.new(), cell_checks: []CheckOut.new() }
             } else {
                 // Rooted above, by what the other units call.
             }
@@ -216,7 +219,8 @@ fn reach_from(file Node, ctx Ctx, out CheckOut, in_program bool, wanted CNames) 
             // Not a module value: the fixpoint below judges it.
         }
     }
-    mut reach = Reach { walked, seen, inst, subst, ptypes }
+    mut reach = Reach { walked, seen, inst, subst, ptypes,
+                       cells: []int.new(), cell_checks: []CheckOut.new() }
     reach.close_local(decls_of_file, ctx, out)
     reach
 }

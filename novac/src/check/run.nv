@@ -31,7 +31,7 @@ import ../diag.{Diagnostic}
 import ../builtins.{IMPL_ATTR}
 import ../sem.{Ctx, CheckOut, branch_children, file_decls, file_exported_fns, attr_kids_name, FnRow, no_row}
 import ../sem.{raw_row, module_dotted, cfg_attr_state}
-import ../sem.{leaf_text}
+import ../sem.{leaf_text, const_init_at}
 import ../sem.{decl_fn_row}
 import ../names.{NameTable, NamespaceId}
 import ../resolve.{FnIndex, FieldIndex, PRELUDE_ASKER}
@@ -63,7 +63,8 @@ import ../types.{TyId, no_ty}
 /// subset already refused would turn a refusal into an ice. When #700 lands
 /// the walk becomes unconditional, because then its answer on bad input is a
 /// diagnostic and not a death.
-export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) -> ([]Diagnostic, CheckOut) {
+export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false,
+                init_row int = -1, caller_home str = "") -> ([]Diagnostic, CheckOut) {
     // One state per constant-table row (274.5 S6): module values are typed
     // in dependency order, and this is where the walk keeps its place.
     mut mv_state = []int.new()
@@ -72,7 +73,8 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
     }
     mut selected_fns = []FnRow.new()
     ro res = FnIndex.build_for(ctx, import_parts(file, false), import_parts(file, true),
-                               module_dotted(file), module_dotted(file), selected_fns,
+                               module_dotted(file), if init_row >= 0 { caller_home } else { module_dotted(file) },
+                               selected_fns,
                                target_os: ctx.target_os)
     mut c = Checker {
         src, ctx,
@@ -113,6 +115,21 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) ->
         ret_self: false,
     }
     c.chan.selected_fns = selected_fns
+    if init_row >= 0 {
+        ro cd = ctx.consts.rows[init_row]
+        ro init = cd.decl[const_init_at(cd.decl)]
+        c.mv_state = []int.new()
+        c.walk(init)
+        c.tell_gap_if_silent()
+        if c.out.len() > 0 { return (c.out, c.chan) }
+        c.scope.owner = init.id_of()
+        c.scope.lexical = init.id_of()
+        c.value_expect = c.written_const_type(cd.decl)
+        c.type_module_value(init)
+        if c.out.len() > 0 { return (c.out, c.chan) }
+        c.judge_value_in(init, c.value_expect, "module value")
+        return (c.out, c.chan)
+    }
     c.mark_inactive_function_attrs(file_decls(file))
     c.check_owner_headers(file_decls(file))
     if c.out.len() > 0 { return (c.out, c.chan) }

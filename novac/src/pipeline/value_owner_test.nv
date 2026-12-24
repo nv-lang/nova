@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: the INIT slot of a PROGRAM with module values of a module OTHER than
+//   the entry (274.11 E.10, 274.5 S6, D200): the OWNER's unit declares each
+//   cell once, computes each once in the checker's DEPENDENCY order (the
+//   senior value from the junior one, declared BEFORE it), and the consumer
+//   that calls an exported function of the owner declares and computes
+//   nothing; a cycle among the owner's values refuses the program honestly.
+// Used by: check-novac-module-tests (the pipeline directory is one unit with
+//   its test peers); nothing imports it.
+// Guarded by: the same guards as every test file.
+
+module novac.pipeline
+
+import ../diag.{Diagnostic}
+import ../sem.{InteropTable, EmbedTable}
+
+/// The C of a program of the OWNER's text and the consumer's text, the
+/// consumer holding `main`. `owner_first` picks the order of the units on
+/// input: the emission's answer must not depend on it.
+fn value_owner_program_c(owner_text str, consumer_text str, owner_first bool) -> ([]Diagnostic, str) {
+    ro owner_path = "prog/owner/owner.nv"
+    ro consumer_path = "prog/main.nv"
+    ro owner = unit_of([]str.of(owner_path), []str.of(owner_text))
+    ro consumer = unit_of([]str.of(consumer_path), []str.of(consumer_text))
+    mut units = []Unit.new()
+    mut entry = 0
+    if owner_first {
+        units.push(owner)
+        units.push(consumer)
+        entry = 1
+    } else {
+        units.push(consumer)
+        units.push(owner)
+    }
+    // The program's own declarations, the way `novac emit` hands them
+    // (c_name_order_test.nv): without them a unit never sees another module.
+    mut texts = []str.new()
+    texts.push(owner_text)
+    texts.push(consumer_text)
+    ro decls = parse_decls(texts)
+    mut interop = InteropTable.new()
+    mark_program(interop, decls)
+    compile_program_to_c(units, entry, decls, interop, EmbedTable.new())
+}
+
+/// The cell of module value `name` as the C spells it, read off its ONE
+/// assignment line (`    <cell> = <init>();`) -- "" when there is none. The
+/// cell's name is the emitter's business (emit_module_values.nv): this reads
+/// it, it does not spell it.
+fn value_cell(c str, name str) -> str {
+    for line in c.lines() {
+        ro at = line.find(" = novac_mvinit_") ?? (0 - 1)
+        if at < 0 { continue }
+        if !line.ends_with("${name}();") { continue }
+        ro from = line.find("novac_mv_") ?? (0 - 1)
+        return line[from..at]
+    }
+    ""
+}
+
+/// How many lines of `c` assign a module value's cell (`= novac_mvinit_...();`),
+/// all of them when `name` is "", only value `name`'s otherwise.
+fn value_assignments(c str, name str) -> int {
+    mut n = 0
+    for line in c.lines() {
+        if !line.contains(" = novac_mvinit_") || !line.ends_with("();") { continue }
+        if name != "" && !line.ends_with("${name}();") { continue }
+        n += 1
+    }
+    n
+}
+
+/// The position of the first line holding `has` and ending in `tail`, or -1.
+/// The offset is into `c`, so two answers compare as text order.
+fn line_at(c str, has str, tail str) -> int {
+    mut at = 0
+    for line in c.lines() {
+        if line.contains(has) && line.ends_with(tail) { return at }
+        at += line.byte_len() + 1
+    }
+    0 - 1
+}
+
+/// How many lines read the cell OUTSIDE its machinery -- not its `static`
+/// declaration, not its GC root, not its assignment in the INIT slot.
+fn cell_reads(c str, cell str) -> int {
+    mut n = 0
+    for line in c.lines() {
+        if !line.contains(cell) { continue }
+        if line.starts_with("static ") && line.ends_with(";") { continue }
+        if line.contains("nova_gc_add_root(") { continue }
+        if line.contains(" = novac_mvinit_") { continue }
+        n += 1
+    }
+    n
+}
+
+test "the owner's unit initializes its values once, in dependency order, for a consumer of its function (D200)" {
+    ro owner = "module prog.owner\n\
+export fn base() -> int => 3\n\
+export ro HIGH int = LOW + base()\n\
+export ro LOW int = base()\n\
+export fn top() -> int => HIGH\n"
+    ro consumer = "module prog.main\nimport ./owner.{top}\nfn main() { println(top()) }\n"
+    // `order` 0: the owner's unit listed first; 1: the consumer's.
+    for order in 0..2 {
+        ro owner_first = order == 0
+        ro (d, c) = value_owner_program_c(owner, consumer, owner_first)
+        assert(d.len() == 0, messages(d))
+        assert(c != "", "a consumer of an exported function lost its program")
+        ro low = value_cell(c, "LOW")
+        ro high = value_cell(c, "HIGH")
+        assert(low != "" && high != "", "the owner's two cells: ${low} / ${high}")
+        assert(low != high, "two values, two cells")
+        // Each value's initializer is a function of its own, its owner's.
+        assert(c.contains("novac_mvinit_LOW(void) {"), c)
+        assert(c.contains("novac_mvinit_HIGH(void) {"), c)
+        // ONE cell and ONE assignment per value in the whole program: the
+        // consumer neither declares nor computes what it does not own.
+        assert(value_assignments(c, "") == 2, "two values, ${value_assignments(c, "")} assignments")
+        assert(value_assignments(c, "LOW") == 1 && value_assignments(c, "HIGH") == 1, c)
+        assert(c.contains("static nova_int ${low};"), c)
+        assert(c.contains("static nova_int ${high};"), c)
+        // The senior value is computed FROM the junior one though it is
+        // declared first: dependency order, not declaration order.
+        ro at_low = line_at(c, " = novac_mvinit_", "LOW();")
+        ro at_high = line_at(c, " = novac_mvinit_", "HIGH();")
+        assert(at_low >= 0 && at_high > at_low, "LOW at ${at_low}, HIGH at ${at_high}")
+        // Both run from the shell's INIT function, which `main` runs first --
+        // before the consumer's code. (The bodies are printed above it in the
+        // file: "earlier" is the run's order, not the text's.)
+        ro at_init = line_at(c, "static void nova_consts_init(void) {", "{")
+        ro at_main = line_at(c, "int main(", "{")
+        assert(at_init >= 0 && at_init < at_low && at_main > at_high,
+               "INIT ${at_init}, LOW ${at_low}, HIGH ${at_high}, main ${at_main}")
+        // The exported function reads the senior value's cell: it is a VALUE,
+        // computed once, not a constant substituted at the read.
+        assert(cell_reads(c, high) >= 1, "no read of ${high}")
+    }
+}
+
+test "a cycle among the owner's values refuses the program; the consumer stays silent (E_MODULE_INIT_CYCLE)" {
+    ro owner = "module prog.owner\n\
+export fn base() -> int => 3\n\
+export ro HIGH int = LOW + base()\n\
+export ro LOW int = HIGH + base()\n\
+export fn top() -> int => HIGH\n"
+    ro consumer = "module prog.main\nimport ./owner.{top}\nfn main() { println(top()) }\n"
+    // `order` 0: the owner's unit listed first; 1: the consumer's.
+    for order in 0..2 {
+        ro owner_first = order == 0
+        ro (d, c) = value_owner_program_c(owner, consumer, owner_first)
+        // ONE language error, the owner's -- the consumer's call is no fault.
+        assert(d.len() == 1, messages(d))
+        assert(d[0].code == "E_NOVAC_LANG", d[0].code)
+        assert(d[0].message.contains("E_MODULE_INIT_CYCLE"), d[0].message)
+        assert(d[0].message.contains("form a cycle: HIGH -> LOW -> HIGH "), d[0].message)
+        assert(c == "", "a program with no initialization order reached C")
+    }
+}

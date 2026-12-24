@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: Go package initialization -- a package-level variable is one cell,
+// initialized exactly once before `main` and a GC root for the program's life;
+// NOT taken: Go's per-package init ordering (D200's dependency order owns it).
+// Role: acceptance tests of the class behind L113 (docs/plans/221.1-bug-sweep.md,
+// "Carina emits C that reads undeclared values of an imported module"):
+// a NON-generic function of a handed module, made by the unit from its handed
+// body, reads the owner's PRIVATE `ro NAME <type> = <pure call>` -- the cell, its
+// initializer function, its assignment before `main` and its `nova_gc_add_root`
+// appear exactly once each, and the body reads the cell as many times as the
+// source does. An owner nothing reaches pulls no initializer into the unit.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file; check-novac-file-size.py.
+// novac/src/pipeline/handed_value_test.nv -- module values read by made bodies.
+
+module novac.pipeline
+
+/// The texts of the std-LIKE module of these tests: `std_decls()` and the
+/// synthetic `std.seedm`, whose private `LIMIT` has a written type and a pure
+/// initializer and is read by an exported NON-generic function.
+fn hv_decls() -> []str {
+    mut texts = std_decls()
+    texts.push("module std.seedm\nfn hv_seed_limit() -> int => 7\nro LIMIT int = hv_seed_limit()\n\
+export fn limit_sum() -> int => LIMIT + LIMIT * 2\n")
+    texts
+}
+
+/// The C name of the `static nova_int novac_mv_...<tail>;` cell whose name
+/// ends in `tail`, or "" when there is none. The OWNER's prefix is not spelled
+/// here: a cell of a made body may be named by its module or by its value
+/// alone, and both are this cell.
+fn hv_cell_named(c str, tail str) -> str {
+    ro head = "static nova_int novac_mv_"
+    mut name = ""
+    for line in c.split("\n") {
+        if line.starts_with(head) && line.ends_with("${tail};") {
+            name = line["static nova_int ".byte_len()..line.byte_len() - 1]
+        } else {
+            // Another line: not a cell of this value.
+        }
+    }
+    name
+}
+
+/// How many module-value CELLS the C declares with a name ending in `tail`
+/// -- two spellings of one value (the owner's and the unit's) would be two.
+fn hv_cell_count(c str, tail str) -> int {
+    ro head = "static nova_int novac_mv_"
+    mut n = 0
+    for line in c.split("\n") {
+        if line.starts_with(head) && line.ends_with("${tail};") {
+            n += 1
+        } else {
+            // Another line: not a cell of this value.
+        }
+    }
+    n
+}
+
+/// The C function whose signature line holds `marker` (a line ending in `{`):
+/// from the line AFTER the signature to the first `}` that closes at column 0, "" when the C has
+/// no such line.
+fn hv_function(c str, marker str) -> str {
+    mut out = ""
+    mut inside = false
+    for line in c.split("\n") {
+        if inside {
+            if line == "}" {
+                inside = false
+            } else {
+                // A line of the body.
+            }
+            out = "${out}${line}\n"
+        } else if line.contains(marker) && line.ends_with(" {") {
+            inside = true
+        } else {
+            // Outside the function asked for.
+        }
+    }
+    out
+}
+
+/// How many C function DEFINITIONS have `name` in their signature line: a
+/// prototype of the same function ends in `;` and is not counted.
+fn hv_definitions(c str, name str) -> int {
+    mut n = 0
+    for line in c.split("\n") {
+        if line.contains(name) && line.ends_with(" {") {
+            n += 1
+        } else {
+            // Not a definition of a function so named.
+        }
+    }
+    n
+}
+
+test "a made body reads its owner's private module value: one cell, one assignment, one root (L113)" {
+    // The std-LIKE module: a private value with a WRITTEN type, computed by a
+    // call to a pure initializer the file never names, read twice by an
+    // exported NON-generic function. The shell carries nothing
+    // (`described_bare`), so the unit makes the function from its handed body
+    // -- and what the body reads has to be in this unit's C.
+    ro texts = hv_decls()
+    ro decls = parse_decls(texts)
+    ro prog = "import std.seedm.{limit_sum}\nfn main() {\n    println(limit_sum())\n}"
+    ro (d, c) = compile_to_c_with(prog, decls, described_bare(texts))
+    assert(d.len() == 0, messages(d))
+    // THE CELL: declared exactly once, whatever owner prefix it carries.
+    assert(hv_cell_count(c, "LIMIT") == 1, c)
+    ro cell = hv_cell_named(c, "LIMIT")
+    assert(cell != "", "no `static nova_int novac_mv_...LIMIT;` in the C\n${c}")
+    // THE ASSIGNMENT: one, in the INIT slot before `main`.
+    assert(count_of(c, "${cell} = ") == 1, c)
+    ro assign = "${cell} = "
+    ro at_assign = c.find(assign) ?? (0 - 1)
+    ro at_main = c.find("int main(") ?? (0 - 1)
+    assert(at_assign >= 0 && at_main > at_assign, "the cell is assigned at ${at_assign}, `main` at ${at_main}")
+    // THE ROOT: one, on this cell.
+    assert(count_of(c, "nova_gc_add_root(&${cell},") == 1, "roots of ${cell}\n${c}")
+    // THE INITIALIZER: a function of its own, defined once, and it is what
+    // the slot calls; the pure function is called from there. The pure
+    // function is sought WITHOUT its parenthesis: the C spells it under a
+    // mangled name (`...__(`), so it is counted as a name: once in its own
+    // DEFINITION. Its prototype, if the unit writes one for this function too,
+    // is not a definition and is not counted.
+    ro after = c[at_assign + assign.byte_len()..c.byte_len()]
+    ro at_call_end = after.find("();") ?? (0 - 1)
+    // The slice is cut at the message's own bound: a short `after` must fail
+    // the assertion, not the slice.
+    ro shown = after[0..(if after.byte_len() < 24 { after.byte_len() } else { 24 })]
+    assert(at_call_end >= 0, "the slot calls no `...();`: ${shown}")
+    assert(at_call_end > "novac_mvinit_".byte_len(), "the slot does not call an initializer: ${shown}")
+    ro init = after[0..at_call_end]
+    assert(init.starts_with("novac_mvinit_") && init.ends_with("LIMIT"), "the initializer is named `${init}`")
+    assert(count_of(c, "${init}(void) {") == 1, c)
+    ro init_body = hv_function(c, "${init}(void) {")
+    assert(count_of(init_body, "hv_seed_limit") == 1, c)
+    assert(hv_definitions(c, "hv_seed_limit") == 1, c)
+    assert(count_of(init_body, "${cell}") == 0, "the initializer of `${cell}` reads its own cell\n${init_body}")
+    // THE READS: in the made function, as many as the source wrote -- two.
+    ro body = hv_function(c, "limit_sum")
+    assert(body != "", "the made `limit_sum` is not in the C\n${c}")
+    assert(count_of(body, cell) == 2, "reads of ${cell} in `limit_sum`: ${count_of(body, cell)}\n${body}")
+    // And the function neither declares the cell nor assigns it.
+    assert(!body.contains("static ") && count_of(body, "${cell} = ") == 0, body)
+    // CONTROL: the file itself owns no `LIMIT` -- the import names the function
+    // only, so every `LIMIT` in the C came through the made body.
+    assert(count_of(prog, "LIMIT") == 0, prog)
+}
+
+test "an owner nothing reaches pulls no cell and no initializer into the unit (L113)" {
+    // CONTROL: the same handed module, a program that neither imports nor
+    // calls the function. Before the function is made there is no read of the
+    // value, so the unit declares no cell, computes nothing and roots nothing.
+    ro texts = hv_decls()
+    ro decls = parse_decls(texts)
+    ro (d, c) = compile_to_c_with("fn main() {\n    println(1)\n}", decls, described_bare(texts))
+    assert(d.len() == 0, messages(d))
+    assert(hv_cell_count(c, "LIMIT") == 0, "cells of an unreached owner\n${c}")
+    assert(count_of(c, "LIMIT") == 0, "the unreached value's name is in the C\n${c}")
+    assert(count_of(c, "hv_seed_limit") == 0, "the unreached initializer's function is in the C\n${c}")
+    assert(count_of(c, "limit_sum") == 0, "the uncalled function is made\n${c}")
+    // CONTROL OF THE CONTROL: the same declarations DO reach the value, its
+    // initializer and the pure function from the function that reads it --
+    // so the absences above are reachability, not a module the unit cannot
+    // read at all (and an initializer made but not calling its function
+    // would show there, not as a zero).
+    ro (d1, c1) = compile_to_c_with("import std.seedm.{limit_sum}\nfn main() {\n    println(limit_sum())\n}",
+                                    decls, described_bare(texts))
+    assert(d1.len() == 0, messages(d1))
+    assert(hv_cell_count(c1, "LIMIT") == 1, c1)
+    assert(hv_function(c1, "limit_sum") != "", c1)
+    assert(hv_definitions(c1, "hv_seed_limit") == 1 && hv_definitions(c1, "novac_mvinit_") == 1, c1)
+}

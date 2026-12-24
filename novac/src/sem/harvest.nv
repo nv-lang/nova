@@ -847,13 +847,14 @@ fn exported_ids(d Node) -> []NodeId {
 /// name, until a handed initializer is typed in a channel of its own.
 fn harvest_consts(decls []Node, mut defs DefTable, mut consts ConstTable) -> () {
     mut fold = const_fold(decls)
-    for d in decls {
+    for t in 0..decls.len() {
+        ro d = decls[t]
         ro home = module_dotted(d)
         ro exported = exported_ids(d)
         for c in file_decls(d) {
             if c.kind_of() != NodeKind.ConstDecl && c.kind_of() != NodeKind.LetDecl { continue }
             ro hidden = !is_among(exported, c.id_of())
-            harvest_module_value(c, home, defs, consts, hidden)
+            harvest_module_value(c, home, defs, consts, hidden, t)
             ro ck = const_decl_of(c)
             if !ck.is_some() { continue }
             ro kids = branch_children(ck ?? c)
@@ -879,13 +880,13 @@ fn harvest_consts(decls []Node, mut defs DefTable, mut consts ConstTable) -> () 
 /// declaration by text (`@written_const_type`, check). A value with no written
 /// type stays unregistered and its read is refused by name: typing a handed
 /// initializer needs a channel of its own (docs/dev/simplifications.md).
-fn harvest_module_value(c Node, home str, mut defs DefTable, mut consts ConstTable, hidden bool) -> () {
+fn harvest_module_value(c Node, home str, mut defs DefTable, mut consts ConstTable, hidden bool, t int) -> () {
     ro lk = let_decl_of(c)
     if !lk.is_some() { return }
     ro kids = branch_children(lk ?? c)
-    if const_type_at(kids) < 0 { return }
+    if const_type_at(kids) < 0 || const_init_at(kids) < 0 { return }
     if Some(cname) = const_full_name(kids) {
-        ro row = consts.add(cname, no_ty(), []Node.new(), true, kids)
+        ro row = consts.add(cname, no_ty(), []Node.new(), true, kids, origin: t, home: home)
         defs.add(cname, DefTarget.DefConst(row), home: home, private: hidden)
     } else {
         // No name: a parse-error shape, refused in its own file.

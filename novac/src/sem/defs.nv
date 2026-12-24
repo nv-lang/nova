@@ -62,6 +62,8 @@ export type DefTarget enum
 /// (D200, `spec/decisions/02-types.md:9319`), because substituting an
 /// allocating initializer would allocate at every read.
 export type ConstDef value {
+    origin int /// Index of the handed declaration tree, negative for local values.
+    home str /// Defining module for a handed cell.
     name str /// name as written in the declaration
     type_id TyId /// the constant's type: written, or read off the initializer
     init []Node /// the initializer expression, ONE element; the emitter prints THIS at a use
@@ -92,9 +94,10 @@ fn ConstTable.new() -> ConstTable => { rows: []ConstDef.new() }
 
 /// Register one constant (`once` false) or module value (`once` true) and
 /// answer its row.
-fn ConstTable mut @add(name str, type_id TyId, init []Node, once bool, decl []Node) -> ConstRow {
+fn ConstTable mut @add(name str, type_id TyId, init []Node, once bool, decl []Node,
+                       origin int = -1, home str = "") -> ConstRow {
     ro row = ConstRow(@rows.len())
-    @rows.push(ConstDef { name, type_id, init, once, decl })
+    @rows.push(ConstDef { name, type_id, init, once, decl, origin, home })
     row
 }
 

@@ -197,13 +197,11 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(), restores: []str.new(),
                           tag, program, skip, made: []str.new(), tid_base }
     e.emit_type_decls(insts)
-    // Module values (274.5 section 6): the cells before any function reads
-    // them, the initializers after every function they may call, and the
-    // lines that run them before `main` into the shell's INIT slot.
-    e.emit_module_value_cells()
     // A handler, spawn or closure context can capture an instantiated record.
     // Its layout must precede every context, including in a single-file unit.
     e.emit_instance_structs(insts)
+    // Computed cells can have applied types too. Declare them after layouts, before functions.
+    e.emit_module_value_cells()
     ro at_protos = e.body.byte_len()
     // Handler literals (E.9 step 3): their context types and operation
     // prototypes before the functions that build them, the operation

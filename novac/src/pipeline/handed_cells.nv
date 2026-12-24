@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: Go package initialization, depth-first dependencies.
+// Role: close the reachable bodies over computed values without a separate program unit.
+// Used by: pipeline.nv during instance discovery in instances_of.
+// Guarded by: nova test novac/src/pipeline/handed_value_test.nv.
+
+module novac.pipeline
+
+import ../source.{SourceText}
+import ../tree.{Node}
+import ../check.{check}
+import ../diag.{Diagnostic, Severity, ice}
+import ../mono.{Reach}
+import ../sem.{Ctx, CheckOut, raw_crow, const_init_at}
+
+/// Follow reads in the declaring tree. Ordinary program modules own their cells
+/// already. New calls join the same fixed point as the body that read the cell.
+fn grow_cells(chan CheckOut, ctx Ctx, decls []Node, caller str, mut reach Reach,
+              mut active []int, mut diags []Diagnostic) -> bool {
+    mut changed = false
+    for resolution in chan.res {
+        ro cr = match resolution {
+            Const(r) => r
+            Unresolved | Callee(_) | Subst(_) | Contract(_) => continue
+        }
+        ro row = raw_crow(cr)
+        ro cd = ctx.consts.rows[row]
+        if !cd.once || cd.origin < 0 || ctx.interop.has_module(cd.home) { continue }
+        if reach.cells.contains(row) { continue }
+        ro t = cd.origin
+        ro file = ctx.interop.decl_name(t)
+        if active.contains(row) {
+            diags.push(Diagnostic { code: "E_NOVAC_LANG", severity: Severity.ErrorSev, lo: 0, hi: 0, file,
+                                     message: "module initialization cycle at ${cd.name} (E_MODULE_INIT_CYCLE)" })
+            return changed
+        }
+        ro src = SourceText { text: ctx.interop.decl_text(t) ?? ice("pipeline: missing initializer source") }
+        ro (errors, out) = check(decls[t], src, ctx, init_row: row, caller_home: caller)
+        for d in errors {
+            diags.push(Diagnostic { code: d.code, severity: d.severity, lo: d.lo, hi: d.hi, file,
+                                     message: "in initializer of ${cd.name}: ${d.message}" })
+        }
+        if errors.len() > 0 { return changed }
+        active.push(row)
+        ro mark = diags.len()
+        changed = grow_cells(out, ctx, decls, caller, reach, active, diags) || changed
+        ro _ = active.pop()
+        if diags.len() > mark { return changed }
+        reach.cells.push(row)
+        reach.cell_checks.push(out)
+        changed = reach.grow(cd.decl[const_init_at(cd.decl)], ctx, out) || changed
+    }
+    changed
+}

@@ -800,6 +800,8 @@ fn instances_of(tree Node, src SourceText, ctx Ctx, mut reach Reach,
                     // obligation is reported and does not stop the walk.
                     if ityped {
                         changed = reach.grow(decl, ctx, ichan) || changed
+                        changed = grow_cells(ichan, ctx, decls, module_dotted(tree), reach,
+                                             []int.new(), diags) || changed
                     } else {
                         // SILENT-OK: the body was refused; its callees are not walked.
                     }
