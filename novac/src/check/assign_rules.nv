@@ -49,6 +49,14 @@ fn assign_target_root(e Node) -> Option[str] {
 /// `E_READONLY_FIELD`, the oracle's own naming for the same two cases (Plan
 /// 124.8 / D175 amend). A target with no bound root at all (a call's result,
 /// an owned temporary's own field) is not this door's question and passes.
+///
+/// A `consume` binding is NOT `ro` (D176 Plan 108.2: `consume` implies `mut`;
+/// the D35 amend 2026-10-02 shuts the receiver only WITHOUT `mut` and
+/// `consume`). The OWNER -- a local, a parameter, a `consume @` -- writes the
+/// fields and elements of what it owns; the `ro`-view and `ro`-pointer
+/// refusals ahead and the consume flow (D133) stand as they were. The binding
+/// itself (`tx = other`, `@ = other`) is not rebound: the consume flow walks
+/// no rebind target, so this door is the only refusal.
 fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
     if @report_if_write_through_ro_view(kids) { return true }
     if @through_ro_pointer(kids[0]) {
@@ -61,7 +69,20 @@ fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
         if !@scope.is_bound(name) { return false }
         match @scope.mode_of_name(name) {
             ModeMut => false
-            ModeRo | ModeConsume => {
+            ModeConsume => {
+                // The owner writes the owned object; only the binding itself
+                // (the bare name, the bare `@`) is not rebound.
+                mut target = kids[0]
+                while target.kind_of() == NodeKind.Paren { target = branch_children(target)[1] }
+                ro tk0 = target.kind_of()
+                if tk0 != NodeKind.Name && tk0 != NodeKind.SelfExpr { return false }
+                match kids[1] {
+                    Leaf(tk) => @refuse(tk, "cannot rebind `${name}` -- it is bound `consume`: an owned binding is closed, returned or transferred, not overwritten; consume it first, then bind a new `consume` (D133, E_LOCAL_NOT_MUT)")
+                    Branch { .. } => {}
+                }
+                true
+            }
+            ModeRo => {
                 ro msg = if kids[0].kind_of() == NodeKind.Name {
                     "cannot assign to `${name}` -- it is bound `ro`, and only a `mut` binding may be reassigned; declare it `mut ${name}` if it needs to change (D184, E_LOCAL_NOT_MUT)"
                 } else {
