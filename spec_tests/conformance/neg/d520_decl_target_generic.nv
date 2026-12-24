@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_TARGET
+// D520 section 1 item 4: no type parameters.
+module neg.d520_decl_target_generic
+
+// nova:expect E_ATTR_DECLARATION_TARGET -- §1: an attribute is declared for a record without type parameters
+#attr(field)
+type Wrap[T] {
+    v T
+}
+
+fn main() -> () {}

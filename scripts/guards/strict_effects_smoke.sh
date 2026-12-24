@@ -97,6 +97,14 @@ check_fail_with_code "$FIXTURES_DIR/neg_d432_cleanup_effect_hidden.nv" "E_UNDECL
 check_pass "$FIXTURES_DIR/neg_effect_row_instantiation.nv" "neg_effect_row_instantiation.nv (no flag)"
 check_fail_with_code "$FIXTURES_DIR/neg_effect_row_instantiation.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
+# D521: the effect of an omitted default belongs to the place of construction,
+# in every literal form (D62). Controls: a pure default, an explicit value, a
+# declared effect.
+for f in "$FIXTURES_DIR"/neg_d521_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+
 echo
 echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
 rm -f /tmp/strict_effects_smoke.out

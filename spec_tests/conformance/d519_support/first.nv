@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d519_support.first
+import spec_tests.conformance.d519_support.model.{Labels}
+export fn Labels @contains(s str) -> bool => @name == s

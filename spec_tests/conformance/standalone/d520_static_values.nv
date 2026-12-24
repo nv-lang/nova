@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT built
+// D520 section 2 item 5: a value computable statically, without effects: a
+// literal, arithmetic over such values, a module-level constant, and a call
+// of a `const fn` over them (D199).
+module standalone.d520_static_values
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+const Base int = 10
+
+fn twice(const n int) -> const int => n * 2
+
+type Task {
+    #ui(order = Base, label = "a")
+    title str
+    #ui(order = 1 + 2)
+    note str
+    #ui(order = twice(3) + 1, hidden = false)
+    body str
+}
+
+fn main() Io -> () {
+    println("built")
+}

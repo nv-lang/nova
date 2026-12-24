@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT built
+// D520 section 2 item 5 and section 3 item 5: a real application takes its
+// defaults and computes its arguments; each is a constant with no effect —
+// the empty braces of an all-defaulted record, a chain of defaults, a long
+// sum, a module-level constant and a `const fn` over them (D199).
+module standalone.d520_applied_static_example
+
+const Base int = 10
+
+fn twice(const n int) -> const int => n * 2
+
+#attr(field, repeatable)
+export type Card {
+    style Style = Style { tone: "red" }
+    n int = twice(Base)
+}
+
+export type Style {
+    tone str = "red"
+    size int = 2
+}
+
+#attr(field)
+export type Frame {
+    card Card = Card {}
+}
+
+export type Task {
+    title str
+    #card
+    #card(n = 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1)
+    #card(style = Style { tone: "blue" }, n = twice(Base) + 1)
+    #frame
+    note str
+}
+
+fn main() Io -> () {
+    println("built")
+}

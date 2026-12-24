@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_REPEATED
+// D520 section 3 item 2: a bare application marks presence once. Both
+// positions are named.
+module neg.d520_repeated
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    // nova:expect E_ATTR_REPEATED -- §3 item 2: two empty applications of a single attribute, with both positions
+    #ui
+    // nova:expect E_ATTR_REPEATED -- §3 item 2: the second of them
+    #ui
+    title str
+}
+
+fn main() -> () {}

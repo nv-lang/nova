@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d521_support.model
+
+export type Config {
+    v int
+    priv w int = 2
+    n int = 3
+}
+
+// D521 section 5 item 1: a default names the module of its declaration. The
+// private `load` is not exported; a consumer may have its own `load`.
+fn load() -> int {
+    3
+}
+
+export type Sourced {
+    v int
+    n int = load()
+}

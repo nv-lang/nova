@@ -233,9 +233,15 @@ parameter is `fn() -> T` can drop the call parentheses: `Column { Text("Hello") 
 is the call `Column() { Text("Hello") }`. Keep the opening brace on the line of
 the name. The block must start with a child call `Name(`, a nested call `Name {`,
 `for`, `if`, `match` or a `ro`, `mut`, `consume` binding. A block that starts
-otherwise, including an empty block, is not a call; write `Column() { child }`
-or `Column() {}`. A record reading always wins: `Column { x: 1 }`, `Column { x }`,
-`Column { x, y }` and `Column { ...c }` stay record literals. In the head of
+otherwise is not a call; write `Column() { child }`. Empty braces are decided
+when names are resolved ([D521](decisions/02-types.md#current-d521)): with a
+record type `Column` in view `Column {}` is a record literal, otherwise it is
+the call `Column() {}`. Explicit parentheses always name the function. In the
+head of `if` and in the scrutinee of `match` the empty braces are not a form:
+the result is `E_STMT_SEP_MISSING`. A lone `match 1 {}` is
+`E_MATCH_NON_EXHAUSTIVE`, the completeness of `match`. A record
+reading always wins: `Column { x: 1 }`, `Column { x }`, `Column { x, y }` and
+`Column { ...c }` stay record literals. In the head of
 `if` and `match`, keep the parentheses or enclose the call in its own, as in
 `if (Column { Text("a") }).ok { … }`. After the closing brace a method chain
 continues as after `Name() { … }`, on the same line or with the dot starting
@@ -304,6 +310,9 @@ A default can call a compile-time function with constant arguments.
 > **Nova Oracle limitation.** The compiler can accept `x: 1` for a required
 > parameter and allow `type BadOrder(a int = 7, b int)`. A default referring to a
 > later parameter may fail only when used.
+
+The same tail rule holds for record fields with a default
+([D521](decisions/02-types.md#current-d521)).
 
 [D43](decisions/03-syntax.md#current-d43) · [D484](decisions/03-syntax.md#current-d484) ·
 [D102](decisions/03-syntax.md#current-d102) · [D482](decisions/02-types.md#current-d482)
@@ -460,6 +469,7 @@ observable when expressions produce effects. [D484](decisions/03-syntax.md#curre
 clarifies the rule in D188.
 
 Operator operands follow the same left-to-right order (D46, D484 §6).
+For `key in collection` and `key !in collection`, evaluate the key first, then the collection, each once. Call `@contains` on the collection with that key (D519).
 For `&&`, `||` and `??`, the right operand is evaluated only when
 needed. Compound assignment evaluates the left side first.
 

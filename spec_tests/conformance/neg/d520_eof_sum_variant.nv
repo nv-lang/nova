@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2655: 6562, `parse_one_sum_variant`: the types of a tuple variant. The file is cut inside the list; the
+// compiler refuses on the line of the end of the input, it does not hang.
+// EXPECT_COMPILE_ERROR expected type, got newline
+module neg.d520_eof_sum_variant
+
+type View enum
+// nova:expect expected type, got newline -- 2655: 6562, `parse_one_sum_variant`: the types of a tuple variant; the list ends with a refusal at the end of the input
+    | Button(

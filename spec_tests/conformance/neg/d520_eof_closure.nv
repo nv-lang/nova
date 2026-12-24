@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 2655: 11578, `parse_closure_full`: the parameters of a closure. The file is cut inside the list; the
+// compiler refuses on the line of the end of the input, it does not hang.
+// EXPECT_COMPILE_ERROR expected identifier, got end of file
+module neg.d520_eof_closure
+
+fn main() -> () {
+    ro f = fn(
+// nova:expect expected identifier, got end of file -- 2655: 11578, `parse_closure_full`: the parameters of a closure; the list ends with a refusal at the end of the input

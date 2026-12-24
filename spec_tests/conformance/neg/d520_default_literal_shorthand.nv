@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_NOT_STATIC
+// §3 item 5, №2656: a nested default builds a record with a field written
+// short, whose name is no constant; the application that takes it is refused.
+module neg.d520_default_literal_shorthand
+
+export type Size {
+    w int = 1
+}
+
+export type Style {
+    tone str = ""
+    size Size = Size { w: 1 }
+}
+
+#attr(field)
+export type Card {
+    // nova:expect undefined identifier -- D521: the name of the short field resolves to nothing where the default is declared
+    style Style = Style { tone: "red", size: Size { w } }
+}
+
+type Task {
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- №2656: the default is judged where it is applied (§3 item 5); a field the record does not have is not static
+    #card
+    title str
+}
+
+fn main() -> () {}

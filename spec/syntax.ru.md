@@ -725,6 +725,10 @@ three yes
 строки, запятые запрещены и между ветвями, и после последней ветви.
 В списках аргументов, полей литерала записи и элементов допустима
 хвостовая запятая.
+В заголовке `if` и в образце `match` запись `Name {}` — не форма: скобка
+принадлежит конструкции, результат — `E_STMT_SEP_MISSING`. Пустой `match 1 {}`
+даёт `E_MATCH_NON_EXHAUSTIVE` — это полнота `match`.
+[D521](decisions/02-types.md#current-d521)
 [D452](decisions/03-syntax.md#current-d452)
 
 Незавершённое выражение продолжается на следующей строке, в том числе
@@ -1613,6 +1617,183 @@ fn main() Io -> () {
 `@bitxor`, `@bitnot`, `@shl`, `@shr`, `@equal`, `@compare`, `@index`.
 
 Оператор `!` перегрузить нельзя.
+
+[D519](decisions/03-syntax.md#current-d519) задаёт проверку вхождения.
+[D520](decisions/03-syntax.md#current-d520) позволяет библиотеке объявлять атрибут.
+Атрибут — обычная запись с пометкой `#attr` и целями `field` или `fn`:
+
+<!-- nova-example: ../spec_tests/conformance/d520_support/ui.nv -->
+
+```nova
+module d520_support.ui
+
+#attr(field)
+export type Ui {
+    label str = ""
+    hidden bool = false
+    order int = 0
+}
+```
+
+Атрибут применяется по имени типа в snake_case — в том модуле, где он объявлен,
+или через явный импорт. Имя следует за импортом: `Ui as PanelUi` даёт `#panel_ui`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_field_example.nv -->
+
+```nova
+module standalone.d520_field_example
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui(label = "task.title", order = 1)
+    #ui(hidden = false)
+    title str
+    #ui
+    internal str
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+Программа печатает эту строку.
+
+```text
+built
+```
+
+Применения одного атрибута к одному полю объединяются в одно значение. Флаг
+означает `name = true`. Пустое `#ui` отмечает присутствие и не приносит
+параметра, поэтому может стоять рядом с применением с аргументами. Повтор
+параметра — ошибка. Параметры объединяются до проверки обязательности.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_merge_example.nv -->
+
+```nova
+module standalone.d520_merge_example
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui
+    #ui(order = 2)
+    title str
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+Программа печатает эту строку.
+
+```text
+built
+```
+
+Атрибут применяется и в своём модуле, без импорта.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_own_module_example.nv -->
+
+```nova
+module standalone.d520_own_module_example
+
+#attr(field)
+type Mark {
+    note str = ""
+}
+
+type Task {
+    #mark(note = "later")
+    title str
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+Программа печатает эту строку.
+
+```text
+built
+```
+
+Аргументы — константные выражения без эффектов. Умолчание, которое применение
+реально берёт, проверяется в точке применения вместе с умолчаниями того, что
+оно строит; явное значение подавляет своё умолчание. `#attr(fn, repeatable)`
+объявляет атрибут, чьи применения остаются отдельными и сохраняют исходный
+порядок.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_fn_example.nv -->
+
+```nova
+module standalone.d520_fn_example
+
+import spec_tests.conformance.d520_support.route.{Route}
+
+#route(method = "GET", path = "/tasks")
+#route(method = "GET", path = "/items")
+fn tasks() -> int {
+    1
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+Программа печатает эту строку.
+
+```text
+built
+```
+
+Атрибуты читают через дескриптор поля, который задаёт задача NovaUI 004.
+`Ui in field.attrs` истинно только при явном применении. `field.attrs[Ui]` даёт
+`Option[Ui]`: объединённое значение либо `None`, если атрибут не применён, — и
+тогда ни одно умолчание не вычисляется. `field.ui` даёт само значение:
+объединённое либо, без явного применения, умолчания всех полей, вычисленные в
+точке чтения; поле без умолчания даёт в краткой записи `E_ATTR_READ_UNDEFINED`.
+`F.attrs.all[Route]()` перечисляет записи в исходном порядке и пуст без
+применения; `F.route` и `F.attrs[Route]` — всегда `E_ATTR_REQUIRES_ALL`.
+Директивы компилятора (`#serde`, `#cfg`)
+([D96](decisions/09-tooling.md#current-d96)) сохраняют собственные правила.
+Неизвестное имя даёт `E_ATTR_UNKNOWN`. Атрибут не меняет вызов: `Config {}` —
+запись, `Config() {}` — функция.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_explicit_parens_example.nv -->
+
+```nova
+module standalone.d520_explicit_parens_example
+
+type Text { label str }
+type Config { v int = 1 }
+fn Config(body fn() -> Text) -> Text { body() }
+
+fn main() Io -> () {
+    ro a = Config {}
+    println("record ${a.v}")
+    ro b = Config() { Text { label: "a" } }
+    println("call ${b.label}")
+}
+```
+
+Программа печатает эти строки.
+
+```text
+record 1
+call a
+```
+
+В выражении `key in collection` сначала вычисляется ключ, затем коллекция,
+каждый операнд один раз. Обычный метод коллекции `@contains` получает ключ
+и должен вернуть `bool`. Слитная запись `!in` отрицает этот результат.
+Приоритет обоих операторов такой же, как у `<`. При сочетании с другим
+сравнением нужны скобки. При коротком замыкании пропускаются оба операнда
+и вызов. Например, `"tit" in "title"` и `"x" !in "title"` дают истину.
 
 **Имена методов**
 

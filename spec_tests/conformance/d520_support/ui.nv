@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520 section 1: an attribute is an ordinary record marked with `#attr` and
+// its targets. The fields are the parameters of the attribute; a default is
+// declared as for any record (D521).
+module d520_support.ui
+
+#attr(field)
+export type Ui {
+    label str = ""
+    hidden bool = false
+    order int = 0
+}

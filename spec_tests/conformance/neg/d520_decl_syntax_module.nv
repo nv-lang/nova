@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_SYNTAX
+// D520 section 1 item 3: a reserved target is not available yet, and the
+// text names it.
+module neg.d520_decl_syntax_module
+
+// nova:expect E_ATTR_DECLARATION_SYNTAX -- §1: `module` is a target that is not available yet
+#attr(module)
+type Mod {
+    x int
+}
+
+fn main() -> () {}

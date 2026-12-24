@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_SYNTAX
+// D520 section 1 item 3: a reserved target next to a real one.
+module neg.d520_decl_syntax_variant
+
+// nova:expect E_ATTR_DECLARATION_SYNTAX -- §1: `variant` is a target that is not available yet
+#attr(field, variant)
+type Var {
+    x int
+}
+
+fn main() -> () {}

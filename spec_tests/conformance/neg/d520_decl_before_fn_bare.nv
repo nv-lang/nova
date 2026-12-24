@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_TARGET
+module neg.d520_decl_before_fn_bare
+
+// D520 section 6: `#attr` declares an attribute of a record. Before a
+// function it names no attribute, in any spelling. The parser stops at the
+// first fault, so each spelling is a file of its own.
+// nova:expect E_ATTR_DECLARATION_TARGET -- §1: `#attr` stands before a record declaration, and what follows is a function
+#attr
+fn sample() -> int { 1 }

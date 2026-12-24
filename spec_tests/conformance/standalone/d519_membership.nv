@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT hit: L R C yes
+// EXPECT_STDOUT miss: L R C yes
+// EXPECT_STDOUT short-and: ok
+// EXPECT_STDOUT again: L R C yes
+// EXPECT_STDOUT again-neg: L R C yes
+// EXPECT_STDOUT nested: L R C F FC yes
+// EXPECT_STDOUT argument: A L R C A
+// EXPECT_STDOUT temporary: K R C yes
+// EXPECT_STDOUT scalar: B C hit phase
+// EXPECT_STDOUT consume: T D yes
+// EXPECT_STDOUT mutable: M yes
+// EXPECT_STDOUT direct: R L C
+// EXPECT_STDOUT literal: L yes
+// EXPECT_STDOUT string: ok
+// EXPECT_STDOUT loop: a b
+module standalone.d519_membership
+
+import std.collections.set.{Set}
+
+// D519. `mark` prints a name and a space without a newline, so each line
+// below is the order in which the operands ran, followed by the value.
+// One marker per line: `EXPECT_STDOUT` matches substrings, and separate
+// `left` / `right` markers were all satisfied by the reversed `right left`
+// (2026-12-23, with the D519 door of `emit_c/eval_order.rs` off).
+fn mark(s str) -> () {
+    print("${s} ")
+}
+
+#cfg(os.windows)
+fn enabled() -> bool => true
+#cfg(!os.windows)
+fn enabled() -> bool => true
+
+type Names { title str }
+type Flags { on bool }
+type Key { name str }
+type Holder { on bool }
+type Ticket consume { id int }
+
+fn Ticket consume @release() -> () {
+    mark("D")
+    consume @
+}
+
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
+
+fn key(s str) Io -> str {
+    mark("L")
+    s
+}
+
+fn names() Io -> Names {
+    mark("R")
+    Names { title: "title" }
+}
+
+fn flags() Io -> Flags {
+    mark("F")
+    Flags { on: true }
+}
+
+fn make() Io -> Key {
+    mark("K")
+    Key { name: "title" }
+}
+
+fn side(s str) Io -> str {
+    mark("A")
+    s
+}
+
+fn third(a str, _b bool, c str) Io -> str => a
+
+// The receiver changes the scalar key while it is evaluated. The key was
+// read before that.
+fn replace(mut s str) Io -> Names {
+    s = "phase"
+    mark("B")
+    Names { title: "title" }
+}
+
+fn Names @contains(value str) Io -> bool {
+    mark("C")
+    @title == value
+}
+
+fn Names mut @contains(value str) -> bool {
+    mark("M")
+    value == "phase"
+}
+
+fn Flags @contains(value bool) -> bool {
+    mark("FC")
+    @on == value
+}
+
+fn Holder @contains(consume ticket Ticket) -> bool {
+    mark("T")
+    ticket.release()
+    true
+}
+
+fn main() Io -> () {
+    print("hit: ")
+    if key("title") in names() { println("yes") } else { println("no") }
+    print("miss: ")
+    if key("phase") !in names() { println("yes") } else { println("no") }
+    print("short-and: ")
+    if false && key("extra") in names() { println("bad") }
+    println("ok")
+    print("short-or: ")
+    if true || key("extra") !in names() { println("ok") }
+    print("again: ")
+    if key("title") in names() { println("yes") }
+    print("again-neg: ")
+    if key("phase") !in names() { println("yes") }
+    print("nested: ")
+    if (key("title") in names()) in flags() { println("yes") }
+    print("argument: ")
+    println(third(side("x"), key("title") in names(), side("y")))
+    print("temporary: ")
+    if make().name in names() { println("yes") }
+    print("scalar: ")
+    mut k = "title"
+    if k in replace(k) {
+        print("hit ")
+    } else {
+        print("miss ")
+    }
+    println(k)
+    print("consume: ")
+    consume ticket = Ticket { id: 1 }
+    ro holder = Holder { on: false }
+    if ticket in holder { println("yes") }
+    print("mutable: ")
+    mut m = Names { title: "x" }
+    if "phase" in m { println("yes") }
+    print("direct: ")
+    if names().contains(key("x")) { println("yes") }
+    println("")
+    print("literal: ")
+    if key("tit") in "title" { println("yes") }
+    print("string: ")
+    if !enabled() { println("bad") }
+    for name in ["title", "phase"] {
+        if name!in "title phase" || !enabled() { println("bad") }
+    }
+    if "tit" in "title" && "x" !in
+        "title" { println("ok") }
+    print("loop: ")
+    mut found = Set[str].new()
+    for name in ["a", "b"] {
+        if name in found { println("bad") }
+        found.insert(name)
+        if name in found { print("${name} ") }
+    }
+    println("")
+}

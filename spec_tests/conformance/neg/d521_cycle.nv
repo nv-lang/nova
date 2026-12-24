@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_FIELD_DEFAULT_CYCLE
+module neg.d521_cycle
+
+// D521 section 5 item 4: each default builds the other type without its
+// defaulted field, so the default of `OuterProbe.x` is expanded twice.
+export type OuterProbe {
+    id int
+    x int = InnerProbe { id: 2 }.y
+}
+
+export type InnerProbe {
+    id int
+    // nova:expect E_RECORD_FIELD_DEFAULT_CYCLE
+    y int = OuterProbe { id: 3 }.x
+}
+
+fn main() -> () {
+    ro whole = OuterProbe { id: 1 }
+}

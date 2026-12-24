@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D521 section 4 item 1 (--strict-effects fixture, POSITIVE control).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// The same anonymous forms as neg_d521_effect_forms, with a pure default:
+// nothing to inherit, the file compiles clean under the flag.
+// Must compile CLEAN both with and without --strict-effects.
+
+module strict_effects.pos_d521_effect_pure
+
+export type Cfg {
+    v int
+    n int = 3
+}
+
+export type Wrap {
+    inner Cfg
+}
+
+fn take(c Cfg) -> int {
+    c.n
+}
+
+fn typed_let() -> int {
+    ro a Cfg = { v: 1 }
+    a.n
+}
+
+fn argument() -> int {
+    take({ v: 1 })
+}
+
+fn result() -> Cfg {
+    { v: 1 }
+}
+
+fn array_element() -> int {
+    ro a []Cfg = [{ v: 1 }]
+    a[0].n
+}
+
+fn nested_field() -> int {
+    ro a Wrap = { inner: { v: 1 } }
+    a.inner.n
+}
+
+fn spread_donor() -> int {
+    ro a = Cfg { ...Cfg { v: 1 }, v: 2 }
+    a.n
+}
+
+fn main() Io -> () {
+    println("${typed_let()} ${argument()} ${result().n} ${array_element()} ${nested_field()} ${spread_donor()}")
+}

@@ -97,6 +97,10 @@ impl ContractAttrs {
 }
 
 pub struct Parser {
+    // D520: the applications of declared attributes read before the item being
+    // parsed, and the `#attr(…)` declaration, if any. They go with that item.
+    attr_uses: Vec<crate::ast::AttrUse>,
+    attr_decl: Option<crate::ast::AttrDecl>,
     // D514: type-position references within the current declaration.
     type_uses: Vec<(u8, Span)>,
     tokens: Vec<Token>,
@@ -439,6 +443,8 @@ impl Parser {
             no_struct_lit: false,
             no_struct_lit_since: 0,
             no_trailing_block: false,
+            attr_uses: Vec::new(),
+            attr_decl: None,
             method_edits: None,
             src,
             src_base: 0,
@@ -1994,6 +2000,10 @@ impl Parser {
         // appear BEFORE `export external fn`.  They may interleave with doc
         // attrs (e.g. `#realtime\n#stable(since="0.1")\nexport…`), so
         // we alternate the two parsers until neither makes progress.
+        // D520: `#attr(…)` and applications of declared attributes. A name the
+        // compiler reads as its own directive is left to the parsers below, so a
+        // directive away from its place keeps its own diagnostic.
+        self.parse_declared_attrs()?;
         let mut pending_doc_attrs = self.parse_doc_attrs()?;
         let mut pre_sync_class: Option<crate::ast::SyncClass> = self.parse_sync_class_attr()?;
         loop {
@@ -2417,7 +2427,7 @@ impl Parser {
                 sp,
             ));
         }
-        let parsed = match self.peek().kind {
+        let mut parsed = match self.peek().kind {
             TokenKind::KwFn => Item::Fn(self.parse_fn(owner, exclusive, is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
             TokenKind::KwType => {
                 let mut decl = self.parse_type_decl(is_export, is_external, type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?;
@@ -2580,6 +2590,20 @@ impl Parser {
             }
             _ => {
                 let span = self.peek().span;
+                // D520: `#attr` before anything but a `type` names no attribute.
+                // The item arm above repeats it for a function.
+                if let Some(d) = &self.attr_decl {
+                    return Err(Diagnostic::new(
+                        "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of a record: put it before a `type` declaration (D520).",
+                        d.span,
+                    ));
+                }
+                if let Some(u) = self.attr_uses.first() {
+                    return Err(Diagnostic::new(
+                        format!("expected fn / type / let / const / test, got {}", TokenKind::Hash.name()),
+                        u.span,
+                    ));
+                }
                 return Err(Diagnostic::new(
                     format!(
                         "expected fn / type / let / const / test, got {}",
@@ -2590,6 +2614,37 @@ impl Parser {
             }
         };
 
+        // D520: the applications and the declaration go with the item they precede.
+        // A function is a target of applications, never of the declaration:
+        // wherever else `#attr` stands, it names no attribute. Before anything
+        // but a function or a type the form is not recognised, as before.
+        {
+            let uses = std::mem::take(&mut self.attr_uses);
+            let decl = self.attr_decl.take();
+            if let Some(d) = &decl {
+                if !matches!(parsed, Item::Type(_)) {
+                    return Err(Diagnostic::new(
+                        "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of a record: put it before a `type` declaration (D520).",
+                        d.span,
+                    ));
+                }
+            }
+            match &mut parsed {
+                Item::Fn(f) => f.attr_uses = uses,
+                Item::Type(t) => {
+                    t.attr_uses = uses;
+                    t.attr_decl = decl;
+                }
+                _ => {
+                    if let Some(u) = uses.first() {
+                        return Err(Diagnostic::new(
+                            format!("expected fn / type / let / const / test, got {}", TokenKind::Hash.name()),
+                            u.span,
+                        ));
+                    }
+                }
+            }
+        }
         if file_private && matches!(&parsed, Item::Fn(f) if f.receiver.is_some()) {
             return Err(Diagnostic::new(
                 "[E_PRIV_QUALIFIER] `priv(file)` cannot qualify a method (D307). Remove the modifier.",
@@ -4577,6 +4632,7 @@ impl Parser {
         } else { None };
         self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref())?;
         Ok(FnDecl {
+            attr_uses: Vec::new(),
             return_isolated,
             doc,
             doc_attrs,
@@ -4986,6 +5042,111 @@ impl Parser {
     /// Вызов везде `f(x)` — без `ref x`. Обоснование владельца: кучевые объекты
     /// и так мутируются без маркера; маркер на стековых давал ложное чувство
     /// «нет `ref` = нет мутации». `f(ref x)` → парс-ошибка.
+    /// D520. `#attr(words)` before an item, and `#name` / `#name(args)` where
+    /// `name` is not a directive of the compiler. The words and the arguments
+    /// are kept as written.
+    fn parse_declared_attrs(&mut self) -> Result<(), Diagnostic> {
+        while matches!(self.peek().kind, TokenKind::Hash) {
+            let TokenKind::Ident(name) = &self.peek_at(1).kind else { break };
+            if crate::ast::DIRECTIVE_NAMES.contains(&name.as_str()) {
+                break;
+            }
+            if name == "attr" {
+                let span = self.peek().span;
+                if self.attr_decl.is_some() {
+                    return Err(Diagnostic::new(
+                        "[E_ATTR_DECLARATION_SYNTAX] a second `#attr` on one declaration",
+                        span,
+                    ));
+                }
+                self.bump();
+                self.bump();
+                if !matches!(self.peek().kind, TokenKind::LParen) {
+                    self.attr_decl = Some(crate::ast::AttrDecl { words: Vec::new(), span });
+                    self.skip_newlines();
+                    continue;
+                }
+                self.bump();
+                self.skip_newlines();
+                let mut words = Vec::new();
+                // №2655: the list is bounded by the end of the input. `bump`
+                // does not move past the last token, so a file cut inside
+                // `#attr(` would never leave this loop.
+                while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                    let at = self.peek().span;
+                    let text = match &self.peek().kind {
+                        TokenKind::Ident(n) => n.clone(),
+                        TokenKind::KwFn => "fn".to_string(),
+                        TokenKind::KwType => "type".to_string(),
+                        TokenKind::KwModule => "module".to_string(),
+                        other => other.name().trim_matches('`').to_string(),
+                    };
+                    words.push((text, at));
+                    self.bump();
+                    if self.eat(&TokenKind::Comma).is_some() {
+                        self.skip_newlines();
+                    }
+                }
+                let close = self.peek().span;
+                if matches!(self.peek().kind, TokenKind::Eof) {
+                    return Err(Diagnostic::new(
+                        "expected `)` closing the targets of `#attr`, got end of file",
+                        close,
+                    ));
+                }
+                self.bump();
+                self.attr_decl = Some(crate::ast::AttrDecl { words, span: span.merge(close) });
+            } else {
+                let use_ = self.parse_attr_use()?;
+                self.attr_uses.push(use_);
+            }
+            self.skip_newlines();
+        }
+        Ok(())
+    }
+
+    /// D520. One application: `#name`, `#name(flag, name = value)`.
+    fn parse_attr_use(&mut self) -> Result<crate::ast::AttrUse, Diagnostic> {
+        let start = self.peek().span;
+        let TokenKind::Ident(name) = &self.peek_at(1).kind else {
+            return Err(Diagnostic::new("expected an attribute name after `#`", start));
+        };
+        let name = name.clone();
+        self.bump();
+        self.bump();
+        let mut args = Vec::new();
+        if matches!(self.peek().kind, TokenKind::LParen) {
+            self.bump();
+            self.skip_newlines();
+            while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
+                let at = self.peek().span;
+                let (arg, _) = self.parse_ident()?;
+                let value = if matches!(self.peek().kind, TokenKind::Eq) {
+                    self.bump();
+                    self.skip_newlines();
+                    Some(self.parse_call_arg_value()?)
+                } else {
+                    None
+                };
+                let end = self.tokens[self.pos - 1].span;
+                args.push(crate::ast::AttrArg { name: arg, value, span: at.merge(end) });
+                if self.eat(&TokenKind::Comma).is_some() {
+                    self.skip_newlines();
+                }
+            }
+            let close = self.peek().span;
+            if matches!(self.peek().kind, TokenKind::Eof) {
+                return Err(Diagnostic::new(
+                    format!("expected `)` closing the arguments of `#{name}`, got end of file"),
+                    close,
+                ));
+            }
+            self.bump();
+        }
+        let end = self.tokens[self.pos - 1].span;
+        Ok(crate::ast::AttrUse { name, args, span: start.merge(end) })
+    }
+
     fn parse_call_arg_value(&mut self) -> Result<Expr, Diagnostic> {
         if matches!(self.peek().kind, TokenKind::KwRef) {
             let ref_span = self.peek().span;
@@ -5357,6 +5518,8 @@ impl Parser {
             let last_span = self.tokens[self.pos.saturating_sub(1)].span;
             self.expect_newline_or_eof().ok();
             return Ok(TypeDecl {
+                attr_decl: None,
+                attr_uses: Vec::new(),
                 doc,
                 doc_attrs,
                 is_export,
@@ -5446,6 +5609,8 @@ impl Parser {
                 self.expect_newline_or_eof().ok();
                 // Invariants and axioms not applicable for empty sum
                 return Ok(TypeDecl {
+                    attr_decl: None,
+                    attr_uses: Vec::new(),
                     doc,
                     doc_attrs,
                     is_export,
@@ -5608,6 +5773,8 @@ impl Parser {
         }
         let span = start.merge(self.tokens[self.pos.saturating_sub(1)].span);
         Ok(TypeDecl {
+            attr_decl: None,
+            attr_uses: Vec::new(),
             doc,
             doc_attrs,
             is_export,
@@ -5914,6 +6081,8 @@ impl Parser {
             let mut visible_to: Vec<String> = Vec::new();
             // Plan 180 Ф.6 (D382): `#serde(...)` field-level attributes.
             let mut field_serde_attrs: Vec<crate::ast::SerdeArg> = Vec::new();
+            // D520: applications of declared attributes on the field.
+            let mut field_attr_uses: Vec<crate::ast::AttrUse> = Vec::new();
             let mut guarded_by = None;
             while matches!(self.peek().kind, TokenKind::Hash) {
                 if let Some(span) = self.eat_signature_attr("guarded_by") {
@@ -5927,6 +6096,11 @@ impl Parser {
                     continue;
                 }
                 if let TokenKind::Ident(n) = &self.peek_at(1).kind {
+                    if !crate::ast::DIRECTIVE_NAMES.contains(&n.as_str()) {
+                        field_attr_uses.push(self.parse_attr_use()?);
+                        self.skip_newlines();
+                        continue;
+                    }
                     if n == "serde" {
                         self.parse_serde_attr(&mut field_serde_attrs)?;
                         self.skip_newlines();
@@ -6155,6 +6329,23 @@ impl Parser {
                 (n, sp, false)
             };
             let ty = self.parse_type()?;
+            // D521: `name Type = expr`. At type level a `Name { … }` is a
+            // record literal, so the expression is parsed without the
+            // no-struct guard a parameter default needs.
+            let default = if matches!(self.peek().kind, TokenKind::Eq) {
+                if is_embed {
+                    return Err(Diagnostic::new(
+                        "[E_RECORD_FIELD_DEFAULT_UNSUPPORTED] an embedded field cannot declare a \
+                         default (D521): write the field explicitly or give the embed a value \
+                         at construction".to_string(),
+                        self.peek().span,
+                    ));
+                }
+                self.bump();
+                Some(Box::new(self.parse_expr()?))
+            } else {
+                None
+            };
             // D104 rev-2 trailing form: `name T /// short doc` on the same line.
             // Both forms on one field (a `///` line above AND a trailing one)
             // is E_DOC_BOTH_FORMS -- never a silent concatenation.
@@ -6198,6 +6389,8 @@ impl Parser {
                 visible_to,
                 serde_attrs: field_serde_attrs,
                 doc: field_doc,
+                default,
+                attr_uses: field_attr_uses,
             });
             // Separator: comma (inline or multi-line) OR newline (multi-line
             // only). Per D49 + D215 spec: on a SINGLE LINE, a comma is
@@ -9464,7 +9657,7 @@ impl Parser {
     }
 
     fn parse_eq(&mut self) -> Result<Expr, Diagnostic> {
-        let mut left = self.parse_cmp()?;
+        let (mut left, membership) = self.parse_cmp()?;
         let mut seen_equality = false;
         loop {
             let op = match self.peek().kind {
@@ -9475,13 +9668,16 @@ impl Parser {
             // Plan 150 / D248: a SECOND equality operator at this level means a
             // chained comparison (`a == b == c`) — hard error, same as
             // relational chains. Paren-aware (see parse_cmp).
-            if seen_equality {
+            if seen_equality || membership {
                 return Err(chained_comparison_error(left.span.merge(self.peek().span)));
             }
             seen_equality = true;
             self.bump();
             self.skip_newlines();
-            let right = self.parse_cmp()?;
+            let (right, right_membership) = self.parse_cmp()?;
+            if right_membership {
+                return Err(chained_comparison_error(left.span.merge(right.span)));
+            }
             let span = left.span.merge(right.span);
             left = Expr::new(
                 ExprKind::Binary {
@@ -9495,11 +9691,37 @@ impl Parser {
         Ok(left)
     }
 
-    fn parse_cmp(&mut self) -> Result<Expr, Diagnostic> {
+    // The flag belongs only to this level. Parentheses start a fresh comparison.
+    fn parse_cmp(&mut self) -> Result<(Expr, bool), Diagnostic> {
         let mut left = self.parse_bit_or()?;
         let mut seen_relational = false;
+        let mut membership = false;
         loop {
             let op = match self.peek().kind {
+                TokenKind::KwIn | TokenKind::Bang
+                    if matches!(self.peek().kind, TokenKind::KwIn)
+                        || matches!(self.peek_at(1).kind, TokenKind::KwIn) =>
+                {
+                    let op = self.peek().span;
+                    if seen_relational {
+                        return Err(chained_comparison_error(left.span.merge(op)));
+                    }
+                    let negative = matches!(self.peek().kind, TokenKind::Bang);
+                    if negative {
+                        if op.end != self.peek_at(1).span.start {
+                            return Err(Diagnostic::new(
+                                "[E_MEMBERSHIP_POSITION] write `!in` without a space".to_string(), op));
+                        }
+                        self.bump();
+                    }
+                    self.bump();
+                    self.skip_newlines();
+                    let right = self.parse_bit_or()?;
+                    left = Self::membership_expr(left, right, op, negative);
+                    seen_relational = true;
+                    membership = true;
+                    continue;
+                }
                 TokenKind::Lt => BinOp::Lt,
                 TokenKind::Le => BinOp::Le,
                 TokenKind::Gt => BinOp::Gt,
@@ -9527,7 +9749,36 @@ impl Parser {
                 span,
             );
         }
-        Ok(left)
+        Ok((left, membership))
+    }
+
+    // D519. Leave the original key in the argument slot for overload
+    // resolution (including mut/consume). The callee is the infix token,
+    // before the receiver. eval_order stages operands in source order.
+    fn membership_expr(key: Expr, receiver: Expr, op: Span, negative: bool) -> Expr {
+        let span = key.span.merge(receiver.span);
+        let method = Expr::new(ExprKind::Member {
+            obj: Box::new(receiver), name: "contains".into(),
+        }, op);
+        let call = Expr::new(ExprKind::Call {
+            func: Box::new(method), args: vec![CallArg::Item(key)], trailing: None,
+        }, span);
+        // Check the result even in an untyped or discarded expression.
+        // The only use in the scope of this binding is the generated tail.
+        let name = format!("__membership_result_{}", op.start);
+        let result = Stmt::Let(LetDecl {
+            mutable: false,
+            pattern: Pattern::Ident { name: name.clone(), span: op, is_mut: false, is_consume: false },
+            ty: Some(TypeRef::Named { path: vec!["bool".into()], generics: vec![], span: op }),
+            value: call, span, thread_storage: None, is_ghost: false, consume: false,
+        });
+        let mut tail = Expr::new(ExprKind::Ident(name), op);
+        if negative {
+            tail = Expr::new(ExprKind::Unary { op: UnOp::Not, operand: Box::new(tail) }, span);
+        }
+        Expr::new(ExprKind::Block(Block {
+            stmts: vec![result], trailing: Some(Box::new(tail)), span, placement: None, is_unsafe: false,
+        }), span)
     }
 
     /// Bitwise-or `|` (level 7 в spec). Не путаем с `||`.
@@ -10551,6 +10802,10 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.peek().span;
         match self.peek().kind.clone() {
+            TokenKind::KwIn => Err(Diagnostic::new(
+                "[E_MEMBERSHIP_POSITION] expected a key before the membership operator".to_string(),
+                start,
+            )),
             TokenKind::Hash if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread") => {
                 self.bump();
                 self.bump();
@@ -10865,11 +11120,21 @@ impl Parser {
                     // (условие 3). Приоритет записи решён выше (условие 1), начало
                     // блока — d512_block_opens_at (условие 4). Только голое имя:
                     // вызов через точку форма не покрывает.
+                    // D512 as amended by D521: empty braces are a candidate
+                    // the parser keeps without reading names. Resolution turns
+                    // it into a record literal when a record type is in view;
+                    // otherwise it is the call below. The candidate is told
+                    // from `Name() {}` by the callee's span: here it is the
+                    // span of the whole call, braces included; after `)` the
+                    // callee is the name alone. Resolution relies on this
+                    // (`empty_brace_record_view`); keep it so.
+                    let empty_braces = self.tokens.get(self.pos + 1)
+                        .is_some_and(|t| matches!(t.kind, TokenKind::RBrace));
                     if path.len() == 1
                         && (!self.no_trailing_block
                             || (self.no_struct_lit
                                 && self.inside_open_bracket_from(self.no_struct_lit_since)))
-                        && self.d512_block_opens_at(self.pos)
+                        && (self.d512_block_opens_at(self.pos) || empty_braces)
                     {
                         let tb = self.parse_trailing_block()?;
                         return Ok(Expr::new(

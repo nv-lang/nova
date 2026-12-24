@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520 section 1: a repeatable attribute of a function. Each application is a
+// record of its own, so `method` and `path` are required in every one.
+module d520_support.route
+
+#attr(fn, repeatable)
+export type Route {
+    method str
+    path str
+}

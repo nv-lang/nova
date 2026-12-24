@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT built
+// D520 section 3: a bare application and one with arguments on the same field
+// are one value; the bare one brings no parameter. Parameters are merged
+// before the check for a required one.
+module standalone.d520_merge_example
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui
+    #ui(order = 2)
+    title str
+}
+
+fn main() Io -> () {
+    println("built")
+}

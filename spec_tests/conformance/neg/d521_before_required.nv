@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_FIELD_DEFAULT_BEFORE_REQUIRED
+module neg.d521_before_required
+
+// D521 section 1 item 2: a field with a default comes after every field
+// without one, as D482 requires elsewhere.
+export type Rect {
+    x int = 0
+    // nova:expect E_RECORD_FIELD_DEFAULT_BEFORE_REQUIRED
+    y int
+}
+
+fn main() -> () {}

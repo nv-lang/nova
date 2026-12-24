@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT effect: E ok 1
+module standalone.d521_effects
+
+// D521 section 4 item 1: the effect of a default belongs to the place of
+// construction. Here the place declares it, so the default's call runs.
+fn load() Io -> int {
+    print("E ")
+    1
+}
+
+export type Cfg {
+    v int
+    n int = load()
+}
+
+fn main() Io -> () {
+    print("effect: ")
+    ro c = Cfg { v: 9 }
+    println("ok ${c.n}")
+}

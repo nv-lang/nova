@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT finite: 1 42
+module standalone.d521_cycle_finite
+
+// D521 section 5 item 4: a finite return to the type is not a cycle. The
+// second record builds the first with an explicit field, so the chain ends.
+export type OuterProbe {
+    id int
+    x int = InnerProbe { id: 2 }.y
+}
+
+export type InnerProbe {
+    id int
+    y int = OuterProbe { id: 3, x: 42 }.x
+}
+
+fn main() Io -> () {
+    ro whole = OuterProbe { id: 1 }
+    print("finite: ")
+    println("${whole.id} ${whole.x}")
+}

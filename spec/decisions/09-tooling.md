@@ -955,6 +955,11 @@ path, file-or-dir, recurse-by-default.
 ---
 
 ## D96. Синтаксис атрибутов — `#name` без квадратных скобок
+<a name="current-d96"></a>
+<!-- feature: syntax; revised-by: D520; revises: - -->
+
+> **Дополнено [D520](03-syntax.md#current-d520)** (2026-12-24): атрибуты
+> разрешены также перед полем записи, и библиотека может объявить свой атрибут.
 
 ### Что
 
@@ -995,7 +1000,8 @@ ArgList   := Expr (',' Expr)*
 
 #### Position
 
-Атрибуты разрешены **только перед declarations** (`fn` / `type` / `module`).
+Атрибуты разрешены **только перед declarations** (`fn` / `type` / `module`) и,
+по D382, D435 и [D520](03-syntax.md#current-d520), перед полем записи.
 
 **НЕ** разрешены:
 - Перед `let` / `const` внутри тела функции.

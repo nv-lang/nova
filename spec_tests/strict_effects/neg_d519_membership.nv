@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT. Only with --strict-effects.
+module strict_effects.neg_d519_membership
+
+type Names { title str }
+fn Names @contains(key str) Io -> bool {
+    println("effect")
+    key == @title
+}
+
+fn invalid(names Names) -> bool {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    "title" in names
+}

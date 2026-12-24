@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CMP_CHAIN_UNSUPPORTED
+module neg.d519_reverse
+
+type Names { title str }
+fn Names @contains(key str) -> bool => key == @title
+
+fn check(names Names) -> bool {
+    // nova:expect E_CMP_CHAIN_UNSUPPORTED
+    true == "a" !in names
+}

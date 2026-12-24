@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
-// D512 condition 4: an empty block is not a call without parentheses; write `Column() {}`. The text keeps its former parsing.
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+// D512 as amended by D521 (owner decision 2026-12-23): without a record type
+// `Column {}` is the call `Column() {}`. An empty block has no result, and the
+// parameter is `fn() -> Text`: the empty block does not fit it.
 module neg.d512_call_no_parens_empty
 
 type Text { label str }
@@ -11,6 +13,6 @@ fn mk(n int) -> Text => { label: "t" }
 fn Column(body fn() -> Text) -> Box => { kids: [body()] }
 
 fn main() -> () {
-    // nova:expect E_STMT_SEP_MISSING -- empty block
+    // nova:expect E_MISSING_RETURN -- `Column {}` is `Column() {}` here (owner decision 2026-12-23)
     Column {}
 }

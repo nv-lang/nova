@@ -138,6 +138,29 @@ impl super::CEmitter {
             return self.order_index_operands(e, obj, index);
         }
         let ExprKind::Call { func, args, trailing } = &e.kind else { return Ok(None) };
+        // D519. Stage the key after mode selection and inside the current
+        // short-circuit arm. A mutable argument needs its original address.
+        if let Some((key, obj)) = e.membership_operands() {
+            if is_literal(key) || is_literal(obj) {
+                return Ok(None);
+            }
+            let by_ref = self.synthesize_method_byref_at_callsite(func, args)
+                .is_some_and(|a| matches!(a[0].expr().kind, ExprKind::RefArg(_)));
+            if by_ref || (is_place(key) && (is_place(obj) || !self.is_scalar_read(key))) {
+                return Ok(None);
+            }
+            let staged = self.hoist_operand(key, false)?;
+            // Resume ordinary call emission exactly once, with the same
+            // resolved callee and the same receiver.
+            let mut callee = func.clone();
+            callee.span = obj.span;
+            return Ok(Some(Expr {
+                kind: ExprKind::Call {
+                    func: callee, args: vec![CallArg::Item(staged)], trailing: None,
+                },
+                span: e.span, id: e.id, debug_only: e.debug_only,
+            }));
+        }
         let recv: Option<&Expr> = match &func.kind {
             ExprKind::Member { obj, .. } if is_hoistable(obj) && !matches!(obj.kind, ExprKind::TurboFish { .. }) => Some(obj),
             _ => None,

@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D521 section 4 item 1 (--strict-effects fixture, POSITIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A finite chain of 40 records, each a field of the default of the previous
+// one. The
+// effect of the innermost default is required where the outermost value is
+// constructed: the length of a finite chain is no reason to stop looking.
+// Must compile CLEAN both with and without --strict-effects.
+
+module strict_effects.pos_d521_effect_deep
+
+fn readLeaf() Io -> int {
+    42
+}
+
+type Leaf {
+    n int = readLeaf()
+}
+
+type Layer39 {
+    n int = Leaf {}.n
+}
+
+type Layer38 {
+    n int = Layer39 {}.n
+}
+
+type Layer37 {
+    n int = Layer38 {}.n
+}
+
+type Layer36 {
+    n int = Layer37 {}.n
+}
+
+type Layer35 {
+    n int = Layer36 {}.n
+}
+
+type Layer34 {
+    n int = Layer35 {}.n
+}
+
+type Layer33 {
+    n int = Layer34 {}.n
+}
+
+type Layer32 {
+    n int = Layer33 {}.n
+}
+
+type Layer31 {
+    n int = Layer32 {}.n
+}
+
+type Layer30 {
+    n int = Layer31 {}.n
+}
+
+type Layer29 {
+    n int = Layer30 {}.n
+}
+
+type Layer28 {
+    n int = Layer29 {}.n
+}
+
+type Layer27 {
+    n int = Layer28 {}.n
+}
+
+type Layer26 {
+    n int = Layer27 {}.n
+}
+
+type Layer25 {
+    n int = Layer26 {}.n
+}
+
+type Layer24 {
+    n int = Layer25 {}.n
+}
+
+type Layer23 {
+    n int = Layer24 {}.n
+}
+
+type Layer22 {
+    n int = Layer23 {}.n
+}
+
+type Layer21 {
+    n int = Layer22 {}.n
+}
+
+type Layer20 {
+    n int = Layer21 {}.n
+}
+
+type Layer19 {
+    n int = Layer20 {}.n
+}
+
+type Layer18 {
+    n int = Layer19 {}.n
+}
+
+type Layer17 {
+    n int = Layer18 {}.n
+}
+
+type Layer16 {
+    n int = Layer17 {}.n
+}
+
+type Layer15 {
+    n int = Layer16 {}.n
+}
+
+type Layer14 {
+    n int = Layer15 {}.n
+}
+
+type Layer13 {
+    n int = Layer14 {}.n
+}
+
+type Layer12 {
+    n int = Layer13 {}.n
+}
+
+type Layer11 {
+    n int = Layer12 {}.n
+}
+
+type Layer10 {
+    n int = Layer11 {}.n
+}
+
+type Layer9 {
+    n int = Layer10 {}.n
+}
+
+type Layer8 {
+    n int = Layer9 {}.n
+}
+
+type Layer7 {
+    n int = Layer8 {}.n
+}
+
+type Layer6 {
+    n int = Layer7 {}.n
+}
+
+type Layer5 {
+    n int = Layer6 {}.n
+}
+
+type Layer4 {
+    n int = Layer5 {}.n
+}
+
+type Layer3 {
+    n int = Layer4 {}.n
+}
+
+type Layer2 {
+    n int = Layer3 {}.n
+}
+
+type Layer1 {
+    n int = Layer2 {}.n
+}
+
+type Layer0 {
+    n int = Layer1 {}.n
+}
+
+fn readRoot() Io -> int {
+    ro root = Layer0 {}
+    root.n
+}
+
+fn main() Io -> () {
+    println("${readRoot()}")
+}

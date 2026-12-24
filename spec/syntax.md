@@ -706,6 +706,10 @@ Spaces alone cannot separate statements or `match` arms. A semicolon
 between arms is invalid. When newlines separate arms, omit commas,
 including after the last arm. Argument lists, record literal fields
 and element lists allow a trailing comma.
+In the head of `if` and in the scrutinee of `match`, `Name {}` is not a form:
+the brace belongs to the construct and the result is `E_STMT_SEP_MISSING`.
+An empty `match 1 {}` is `E_MATCH_NON_EXHAUSTIVE`, the completeness of `match`.
+[D521](decisions/02-types.md#current-d521)
 [D452](decisions/03-syntax.md#current-d452)
 
 An unfinished expression continues across a newline, including after
@@ -1575,6 +1579,185 @@ the path from the root. For example, in the `http` package,
 `@bitxor`, `@bitnot`, `@shl`, `@shr`, `@equal`, `@compare`, `@index`.
 The `!` operator cannot be overloaded.
 Do not use them for other purposes.
+
+[D519](decisions/03-syntax.md#current-d519) defines membership.
+[D520](decisions/03-syntax.md#current-d520) lets a library declare an
+attribute. An attribute is an ordinary record marked with `#attr` and its
+targets, `field` or `fn`:
+
+<!-- nova-example: ../spec_tests/conformance/d520_support/ui.nv -->
+
+```nova
+module d520_support.ui
+
+#attr(field)
+export type Ui {
+    label str = ""
+    hidden bool = false
+    order int = 0
+}
+```
+
+Apply it by the snake_case name of the type, in the module that declares it or
+through an explicit import. The name follows the import, so `Ui as PanelUi`
+gives `#panel_ui`.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_field_example.nv -->
+
+```nova
+module standalone.d520_field_example
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui(label = "task.title", order = 1)
+    #ui(hidden = false)
+    title str
+    #ui
+    internal str
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+The program prints this line.
+
+```text
+built
+```
+
+Applications of one attribute on one field merge into one value. A flag means
+`name = true`. A bare `#ui` marks presence and brings no parameter, so it may
+stand next to an application with arguments. Repeating a parameter is an error.
+Parameters are merged before the check for a required one.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_merge_example.nv -->
+
+```nova
+module standalone.d520_merge_example
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui
+    #ui(order = 2)
+    title str
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+The program prints this line.
+
+```text
+built
+```
+
+An attribute is also used in its own module, without an import.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_own_module_example.nv -->
+
+```nova
+module standalone.d520_own_module_example
+
+#attr(field)
+type Mark {
+    note str = ""
+}
+
+type Task {
+    #mark(note = "later")
+    title str
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+The program prints this line.
+
+```text
+built
+```
+
+Arguments are constant expressions without effects. A default that an
+application really takes is judged there, the defaults it builds included; an
+explicit value suppresses its default. `#attr(fn, repeatable)` declares an
+attribute whose applications stay separate and keep their source order.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_fn_example.nv -->
+
+```nova
+module standalone.d520_fn_example
+
+import spec_tests.conformance.d520_support.route.{Route}
+
+#route(method = "GET", path = "/tasks")
+#route(method = "GET", path = "/items")
+fn tasks() -> int {
+    1
+}
+
+fn main() Io -> () {
+    println("built")
+}
+```
+
+The program prints this line.
+
+```text
+built
+```
+
+Read attributes from a field descriptor, as task NovaUI 004 defines it.
+`Ui in field.attrs` is true only for an explicit application. `field.attrs[Ui]`
+is `Option[Ui]`: the merged value, or `None` when the attribute was not
+applied, and then no default is evaluated. `field.ui` is the value itself: the
+merged one, or, when the attribute was not applied, the defaults of all fields
+computed where it is read; a field without a default makes the short form
+`E_ATTR_READ_UNDEFINED`. `F.attrs.all[Route]()` lists the records in source
+order and is empty when the attribute was not applied; `F.route` and
+`F.attrs[Route]` are always `E_ATTR_REQUIRES_ALL`. Compiler directives such as `#serde` and
+`#cfg` ([D96](decisions/09-tooling.md#current-d96)) keep their own rules. An
+unknown name is `E_ATTR_UNKNOWN`. A call is not changed by an attribute:
+`Config {}` is the record, `Config() {}` is the function.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d520_explicit_parens_example.nv -->
+
+```nova
+module standalone.d520_explicit_parens_example
+
+type Text { label str }
+type Config { v int = 1 }
+fn Config(body fn() -> Text) -> Text { body() }
+
+fn main() Io -> () {
+    ro a = Config {}
+    println("record ${a.v}")
+    ro b = Config() { Text { label: "a" } }
+    println("call ${b.label}")
+}
+```
+
+The program prints these lines.
+
+```text
+record 1
+call a
+```
+
+In `key in collection`, evaluate the key first, then the collection,
+each once. Call the collection's ordinary `@contains` method with that key.
+The method must return `bool`. The single spelling `!in` negates that
+result. Both operators have the precedence of `<`. Use parentheses
+when combining membership with another comparison. Short-circuiting
+skips both operands and the call. For example, `"tit" in "title"`
+and `"x" !in "title"` both yield true.
 
 **Method names**
 

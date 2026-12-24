@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.d519_negative_key
+
+type Names { title str }
+fn Names @contains(key str) -> bool => key == @title
+
+fn check(names Names) -> bool {
+    // nova:expect E_NO_MATCHING_OVERLOAD
+    42 !in names
+}

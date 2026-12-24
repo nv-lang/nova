@@ -2622,7 +2622,11 @@ Clean break — миграция через sweep одной CL'ой (`nova_test
 
 ## D62. Прагматичная семантика эффектов: прямые в сигнатуре, Fail strict, Async ambient, правило effect/protocol
 <a name="current-d62"></a>
-<!-- feature: effects; revised-by: D493; revises: - -->
+<!-- feature: effects; revised-by: D493 D521; revises: - -->
+
+> **Дополнено [D521](02-types.md#current-d521)** (2026-12-23): умолчание поля
+> записи вычисляется в точке построения, и его эффект требуется там по Правилу 1:
+> необъявленный эффект даёт `E_UNDECLARED_TRANSITIVE_EFFECT` при `--strict-effects`.
 
 > **Уточнено [D493](#d493-маркерные-эффекты-безопасности-в-строках)
 > (2026-10-16; третье дополнение 2026-12-08):** третья строка Правила 1 — compile

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_OVERLOAD_AMBIGUOUS_MODE
+module neg.d519_modes
+
+type Labels { name str }
+fn Labels mut @contains(key bool) -> bool => false
+fn Labels @contains(consume key bool) -> bool => key
+
+fn check() -> bool {
+    mut labels = Labels { name: "x" }
+    // nova:expect E_OVERLOAD_AMBIGUOUS_MODE
+    (1 == 1) in labels
+}

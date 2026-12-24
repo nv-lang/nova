@@ -31,6 +31,10 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        // D512 as amended by D521: an empty-brace candidate of a record type is
+        // the record literal, never the call whose block could lack a result.
+        let view = self.empty_brace_record_view(value);
+        let value = view.as_ref().unwrap_or(value);
         let Some(target_ty) = self.infer_expr_type(target, scope) else { return };
         check_contextual_closure(value, &target_ty, errors);
         self.check_addrof_mut_from_ro_source(value, &target_ty, scope, errors);

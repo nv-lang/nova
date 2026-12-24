@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_TARGET
+module neg.d520_decl_before_method
+
+// D520 section 6: a method is a function; the declaration does not stand
+// before it either.
+export type Probe {
+    x int
+}
+
+// nova:expect E_ATTR_DECLARATION_TARGET -- §1: `#attr` stands before a record declaration, and what follows is a method
+#attr(field)
+fn Probe.m(self Probe) -> int { self.x }
+
+fn main() -> () {}

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D521 section 1 item 3: an explicit value suppresses the default at the
+// construction, not the check of its declaration.
+module neg.d521_default_explicit
+
+type Options {
+    // nova:expect E7301
+    value int = "wrong"
+}
+
+fn main() -> () {
+    ro o = Options { value: 42 }
+    println("${o.value}")
+}

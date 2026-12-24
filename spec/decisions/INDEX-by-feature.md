@@ -66,7 +66,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D28](04-effects.md#current-d28) | — | — |
 | [D31](04-effects.md#current-d31) | [D523](04-effects.md#current-d523) | — |
 | [D61](04-effects.md#current-d61) | [D434](04-effects.md#current-d434) | — |
-| [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493) | — |
+| [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493), [D521](02-types.md#current-d521) | — |
 | [D63](04-effects.md#current-d63) | [D493](04-effects.md#current-d493) | — |
 | [D85](04-effects.md#current-d85) | — | — |
 | [D86](04-effects.md#current-d86) | — | — |
@@ -154,12 +154,13 @@ This index covers decisions tagged for the consolidated specification.
 | [D42](02-types.md#current-d42) | — | — |
 | [D43](03-syntax.md#current-d43) | [D512](03-syntax.md#current-d512) | — |
 | [D45](03-syntax.md#current-d45) | — | — |
-| [D46](03-syntax.md#current-d46) | [D363](03-syntax.md#current-d363) | — |
+| [D46](03-syntax.md#current-d46) | [D363](03-syntax.md#current-d363), [D519](03-syntax.md#current-d519) | — |
 | [D48](03-syntax.md#current-d48) | [D467](03-syntax.md#current-d467) | — |
 | [D49](03-syntax.md#current-d49) | [D452](03-syntax.md#current-d452) | — |
 | [D53](02-types.md#current-d53) | [D497](02-types.md#current-d497) | — |
 | [D66](02-types.md#current-d66) | — | — |
 | [D72](02-types.md#current-d72) | [D497](02-types.md#current-d497), [D514](02-types.md#current-d514), [D515](02-types.md#current-d515) | — |
+| [D96](09-tooling.md#current-d96) | [D520](03-syntax.md#current-d520) | — |
 | [D102](03-syntax.md#current-d102) | [D482](02-types.md#current-d482) | — |
 | [D108](03-syntax.md#current-d108) | [D450](02-types.md#current-d450) | — |
 | [D145](02-types.md#current-d145) | [D514](02-types.md#current-d514) | — |
@@ -180,6 +181,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D355](02-types.md#current-d355) | [D514](02-types.md#current-d514) | — |
 | [D363](03-syntax.md#current-d363) | — | [D46](03-syntax.md#current-d46) |
 | [D372](02-types.md#current-d372) | — | — |
+| [D382](02-types.md#current-d382) | [D520](03-syntax.md#current-d520) | — |
 | [D421](09-tooling.md#current-d421) | — | [D24](09-tooling.md#current-d24) |
 | [D422](02-types.md#current-d422) | — | [D237](02-types.md#current-d237) |
 | [D447](02-types.md#current-d447) | — | — |
@@ -195,15 +197,18 @@ This index covers decisions tagged for the consolidated specification.
 | [D478](02-types.md#current-d478) | — | — |
 | [D480](02-types.md#current-d480) | — | — |
 | [D481](03-syntax.md#current-d481) | — | — |
-| [D482](02-types.md#current-d482) | — | [D102](03-syntax.md#current-d102) |
+| [D482](02-types.md#current-d482) | [D521](02-types.md#current-d521) | [D102](03-syntax.md#current-d102) |
 | [D483](02-types.md#current-d483) | — | [D216](02-types.md#current-d216) |
-| [D484](03-syntax.md#current-d484) | — | — |
-| [D485](03-syntax.md#current-d485) | — | — |
+| [D484](03-syntax.md#current-d484) | [D519](03-syntax.md#current-d519) | — |
+| [D485](03-syntax.md#current-d485) | [D521](02-types.md#current-d521) | — |
 | [D486](03-syntax.md#current-d486) | — | [D34](03-syntax.md#current-d34) |
 | [D497](02-types.md#current-d497) | — | [D53](02-types.md#current-d53), [D72](02-types.md#current-d72) |
 | [D511](03-syntax.md#current-d511) | [D516](03-syntax.md#current-d516) | [D40](03-syntax.md#current-d40), [D450](02-types.md#current-d450) |
-| [D512](03-syntax.md#current-d512) | — | [D43](03-syntax.md#current-d43) |
+| [D512](03-syntax.md#current-d512) | [D521](02-types.md#current-d521) | [D43](03-syntax.md#current-d43) |
 | [D513](03-syntax.md#current-d513) | — | — |
 | [D514](02-types.md#current-d514) | — | [D30](03-syntax.md#current-d30), [D72](02-types.md#current-d72), [D145](02-types.md#current-d145), [D355](02-types.md#current-d355) |
 | [D515](02-types.md#current-d515) | — | [D72](02-types.md#current-d72) |
 | [D516](03-syntax.md#current-d516) | — | [D40](03-syntax.md#current-d40), [D511](03-syntax.md#current-d511) |
+| [D519](03-syntax.md#current-d519) | — | [D46](03-syntax.md#current-d46), [D484](03-syntax.md#current-d484) |
+| [D520](03-syntax.md#current-d520) | — | [D96](09-tooling.md#current-d96), [D382](02-types.md#current-d382) |
+| [D521](02-types.md#current-d521) | — | [D62](04-effects.md#current-d62), [D482](02-types.md#current-d482), [D485](03-syntax.md#current-d485), [D512](03-syntax.md#current-d512) |

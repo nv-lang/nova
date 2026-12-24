@@ -37,6 +37,7 @@ mod unknown_type_name; // #971: a type name in an annotation must be visible fro
 pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
+mod attr_decls; // D520: attributes a library declares, `#attr` and their applications
 mod generic_sum; // #1337/#1338: a user generic sum's ctor, payload and expected type
 pub(crate) mod gen_result;
 mod raw_ptr_ops; // #1473: raw-pointer address arithmetic outside unsafe (D216 part 1)
@@ -1068,6 +1069,12 @@ pub struct ModuleEnv {
     /// silent miscompile. A fact about the expression, not about the position, so a
     /// speculative `assignable` probe (overload filtering) cannot poison it.
     pub sum_wrap_kinds: HashMap<crate::ast::ExprId, WrapKind>,
+    /// D521: the declared defaults each literal omitted, by the literal's id,
+    /// in declaration order. `annotate_map_literals` appends them.
+    pub record_lit_defaults: HashMap<crate::ast::ExprId, Vec<crate::ast::RecordLitField>>,
+    /// D512 as amended by D521: the empty-brace candidates the type check
+    /// resolved to a record literal, by expression id.
+    pub empty_record_lits: HashMap<crate::ast::ExprId, Vec<String>>,
     /// #2326/#2327: D52 shorthand has no ExprId, and a named literal has no
     /// fixed source type. Preserve the selected constructor at the name's
     /// use span (including file ID), never at its declaration.
@@ -2046,6 +2053,10 @@ fn check_module_impl(
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
     let peer_bounds = type_check_ctx.check_module(module, &mut errors);
+    // D521: every declared default, built or not, is checked where it is declared.
+    type_check_ctx.check_declared_record_defaults(module, &mut errors);
+    // D520: the declarations of attributes and every application of them.
+    type_check_ctx.check_declared_attributes(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
@@ -2384,11 +2395,34 @@ fn check_module_impl(
     // axes of generic effects are a NAMED checker refusal, not a silent
     // pass-through to the C compiler. See `check_effect_generic_refusal`.
     check_effect_generic_refusal(module, &mut errors);
+    record_lit_schema::check_record_default_order(module, &mut errors);
 
     // Plan 172.1 U.3.4: lift the per-call resolved-callee channel (call-site `ExprId` →
     // chosen callee `FnDecl` span) out of the checker into the `ModuleEnv` so the pipeline
     // hands it to codegen. ADDITIVE substrate — codegen does not read it yet (U.4.3), so
     // byte-identical. Populated even when there are errors (harmless; only read on success).
+    // D521: a default copied to a construction calls the functions of the
+    // module that declared it. The walk of a construction met them under the
+    // constructor's names; the declaration's file names the callee again.
+    {
+        let defaults = type_check_ctx.record_lit_defaults_buf.borrow().clone();
+        let mut callees = type_check_ctx.resolved_callees.borrow_mut();
+        let calls = std::cell::RefCell::new(Vec::new());
+        for added in defaults.values() {
+            for field in added {
+                let Some(value) = &field.value else { continue };
+                calls.borrow_mut().clear();
+                crate::number_exprs::calls_to_bare_names(value, &calls);
+                for (id, name, _) in calls.borrow().iter() {
+                    let same_file: Vec<_> = sig.fn_decls.get(name).into_iter().flatten()
+                        .filter(|f| f.span.file_id == value.span.file_id).collect();
+                    if let [only] = same_file.as_slice() {
+                        callees.insert(*id, only.span);
+                    }
+                }
+            }
+        }
+    }
     env.resolved_callees = type_check_ctx.resolved_callees.take();
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
@@ -2420,6 +2454,18 @@ fn check_module_impl(
     env.sum_slots = type_check_ctx.sum_slots_buf.take();
     env.sum_name_wraps = type_check_ctx.sum_name_wraps_buf.take();
     env.sum_wrap_kinds = type_check_ctx.sum_wrap_kinds_buf.take();
+    // D521: the effects of the omitted defaults, by the resolved type of each
+    // literal. The first capability walk runs before the type check.
+    {
+        let defaults = type_check_ctx.record_lit_defaults_buf.borrow().clone();
+        if !defaults.is_empty() {
+            errors.extend(CapabilityCtx::check_default_effects(module, &sig, &defaults));
+        }
+    }
+    // D521: lift the omitted-default channel (read by `annotate_map_literals`).
+    env.record_lit_defaults = type_check_ctx.record_lit_defaults_buf.take();
+    env.empty_record_lits = type_check_ctx.empty_record_lits_buf.take();
+    errors.append(&mut type_check_ctx.default_errors.borrow_mut());
     // #1451/#1452: lift the `#coerce` channel (read by `annotate_map_literals`).
     // #1480: a view no read-only-by-mode position judged sits in an owned one.
     type_check_ctx.report_coerce_view_into_owned(&mut errors);
@@ -4948,6 +4994,18 @@ struct TypeCheckCtx<'a> {
     sum_slots_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     sum_name_wraps_buf: std::cell::RefCell<HashMap<Span, SumNameWrap>>,
     sum_wrap_kinds_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, WrapKind>>,
+    /// D521: lifted into `ModuleEnv.record_lit_defaults`.
+    record_lit_defaults_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<crate::ast::RecordLitField>>>,
+    /// D512 as amended by D521: lifted into `ModuleEnv.empty_record_lits`.
+    empty_record_lits_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<String>>>,
+    /// D521: defaults already walked, by (literal, field, default span). `assignable`
+    /// probes a literal more than once; a default is reported once.
+    defaults_checked: std::cell::RefCell<HashSet<(crate::ast::ExprId, String, Span)>>,
+    /// D521: the (type, field) defaults being expanded along the current chain.
+    default_stack: std::cell::RefCell<Vec<(String, String)>>,
+    /// D521: diagnostics of a default walked from inside `assignable`, which has
+    /// no sink for them. Appended to the check's diagnostics at the end.
+    default_errors: std::cell::RefCell<Vec<Diagnostic>>,
     /// №2593: the proven-constant channel (computed integer constant `ExprId` to
     /// its exact `i128` value), written only where `record_proven_const` judged that
     /// value against a position's type. Lifted into `ModuleEnv.proven_const_values`.
@@ -6061,6 +6119,11 @@ impl<'a> TypeCheckCtx<'a> {
             sum_slots_buf: Default::default(),
             sum_name_wraps_buf: Default::default(),
             sum_wrap_kinds_buf: std::cell::RefCell::new(HashMap::new()),
+            record_lit_defaults_buf: std::cell::RefCell::new(HashMap::new()),
+            empty_record_lits_buf: std::cell::RefCell::new(HashMap::new()),
+            defaults_checked: std::cell::RefCell::new(HashSet::new()),
+            default_stack: std::cell::RefCell::new(Vec::new()),
+            default_errors: std::cell::RefCell::new(Vec::new()),
             proven_const_values_buf: std::cell::RefCell::new(HashMap::new()),
             fixed_views: Default::default(),
             array_clones: Default::default(),
@@ -9873,6 +9936,11 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         errors: &mut Vec<Diagnostic>,
     ) {
+        // D512 as amended by D521: an empty-brace candidate names a record type.
+        if let Some(view) = self.empty_brace_record_view(e) {
+            self.walk_expr(&view, gs, errors);
+            return;
+        }
         match &e.kind {
             ExprKind::TurboFish { base, type_args } => {
                 // Plan 279 Э1.д (D493 §2): a turbofish argument that lands on
@@ -10107,12 +10175,24 @@ impl<'a> TypeCheckCtx<'a> {
                                 // полю нет доступа».
                                 let has_spread = fields.iter().any(|f| f.is_spread);
                                 if !has_spread {
-                                    let missing: Vec<&str> = rec_fields
-                                        .iter()
-                                        .filter(|fd| !fd.is_embed)
-                                        .filter(|fd| !fields.iter().any(|f| f.name == fd.name))
-                                        .map(|fd| fd.name.as_str())
-                                        .collect();
+                                    // D521: a field with a default that the literal
+                                    // omitted is initialised by that default.
+                                    let schema = record_lit_schema::LitSchema {
+                                        display: last.to_string(),
+                                        fields: rec_fields,
+                                        own_generics: td.generics.iter().map(|g| g.name.clone()).collect(),
+                                        subst: HashMap::new(),
+                                        assoc_consts: Vec::new(),
+                                        spread_target: None,
+                                    };
+                                    if let Some(added) = self.record_omitted_defaults(
+                                        last, rec_fields, fields, e.id, e.span, gs, errors,
+                                    ) {
+                                        self.check_default_field_types(
+                                            &schema, &added, e.span, gs, &HashMap::new(), errors,
+                                        );
+                                    }
+                                    let missing = record_lit_schema::missing_fields(rec_fields, fields);
                                     if !missing.is_empty() {
                                         errors.push(Diagnostic::new(
                                             record_lit_schema::missing_field_message(last, &missing),
@@ -12606,6 +12686,11 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
         expected: Option<&TypeRef>,
     ) {
+        // D512 as amended by D521: an empty-brace candidate names a record type.
+        if let Some(view) = self.empty_brace_record_view(e) {
+            self.f1_expr_expected(&view, gs, scope, errors, expected);
+            return;
+        }
         // A nested function or task cannot jump to the creator's loop.
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
             | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
@@ -17070,6 +17155,13 @@ impl<'a> TypeCheckCtx<'a> {
         }
         match self.assignable(value, ann, gs, gs, scope) {
             Compat::Bad { found } => {
+                if value.membership_operands().is_some() {
+                    errors.push(Diagnostic::new(
+                        format!("[E7301] membership requires `@contains` to return `bool`, found `{found}`"),
+                        value.span,
+                    ));
+                    return;
+                }
                 errors.push(
                     Diagnostic::new(
                         format!(
@@ -27464,6 +27556,10 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Compat {
+        // D512 as amended by D521: an empty-brace candidate of a record type
+        // is judged as the record literal it resolves to.
+        let view = self.empty_brace_record_view(expr);
+        let expr = view.as_ref().unwrap_or(expr);
         // D25: a terminating block has no value to convert at the use site.
         if matches!(&expr.kind, ExprKind::Block(b) if block_diverges(b)) {
             return Compat::Ok;
@@ -30447,6 +30543,10 @@ impl<'a> TypeCheckCtx<'a> {
         expr: &Expr,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<TypeRef> {
+        // D512 as amended by D521: an empty-brace candidate of a record type
+        // has the record's type, not the call's.
+        let view = self.empty_brace_record_view(expr);
+        let expr = view.as_ref().unwrap_or(expr);
         if !self.gen_method_results.is_empty() {
             if let Some(rt) = self.gen_method_results.get(&expr.id) {
                 return Self::resolved_to_typeref_tp(rt, expr.span);
@@ -40707,6 +40807,31 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let ExprKind::Call { func, args, trailing } = &e.kind else { return; };
+        // D512 as amended by D521: an empty-brace candidate of a record type is
+        // a literal, not a call with a callback slot.
+        let empty_block = match trailing {
+            Some(crate::ast::Trailing::Block(block)) => {
+                block.stmts.is_empty() && block.trailing.is_none()
+            }
+            Some(crate::ast::Trailing::LegacyBlockWithParams(legacy)) => {
+                legacy.params.is_empty()
+                    && legacy.body.stmts.is_empty()
+                    && legacy.body.trailing.is_none()
+            }
+            _ => false,
+        };
+        if empty_block && args.is_empty() {
+            // The spelling without parentheses only (see
+            // `empty_brace_record_view`).
+            let bare = func.span == e.span;
+            if let (true, ExprKind::Ident(name)) = (bare, &func.kind) {
+                if matches!(self.type_decls.get(name.as_str()).map(|d| &d.kind),
+                    Some(TypeDeclKind::Record(_)))
+                {
+                    return;
+                }
+            }
+        }
         // Распакуем turbofish до базового func-expr.
         let base: &Expr = match &func.kind {
             ExprKind::TurboFish { base, .. } => base,
@@ -42423,6 +42548,18 @@ struct CapabilityCtx<'a> {
     /// merge-паттерн, что `TypeCheckCtx::build` (module.items + registry-only
     /// builtin-модули).
     type_decls: HashMap<String, &'a TypeDecl>,
+    /// D521: the literals whose omitted defaults are being walked, by id. A
+    /// literal met again along the chain is a cycle (the type check reports
+    /// it); a long finite chain is walked to its end.
+    default_active: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
+    /// D521: the defaults each literal omitted, by the literal's id, as the
+    /// type check resolved them. `None` in the first walk: it runs before the
+    /// type check and cannot know an anonymous literal's record.
+    record_defaults: Option<HashMap<crate::ast::ExprId, Vec<RecordLitField>>>,
+    /// D521: set in the second walk, which exists only for the defaults.
+    defaults_only: std::cell::Cell<bool>,
+    /// D521: the second walk's diagnostics.
+    default_errors: std::cell::RefCell<Vec<Diagnostic>>,
 }
 
 /// Plan 173.3 (D415 §2): adapter — `CapabilityCtx.type_decls` as a
@@ -42605,7 +42742,76 @@ impl CapState {
     }
 }
 
+thread_local! {
+    /// D521: the report sinks of the default walks in progress, innermost last.
+    static DEFAULT_SINK: std::cell::RefCell<Vec<Vec<Diagnostic>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<'a> CapabilityCtx<'a> {
+    /// D521: nesting of the defaults being walked for capture and effects.
+    /// D521. The effects of the defaults a literal omitted, judged at the
+    /// literal. The first walk knows no record of an anonymous literal and does
+    /// nothing; the second walk, `check_default_effects`, runs after the type
+    /// check and reads what it resolved: the defaults by the literal's id. So
+    /// every form of the literal is judged, named or not, by its resolved type.
+    /// Where a hook of the default walk reports: the walk of a default
+    /// expression in progress, otherwise the module's channel.
+    fn emit_default_diagnostics(&self, found: Vec<Diagnostic>) {
+        DEFAULT_SINK.with(|s| {
+            let mut sinks = s.borrow_mut();
+            match sinks.last_mut() {
+                Some(sink) => sink.extend(found),
+                None => self.default_errors.borrow_mut().extend(found),
+            }
+        });
+    }
+
+    fn walk_record_lit_defaults(&self, e: &Expr, state: &mut CapState) -> Vec<Diagnostic> {
+        let Some(defaults) = &self.record_defaults else { return Vec::new() };
+        let Some(added) = defaults.get(&e.id) else { return Vec::new() };
+        if !self.default_active.borrow_mut().insert(e.id) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for field in added {
+            let Some(value) = &field.value else { continue };
+            // The obligation is the construction's: every diagnostic of the
+            // chain is reported at the literal that started it. The whole
+            // default expression runs here: its explicit operands,
+            let at = e.span;
+            // and every literal in it, which the walk hooks for the defaults
+            // it omits. Each runs once.
+            DEFAULT_SINK.with(|s| s.borrow_mut().push(Vec::new()));
+            let mut own = Vec::new();
+            self.walk_expr(value, state, &mut own);
+            let inner = DEFAULT_SINK.with(|s| s.borrow_mut().pop()).unwrap_or_default();
+            own.extend(inner);
+            out.extend(own.into_iter().map(|mut d| {
+                d.span = at;
+                d
+            }));
+        }
+        self.default_active.borrow_mut().remove(&e.id);
+        out
+    }
+
+    /// D521. Walk the module once more with the defaults the type check
+    /// resolved. Every diagnostic but theirs is dropped: the first walk already
+    /// reported it.
+    fn check_default_effects(
+        module: &'a Module,
+        sig: &'a crate::sig_registry::SigRegistry<'a>,
+        defaults: &HashMap<crate::ast::ExprId, Vec<RecordLitField>>,
+    ) -> Vec<Diagnostic> {
+        let mut ctx = Self::build(module, sig);
+        ctx.record_defaults = Some(defaults.clone());
+        ctx.defaults_only.set(true);
+        let mut sink = Vec::new();
+        ctx.check_module(module, &mut sink);
+        ctx.default_errors.into_inner()
+    }
+
     fn build(module: &'a Module, sig: &'a crate::sig_registry::SigRegistry<'a>) -> Self {
         // U.2.3.2: fn_decls/method_table read from `sig` (shared base registry).
         let mut effect_decls: HashMap<String, &TypeDecl> = HashMap::new();
@@ -42631,6 +42837,10 @@ impl<'a> CapabilityCtx<'a> {
         }
         CapabilityCtx {
             sig, effect_decls, type_decls,
+            default_active: std::cell::RefCell::new(HashSet::new()),
+            record_defaults: None,
+            defaults_only: std::cell::Cell::new(false),
+            default_errors: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -42961,6 +43171,14 @@ impl<'a> CapabilityCtx<'a> {
     }
 
     fn walk_expr(&self, e: &Expr, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
+        // D512 as amended by D521: an empty-brace candidate resolved to a
+        // record omitted every default.
+        if self.record_defaults.is_some()
+            && matches!(&e.kind, ExprKind::Call { func, args, .. }
+                if args.is_empty() && matches!(func.kind, ExprKind::Ident(_)))
+        {
+            self.emit_default_diagnostics(self.walk_record_lit_defaults(e, state));
+        }
         // Сначала проверяем сам узел (call-bound checks), потом
         // погружаемся внутрь с обновлённым state'ом для блочных
         // конструкций (forbid/realtime/with).
@@ -43259,6 +43477,9 @@ impl<'a> CapabilityCtx<'a> {
                         self.walk_expr(v, state, errors);
                     }
                 }
+                // D521: a default runs where the value is constructed, so this
+                // walk judges its captures and effects at the literal too.
+                self.emit_default_diagnostics(self.walk_record_lit_defaults(e, state));
             }
             ExprKind::TaggedTemplate { tag, args, .. } => {
                 self.walk_expr(tag, state, errors);
@@ -45846,6 +46067,18 @@ impl NameResCtx {
                 Item::Const(c) => {
                     let mut scope: Vec<HashSet<String>> = vec![HashSet::new()];
                     self.walk_expr(&c.value, file_id, &mut scope, errors);
+                }
+                // D521: a record field default is checked where it is declared.
+                // Its names are the module's; no local of a constructor is in view.
+                Item::Type(td) => {
+                    if let TypeDeclKind::Record(fields) = &td.kind {
+                        let mut scope: Vec<HashSet<String>> = vec![HashSet::new()];
+                        for field in fields {
+                            if let Some(value) = &field.default {
+                                self.walk_expr(value, file_id, &mut scope, errors);
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -62641,6 +62874,8 @@ fn simple_types_compatible(a: &TypeRef, b: &TypeRef) -> bool {
 /// materializes exactly what `assignable` accepted (#1260, `ModuleEnv.sum_wrap_kinds`).
 pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
     gen_result::lower(module, &env.gen_results);
+    crate::number_exprs::add_record_lit_defaults(
+        module, &env.record_lit_defaults, &env.empty_record_lits);
     let ctx = MapLitCtx::build(module);
     let mut ann = MapLitAnnotator {
         ctx,

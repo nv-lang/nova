@@ -64,7 +64,7 @@ pub(super) fn missing_field_message(type_display: &str, missing: &[&str]) -> Str
 impl<'a> TypeCheckCtx<'a> {
     /// The schema of a declared type, as a record-literal target: a plain
     /// record (through aliases), never a `#from_fields` map type.
-    fn record_schema_of_type(
+    pub(super) fn record_schema_of_type(
         &self,
         name: &str,
         args: &[TypeRef],
@@ -125,7 +125,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// `T { .. }`, `Sum.V { .. }`, `V { .. }`, `Self { .. }`. The second value
     /// says whether this door owns completeness: the plain named record has
     /// its own site (#1142, `walk_expr`), everything else is new here.
-    fn named_lit_schema(&self, path: &[String], at: Span) -> Option<(LitSchema<'a>, bool)> {
+    pub(super) fn named_lit_schema(&self, path: &[String], at: Span) -> Option<(LitSchema<'a>, bool)> {
         let last = path.last()?;
         if last == "Self" {
             let recv = self.current_recv_type.borrow().clone()?;
@@ -242,13 +242,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         if check_missing && !fields.iter().any(|f| f.is_spread) {
-            let missing: Vec<&str> = schema
-                .fields
-                .iter()
-                .filter(|d| !d.is_embed)
-                .filter(|d| !fields.iter().any(|f| f.name == d.name))
-                .map(|d| d.name.as_str())
-                .collect();
+            let missing = missing_fields(schema.fields, fields);
             if !missing.is_empty() {
                 faults.push((missing_field_message(ty, &missing), lit_span));
             }
@@ -298,10 +292,31 @@ impl<'a> TypeCheckCtx<'a> {
                 self.lock_concrete_records.borrow_mut().insert(e.id, decl.span);
             }
         }
+        if !owns_missing {
+            // D521: `Self { … }` and a record variant declare no defaults today;
+            // the door is here so that they get them by the same rule.
+            self.record_lit_omitted_defaults(e, &schema, fields, gs, scope, errors);
+        }
         self.note_lock_initializers(e.id, fields, &schema);
         for (msg, span) in self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope) {
             errors.push(Diagnostic::new(msg, span));
         }
+    }
+
+    pub(super) fn record_lit_omitted_defaults(
+        &self,
+        e: &Expr,
+        schema: &LitSchema<'_>,
+        fields: &[RecordLitField],
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<RecordLitField>> {
+        let added = self.record_omitted_defaults(
+            &schema.display, schema.fields, fields, e.id, e.span, gs, errors,
+        )?;
+        self.check_default_field_types(schema, &added, e.span, gs, scope, errors);
+        Some(added)
     }
 
     /// Anonymous literal door, from `assignable_direct`: `None` when `expected`
@@ -388,7 +403,312 @@ impl<'a> TypeCheckCtx<'a> {
         let TypeRef::Named { path, generics, span, .. } = expected.strip_modifiers() else { return None };
         let schema = self.record_schema_of_type(path.last()?, generics, *span, 0)?;
         self.note_lock_initializers(expr.id, fields, &schema);
-        let faults = self.record_lit_faults(fields, &schema, expr.span, true, expr_gs, exp_gs, scope);
+        // D521: the defaults of the omitted fields take part in the verdict. This
+        // door returns a verdict and has no sink for the walk of a default; those
+        // diagnostics are kept and join the check's own at the end.
+        let mut walk_errors = Vec::new();
+        let added = self.record_omitted_defaults(
+            &schema.display, schema.fields, fields, expr.id, expr.span, expr_gs, &mut walk_errors,
+        );
+        self.default_errors.borrow_mut().extend(walk_errors);
+        let mut all: Vec<RecordLitField> = fields.to_vec();
+        if let Some(added) = &added {
+            all.extend(added.iter().cloned());
+        }
+        let faults = self.record_lit_faults(&all, &schema, expr.span, true, expr_gs, exp_gs, scope);
         Some(if faults.is_empty() { Compat::Ok } else { Compat::RecordLit { faults } })
+    }
+}
+
+/// D521. A field with a default comes after every field without one, as D482
+/// requires of a function parameter and of a named tuple field. The span is
+/// the required field's own.
+pub(super) fn check_record_default_order(module: &Module, errors: &mut Vec<Diagnostic>) {
+    let mut seen = HashSet::new();
+    let items = module.items.iter().chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()));
+    for item in items {
+        let Item::Type(td) = item else { continue };
+        let TypeDeclKind::Record(fields) = &td.kind else { continue };
+        let mut defaulted = false;
+        for field in fields {
+            if field.is_embed {
+                continue;
+            }
+            match &field.default {
+                Some(_) => defaulted = true,
+                None if defaulted => {
+                    if seen.insert(field.span) {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_RECORD_FIELD_DEFAULT_BEFORE_REQUIRED] field `{}` of `{}` has no \
+                             default and comes after a field with one. Fields with defaults \
+                             come after fields without them (D521, as D482).",
+                            field.name, td.name,
+                        ), field.span));
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+/// D521. The declared defaults a literal omits, in declaration order. `None`
+/// when the literal has a spread (the donor supplies every field) or omits no
+/// defaulted field.
+pub(in crate::types) fn omitted_defaults<'f>(
+    decl_fields: &'f [RecordField],
+    fields: &[RecordLitField],
+) -> Option<Vec<&'f RecordField>> {
+    if fields.iter().any(|f| f.is_spread) {
+        return None;
+    }
+    let omitted: Vec<&RecordField> = decl_fields
+        .iter()
+        .filter(|d| d.default.is_some() && !fields.iter().any(|f| f.name == d.name))
+        .collect();
+    (!omitted.is_empty()).then_some(omitted)
+}
+
+/// D521. The missing-field diagnostic names only fields without a default.
+pub(super) fn missing_fields<'f>(
+    decl_fields: &'f [RecordField],
+    fields: &[RecordLitField],
+) -> Vec<&'f str> {
+    decl_fields
+        .iter()
+        .filter(|d| !d.is_embed && d.default.is_none())
+        .filter(|d| !fields.iter().any(|f| f.name == d.name))
+        .map(|d| d.name.as_str())
+        .collect()
+}
+
+impl<'a> TypeCheckCtx<'a> {
+    /// D512 as amended by D521. `Name {}` that the parser kept as the call
+    /// `Name() {}` with an empty block. A record type `Name` in view wins: the
+    /// expression is checked, and later lowered, as the literal `Name { … }`
+    /// without explicit fields. Anything else stays the call.
+    pub(super) fn empty_brace_record_view(&self, e: &Expr) -> Option<Expr> {
+        let ExprKind::Call { func, args, trailing } = &e.kind else { return None };
+        if !args.is_empty() || !e.id.is_set() {
+            return None;
+        }
+        // The parser keeps an empty trailing block in either spelling.
+        let empty_block = match trailing {
+            Some(crate::ast::Trailing::Block(block)) => {
+                block.stmts.is_empty() && block.trailing.is_none()
+            }
+            Some(crate::ast::Trailing::LegacyBlockWithParams(legacy)) => {
+                legacy.params.is_empty()
+                    && legacy.body.stmts.is_empty()
+                    && legacy.body.trailing.is_none()
+            }
+            _ => false,
+        };
+        if !empty_block {
+            return None;
+        }
+        let ExprKind::Ident(name) = &func.kind else { return None };
+        // Only the spelling without parentheses is a candidate. The parser
+        // gives that callee the span of the whole call, braces included; the
+        // callee of `Name() {}` is the name alone, and explicit parentheses
+        // always name the function (D512 as amended by D521).
+        if func.span != e.span {
+            return None;
+        }
+        let td = self.type_decl_at_ref(name, e.span)?;
+        let TypeDeclKind::Record(_) = &td.kind else { return None };
+        if td.attrs.iter().any(|a| matches!(a, TypeAttr::FromFields)) {
+            return None;
+        }
+        self.empty_record_lits_buf.borrow_mut().insert(e.id, vec![name.clone()]);
+        Some(Expr {
+            kind: ExprKind::RecordLit {
+                type_name: Some(vec![name.clone()]),
+                fields: Vec::new(),
+                inferred_map_v: None,
+                inferred_target_type: None,
+            },
+            span: e.span,
+            id: e.id,
+            debug_only: e.debug_only,
+        })
+    }
+
+    /// D521. Check the defaults a literal omits and remember them for the
+    /// lowering that appends them to the literal
+    /// (`number_exprs::add_record_lit_defaults`). Each default is walked once,
+    /// where the value is constructed: its effects are required there. Its
+    /// names were resolved at the declaration, which gave the default the ids
+    /// the copy carries. The same default met twice along one chain of
+    /// substitutions is a cycle.
+    pub(super) fn record_omitted_defaults(
+        &self,
+        type_display: &str,
+        decl_fields: &[RecordField],
+        fields: &[RecordLitField],
+        lit_id: crate::ast::ExprId,
+        lit_span: Span,
+        gs: &GenericScope,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<RecordLitField>> {
+        if !lit_id.is_set() {
+            return None;
+        }
+        let omitted = omitted_defaults(decl_fields, fields)?;
+        let mut added = Vec::new();
+        for decl in omitted {
+            let Some(value) = &decl.default else { continue };
+            let key = (type_display.to_string(), decl.name.clone());
+            {
+                let mut stack = self.default_stack.borrow_mut();
+                if let Some(at) = stack.iter().position(|k| k == &key) {
+                    let mut chain: Vec<String> =
+                        stack[at..].iter().map(|(t, f)| format!("{t}.{f}")).collect();
+                    chain.push(format!("{type_display}.{}", decl.name));
+                    errors.push(Diagnostic::new(format!(
+                        "[E_RECORD_FIELD_DEFAULT_CYCLE] the default of `{type_display}.{}` is \
+                         expanded again along one chain of constructions: {}. Give some field \
+                         of the inner value explicitly to end the chain (D521).",
+                        decl.name,
+                        chain.join(" -> "),
+                    ), value.span));
+                    continue;
+                }
+                stack.push(key);
+            }
+            if self.defaults_checked.borrow_mut().insert((lit_id, decl.name.clone(), value.span)) {
+                // Names of a default resolve in the module of its declaration,
+                // never in the constructing function; that check ran there
+                // (`check_declared_record_defaults`). The site keeps the cycle.
+                let mut sink = Vec::new();
+                self.walk_expr(value, gs, &mut sink);
+                errors.extend(sink.into_iter().filter(|d|
+                    d.message.starts_with("[E_RECORD_FIELD_DEFAULT_CYCLE]")));
+            }
+            self.default_stack.borrow_mut().pop();
+            added.push(RecordLitField {
+                name: decl.name.clone(),
+                value: Some((**value).clone()),
+                is_spread: false,
+                at_shorthand: false,
+                span: lit_span,
+            });
+        }
+        if added.is_empty() {
+            return None;
+        }
+        self.record_lit_defaults_buf
+            .borrow_mut()
+            .entry(lit_id)
+            .or_insert_with(|| added.clone());
+        Some(added)
+    }
+
+    /// D521. Every declared default is checked once, where it is declared:
+    /// in the scope of its module, with no local name of a constructor in
+    /// view. Its names must resolve there, and it initializes its own field
+    /// (`E7301`). A literal that omits it repeats nothing of this.
+    pub(super) fn check_declared_record_defaults(
+        &self,
+        module: &Module,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let items = module.items.iter()
+            .chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()));
+        for item in items {
+            let Item::Type(td) = item else { continue };
+            let TypeDeclKind::Record(fields) = &td.kind else { continue };
+            let mut added: Vec<RecordLitField> = Vec::new();
+            for field in fields {
+                let Some(value) = &field.default else { continue };
+                added.push(RecordLitField {
+                    name: field.name.clone(),
+                    value: Some((**value).clone()),
+                    is_spread: false,
+                    at_shorthand: false,
+                    span: field.span,
+                });
+            }
+            if added.is_empty() {
+                continue;
+            }
+            let gs = GenericScope::default();
+            let scope = HashMap::new();
+            // The module is checked more than once in one run; each default
+            // is judged once.
+            let fresh = added.iter().all(|f| {
+                self.defaults_checked.borrow_mut().insert((
+                    crate::ast::ExprId::UNSET, f.name.clone(), f.span,
+                ))
+            });
+            if !fresh {
+                continue;
+            }
+            let lit = Expr {
+                kind: ExprKind::RecordLit {
+                    type_name: Some(vec![td.name.clone()]),
+                    fields: added.clone(),
+                    inferred_map_v: None,
+                    inferred_target_type: None,
+                },
+                span: td.span,
+                id: crate::ast::ExprId::UNSET,
+                debug_only: false,
+            };
+            let schema_subst = self
+                .named_lit_schema(&[td.name.clone()], td.span)
+                .map(|(s, _)| s.subst.clone())
+                .unwrap_or_default();
+            if let Some((schema, _)) = self.named_lit_schema(&[td.name.clone()], td.span) {
+                self.check_default_field_types(&schema, &added, lit.span, &gs, &scope, errors);
+            }
+            // A default is an explicit value of its field, judged as one.
+            for field in fields {
+                let Some(value) = &field.default else { continue };
+                let declared = subst_typeref(&field.ty, &schema_subst);
+                self.check_default_value(value, &declared, &gs, &scope, errors);
+            }
+        }
+    }
+
+    /// D521. A declared default is an explicit value of its field and takes
+    /// the checks of one, whether or not a construction reads it: the two
+    /// walks a value in a function body takes — the construction site
+    /// (`walk_expr`: completeness, access) and the typing with the field's
+    /// type expected. Every record literal in it is judged where it stands.
+    /// A fault both walks name is reported once.
+    pub(super) fn check_default_value(
+        &self,
+        value: &Expr,
+        declared: &TypeRef,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let mut found = Vec::new();
+        self.walk_expr(value, gs, &mut found);
+        let mut scope = scope.clone();
+        self.f1_expr_expected(value, gs, &mut scope, &mut found, Some(declared));
+        for d in found {
+            if !errors.iter().any(|seen| seen.message == d.message && seen.span == d.span) {
+                errors.push(d);
+            }
+        }
+    }
+
+    /// D521. A default initializes its own field: the ordinary field door
+    /// (`E7301`), judged with the type arguments the construction knows.
+    pub(super) fn check_default_field_types(
+        &self,
+        schema: &LitSchema<'_>,
+        added: &[RecordLitField],
+        lit_span: Span,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        for (msg, span) in self.record_lit_faults(added, schema, lit_span, false, gs, gs, scope) {
+            errors.push(Diagnostic::new(msg, span));
+        }
     }
 }

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+// D512 as amended by D521 (owner decision 2026-12-23): explicit parentheses
+// name the function, even next to a record of the same name. The empty block
+// does not return `Text`.
+module neg.d521_explicit_parens_empty
+
+type Text { label str }
+type Config { v int = 1 }
+fn Config(body fn() -> Text) -> Text { body() }
+
+fn main() -> () {
+    // nova:expect E_MISSING_RETURN -- `Config() {}` is the call here, the record is `Config {}`
+    ro c = Config() {}
+}

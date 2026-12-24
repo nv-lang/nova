@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_TARGET_MISMATCH
+// D520 section 2 item 2: an attribute of a field on a function.
+module neg.d520_target_field_on_fn
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+// nova:expect E_ATTR_TARGET_MISMATCH -- §2 item 3: `#ui` is declared for fields and is applied to a function
+#ui(hidden)
+fn task() -> int {
+    1
+}
+
+fn main() -> () {}

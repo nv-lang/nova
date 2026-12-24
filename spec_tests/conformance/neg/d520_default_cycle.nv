@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_NOT_STATIC
+module neg.d520_default_cycle
+
+// D520 section 3 item 5: two defaults that each omit the other's field have
+// no value to take. The depth of a value is not limited: a chain that ends
+// is a constant.
+#attr(field)
+export type Card {
+    inner Inner = Inner {}
+}
+
+export type Inner {
+    // nova:expect E_RECORD_FIELD_DEFAULT_CYCLE -- D521: the same cycle is refused where the default is declared
+    card Card = Card {}
+}
+
+export type Task {
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §3 item 5: the default is judged at the application, and it takes a cycle of defaults
+    #card
+    title str
+}
+
+fn main() -> () {}

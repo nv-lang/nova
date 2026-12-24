@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_UNKNOWN_FIELD
+module neg.d521_default_nested_unknown
+
+// D521: a field of a record literal written as a default belongs to the
+// record it constructs, as in any other literal.
+export type Style {
+    tone str
+    size int
+}
+
+export type Card {
+    // nova:expect E_RECORD_UNKNOWN_FIELD
+    style Style = Style { tone: "red", other: 1, size: 2 }
+}
+
+export type Frame {
+    // nova:expect E_RECORD_UNKNOWN_FIELD
+    card Card = Card { style: Style { tone: "red", size: 2, shade: 3 } }
+}
+
+export type Array {
+    // nova:expect E_RECORD_UNKNOWN_FIELD
+    items []Style = [Style { tone: "red", size: 2, round: true }]
+}
+
+fn main() -> () {}

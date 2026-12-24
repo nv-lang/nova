@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MISSING_FIELD_IN_LITERAL
+module neg.d521_missing
+
+// D521 section 2 item 1: a field without a default is still required.
+export type Rect {
+    x int
+    y int
+    w int = 100
+}
+
+fn main() -> () {
+    // nova:expect E_MISSING_FIELD_IN_LITERAL
+    ro r = Rect { x: 1 }
+}

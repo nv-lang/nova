@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D521 section 1 item 3: the type of a default is judged by its declaration,
+// whether or not any construction omits the field.
+module neg.d521_default_unused
+
+type Options {
+    // nova:expect E7301
+    value int = "wrong"
+}
+
+fn main() -> () {}

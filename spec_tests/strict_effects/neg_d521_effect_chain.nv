@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D521 section 4 item 1 (--strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A default that builds a record runs that record's omitted defaults, and
+// they run their own, along any expression: the effect is required where the
+// outer value is constructed, and reported at that literal. An explicit
+// field of the inner record is walked too.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_d521_effect_chain
+
+fn readInner() Io -> int {
+    42
+}
+
+type Inner {
+    n int
+    b int = 9
+}
+
+type Outer {
+    child Inner = Inner { n: readInner() }
+}
+
+type Shell {
+    inner Outer = Outer {}
+}
+
+fn nested() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    ro o = Outer {}
+    o.child.n
+}
+
+fn scalar_chain() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    ro root = Layer0 {}
+    root.n
+}
+
+type Layer2 {
+    n int = readInner()
+}
+
+type Layer1 {
+    n int = Layer2 {}.n
+}
+
+type Layer0 {
+    n int = Layer1 {}.n
+}
+
+fn main() Io -> () {
+    println("${nested()} ${scalar_chain()}")
+}

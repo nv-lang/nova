@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR undefined identifier
+// D521 section 4 item 3: a default names the module of its declaration. A
+// local of the constructing function is not in its view.
+module neg.d521_default_capture
+
+type Options {
+    // nova:expect undefined identifier
+    value int = missingName
+}
+
+fn main() Io -> () {
+    ro missingName = 42
+    ro o = Options {}
+    println("${o.value}")
+}

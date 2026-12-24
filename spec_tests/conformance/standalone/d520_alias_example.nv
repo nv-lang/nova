@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520 section 2 item 3: the name of an attribute follows the import. The same
+// type imported twice is reached under two names; the identity is one.
+module standalone.d520_alias_example
+
+import spec_tests.conformance.d520_support.ui.{Ui, Ui as PanelUi}
+
+type Task {
+    #ui(order = 1)
+    title str
+    #panel_ui(order = 2)
+    note str
+}
+
+fn main() Io -> () {}
