@@ -74,6 +74,9 @@ if [[ -e $home/$thread.native ]]; then
     [[ $path =~ ^examples/[a-zA-Z0-9_./-]+\.nv$ ]] || exit 2
     printf "input/native_key\t%s\ninput/native_path\t%s\n" "$native" "$path" >> "$root/focus.facts"
 fi
+if [[ $previous == /* && -s $previous/accepted && -s $previous/native.decision ]]; then
+    awk -F "\t" '$1=="next" && NF==2 {print "input/native_gate\t" $2}' "$previous/native.decision" >> "$root/focus.facts"
+fi
 printf 'input/owner\t%s\n' "$thread" >> "$root/focus.facts"
 PILOT_QUEUE="${session:-}" "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/focus.md" "$root/focus.facts" \
     required "$root/focus.required" message "$root/focus.message" owner "$root/focus.owner" > "$root/focus.decision"
