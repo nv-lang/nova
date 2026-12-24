@@ -1,0 +1,78 @@
+# Machine: CarinaBuild
+
+- machine: CarinaBuild
+- revision: 1
+- alula_version: 0.35
+- language: en
+
+## Tools
+
+```
+input_text(key str) volatile -> str
+measure(key str) volatile -> int
+dispatch(job str) acting
+```
+
+## Functions
+
+```
+bit(n int) -> bool => n == 0 || n == 1
+```
+
+## Data
+
+| name | type | initial | non_decreasing |
+|---|---|---|---|
+| decision | str | "" | — |
+| candidate | str | "" | — |
+| reviewed | str | "" | — |
+| inputs | str | "" | — |
+| prior | str | "" | — |
+| verified | int | -1 | — |
+| release | int | -1 | — |
+| attempted | int | -1 | — |
+| action | str | "" | — |
+| notice | str | "" | — |
+| result_code | int | 2 | — |
+
+## States
+
+- Initial state: Collect
+
+### Collect — operation
+
+| Actions | To |
+|---|---|
+| decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted") | Admit |
+
+### Admit — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| decision != "ReadyForIntegrator" \|\| candidate == "" \|\| candidate != reviewed | notice = "Сначала завершите общую проверку и личное ревью текущего дерева." | Hold |
+| inputs == "" \|\| !bit(verified) \|\| !bit(release) \|\| !bit(attempted) | notice = "Неполные данные для выбора сборки." | Hold |
+| verified == 1 && prior == "" | notice = "В подтверждении отсутствует состав сборки." | Hold |
+| attempted == 1 | notice = "Запуск уже зарегистрирован. Сверьте журнал и результат перед продолжением." | Hold |
+| release == 1 | action = "Build"<br>notice = "Чистая самосборка для релизной приёмки."<br>result_code = 0 | Build |
+| verified == 1 && inputs == prior | action = "Reuse"<br>notice = "Входы совпали. Используем проверенный компилятор, проверки партии остаются обязательными."<br>result_code = 0 | Reuse |
+| else | action = "Build"<br>notice = "Одна самосборка для всей проверенной партии."<br>result_code = 0 | Build |
+
+### Hold — end
+
+### Build — end
+
+- On entry: dispatch("Build")
+
+### Reuse — end
+
+- On entry: dispatch("Reuse")
+
+## Output
+
+- Result: str
+
+| end | when | response |
+|---|---|---|
+| Hold | true | Response("Hold") |
+| Build | true | Response("Build") |
+| Reuse | true | Response("Reuse") |

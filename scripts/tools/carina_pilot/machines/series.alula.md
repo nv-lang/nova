@@ -98,6 +98,7 @@ bit(n int) -> bool => n == 0 || n == 1
 |---|---|---|
 | review == "external" | | Review |
 | decision == "NoDelta" | notice = "Пауза. Исполнитель сдал отчёт без изменений. Новых заданий не выдаю." | Wait |
+| decision == "BatchExhausted" | notice = "Обе попытки объединения исчерпаны. Итог партии — BatchExhausted." | Wait |
 | decision != "" && decision != "ReadyForIntegrator" | notice = "Пауза. Партия не принята. Причина и этап указаны в журнале партии." | Wait |
 | ready == 0 \|\| decision == "" | notice = "Пауза. Пока нет решения о готовности партии." | Wait |
 | missing != "" | notice = concat("Переход приостановлен. В коммитах нет файла кандидата ", missing) | Wait |
