@@ -7,7 +7,7 @@
 module novac.emit_c
 
 import ../types.{TyId, raw_ty, is_ty}
-import ../sem.{result_error}
+import ../sem.{result_error, for_head_elem}
 import ../sem.{VariantRow, raw_vrow, coalesce_ok_variant, result_err_variant}
 import ../sem.{c_type, c_struct, c_instance_maker, c_shell_tag}
 
@@ -66,4 +66,17 @@ fn Emitter mut @emit_result_maker(t TyId, name str, v VariantRow, payload str) -
     @body.append("    r->payload.${variant}._0 = x;\n")
     @body.append("    r->err_typed_payload = NULL; r->err_typed_type_id = NOVA_TID_NONE;\n")
     @body.append("    return r;\n}\n")
+}
+
+/// Signatures can introduce a vector without ever calling a vector method.
+/// Emit inner vectors first and share the visited set with ordinary instances.
+fn Emitter mut @emit_result_vectors(t TyId, mut layouts []TyId) -> () {
+    for i in 0..@ctx.tys.arg_count(t) {
+        @emit_result_vectors(@ctx.tys.arg(t, i), layouts)
+    }
+    if is_ty(for_head_elem(@ctx, t, vector_only: true)) {
+        @emit_instance_struct_of(t, layouts)
+    } else {
+        // Other payloads have their own declaration passes.
+    }
 }

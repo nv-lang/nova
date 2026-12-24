@@ -196,13 +196,14 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           // this very field the day the pool was added.
                           pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(), restores: []str.new(),
                           tag, program, skip, made: []str.new(), tid_base }
-    e.emit_type_decls(insts)
+    mut layouts = []TyId.new()
+    e.emit_type_decls(insts, layouts)
     // The fixed-array wrappers (D27): after every declared body, before any
     // signature names one.
     e.emit_fixed_typedefs(insts)
     // A handler, spawn or closure context can capture an instantiated record.
     // Its layout must precede every context, including in a single-file unit.
-    e.emit_instance_structs(insts)
+    e.emit_instance_structs(insts, layouts)
     // Computed cells can have applied types too. Declare them after layouts, before functions.
     e.emit_module_value_cells()
     ro at_protos = e.body.byte_len()

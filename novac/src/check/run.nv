@@ -216,6 +216,11 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false,
     } else {
         // Static checking covered the pool rows or an earlier error takes precedence.
     }
+    if c.out.len() == 0 {
+        c.intern_vector_fields(0)
+    } else {
+        // A refused unit has no C layouts.
+    }
     (c.out, c.chan)
 }
 
@@ -369,6 +374,7 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
                          cap int, body_file Node, file_mod str) -> ([]Diagnostic, CheckOut, bool)
     requires cap > 0, "check: an instance channel needs the file's node capacity"
 {
+    ro first_arg = ctx.tys.arg_pool_len()
     ro fd = ctx.fns.rows[raw_row(row)]
     ro asker = if ctx.fns.compiles_body(row) {
         file_mod
@@ -489,6 +495,11 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     // Unconditional, refused body or not: every obligation still standing is
     // reported, and a refusal here does not change `typed`.
     c.finish_guard_uses()
+    if c.out.len() == 0 {
+        c.intern_vector_fields(first_arg)
+    } else {
+        // Only a checked specialization reaches the emitter.
+    }
     (c.out, c.chan, typed)
 }
 

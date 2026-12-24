@@ -36,7 +36,7 @@ import ../names.{raw_decl}
 import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../builtins.{TypeKind, OPTION_SUM, option_variant, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
-import ../builtins.{OUTCOME_TYPE, SLICE_HEAD}
+import ../builtins.{OUTCOME_TYPE, SLICE_HEAD, VEC_LEN_METHOD}
 import ../builtins.{BuiltinType, prim_row}
 
 /// The ONE type argument of an arity-one instance, or no type: the question
@@ -426,7 +426,8 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
 }
 
 /// A structural payload embeds every component. The shell must provide
-/// actual vector storage. A matching name or a different instance cannot
+/// actual vector storage unless the declaration supplies the full layout.
+/// A matching name or a different instance cannot
 /// establish the layout. Nested owners need separate projection tracking.
 fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
     if !is_ty(t) { return false }
@@ -448,7 +449,8 @@ fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
             // Other applications need a concrete vector body from the shell.
         }
         if decl_of_ty(ctx, t).name != SLICE_HEAD || ctx.tys.arg_count(t) != 1 { return false }
-        return result_part_ready(ctx, ctx.tys.arg(t, 0), true) && ctx.c_name_body_defined(c_struct(ctx, t))
+        return result_part_ready(ctx, ctx.tys.arg(t, 0), true) &&
+            (ctx.c_name_body_defined(c_struct(ctx, t)) || declared_vector(ctx, t))
     }
     if k != TypeKind.TkRecord && k != TypeKind.TkSum { return false }
     ro td = decl_of_ty(ctx, t)
@@ -459,6 +461,27 @@ fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
     ctx.c_name_body_defined(c_struct(ctx, t)) ||
         (i >= 0 && i < ctx.fields.portable.len() && ctx.fields.portable[i])
 }
+
+/// A Result can be the sole witness to a vector specialization. Check the
+/// storage contract before asking the ordinary instance emitter for a body.
+fn declared_vector(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp || ctx.tys.arg_count(t) != 1 { return false }
+    ro td = decl_of_ty(ctx, t)
+    if td.name != SLICE_HEAD || td.kind != TypeKind.TkRecord || td.shape != RecordShape.Record { return false }
+    ro span = field_range_of(td) ?? (no_frow(), 0)
+    if td.tparam_cnt != 1 || span.1 != 3 || td.must_consume || td.copy_pinned { return false }
+    ro off = raw_frow(span.0)
+    ro data = ctx.fields.rows[off]
+    ro size = ctx.fields.rows[off + 1]
+    ro capacity = ctx.fields.rows[off + 2]
+    if data.name != "data" || size.name != VEC_LEN_METHOD || capacity.name != "cap" { return false }
+    if size.type_id != ctx.prims.int_id || capacity.type_id != ctx.prims.int_id { return false }
+    ro p = data.type_id
+    if !is_ty(p) || ctx.tys.kind_of(p) != TypeKind.TkPtr || !ctx.tys.ptr_is_mut(p) { return false }
+    ro element = ctx.tys.arg(p, 0)
+    !ctx.tys.ptr_is_uninit(p) && ctx.tys.kind_of(element) == TypeKind.TkParam && ctx.tys.param_slot_of(element) == 0
+}
+
 
 /// D85 throws Err's own payload or the prelude's absence marker for None.
 export fn bang_error(ctx Ctx, container TyId) -> TyId {

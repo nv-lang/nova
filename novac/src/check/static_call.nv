@@ -26,7 +26,7 @@ import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
 import ../sem.{SlotBind, type_admits, lit_admits}
 import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND, FnLookup}
 import ../diag.{ice}
-import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow}
+import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow, for_head_elem}
 import ../types.{TyId, no_ty, is_ty}
 import ../names.{raw_decl}
 import ../builtins.{TypeKind}
@@ -553,4 +553,16 @@ fn Checker @applied_arg_type(name str) -> TyId {
         // No surrounding substitution.
     }
     @ctx.ty_of_name(name) ?? no_ty()
+}
+
+/// A vector used only as a payload may have no method instance to intern
+/// its data pointer. Complete field substitutions before read-only emission.
+/// Freeze the argument pool length because adding pointers can extend it.
+fn Checker mut @intern_vector_fields(start int) -> () {
+    ro end = @ctx.tys.arg_pool_len()
+    for i in start..end {
+        ro t = @ctx.tys.arg_pool_at(i)
+        if !is_ty(for_head_elem(@ctx, t, vector_only: true)) { continue }
+        @intern_record_layout(t)
+    }
 }

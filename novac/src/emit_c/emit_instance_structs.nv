@@ -28,8 +28,7 @@ import ../builtins.{TypeKind}
 /// types seen by the checker. A borrowed handle alone does not instantiate
 /// its fields. A constructor, a throw or a handler can be the sole use that
 /// needs the complete representation in the current unit.
-fn Emitter mut @emit_instance_structs(insts []Instantiation) -> () {
-    mut done = []TyId.new()
+fn Emitter mut @emit_instance_structs(insts []Instantiation, mut done []TyId) -> () {
     for t in @out.layout_types { @emit_nested_layout(t, done) }
     for inst in insts {
         for t in inst.chan.layout_types { @emit_nested_layout(t, done) }

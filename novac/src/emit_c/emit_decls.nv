@@ -155,7 +155,7 @@ fn Emitter mut @emit_sum_decl(sum_id int) -> () {
 /// "everything I did not name is a sum", so a fourth kind would be emitted as
 /// a sum in silence — the #652 class again. With a match, a new variant is a
 /// compile error at exactly this line.
-fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
+fn Emitter mut @emit_type_decls(insts []Instantiation, mut layouts []TyId) -> () {
     // PASS 1 -- every struct NAME before any body. C needs only the name to
     // take a pointer, so this alone makes a heap-record field whose type is
     // declared LOWER in the file legal. The same skip of handed-over types
@@ -292,6 +292,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation) -> () {
         }
     }
     // A Result is held by pointer. Its own union needs both complete payloads.
+    for t in results { @emit_result_vectors(t, layouts) }
     for t in results { @emit_result_layout(t) }
 }
 
