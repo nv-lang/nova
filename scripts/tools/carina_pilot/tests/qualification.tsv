@@ -1,0 +1,10 @@
+change	focus	exit	decision	target
+initial_compile_failure	-	2	Repair	L113
+initial_compile_failure	L113	2	Hold	L113
+repair_with_zero_exit	L113	0	NativeGatePassed	-
+repair_with_driver_only	L113	2	Hold	L113
+panic_became_zero_exit	L113	2	Regression	L033
+compile_failure_with_missing_row	L113	2	InvalidEvidence	-
+stale_c_digest	-	2	InvalidEvidence	-
+zero_exit_with_status_101	L113	2	Invalid	-
+unknown_focus	L119	2	Invalid	-

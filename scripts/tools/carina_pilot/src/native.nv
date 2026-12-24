@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.crypto.sha256.{Sha256}
+import alula.machine.{Value, List, RecordField, make_record}
+import alula.host.{Host}
+
+/// Join an ordered native report to the exact C files of one emit snapshot.
+/// Decisions and the choice of a target belong to CarinaQualification.
+fn native_rows(manifest []str, dir str, audit str) Fs Os Io -> Value {
+    ro items = table("${dir}/results.tsv")
+    ro records = table(audit)
+    validate(items.len() == manifest.len() && items.len() == 119, "corpus size")
+    validate(items[0] == "key\tpath\toriginal_sha\tcurrent_sha\toriginal\tcurrent\tregression", "emit header")
+    validate(records[0] == "key\tpath\tsource_sha\tc_sha\tstage\texit\toutcome\tcode", "native header")
+    mut rows = []Value.new()
+    mut next = 1
+    mut seen = []str.new()
+    for i in 1..items.len() {
+        ro item = (items[i]).split("\t").collect()
+        ro base = (manifest[i]).split("\t").collect()
+        validate(item.len() == 7 && base.len() == 7, "emit width")
+        for j in 0..3 { validate(item[j] == base[j], "manifest identity") }
+        ro key = item[0]
+        validate(example_key(key) && !seen.contains(key), "duplicate key")
+        seen.push(key)
+        validate(item[3].byte_len() == 64 && full_oid(item[3]), "source digest")
+        mut data = []str.of("", "", "", "")
+        if item[5] == "C" {
+            validate(next < records.len(), "missing ${key}")
+            ro row = (records[next]).split("\t").collect()
+            next += 1
+            validate(row.len() == 8 && row[0] == key && row[1] == item[1] && row[2] == item[3], "native ${key}")
+            ro body = source("${dir}/${key}-current.c")
+            validate(body.starts_with("/* nova-effect-count:") && Sha256.hash_str(body.bytes()) == row[3], "C ${key}")
+            data = []str.of(row[4], row[5], row[6], row[7])
+        }
+        rows.push(make_record("NativeRow", [
+            RecordField { name: "key", value: Text(key) },
+            RecordField { name: "emit", value: Text(item[5]) },
+            RecordField { name: "loss", value: Text(item[6]) },
+            RecordField { name: "stage", value: Text(data[0]) },
+            RecordField { name: "status", value: Text(data[1]) },
+            RecordField { name: "outcome", value: Text(data[2]) },
+            RecordField { name: "code", value: Text(data[3]) }
+        ]))
+    }
+    validate(next == records.len(), "extra native row")
+    List(rows)
+}
+
+/// Both measurements use the same local operator-selected manifest.
+fn native_input(mut host Host, a []str) Fs Os Io -> () {
+    ro manifest = table(a[4])
+    host.world_put("prior", native_rows(manifest, a[5], a[6]))
+    host.world_put("rows", native_rows(manifest, a[7], a[8]))
+    host.world_put("input/focus", Text(a[9]))
+}

@@ -20,6 +20,7 @@ fn input_text(env ReadEnv, argv []Value) -> Value {
 }
 
 fn read_count(env ReadEnv, argv []Value) -> Value => env.read("count")
+fn read_prior(env ReadEnv, argv []Value) -> Value => env.read("prior")
 fn read_rows(env ReadEnv, argv []Value) -> Value => env.read("rows")
 
 fn measure(env ReadEnv, argv []Value) -> Value {
@@ -166,14 +167,16 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 fn main() Os Fs Io -> () {
     ro a = args()
     ro cycle = a.len() > 1 && a[1] == "--cycle"
+    ro native = a.len() > 1 && a[1] == "--native"
     ro publish = a.len() > 1 && a[1] == "--publish"
     ro series = publish || (a.len() > 1 && a[1] == "--supervise")
     ro receipt = a.len() > 1 && a[1] == "--receipt"
     ro review = receipt || (a.len() > 1 && a[1] == "--review")
     ro storage = a.len() > 1 && a[1] == "--storage"
-    ro width = if receipt || storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
-    ro bad_width = a.len() != width && (storage || cycle || review || a.len() != width + 1)
+    ro width = if native { 10 } else if receipt || storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
+    ro bad_width = a.len() != width && (native || storage || cycle || review || a.len() != width + 1)
     if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!publish && bad_width) {
+        println("Usage: pilot --native MACHINE REGISTRY MANIFEST OLD_DIR OLD_TSV DIR TSV FOCUS")
         println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
         println("Usage: pilot --receipt MACHINE REGISTRY REPORT MARKER PHASE DELTA")
@@ -185,7 +188,7 @@ fn main() Os Fs Io -> () {
     }
     ro runner = if cycle || (!publish && a.len() > width) { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if storage || review || cycle || series { 1 } else { 0 }
+    ro offset = if native || storage || review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -210,7 +213,11 @@ fn main() Os Fs Io -> () {
                 if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
-            if storage {
+            if native {
+                native_input(host, a)
+                host.bind_volatile("native_snapshot", read_rows)
+                host.bind_volatile("previous_snapshot", read_prior)
+            } else if storage {
                 storage_input(host, a)
                 host.bind_volatile("measure", measure)
                 host.bind_acting("dispatch", dispatch)
@@ -261,7 +268,7 @@ fn main() Os Fs Io -> () {
                     return
                 }
             }
-            mut rc = if cycle { 2 } else { 0 }
+            mut rc = if cycle || native { 2 } else { 0 }
             match state.data {
                 Record { fields } => {
                     for field in fields {
