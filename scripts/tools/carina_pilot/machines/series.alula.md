@@ -1,7 +1,7 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 6
+- revision: 7
 - alula_version: 0.35
 - language: en
 
@@ -98,7 +98,7 @@ bit(n int) -> bool => n == 0 || n == 1
 |---|---|---|
 | review == "external" | | Review |
 | decision == "NoDelta" | notice = "Пауза. Исполнитель сдал отчёт без изменений. Новых заданий не выдаю." | Wait |
-| decision != "" && decision != "ReadyForIntegrator" | notice = concat("Пауза. Итог партии — ", decision) | Wait |
+| decision != "" && decision != "ReadyForIntegrator" | notice = "Пауза. Партия не принята. Причина и этап указаны в журнале партии." | Wait |
 | ready == 0 \|\| decision == "" | notice = "Пауза. Пока нет решения о готовности партии." | Wait |
 | missing != "" | notice = concat("Переход приостановлен. В коммитах нет файла кандидата ", missing) | Wait |
 | source_kind == "git" | base = input_text("base")<br>head = input_text("head")<br>accepted = input_text("accepted") | Revision |

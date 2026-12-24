@@ -1,7 +1,7 @@
 # Machine: CarinaVerify
 
 - machine: CarinaVerify
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -17,6 +17,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | name | type | initial | non_decreasing |
 |---|---|---|---|
+| notice | str | "" | — |
 | expected | str | "" | — |
 | actual | str | "" | — |
 | total | int | -1 | — |
@@ -37,16 +38,16 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Condition | Actions | To |
 |---|---|---|
-| total != 0 \|\| expected == "" | | InvalidPlan |
-| expected != actual | | RevisionMismatch |
+| total != 0 \|\| expected == "" | notice = "Не удалось проверить план измерения." | InvalidPlan |
+| expected != actual | notice = "База измерения изменилась." | RevisionMismatch |
 | else | status = perform("verify", 0, 0, 1) | Check |
 
 ### Check — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 0 | result_code = 0 | MeasurementVerified |
-| else | | VerificationFailed |
+| status == 0 | notice = "Замер подтверждён без выдачи новых задач."<br>result_code = 0 | MeasurementVerified |
+| else | notice = "Проверка результатов не прошла." | VerificationFailed |
 
 ### InvalidPlan — end
 

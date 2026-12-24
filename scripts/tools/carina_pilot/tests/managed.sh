@@ -30,6 +30,7 @@ tell)
     if [[ $scenario == transport ]]; then exit 1; fi
     mkdir "$root/run"
     echo progress > "$root/operator.log"
+    printf "[1/2 · 3] Проверяю пример\n[1/0 · 0] Проверяю партию\n" > "$root/run/progress"
     if [[ $(wc -l < requests) == 2 ]]; then touch "$root/stop"; exit; fi
     mkdir "$root/run/wave-1"
     git rev-parse HEAD > "$root/run/base"
@@ -93,6 +94,9 @@ for scenario in continue moved lost missing partial stale failed empty unrelated
     echo "PASS $scenario"
 done
 
+grep -Fq "[Волна 1, задача 2, попытка 3] Проверяю пример" missing.log
+grep -Fq "[Волна 1, вся партия] Проверяю партию" missing.log
+if grep -Eq "^(wave|slot|next|attempt|result_code|status)[[:space:]]" missing.log; then exit 1; fi
 grep -q "отчёт без изменений" empty.log
 grep -q "Итог партии — BatchExhausted" failed.log
 if grep -q "Жду подтверждения" empty.log failed.log; then exit 1; fi

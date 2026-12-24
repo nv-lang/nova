@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 6
+- revision: 7
 - alula_version: 0.35
 - language: en
 
@@ -43,8 +43,8 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | Condition | Actions | To |
 |---|---|---|
 | expected != actual | notice = "Pilot: база серии и рабочая ревизия различаются. Задания не выданы." | RevisionMismatch |
-| total < 1 | | InvalidPlan |
-| total > 25 | | InvalidPlan |
+| total < 1 | notice = "Программа ожидает от 1 до 25 задач." | InvalidPlan |
+| total > 25 | notice = "Программа ожидает от 1 до 25 задач." | InvalidPlan |
 | wave == 1 && actual != "" | status = perform("pin", slot, attempt, wave) | Pinned |
 | else | status = perform("assign", slot, attempt, wave) | FanOut |
 
@@ -52,14 +52,14 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось закрепить пример." | TransportFailure |
 | else | status = perform("assign", slot, attempt, wave) | FanOut |
 
 ### FanOut — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось выдать задание исполнителю." | TransportFailure |
 | slot < total | slot = slot + 1<br>status = perform("assign", slot, attempt, wave) | FanOut |
 | else | slot = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
 
@@ -67,16 +67,16 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 12 | | NoDelta |
+| status == 12 | notice = "Исполнитель вернул отчёт без изменений." | NoDelta |
 | status == 11 | status = perform("confirm", slot, attempt, wave) | Confirmed |
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось получить результат автора." | TransportFailure |
 | else | status = perform("review", slot, attempt, wave) | Reviewed |
 
 ### Confirmed — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось сверить ответ автора с патчем." | TransportFailure |
 | else | status = perform("review", slot, attempt, wave) | Reviewed |
 
 ### Reviewed — fork
@@ -85,15 +85,15 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 |---|---|---|
 | status == 0 | cleanup = perform("retire", slot, attempt, wave) | Retired |
 | status == 10 | cleanup = perform("retire", slot, attempt, wave) | Retired |
-| else | | TransportFailure |
+| else | notice = "Не удалось проверить заключение рецензента." | TransportFailure |
 
 ### Retired — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 10 && attempt >= 3 | result_code = 1 | ReviewExhausted |
+| status == 10 && attempt >= 3 | notice = "После трёх попыток рецензент не принял задачу."<br>result_code = 1 | ReviewExhausted |
 | status == 10 | attempt = attempt + 1<br>status = perform("revise", slot, attempt, wave) | Returned |
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось завершить обработку ревью." | TransportFailure |
 | slot < total | slot = slot + 1<br>attempt = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
 | else | status = perform("prepare", 0, 0, wave) | Prepared |
 
@@ -101,14 +101,14 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось вернуть задание на доработку." | TransportFailure |
 | else | status = perform("collect", slot, attempt, wave) | Collected |
 
 ### Prepared — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось подготовить копию для объединения." | TransportFailure |
 | else | slot = 1<br>status = perform("apply", slot, 0, wave) | Applied |
 
 ### Applied — fork
@@ -116,7 +116,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | Condition | Actions | To |
 |---|---|---|
 | status == 10 | | ReturnBatch |
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось применить одобренную правку." | TransportFailure |
 | slot < total | slot = slot + 1<br>status = perform("apply", slot, 0, wave) | Applied |
 | else | status = perform("seal", 0, 0, wave) | Merged |
 
@@ -124,7 +124,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 | | TransportFailure |
+| status != 0 | notice = "Не удалось проверить объединённый патч." | TransportFailure |
 | else | status = perform("accept", 0, 0, wave) | Verified |
 
 ### Verified — fork
@@ -132,14 +132,14 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | Condition | Actions | To |
 |---|---|---|
 | status == 10 | | ReturnBatch |
-| status != 0 | | TransportFailure |
-| else | result_code = 0 | ReadyForIntegrator |
+| status != 0 | notice = "Общая проверка не прошла. Партия не принята. Подробности в файле feedback текущей волны." | TransportFailure |
+| else | notice = "Общая проверка пройдена. Осталась личная приёмка интегратора."<br>result_code = 0 | ReadyForIntegrator |
 
 ### ReturnBatch — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| wave >= 2 | result_code = 1 | BatchExhausted |
+| wave >= 2 | notice = "Обе попытки объединения партии исчерпаны."<br>result_code = 1 | BatchExhausted |
 | else | wave = wave + 1<br>slot = 1<br>attempt = 1 | Validate |
 
 ### RevisionMismatch — end

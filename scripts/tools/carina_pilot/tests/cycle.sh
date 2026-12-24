@@ -434,3 +434,19 @@ git rev-parse HEAD > "$sandbox/managed/base"
 cp "$sandbox/plan/1.task" "$sandbox/plan/1.paths" "$sandbox/verify/"
 verify_plan mixed 0 2 InvalidPlan no
 echo 'PASS isolated remeasurement without workers, acceptance or retries'
+
+# A failed acceptance and a failed assignment share an exit, never an explanation.
+cat > "$sandbox/fail-stage" <<'STAGE'
+#!/bin/bash
+[[ $1 != "$FAULT" ]]
+STAGE
+chmod +x "$sandbox/fail-stage"
+for stage in assign accept; do
+    rc=0
+    FAULT=$stage "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" 2 "$sandbox/fail-stage" > "$sandbox/$stage.out" || rc=$?
+    test "$rc" = 2
+    grep -Fxq $'next\tTransportFailure' "$sandbox/$stage.out"
+done
+grep -Fq 'Не удалось выдать задание' "$sandbox/assign.out"
+grep -Fq 'Общая проверка не прошла' "$sandbox/accept.out"
+echo 'PASS stage-specific operator notices'

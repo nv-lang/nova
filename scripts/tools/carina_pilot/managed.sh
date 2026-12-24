@@ -68,7 +68,16 @@ flush() {
         [[ -f $f ]] || continue
         n=$(wc -l < "$f")
         old=${seen[$f]:-0}
-        if ((n > old)); then sed -n "$((old+1)),${n}p" "$f"; seen[$f]=$n; fi
+        if ((n > old)); then
+            if [[ $f == "$root/run/decision" ]]; then
+                sed -n "$((old+1)),${n}p" "$f" | awk -F "\t" 'NF==1'
+            elif [[ $f == "$root/run/progress" ]]; then
+                sed -n "$((old+1)),${n}p" "$f" | sed -E 's@^\[([0-9]+)/0 · 0\]@[Волна \1, вся партия]@;s@^\[([0-9]+)/([0-9]+) · ([0-9]+)\]@[Волна \1, задача \2, попытка \3]@'
+            else
+                sed -n "$((old+1)),${n}p" "$f"
+            fi
+            seen[$f]=$n
+        fi
     done
 }
 session=$(mktemp -d "$home/series.XXXXXXXX")

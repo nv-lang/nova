@@ -217,7 +217,7 @@ accept)
     "$plan/accept" > ../feedback 2>&1 || rc=$?
     [[ $(git write-tree) == "$(cat ../tree)" && $(git rev-parse HEAD) == "$base" ]]
     git diff --quiet
-    progress "Общая проверка завершилась с кодом $rc"
+    if ((rc)); then progress "Ошибка проверки (код $rc). Журнал $batch/feedback"; else progress "Общая проверка пройдена"; fi
     exit "$rc"
     ;;
 *) exit 2 ;;
