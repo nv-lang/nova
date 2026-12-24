@@ -6,7 +6,7 @@
 // Guarded by: check-novac-module-tests.sh and the D61 record fixtures.
 
 module novac.pipeline
-import ../sem.{effect_slot_c, effect_vtable_c}
+import ../sem.{effect_slot_c, effect_vtable_c, effect_op_dispatcher_c}
 
 /// The two parameter types have identical fields but different declarations.
 fn record_op_program(arg str, direct bool) -> str {
@@ -291,4 +291,39 @@ test "D61: imported dispatch shares one slot across direct and installed calls" 
     }
     assert(registrations == 1)
     assert(c.starts_with("/* nova-effect-count: 14 */"))
+}
+
+test "D61: imported dispatch borrows a resource on every returning path" {
+    mut decls = applied_sum_decls()
+    ro sample = "module std.sensor\nexport type Sample consume value { id int }\n"
+    ro finish = "export fn Sample consume @finish() -> () { consume @ }\n"
+    decls.push("${sample}${finish}export type Watch effect { fn record(n int, s Sample) -> () }\n")
+    ro head = "import std.sensor.{Sample, Watch}\nfn relay(consume x Sample, flag bool) Watch -> () {\n"
+    ro observe = " if flag { Watch.record(1, x) }\n"
+    ro end = "}\nfn main() {}\n"
+    ro (d, c) = compile_to_c("${head}${observe} x.finish()\n${end}", decls)
+    assert(d.len() == 0, messages(d))
+    assert(c.contains(effect_vtable_c("Watch")))
+    ro (late, after) = compile_to_c("${head} x.finish()\n${observe}${end}", decls)
+    assert(messages(late).contains("used after"), messages(late))
+    assert(after == "")
+    ro (lost, missing) = compile_to_c("${head} Watch.record(1, x)\n${end}", decls)
+    assert(messages(lost).contains("not consumed"), messages(lost))
+    assert(missing == "")
+}
+
+test "D61: imported dispatch transfers an owner to a consuming slot" {
+    mut decls = applied_sum_decls()
+    ro sample = "module std.sensor\nexport type Sample consume value { id int }\n"
+    decls.push("${sample}export type Watch effect { fn take(consume s Sample) -> () }\n")
+    // Supply the dispatcher as a checker fixture. Native table synthesis
+    // has its own restrictions on consuming parameters.
+    mut shell = interop_surface()
+    shell.add(effect_op_dispatcher_c("Watch", "take"))
+    ro head = "fn relay(consume x Sample) Watch -> () {\n Watch.take(x)\n"
+    ro end = "}\nfn main() {}\n"
+    ro ok = compile_with("${head}${end}", parse_decls(decls), shell)
+    assert(ok.len() == 0, messages(ok))
+    ro twice = compile_with("${head} Watch.take(x)\n${end}", parse_decls(decls), shell)
+    assert(messages(twice).contains("used after"), messages(twice))
 }
