@@ -457,3 +457,69 @@ test "D470: a store into a range of a fixed array is refused" {
     assert(d.len() > 0, "accepted: a[1..3] += a[0..2]")
     assert(messages(d).contains(RANGE_STORE_MSG), messages(d))
 }
+
+test "D27: imported fixed constants retain their module and element width" {
+    mut std = fixed_std()
+    std.push("module kc\nexport const TABLE [3]u32 = [1, 2, 3]\nconst HIDDEN [2]u8 = [4, 5]\nexport fn get_at(i int) -> u8 => HIDDEN[i]\n")
+    ro (d, c) = compile_to_c("import kc.{TABLE, get_at}\nfn main() {\n println(TABLE[1] as int)\n println(get_at(0) as int)\n}", std)
+    assert(d.len() == 0, messages(d))
+    assert(c.contains(fixed_name(3)) && c.contains(fixed_name(2)), "missing fixed representation")
+    // The elements in WRITTEN ORDER, each in the element's width: the type name
+    // alone is the same over swapped or zeroed elements (emit_c `@emit_fixed_const`).
+    assert(c.contains("{((uint32_t)1ULL), ((uint32_t)2ULL), ((uint32_t)3ULL)}"),
+        "the imported elements are not in order and in `u32`:\n${c}")
+    // CONTROL: a constant its module does not export stays its module's -- by
+    // the unknown-name refusal (registry 1518), not by any other failure.
+    ro (bad, _) = compile_to_c("import kc.{TABLE}\nfn main() {\n println(HIDDEN[0] as int)\n}", std)
+    assert(bad.len() >= 1 && messages(bad).contains("unknown name"), messages(bad))
+}
+
+/// The refusal stands on the reading name, in the literal door's words
+/// (check/const_types.nv `@judge_fixed_const`).
+const IMPORTED_RANGE_MSG = "holds a literal that does not fit `u8` (D227 rule 3, E_LIT_OUT_OF_RANGE)"
+
+test "D227: reject a narrow imported array element at its read" {
+    mut std = fixed_std()
+    std.push("module kc\nexport const TABLE [2]u8 = [1, 256]\n")
+    ro (d, _) = compile_to_c("import kc.{TABLE}\nfn main() {\n println(TABLE[1] as int)\n}", std)
+    assert(messages(d).contains(IMPORTED_RANGE_MSG), messages(d))
+    // CONTROL: the same array with a fitting element is accepted, and the
+    // first element is printed whatever the second one is.
+    std.push("module kd\nexport const FIT [2]u8 = [1, 2]\n")
+    ro (ok, c) = compile_to_c("import kd.{FIT}\nfn main() {\n println(FIT[1] as int)\n}", std)
+    assert(ok.len() == 0, messages(ok))
+    assert(c.contains("{((nova_byte)1ULL), ((nova_byte)2ULL)}"), c)
+}
+
+test "D227: a negative element of an unsigned imported array is refused at its read" {
+    // `u8 = -1` is the spec's own example of E_LIT_OUT_OF_RANGE.
+    mut std = fixed_std()
+    std.push("module kc\nexport const NEG [2]u8 = [1, -1]\n")
+    ro (d, _) = compile_to_c("import kc.{NEG}\nfn main() {\n println(NEG[1] as int)\n}", std)
+    assert(messages(d).contains(IMPORTED_RANGE_MSG), messages(d))
+}
+
+test "D227: a qualified imported array (`Type.NAME`) is judged at its read too" {
+    // The third door (check/variant_rules.nv `@judge_type_head_variant`): the
+    // same refusal as the bare name's, and the same accepted program beside it.
+    mut std = fixed_std()
+    std.push("module kc\nexport type Kind { name str }\nexport const Kind.TABLE [2]u8 = [1, 256]\n")
+    ro (d, _) = compile_to_c("import kc.{Kind}\nfn main() {\n println(Kind.TABLE[1] as int)\n}", std)
+    assert(messages(d).contains(IMPORTED_RANGE_MSG), messages(d))
+    mut fit = fixed_std()
+    fit.push("module kc\nexport type Kind { name str }\nexport const Kind.TABLE [2]u8 = [1, 2]\n")
+    ro (ok, c) = compile_to_c("import kc.{Kind}\nfn main() {\n println(Kind.TABLE[1] as int)\n}", fit)
+    assert(ok.len() == 0, messages(ok))
+    assert(c.contains("{((nova_byte)1ULL), ((nova_byte)2ULL)}"), c)
+}
+
+test "D27: an imported array keeps the DIGITS of a full-width u64 element" {
+    // The one case that tells the digits kept from a value parsed into `int`
+    // and printed back (sem/constexpr.nv `@handed_fixed_lit` vs `int_lit`):
+    // 2^64 - 1 has no `int` twin, so the C carries the written digits.
+    mut std = fixed_std()
+    std.push("module kc\nexport const BIG [2]u64 = [18446744073709551615, 1]\n")
+    ro (d, c) = compile_to_c("import kc.{BIG}\nfn main() {\n println(BIG[1] as int)\n}", std)
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("{((uint64_t)18446744073709551615ULL), ((uint64_t)1ULL)}"), c)
+}
