@@ -4,12 +4,12 @@ module neg.d520_decl_before_method
 
 // D520 section 6: a method is a function; the declaration does not stand
 // before it either.
-type Probe {
+export type Probe {
     x int
 }
 
 // nova:expect E_ATTR_DECLARATION_TARGET
 #attr(field)
-impl Probe {
-    fn m(self) -> int { self.x }
-}
+fn Probe.m(self Probe) -> int { self.x }
+
+fn main() -> () {}

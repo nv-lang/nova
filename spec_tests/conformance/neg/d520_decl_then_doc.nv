@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_TARGET
+module neg.d520_decl_then_doc
+
+// D520 section 1 item 1: the declaration stands directly before the `type`,
+// like every directive. A doc-comment between them ends it, as it does for
+// `#deprecated`; the comment goes first (see `d520_attr_positions`).
+// nova:expect E_ATTR_DECLARATION_TARGET
+#attr(field)
+/// a card
+export type Card {
+    n int
+}
+
+fn main() -> () {}
